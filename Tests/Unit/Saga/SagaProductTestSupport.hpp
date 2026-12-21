@@ -16,6 +16,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -45,10 +48,14 @@ using namespace SagaProduct;
     return SourceRoot() / "Engine" / "Source" / "Programs" / "SagaLauncher";
 }
 
+/// A new folder for each call, so a test that could not clean up after
+/// itself leaves the next test a fresh start.
 [[nodiscard]] inline fs::path MakeTempDir(const std::string& name)
 {
-    fs::path root = fs::temp_directory_path() / name;
-    fs::remove_all(root);
+    static std::atomic<std::uint64_t> counter{0};
+    fs::path root = fs::temp_directory_path() / (name + "-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+        std::to_string(counter.fetch_add(1)));
     fs::create_directories(root);
     return root;
 }

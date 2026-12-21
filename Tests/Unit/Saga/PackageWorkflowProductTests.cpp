@@ -51,7 +51,18 @@ protected:
     void TearDown() override
     {
         host.Shutdown();
-        fs::remove_all(root.parent_path());
+        // Something still holding a file here would keep the project from
+        // being moved or deleted by its creator too; name what is left.
+        std::error_code error;
+        fs::remove_all(root.parent_path(), error);
+        if (error)
+        {
+            std::string left;
+            std::error_code walk;
+            for (const auto& entry : fs::recursive_directory_iterator(root.parent_path(), walk))
+                left += "\n  " + entry.path().string();
+            ADD_FAILURE() << "the project folder could not be removed: " << error.message() << left;
+        }
     }
 
     void ExpectReady(bool enabled)
