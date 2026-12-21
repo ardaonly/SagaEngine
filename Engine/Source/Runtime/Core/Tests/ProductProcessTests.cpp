@@ -124,11 +124,12 @@ TEST(ProductProcessTests, ReportGetsTheLastLinesOfItsLogOnce)
     const auto directory = FreshDirectory("saga-crash-log-tail-test");
     const auto log = directory / "saga.7.100.log";
     {
-        std::ofstream output(log);
+        // Binary, so the test sees the same bytes on every platform.
+        std::ofstream output(log, std::ios::binary);
         for (int line = 1; line <= 300; ++line) output << "[12:00:00] [INFO] [saga] line " << line << "\n";
     }
     const auto report = directory / "saga.7.120.txt";
-    std::ofstream(report) << "=== SagaEngine crash dump ===\nsignal=6 code=0\nlog=" << Utf8(log)
+    std::ofstream(report, std::ios::binary) << "=== SagaEngine crash dump ===\nsignal=6 code=0\nlog=" << Utf8(log)
                           << "\nstack:\n./saga(+0x10)\n";
 
     const std::string text = SagaEngine::Core::AttachLogTailToCrashReport(report, 5);
@@ -145,12 +146,27 @@ TEST(ProductProcessTests, ReportGetsTheLastLinesOfItsLogOnce)
     std::filesystem::remove_all(directory);
 }
 
+TEST(ProductProcessTests, ReportWrittenWithWindowsLineEndingsKeepsThem)
+{
+    const auto directory = FreshDirectory("saga-crash-crlf-test");
+    const auto log = directory / "saga.9.100.log";
+    std::ofstream(log, std::ios::binary) << "line 1\r\nline 2\r\nline 3\r\n";
+    const auto report = directory / "saga.9.120.txt";
+    std::ofstream(report, std::ios::binary) << "=== SagaEngine crash dump ===\r\nlog=" << Utf8(log)
+                                            << "\r\n";
+    const std::string text = SagaEngine::Core::AttachLogTailToCrashReport(report, 2);
+    EXPECT_NE(text.find("\r\n--- Last lines of the log ---\r\nline 2\r\nline 3\r\n"),
+              std::string::npos) << text;
+    EXPECT_EQ(text.find("line 1"), std::string::npos);
+    std::filesystem::remove_all(directory);
+}
+
 TEST(ProductProcessTests, ReportWithoutALogStaysAsItWas)
 {
     const auto directory = FreshDirectory("saga-crash-no-log-test");
     const auto report = directory / "saga.8.100.txt";
     const std::string original = "=== SagaEngine crash dump ===\nlog=none\n";
-    std::ofstream(report) << original;
+    std::ofstream(report, std::ios::binary) << original;
     EXPECT_EQ(SagaEngine::Core::AttachLogTailToCrashReport(report), original);
     EXPECT_EQ(ReadAll(report), original);
     EXPECT_TRUE(SagaEngine::Core::AttachLogTailToCrashReport(directory / "missing.txt").empty());
