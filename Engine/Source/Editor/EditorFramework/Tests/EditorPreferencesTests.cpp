@@ -119,6 +119,22 @@ TEST(EditorPreferencesTests, BlockLookIsOneChoiceForEveryMode)
     reloaded.ResetAll(fixture.modes.Modes());
     EXPECT_EQ(reloaded.BlockLook(), "");
 }
+TEST(EditorPreferencesTests, TheBlockValuePanelIsOnUntilTurnedOff)
+{
+    Fixture fixture;
+    EXPECT_TRUE(fixture.preferences.BlockValuePanel());
+    ASSERT_TRUE(fixture.preferences.SetBlockValuePanel(false));
+    EditorPreferencesService reloaded;
+    reloaded.Init(fixture.settings);
+    EXPECT_FALSE(reloaded.BlockValuePanel());
+    for (const auto& mode : fixture.modes.Modes())
+        EXPECT_FALSE(reloaded.Effective(mode).blockValuePanel) << mode.id;
+    reloaded.ResetMode("quick-production");
+    EXPECT_FALSE(reloaded.BlockValuePanel()) << "a mode reset keeps it";
+    reloaded.ResetAll(fixture.modes.Modes());
+    EXPECT_TRUE(reloaded.BlockValuePanel());
+}
+
 TEST(EditorPreferencesTests, NetworkCostFollowsTechnicalDetailsUntilChosen)
 {
     Fixture fixture;

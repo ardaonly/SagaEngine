@@ -1515,6 +1515,8 @@ bool CodeBoxPanel::PresentedAsPage() const noexcept { return impl_->asPage; }
 
 void CodeBoxPanel::SetOpenPackages(std::function<void()> open) { impl_->blockCanvas->SetOpenPackages(std::move(open)); }
 
+void CodeBoxPanel::SetBlockValuePanel(bool shown) { impl_->blockCanvas->SetValuePanelEnabled(shown); }
+
 void CodeBoxPanel::SetSceneTwoDimensional(bool twoDimensional)
 {
     impl_->blockCanvas->SetSceneTwoDimensional(twoDimensional);

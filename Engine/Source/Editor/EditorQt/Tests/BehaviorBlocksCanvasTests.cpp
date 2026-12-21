@@ -681,3 +681,30 @@ TEST(BehaviorBlocksCanvasTests, AnAngleInQuickTurnsOnADialDrawnFromAboveOrOnTheS
     EXPECT_TRUE(Find<QLabel>(*panel, QStringLiteral("SagaBlocksValueCaption"))->text().startsWith(
         QStringLiteral("As on the screen"))) << "a 2D scene turns on the screen";
 }
+
+TEST(BehaviorBlocksCanvasTests, TheValuePanelCanBeTurnedOff)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.resize(1200, 700);
+    canvas.SetPaletteSideList(true);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.show();
+    QApplication::processEvents();
+    auto* line = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/@fields/speed.0"));
+    ASSERT_NE(line, nullptr);
+    QFocusEvent focus(QEvent::FocusIn);
+    QApplication::sendEvent(line, &focus);
+    auto* panel = Find<QFrame>(canvas, QStringLiteral("SagaBlocksValuePanel"));
+    ASSERT_NE(panel, nullptr);
+    EXPECT_TRUE(panel->isVisible());
+
+    canvas.SetValuePanelEnabled(false);
+    EXPECT_FALSE(panel->isVisible()) << "turning it off closes an open panel";
+    QApplication::sendEvent(line, &focus);
+    EXPECT_FALSE(panel->isVisible()) << "and a chosen number is typed where it stands";
+    canvas.SetValuePanelEnabled(true);
+    QApplication::sendEvent(line, &focus);
+    EXPECT_TRUE(panel->isVisible());
+}

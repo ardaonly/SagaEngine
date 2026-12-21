@@ -2887,6 +2887,12 @@ bool HasMeasure(const BehaviorBlocksProjection& projection, const std::string& o
 }
 } // namespace
 
+void BehaviorBlocksCanvas::SetValuePanelEnabled(bool enabled)
+{
+    valuePanelEnabled_ = enabled;
+    if (!enabled) HideValuePanel();
+}
+
 void BehaviorBlocksCanvas::SetSceneTwoDimensional(bool twoDimensional)
 {
     if (twoD_ == twoDimensional) return;
@@ -2906,7 +2912,7 @@ bool BehaviorBlocksCanvas::eventFilter(QObject* watched, QEvent* event)
 
 void BehaviorBlocksCanvas::ShowValuePanel(const std::string& ownerId, int slot)
 {
-    const Measure measure = SlotMeasure(projection_, ownerId, slot);
+    const Measure measure = valuePanelEnabled_ ? SlotMeasure(projection_, ownerId, slot) : Measure{};
     auto* line = events_->findChild<QLineEdit*>(
         QString::fromStdString("saga.blocks.slot." + ownerId + "." + std::to_string(slot)));
     if (measure.kind == Measure::None || !line)

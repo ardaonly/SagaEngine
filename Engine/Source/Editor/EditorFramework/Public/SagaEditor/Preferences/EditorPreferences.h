@@ -40,6 +40,9 @@ struct EffectiveWorkModePresentation
     /// How behavior blocks are drawn: "" follows the editor theme, or
     /// "swiss", "code" or "puzzle". The same in every mode.
     std::string blockLook;
+    /// Whether choosing a turn, a distance or a time in Quick's blocks opens
+    /// its panel with the dial or slider. On unless the person turned it off.
+    bool blockValuePanel = true;
     /// "off", "expensive" or "always". Follows technical details unless the
     /// person chose: with them every sending object shows its cost, without
     /// them only the expensive ones do.
@@ -53,6 +56,7 @@ public:
 
     static constexpr const char* TextScaleSettingKey = "Editor/Preferences/TextScale/v1";
     static constexpr const char* BlockLookSettingKey = "Editor/Preferences/BlockLook/v1";
+    static constexpr const char* BlockValuePanelSettingKey = "Editor/Preferences/BlockValuePanel/v1";
     static constexpr const char* ModeSettingPrefix = "Editor/Preferences/Mode/";
     static constexpr int DefaultTextScale = 100;
     static constexpr const char* RequiredToolbarCommand = "saga.command.world.play";
@@ -68,6 +72,10 @@ public:
     [[nodiscard]] std::string BlockLook() const;
     [[nodiscard]] bool SetBlockLook(const std::string& look);
     [[nodiscard]] static bool IsBlockLook(const std::string& look);
+
+    /// Whether a chosen measure in Quick's blocks opens its panel; on by default.
+    [[nodiscard]] bool BlockValuePanel() const;
+    [[nodiscard]] bool SetBlockValuePanel(bool shown);
 
     [[nodiscard]] WorkModePreferences ForMode(const std::string& modeId) const;
     [[nodiscard]] bool SetCodeBoxView(const std::string& modeId, const std::string& view);

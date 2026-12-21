@@ -97,6 +97,23 @@ bool EditorPreferencesService::SetBlockLook(const std::string& look)
     return true;
 }
 
+bool EditorPreferencesService::BlockValuePanel() const
+{
+    return !settings_ || settings_->GetString(BlockValuePanelSettingKey, {}) != "off";
+}
+
+bool EditorPreferencesService::SetBlockValuePanel(bool shown)
+{
+    if (!settings_)
+        return false;
+    // Only the change from the default is kept.
+    if (shown) settings_->Remove(BlockValuePanelSettingKey);
+    else settings_->SetString(BlockValuePanelSettingKey, "off");
+    settings_->Flush();
+    Notify();
+    return true;
+}
+
 bool EditorPreferencesService::IsBlockLook(const std::string& look)
 {
     return look == "swiss" || look == "code" || look == "puzzle";
@@ -201,6 +218,7 @@ void EditorPreferencesService::ResetAll(const std::vector<EditorWorkMode>& modes
             settings_->Remove(Key(mode.id, name));
     settings_->Remove(TextScaleSettingKey);
     settings_->Remove(BlockLookSettingKey);
+    settings_->Remove(BlockValuePanelSettingKey);
     textScale_ = DefaultTextScale;
     settings_->Flush();
     Notify();
@@ -216,6 +234,7 @@ EffectiveWorkModePresentation EditorPreferencesService::Effective(
     result.technicalDetails = own.technicalDetails.value_or(mode.technicalDetails);
     result.toolbarCommands = own.toolbarCommands.value_or(mode.toolbarCommands);
     result.blockLook = BlockLook();
+    result.blockValuePanel = BlockValuePanel();
     result.networkCost = !own.networkCost.empty() ? own.networkCost
         : (result.technicalDetails ? "always" : "expensive");
     return result;

@@ -106,6 +106,8 @@ public:
     [[nodiscard]] bool PaletteSideList() const noexcept { return sideList_; }
     /// Shows "Add package" under the side list's blocks; empty hides it.
     void SetOpenPackages(std::function<void()> open);
+    /// Whether a chosen measure in the side list opens its value panel.
+    void SetValuePanelEnabled(bool enabled);
     /// A 2D scene: the angle dial is drawn as on the screen, not from above.
     void SetSceneTwoDimensional(bool twoDimensional);
 
@@ -173,6 +175,7 @@ private:
     std::string valueOwner_;
     int valueSlot_ = -1;
     bool twoD_ = false;
+    bool valuePanelEnabled_ = true;
     std::string paletteCategory_;
     QString paletteFilter_;
     QLineEdit* paletteSearch_ = nullptr;
