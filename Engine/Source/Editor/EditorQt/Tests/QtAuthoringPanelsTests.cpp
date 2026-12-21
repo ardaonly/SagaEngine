@@ -43,6 +43,7 @@
 #include <QDoubleSpinBox>
 #include <QGroupBox>
 #include <QToolButton>
+#include <QFrame>
 #include <QMenuBar>
 #include <QMenu>
 #include <QCheckBox>
@@ -1933,6 +1934,14 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
     for (QAction* action : playOptions->menu()->actions())
         ways << action->text();
     EXPECT_TRUE(ways.contains(QStringLiteral("Server + 2 Players"))) << ways.join(", ").toStdString();
+    // The scene bar sits over the scene and opens on Select.
+    auto* sceneBar = owner.findChild<QFrame*>(QStringLiteral("SagaSceneToolbar"));
+    ASSERT_NE(sceneBar, nullptr) << "the scene has its own bar";
+    auto* selectTool = sceneBar->findChild<QToolButton*>(QStringLiteral("SagaSceneSelect"));
+    ASSERT_NE(selectTool, nullptr);
+    EXPECT_TRUE(selectTool->isChecked());
+    EXPECT_NE(sceneBar->findChild<QToolButton*>(QStringLiteral("SagaSceneDimension")), nullptr)
+        << "2D or 3D is chosen over the scene, not in the header";
     auto* objectsDock = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.hierarchy"));
     ASSERT_NE(objectsDock, nullptr);
     auto* cards = objectsDock->findChild<QListWidget*>(QStringLiteral("SagaHierarchyCards"));

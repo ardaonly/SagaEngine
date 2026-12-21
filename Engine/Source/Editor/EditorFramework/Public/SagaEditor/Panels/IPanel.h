@@ -39,6 +39,10 @@ public:
     /// Return the underlying Qt widget.
     [[nodiscard]] virtual QWidget* Widget() const noexcept = 0;
 
+    /// Return the widget the editor docks. Most panels dock Widget(); a panel
+    /// with a bar of its own around it returns the two together.
+    [[nodiscard]] virtual QWidget* DockWidget() const noexcept { return Widget(); }
+
     // ─── Lifecycle ────────────────────────────────────────────────────────────
 
     /// Called once after the panel widget is constructed and the host is ready.

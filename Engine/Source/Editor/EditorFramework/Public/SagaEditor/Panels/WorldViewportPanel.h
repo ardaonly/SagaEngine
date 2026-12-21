@@ -11,6 +11,7 @@
 #include "SagaEditor/Panels/GpuTimingsPanel.h"
 #include "SagaEditor/Panels/IPanel.h"
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -30,7 +31,7 @@ enum class ViewportMode : uint8_t { Perspective, Top, Front, Right };
 /// Renders the 3D world view.
 /// In perspective, WASD moves, Q/E changes height, Shift boosts speed and
 /// right drag looks around. Right + wheel adjusts speed. The wheel alone zooms.
-/// 1/2/3 select move, rotate and scale. Hold Ctrl when dragging to snap.
+/// 1/2/3 select move, rotate and scale; the scene bar adds Select. Hold Ctrl when dragging to snap.
 /// F frames the selected subtrees. Home frames all visible scene geometry.
 class WorldViewportPanel : public IPanel
 {
@@ -42,6 +43,12 @@ public:
     [[nodiscard]] PanelId     GetPanelId()      const override;
     [[nodiscard]] std::string GetTitle()        const override;
     [[nodiscard]] QWidget*    Widget() const noexcept override;
+    /// The scene bar (objects, 2D or 3D, the tools, snapping and the view)
+    /// over the scene. The editor docks this; Widget() stays the bare scene.
+    [[nodiscard]] QWidget*    DockWidget() const noexcept override;
+
+    /// Runs an editor command by id, such as switching the scene to 2D.
+    void SetCommandRunner(std::function<void(const std::string&)> run);
 
     void OnInit()     override;
     void OnShutdown() override;

@@ -172,6 +172,14 @@ QToolButton[kind="primaryArrow"] { background: {text}; border: 0; border-left: 1
 QToolButton[kind="primaryArrow"]:hover { background: {muted}; }
 QToolButton[kind="primaryArrow"]:disabled { background: {line}; }
 QToolButton[kind="primaryArrow"]::menu-indicator { image: none; width: 0; }
+QFrame[role="sceneToolbar"] { background: {surface}; border: 0; border-bottom: 1px solid {line}; }
+QFrame[role="sceneDivider"] { background: {line}; border: 0; }
+QToolButton[kind="sceneTool"] { color: {text}; border: 1px solid transparent; padding: 4px 10px; font-weight: 500; }
+QToolButton[kind="sceneTool"]:hover { border-color: {line}; }
+QToolButton[kind="sceneTool"]:checked { background: {accentSoft}; color: {accent}; }
+QToolButton[kind="sceneTool"]:disabled { color: {faint}; }
+QToolButton[kind="sceneTool"][dropdown="true"]::menu-indicator { image: none; width: 0; }
+QToolButton[kind="sceneTool"]::menu-button { border: 0; border-left: 1px solid {line}; width: 16px; }
 QToolButton[kind="mode"] { color: {text}; border: 1px solid {line}; padding: 5px 12px; font-weight: 500; }
 QToolButton[kind="mode"]:hover { border-color: {lineStrong}; }
 QToolButton[kind="mode"]:checked { background: {accentSoft}; border-color: {accent}; font-weight: 600; }

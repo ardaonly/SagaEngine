@@ -4,6 +4,7 @@
 #include "SelectionLayoutMenu.h"
 #include "ObjectPaintTool.h"
 #include "ViewportBoxSelection.h"
+#include "SceneToolbar.h"
 #include "SagaEditor/SceneEditing/SceneLayoutSelection.h"
 #include "SagaEditor/SceneEditing/SceneTransformSelection.h"
 #include <QToolTip>
@@ -35,6 +36,7 @@
 #include <QHideEvent>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMenu>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QTextEdit>
@@ -47,6 +49,7 @@
 #include <QThread>
 #include <QWheelEvent>
 #include <QWidget>
+#include <QVBoxLayout>
 
 #if defined(Q_OS_LINUX)
 #include <QtGui/qguiapplication_platform.h>
@@ -57,7 +60,9 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <unordered_map>
 #include <optional>
 #include <string>
 
@@ -236,7 +241,50 @@ public:
                 break;
         }
         RequestFrame();
+        NotifyViewChanged();
     }
+
+    /// Select only picks objects; Move, Rotate and Scale show their gizmo.
+    void SetTool(std::optional<GizmoMode> tool)
+    {
+        if (transformDrag) EndGizmoDrag(false);
+        selectOnly = !tool.has_value();
+        if (tool) gizmo.SetMode(*tool);
+        hoveredHandle = GizmoHandle::None;
+        cachedFrame.reset();
+        RequestFrame();
+        NotifyViewChanged();
+    }
+
+    /// The open scene, or null; the scene bar reads it.
+    [[nodiscard]] const SceneDocument* Scene() const noexcept { return observedScene; }
+
+    void NotifyViewChanged()
+    {
+        if (onViewChanged) onViewChanged();
+    }
+
+    /// The move step the Snap button shows; the placement settings own it.
+    [[nodiscard]] float SnapStep() const noexcept { return placement.snap.translateStep; }
+
+    /// The scene bar's Snap menu: the same snapping and placement choices as
+    /// the pivot menu (P), so both always agree.
+    void FillSnapMenu(QMenu* menu)
+    {
+        if (!observedScene) return;
+        PopulatePlacementMenu(menu, this, observedScene->Dimension() == SceneDimension::TwoD,
+            journal && !previousTool, placement,
+            [this] { return !shuttingDown && !transformDrag; },
+            [this](PlacementCommand command)
+            {
+                ApplyLayout(GizmoLayoutAxis::Y, command, mapToGlobal(rect().center()));
+            });
+    }
+
+    bool selectOnly = false;
+    bool snapAlways = false;
+    /// The scene bar listens here for tool, view and scene changes.
+    std::function<void()> onViewChanged;
 
     void SetPreviewSun(bool enabled)
     {
@@ -840,10 +888,13 @@ protected:
                   (!CanFly() && (event->key() == Qt::Key_W || event->key() == Qt::Key_E))))
         {
             FinishPivotEdit();
+            selectOnly = false;
+            cachedFrame.reset();
             gizmo.SetMode((key == Qt::Key_1 || key == Qt::Key_W) ? GizmoMode::Translate :
                           (key == Qt::Key_2 || key == Qt::Key_E) ? GizmoMode::Rotate : GizmoMode::Scale);
             hoveredHandle = GizmoHandle::None;
             RequestFrame();
+            NotifyViewChanged();
             event->accept();
             return;
         }
@@ -1088,6 +1139,7 @@ private:
             RequestFrame();
         }
         ApplySceneDimension();
+        if (switched) NotifyViewChanged();
     }
 
     /// A 2D scene is seen from the front without perspective, and the view
@@ -1120,6 +1172,7 @@ private:
         }
         if (changed) StopPainting();
         if (changed) RequestFrame();
+        if (changed) NotifyViewChanged();
     }
 
     void RebuildScene()
@@ -1189,6 +1242,8 @@ private:
             return frame;
         }
         if (!observedScene || !selection || selection->IsEmpty()) return {};
+        // The Select tool shows no gizmo, unless the pivot is being edited.
+        if (selectOnly && !previousTool) return {};
         if (!cachedFrame)
             cachedFrame = TransformFrame(*observedScene,
                 ResolveSceneLayoutSelection(*observedScene, selection->GetAll()), localAxes, selectionPivot);
@@ -1290,7 +1345,8 @@ private:
     void UpdateGizmoDrag(const QPointF& position, bool snapping)
     {
         auto snap = placement.snap;
-        snap.enabled = snapping;
+        // Ctrl snaps one drag; Snap in the scene bar snaps every drag.
+        snap.enabled = snapping || snapAlways;
         snap.featureRadiusPixels *= static_cast<float>(devicePixelRatioF());
         const auto delta = transformDrag->DragDelta(gizmo, RayAt(position), camera,
             static_cast<float>(PhysicalWidth()), static_cast<float>(PhysicalHeight()),
@@ -1803,12 +1859,136 @@ private:
     std::optional<SceneTransformSelection> transformDrag;
 };
 
-struct WorldViewportPanel::Impl { ViewportSurface* surface = new ViewportSurface(); };
+struct WorldViewportPanel::Impl
+{
+    ViewportSurface* surface = new ViewportSurface();
+    /// The docked panel: the scene bar over the scene. Built on first use, so
+    /// a viewport used on its own (as in tests) stays the bare surface.
+    QWidget* frame = nullptr;
+    SceneToolbar* toolbar = nullptr;
+    std::function<void(const std::string&)> runCommand;
+
+    SceneToolbarState State() const
+    {
+        SceneToolbarState state;
+        const SceneDocument* scene = surface->Scene();
+        state.hasScene = scene != nullptr;
+        state.twoDimensional = scene && scene->Dimension() == SceneDimension::TwoD;
+        state.snap = surface->snapAlways;
+        state.snapStep = surface->SnapStep();
+        state.view = surface->mode;
+        if (surface->selectOnly)
+            state.tool = SceneToolbarState::Tool::Select;
+        else
+            switch (surface->gizmo.GetMode())
+            {
+                case GizmoMode::Rotate: state.tool = SceneToolbarState::Tool::Rotate; break;
+                case GizmoMode::Scale: state.tool = SceneToolbarState::Tool::Scale; break;
+                default: state.tool = SceneToolbarState::Tool::Move; break;
+            }
+        return state;
+    }
+
+    void Sync()
+    {
+        if (toolbar) toolbar->Show(State());
+    }
+
+    void BuildFrame()
+    {
+        frame = new QWidget();
+        frame->setObjectName(QStringLiteral("SagaSceneFrame"));
+        auto* column = new QVBoxLayout(frame);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(0);
+        toolbar = new SceneToolbar(frame);
+        column->addWidget(toolbar);
+        column->addWidget(surface, 1);
+
+        toolbar->onTool = [this](SceneToolbarState::Tool tool)
+        {
+            switch (tool)
+            {
+                case SceneToolbarState::Tool::Select: surface->SetTool(std::nullopt); break;
+                case SceneToolbarState::Tool::Move: surface->SetTool(GizmoMode::Translate); break;
+                case SceneToolbarState::Tool::Rotate: surface->SetTool(GizmoMode::Rotate); break;
+                case SceneToolbarState::Tool::Scale: surface->SetTool(GizmoMode::Scale); break;
+            }
+            surface->setFocus(Qt::OtherFocusReason);
+        };
+        toolbar->onDimension = [this](bool)
+        {
+            if (runCommand) runCommand("saga.command.scene.two_dimensional");
+            Sync();
+        };
+        toolbar->onSnap = [this](bool on)
+        {
+            surface->snapAlways = on;
+            Sync();
+        };
+        toolbar->fillSnapMenu = [this](QMenu* menu) { surface->FillSnapMenu(menu); };
+        toolbar->onView = [this](ViewportMode view) { surface->SetMode(view); };
+        toolbar->listObjects = [this]
+        {
+            std::vector<SceneToolbarObject> list;
+            const SceneDocument* scene = surface->Scene();
+            if (!scene) return list;
+            std::unordered_map<std::string, const SceneEntityReadModel*> byId;
+            for (const auto& entity : scene->Entities()) byId.emplace(entity.entityId, &entity);
+            const auto depthOf = [&byId](const SceneEntityReadModel& entity)
+            {
+                int depth = 0;
+                auto parent = entity.parentEntityId;
+                while (parent && depth < 16)
+                {
+                    const auto it = byId.find(*parent);
+                    if (it == byId.end()) break;
+                    ++depth;
+                    parent = it->second->parentEntityId;
+                }
+                return depth;
+            };
+            // Parents come before their children, in the scene's own order.
+            std::function<void(const std::optional<std::string>&)> add =
+                [&](const std::optional<std::string>& parent)
+            {
+                for (const auto& entity : scene->Entities())
+                    if (entity.parentEntityId == parent ||
+                        (!parent && entity.parentEntityId && !byId.count(*entity.parentEntityId)))
+                    {
+                        list.push_back({entity.entityId, entity.name, depthOf(entity)});
+                        add(entity.entityId);
+                    }
+            };
+            add(std::nullopt);
+            return list;
+        };
+        toolbar->onObject = [this](const std::string& id)
+        {
+            const SceneDocument* scene = surface->Scene();
+            if (scene && surface->selection)
+                surface->selection->SetSelection(SceneSelectionId(scene->SceneId(), id));
+            surface->setFocus(Qt::OtherFocusReason);
+        };
+        surface->onViewChanged = [this] { Sync(); };
+        // In the editor the scene opens with Select, as in the design: a
+        // click chooses an object without a gizmo in the way.
+        surface->SetTool(std::nullopt);
+        Sync();
+    }
+};
 WorldViewportPanel::WorldViewportPanel() : m_impl(std::make_unique<Impl>()) {}
 WorldViewportPanel::~WorldViewportPanel() = default;
 PanelId WorldViewportPanel::GetPanelId() const { return "saga.panel.viewport"; }
 std::string WorldViewportPanel::GetTitle() const { return "World Viewport"; }
 QWidget* WorldViewportPanel::Widget() const noexcept { return m_impl->surface; }
+QWidget* WorldViewportPanel::DockWidget() const noexcept
+{
+    if (!m_impl->frame) m_impl->BuildFrame();
+    return m_impl->frame;
+}
+void WorldViewportPanel::SetCommandRunner(std::function<void(const std::string&)> run)
+{ m_impl->runCommand = std::move(run); }
 void WorldViewportPanel::OnInit() {}
 void WorldViewportPanel::OnShutdown() { m_impl->surface->Shutdown(); }
 void WorldViewportPanel::SetViewportMode(ViewportMode mode)

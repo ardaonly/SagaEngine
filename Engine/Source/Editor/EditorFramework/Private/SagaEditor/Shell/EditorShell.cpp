@@ -527,7 +527,7 @@ void EditorShell::RegisterPanel(std::unique_ptr<IPanel> panel, UIDockArea area)
     panel->OnInit();
     const std::string panelId = panel->GetPanelId();
     const std::string panelTitle = panel->GetTitle();
-    m_window->DockPanel(panel->Widget(),
+    m_window->DockPanel(panel->DockWidget(),
                         panelId,
                         panelTitle,
                         ResolveCompositionDockArea(panelId, area));
@@ -679,6 +679,12 @@ void EditorShell::RegisterDefaultPanels()
     viewport->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
     viewport->SetSelectionManager(&m_host->GetSelectionManager());
     viewport->SetUndoRedoStack(&m_host->GetUndoRedoStack());
+    // The scene bar's 2D/3D choice runs the same command as the menus.
+    viewport->SetCommandRunner([this](const std::string& commandId)
+    {
+        if (m_host)
+            (void)m_host->GetCommandDispatcher().Dispatch(commandId);
+    });
     auto* viewportPanel = viewport.get();
     RegisterPanel(std::move(viewport), UIDockArea::Center);
     auto inspector = std::make_unique<InspectorPanel>();
@@ -1158,7 +1164,6 @@ void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
     for (const std::string& command : presentation.toolbarCommands)
         toolbar.push_back({EditorPreferencesService::ToolbarCommandLabel(command),
                            command, "", false});
-    toolbar.push_back({"2D", "saga.command.scene.two_dimensional", "", false});
     toolbar.push_back({"Customize Editor", "saga.command.editor.customize", "", false});
     const auto sameToolbar = [&toolbar](const std::vector<MenuItemDescriptor>& current)
     {
