@@ -2,7 +2,9 @@
 /// @file DiligentRenderBackendScreenSpaceReflectionGpuTests.cpp
 /// @brief GPU tests for screen-space reflections: which presets trace and
 ///        at what size, that a mirror floor shows a cube where its mirror
-///        image belongs, that rough surfaces and rays that find nothing keep
+///        image belongs, that a ray passing behind a cube shows what lies
+///        beyond it and the mirrored cube ends where its underside belongs,
+///        that rough surfaces and rays that find nothing keep
 ///        the reflections of the sky, and that turning them off draws the
 ///        frame drawn before they existed.
 
@@ -99,9 +101,10 @@ protected:
     }
 
     /// A floor of `floorMaterial` under the sky and, when `cube` is set, a
-    /// bright red cube standing on it.
+    /// bright red cube standing on it, or `lift` metres above it.
     [[nodiscard]] RenderView MakeView(EngineRender::World::MaterialId floorMaterial,
-                                      bool cube) const
+                                      bool cube,
+                                      float lift = 0.0f) const
     {
         RenderView view{};
         DrawItem floor{};
@@ -116,7 +119,7 @@ protected:
             DrawItem box{};
             box.mesh = m_Cube;
             box.material = m_Box;
-            box.model = Math::Mat4::FromTranslation({0.0f, 0.5f, 0.0f});
+            box.model = Math::Mat4::FromTranslation({0.0f, 0.5f + lift, 0.0f});
             view.drawItems.push_back(box);
         }
         view.lighting.directionalEnabled = true;
@@ -193,6 +196,48 @@ TEST_F(DiligentScreenSpaceReflectionGPU, AMirrorFloorShowsTheCubeWhereItsImageBe
     // The cube itself is the same.
     const Math::Vec3 face{0.0f, 0.5f, 0.5f};
     EXPECT_TRUE(SagaTests::Render::ColorNear(PixelOf(with, face), PixelOf(without, face), 1));
+}
+
+TEST_F(DiligentScreenSpaceReflectionGPU, ARayPassingBehindACubeShowsWhatIsBeyondIt)
+{
+    // A cube floats 0.6 m above the mirror floor. The mirror shows its image
+    // from 0.6 m below the floor down, and between that and the floor the
+    // gap under it, where rays pass beneath the cube and on behind it.
+    const auto mirror = Mirror(0.0f);
+    const auto with = RenderWith(HighWithReflections(true), MakeView(mirror, true, 0.6f));
+    EXPECT_TRUE(Red(PixelOf(with, {0.0f, -1.1f, 0.5f})));
+    for (const float y : {-0.15f, -0.3f, -0.45f})
+        EXPECT_FALSE(Red(PixelOf(with, {0.0f, y, 0.5f}))) << "at " << y;
+}
+
+TEST_F(DiligentScreenSpaceReflectionGPU, TheMirroredCubeEndsWhereItsUndersideBelongs)
+{
+    // Up the mirror image of the floating cube, the red ends where the
+    // image of its underside does: between the mirrored back and front
+    // bottom edges, not up at the floor where rays that passed behind the
+    // cube would carry it.
+    const auto mirror = Mirror(0.0f);
+    const auto with = RenderWith(HighWithReflections(true), MakeView(mirror, true, 0.6f));
+    const auto camera = MakeFloorCamera(float(kWidth) / float(kHeight));
+    const auto rowOf = [&](Math::Vec3 world) {
+        const auto clip = camera.viewProj.TransformPointHomogeneous(world);
+        return (0.5f - clip[1] / clip[3] * 0.5f) * float(with.height);
+    };
+    for (const float x : {-0.3f, -0.1f, 0.1f, 0.3f})
+    {
+        const auto clip = camera.viewProj.TransformPointHomogeneous({x, -0.6f, 0.5f});
+        const auto column = static_cast<std::uint32_t>((clip[0] / clip[3] * 0.5f + 0.5f) *
+                                                       float(with.width));
+        const float front = rowOf({x, -0.6f, 0.5f});
+        const float back = rowOf({x, -0.6f, -0.5f});
+        // Up the column from inside the image, the topmost red row.
+        int y = static_cast<int>(front) + 6;
+        while (y > 0 &&
+               Red(SagaTests::Render::PixelAt(with, column, static_cast<std::uint32_t>(y - 1))))
+            --y;
+        EXPECT_GE(float(y), back - 1.5f) << "at " << x;
+        EXPECT_LE(float(y), front + 1.5f) << "at " << x;
+    }
 }
 
 TEST_F(DiligentScreenSpaceReflectionGPU, AFloorRougherThanTheLimitKeepsItsFrame)

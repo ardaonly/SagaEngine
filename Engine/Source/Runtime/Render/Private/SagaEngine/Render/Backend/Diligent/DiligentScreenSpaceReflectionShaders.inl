@@ -86,9 +86,11 @@ float4 main(in FullscreenOutput In) : SV_Target
 // One ray per pixel along the mirror direction, through the depth pyramid:
 // above the nearest depth of a cell the ray skips the whole cell and moves
 // to a coarser mip; below it, it moves to a finer one, down to a hit in one
-// pixel. The hit's colour is read from the scene's mips, blurred more for
-// rougher surfaces and longer rays. Written premultiplied by how much the
-// hit can be trusted.
+// pixel. Behind a pixel's surface the ray hits only where it crossed the
+// surface since the pixel before, or lies just behind it, so a ray passing
+// behind an object goes on to what lies beyond. The hit's colour is read
+// from the scene's mips, blurred more for rougher surfaces and longer rays.
+// Written premultiplied by how much the hit can be trusted.
 static constexpr char kTracePS[] = R"(
 cbuffer SagaConstants0
 {
@@ -181,17 +183,19 @@ bool Trace(float3 start, float3 dir, float tStart, float pixels, out float3 hit)
         }
         else
         {
-            // Behind the surface of this pixel, and in front of everything
-            // a moment ago. Where the surface runs on from the pixel the ray
-            // came from, the ray went through it. Where it jumps forward, an
-            // object's edge, the ray may have passed behind the object, so
-            // it counts only close behind it.
+            // Behind the surface of this pixel. Where the surface runs on
+            // from the pixel the ray came from and the ray was in front of
+            // it there, the ray went through it. Otherwise, as where the
+            // surface jumps forward at an object's edge or the ray was
+            // already behind it, the ray may be passing behind an object,
+            // so it counts only close behind it.
             float here = ViewDistance(nearest);
-            float2 back = (p.xy - dir.xy / pixels) * g_Size.xy;
-            float before = ViewDistance(SagaTexture1.Load(int3(clamp(back, 0.0, g_Size.xy - 1.0), 0)));
+            float3 back = p - dir / pixels;
+            float before = ViewDistance(SagaTexture1.Load(int3(clamp(back.xy * g_Size.xy, 0.0, g_Size.xy - 1.0), 0)));
             float behind = ViewDistance(p.z) - here;
             bool continuous = abs(here - before) < max(0.25, 0.05 * here);
-            if (continuous || behind < max(0.15, 0.02 * here))
+            bool crossed = ViewDistance(back.z) < before;
+            if ((continuous && crossed) || behind < max(0.15, 0.02 * here))
             {
                 hit = p;
                 return true;
