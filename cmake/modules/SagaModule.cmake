@@ -166,8 +166,14 @@ function(saga_create_registered_module_tests out_var)
         endif()
 
         set(_target "Saga${_module}ModuleTests")
-        add_executable(${_target} ${_sources})
+        # A crash prints its backtrace instead of only SEGFAULT.
+        add_executable(${_target} ${_sources}
+            "${SAGA_ROOT}/Tests/Support/CrashBacktrace.cpp")
         saga_apply_compiler_flags(${_target})
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            # Function names in that backtrace.
+            set_target_properties(${_target} PROPERTIES ENABLE_EXPORTS ON)
+        endif()
         target_link_libraries(${_target} PRIVATE
             ${_link_target}
             ${_private_deps}
