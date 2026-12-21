@@ -787,8 +787,9 @@ TEST(EditorAuthoringModeShellTest, RuntimeModeSwitchChangesPresentationOnly)
     EXPECT_TRUE(lists(viewMenu(), "saga.command.view.gpu_timings"));
     EXPECT_EQ(selectionBefore, &host.GetSelectionManager());
     EXPECT_EQ(commandRegistryBefore, &host.GetCommandRegistry());
+    // Quick keeps the objects in the Kit strip; Full Control adds the tree.
     EXPECT_EQ(window.toasts.back(),
-        "Full Control: Code Box, Assets, Problems and Console opened. "
+        "Full Control: Hierarchy, Code Box, Assets, Problems and Console opened. "
         "The Code Box opens on C#.");
     EXPECT_FALSE(window.visiblePanels["saga.panel.packages"]);
     EXPECT_FALSE(window.visiblePanels["saga.panel.performance_transition"]);
@@ -995,18 +996,19 @@ TEST(EditorAuthoringModeShellTest, ToolbarFollowsModeAndPersonalChoice)
         "saga.command.world.play", "saga.command.world.stop",
         "saga.command.file.save", "saga.command.edit.undo",
         "saga.command.edit.redo", "saga.command.view.code_box",
-        "saga.command.scene.two_dimensional", "saga.command.editor.customize"}));
+        "saga.command.editor.customize"}))
+        << "2D and 3D are chosen in the scene bar over the viewport";
 
     ASSERT_TRUE(host.GetCommandDispatcher().Dispatch(
         "saga.command.authoring.full-control"));
-    EXPECT_EQ(commands().size(), 9u) << "Packages opens from the View menu, in its own window";
+    EXPECT_EQ(commands().size(), 8u) << "Packages opens from the View menu, in its own window";
     EXPECT_EQ(commands().back(), "saga.command.editor.customize");
 
     ASSERT_TRUE(host.GetEditorPreferences().SetToolbarCommands("full-control",
         std::vector<std::string>{"saga.command.view.problems"}));
     EXPECT_EQ(commands(), (std::vector<std::string>{
         "saga.command.world.play", "saga.command.view.problems",
-        "saga.command.scene.two_dimensional", "saga.command.editor.customize"}));
+        "saga.command.editor.customize"}));
     EXPECT_EQ(shell.GetActiveToolbarCommands(), (std::vector<std::string>{
         "saga.command.world.play", "saga.command.view.problems"}));
 
