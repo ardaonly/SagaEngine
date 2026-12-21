@@ -6,6 +6,11 @@
 #   - Anything else is a development build: "0.0.12-dev+<commit>".
 # No other input (branch name, date, CI variables) changes the result.
 
+# A script run with cmake -P sets no policies, and CMake before 4.0 then
+# rejects IN_LIST. The function keeps the policies in effect where it is
+# defined, so this file sets the one it needs itself.
+cmake_policy(SET CMP0057 NEW)
+
 function(saga_compute_version_string)
     cmake_parse_arguments(ARG "" "VERSION;COMMIT;OUT_VAR;OUT_KIND" "TAGS" ${ARGN})
 
