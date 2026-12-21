@@ -55,6 +55,8 @@ struct ScenarioContext
     const bool* inputFocused = nullptr;
     /// One window poll shared by the HUD and the active scenario.
     SandboxInput* input = nullptr;
+    /// Whether each frame waits for the display.
+    bool vsync = true;
 };
 
 // ─── Scenario Metadata ────────────────────────────────────────────────────────

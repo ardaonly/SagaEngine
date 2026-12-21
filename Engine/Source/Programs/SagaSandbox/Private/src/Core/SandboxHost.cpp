@@ -77,6 +77,7 @@ void SandboxHost::OnInit()
     ScenarioContext ctx{};
     ctx.renderBackend = m_renderBackend.get();  // null if headless or init failed
     ctx.requestClose  = [this]() { RequestClose(); };
+    ctx.vsync = m_config.vsync;
     if (!m_config.headless)
     {
         m_input.platform = SagaEngine::Platform::CreateSDLInputBackend();
@@ -268,7 +269,7 @@ bool SandboxHost::InitRenderBackend()
     m_metrics = window->GetMetrics();
     scDesc.width        = m_metrics.pixelWidth;
     scDesc.height       = m_metrics.pixelHeight;
-    scDesc.vsync        = true;
+    scDesc.vsync = m_config.vsync;
     scDesc.hdr          = false;
 
     if (!m_renderBackend->Initialize(scDesc))

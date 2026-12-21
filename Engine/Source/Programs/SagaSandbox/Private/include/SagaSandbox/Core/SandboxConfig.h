@@ -40,6 +40,10 @@ struct SandboxConfig
     /// true, no backend is created.
     SagaEngine::Render::Backend::RenderBackendConfig renderBackend;
 
+    /// Wait for the display before each new frame. Off (--no-vsync) lets
+    /// frames run as fast as they can, as the render benchmark needs.
+    bool vsync = true;
+
     /// Update the window title with FPS / frame-time every N frames.
     /// 0 disables the FPS title update. Default: every 30 frames.
     int fpsInTitleInterval = 30;

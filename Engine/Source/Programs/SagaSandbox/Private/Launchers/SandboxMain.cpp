@@ -319,6 +319,7 @@ int main(int argc, char* argv[])
     bool nativeWayland  = false;
 
     // Parse command line: [scenario_id] [--debug] [--vulkan|--opengl|--auto-api] [--x11|--native-wayland]
+    // [--no-vsync]
     for (int i = 1; i < argc; ++i)
     {
         if (std::strcmp(argv[i], "--debug") == 0)
@@ -352,6 +353,10 @@ int main(int argc, char* argv[])
         else if (ArgEquals(argv[i], "--mem-report"))
         {
             config.dumpMemoryLeaksOnExit = true;
+        }
+        else if (ArgEquals(argv[i], "--no-vsync"))
+        {
+            config.vsync = false;
         }
         else if (ArgEquals(argv[i], "--no-scenario"))
         {

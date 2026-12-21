@@ -59,6 +59,8 @@ struct DiligentGraphicsRuntime::NativeState
     std::vector<PendingSrbRelease> pendingSrbs;
     std::uint64_t frameIndex = 0;
     bool initialized = false;
+    /// False presents without waiting for the display.
+    bool vsync = true;
 };
 
 DiligentGraphicsRuntime::DiligentGraphicsRuntime(std::uint32_t frameSlotCount)
@@ -94,6 +96,7 @@ bool DiligentGraphicsRuntime::Initialize(
     }
 
     m_native->config = config;
+    m_native->vsync = swapchain.vsync;
     const auto picked = ::SagaEngine::Render::Backend::TryInitAPI(
         config.preferredAPI,
         swapchain,
@@ -219,7 +222,7 @@ void DiligentGraphicsRuntime::PresentActiveFrame()
     {
         m_native->gpuTimeline.SignalFrameSubmitted(activeFrameSerial);
     }
-    m_native->swapChain->Present();
+    m_native->swapChain->Present(m_native->vsync ? 1u : 0u);
     m_native->frameSlots.EndFrame();
     ++m_native->frameIndex;
 }

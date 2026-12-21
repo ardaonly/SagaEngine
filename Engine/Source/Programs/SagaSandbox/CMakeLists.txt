@@ -83,6 +83,9 @@ if(SAGA_ENABLE_JOLT)
             Private/src/Scenarios/PhysicsBenchmark.h
             Private/src/Scenarios/PhysicsBenchmark.cpp
             Private/src/Scenarios/PhysicsBenchmarkScenario.cpp
+            Private/src/Scenarios/RenderBenchmark.h
+            Private/src/Scenarios/RenderBenchmark.cpp
+            Private/src/Scenarios/RenderBenchmarkScenario.cpp
             Private/src/Scenarios/RigidBodyLabScenario.cpp
             Private/src/Scenarios/ColliderLabScenario.cpp
             Private/src/Scenarios/JointLabScenario.cpp

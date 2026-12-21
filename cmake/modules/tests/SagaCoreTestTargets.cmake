@@ -43,6 +43,7 @@
     target_include_directories(SagaSandboxUnitTests PRIVATE
         ${SAGA_TEST_INCLUDE_DIRS}
         ${SAGA_ROOT}/Engine/Source/Programs/SagaSandbox/Private/include
+        ${SAGA_ROOT}/Engine/Source/Programs/SagaSandbox/Private/src
     )
     add_test(NAME SagaSandboxUnitTests COMMAND SagaSandboxUnitTests)
     set_tests_properties(SagaSandboxUnitTests PROPERTIES
