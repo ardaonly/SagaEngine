@@ -270,6 +270,21 @@ TEST_F(PackageWorkflowControllerTests, OpeningAProjectFromAnEarlierEngineRelocks
     EXPECT_TRUE(ProjectMutationRecovery::Scan(root).empty());
 }
 
+TEST_F(PackageWorkflowControllerTests, OpeningAProjectWithoutALockWritesOne)
+{
+    fs::remove(root / "SagaPackage.lock");
+    adapter->refreshResult = {false,
+        "editor.packages.generation-refresh-failed", "no lock", {}};
+    adapter->relockResult = {true, {}, {}, "engine-lock\n", {}, "sha256:engine"};
+    const auto manifest = Read(root / "Fixture.sagaproj");
+    (void)controller->OpenOrRefresh();
+    EXPECT_EQ(adapter->relockCalls, 1);
+    EXPECT_EQ(Read(root / "SagaPackage.lock"), "engine-lock\n");
+    EXPECT_EQ(Read(root / "Fixture.sagaproj"), manifest);
+    EXPECT_FALSE(fs::exists(adapter->relockStagingRoot));
+    EXPECT_TRUE(ProjectMutationRecovery::Scan(root).empty());
+}
+
 TEST_F(PackageWorkflowControllerTests, ALockThatIsWrongForAnotherReasonIsLeftAlone)
 {
     adapter->refreshResult = {false,

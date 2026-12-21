@@ -3,6 +3,7 @@
 #include "SagaEditor/Packages/PackageWorkflowController.h"
 
 #include "SagaEditor/Diagnostics/IEditorDiagnosticsService.h"
+#include "SagaEditor/Documents/Document.h"
 #include "SagaEditor/Documents/SourceDocuments.h"
 #include "SagaEditor/Scripting/ScriptAnalysisCoordinator.h"
 #include "SagaEditor/Scripting/ScriptProjectionSession.h"
@@ -353,15 +354,27 @@ bool PackageWorkflowController::RelockForEngine(
         current.lockBytes == capture.lockBytes &&
         resolution.candidateLockBytes != capture.lockBytes)
     {
-        ProjectMutationTransaction transaction(lease, operationId,
-            "package-relock-v1");
-        auto mutation = transaction.Stage({{std::filesystem::relative(
-            capture.lockPath, lease.ProjectRoot()), resolution.candidateLockBytes}});
-        if (mutation.succeeded) mutation = transaction.MarkCommit();
-        if (mutation.succeeded) mutation = transaction.Publish();
-        published = mutation.succeeded;
-        if (!published && transaction.Journal().commitMarker)
-            readiness_.SetRecoveryRequired(true);
+        std::error_code missingError;
+        if (!std::filesystem::exists(capture.lockPath, missingError) && !missingError)
+        {
+            // Nothing to replace: the lease keeps other Saga writers out
+            // while the whole lock is written at once.
+            std::error_code writeError;
+            published = AtomicWriteDocument(capture.lockPath,
+                resolution.candidateLockBytes, operationId, writeError) && !writeError;
+        }
+        else
+        {
+            ProjectMutationTransaction transaction(lease, operationId,
+                "package-relock-v1");
+            auto mutation = transaction.Stage({{std::filesystem::relative(
+                capture.lockPath, lease.ProjectRoot()), resolution.candidateLockBytes}});
+            if (mutation.succeeded) mutation = transaction.MarkCommit();
+            if (mutation.succeeded) mutation = transaction.Publish();
+            published = mutation.succeeded;
+            if (!published && transaction.Journal().commitMarker)
+                readiness_.SetRecoveryRequired(true);
+        }
     }
     std::error_code ignored;
     std::filesystem::remove_all(stagingRoot, ignored);

@@ -116,7 +116,8 @@ private:
     [[nodiscard]] PackageRefreshResult RefreshDerived(
         const PackageWorkflowCapture& committedCapture);
     /// Rewrites the lock for this engine when an engine update is the only
-    /// reason it no longer verifies. True when a new lock was published.
+    /// reason it no longer verifies, and writes one for a project that has
+    /// none. True when a new lock was published.
     [[nodiscard]] bool RelockForEngine(const PackageWorkflowCapture& capture);
     [[nodiscard]] std::pair<PackageWorkflowCapture, PackageWorkflowResult>
         Capture() const;

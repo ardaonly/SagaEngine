@@ -108,6 +108,15 @@ ManagedPackageWorkflowToolAdapter::Capture(
     if (!workspace.IsOpen() || !workspace.Project() || !workspace.ProjectSource())
         return {capture, Failure("editor.packages.project-not-open",
             "A validated canonical project must be open.")};
+    // Where the project and its lock live is known even when the saved
+    // inputs cannot be captured, so a missing lock can still be written.
+    capture.projectRoot = workspace.Project()->rootPath;
+    capture.manifestPath = workspace.Project()->manifestPath;
+    capture.lockPath = capture.projectRoot / "SagaPackage.lock";
+    std::error_code error;
+    capture.manifestBytes = ReadDocumentBytes(capture.manifestPath, error);
+    if (error) return {capture, Failure("editor.packages.manifest-read-failed",
+        SagaEngine::Core::ErrorText(error))};
     const auto snapshot = CapturePlaySourceSnapshot(workspace, "package-capture");
     if (!snapshot.Succeeded())
     {
@@ -120,10 +129,6 @@ ManagedPackageWorkflowToolAdapter::Capture(
     capture.projectRoot = saved.projectRoot;
     capture.manifestPath = saved.projectPath;
     capture.lockPath = saved.trackedLockPath;
-    std::error_code error;
-    capture.manifestBytes = ReadDocumentBytes(capture.manifestPath, error);
-    if (error) return {capture, Failure("editor.packages.manifest-read-failed",
-        SagaEngine::Core::ErrorText(error))};
     capture.lockBytes = ReadDocumentBytes(capture.lockPath, error);
     if (error) return {capture, Failure("editor.packages.lock-read-failed",
         SagaEngine::Core::ErrorText(error))};
@@ -405,11 +410,14 @@ PackageCandidateResolution ManagedPackageWorkflowToolAdapter::RelockForEngine(
             "The package lock already matches this engine.");
     // Only a change that leaves the dependencies alone is repaired: the files
     // the lock pins moved or changed hash with the engine, or the project
-    // file changed elsewhere (a new scene). A stale or broken dependency
-    // intent stays the user's decision in the Packages panel.
+    // file changed elsewhere (a new scene). A project without a lock gets
+    // one from the dependencies its project file asks for, as a new project
+    // does. A stale or broken dependency intent stays the user's decision in
+    // the Packages panel.
     static constexpr std::string_view kEngineSide[] = {
         "Package.Lock.ArtifactHashMismatch", "Package.Lock.GraphMismatch",
-        "Package.Lock.SchemaOrEngineMismatch", "Package.Lock.ProjectChanged"};
+        "Package.Lock.SchemaOrEngineMismatch", "Package.Lock.ProjectChanged",
+        "Package.Lock.Missing"};
     bool any = false;
     for (const auto& item : report.value("diagnostics", Json::array()))
     {

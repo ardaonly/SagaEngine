@@ -4,9 +4,11 @@
 // update. Tests/Fixtures/Compatibility keeps them as that version wrote them;
 // CMake unpacks them into <build>/CompatibilityProjects/<version>/<Project>.
 
+#include "SagaEditor/Diagnostics/EditorDiagnosticsService.h"
+#include "SagaEditor/Packages/PackageWorkflowController.h"
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
-#include "SagaEditor/Processes/ManagedToolRuntime.h"
 #include "SagaEditor/Scripting/ScriptAnalysisCoordinator.h"
+#include "SagaEditor/Scripting/ScriptProjectionSession.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "TestSourceRoot.h"
 
@@ -15,6 +17,8 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -43,6 +47,12 @@ fs::path ManifestIn(const fs::path& folder)
     return {};
 }
 
+std::string ReadText(const fs::path& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
 std::string FirstDiagnostic(const std::vector<SagaEditor::DocumentDiagnostic>& diagnostics)
 {
     return diagnostics.empty() ? std::string{}
@@ -69,26 +79,7 @@ TEST(ProjectCompatibilityTests, ProjectsFromEarlierVersionsOpenAndPrepareToPlay)
         const auto manifest = ManifestIn(root);
         ASSERT_FALSE(manifest.empty()) << "no .sagaproj in " << label;
 
-        // An update keeps the creator's lock and regenerates packages from it,
-        // as the editor does.
-        if (fs::is_regular_file(root / "SagaPackage.lock"))
-        {
-            SagaEditor::ToolProcessRequest request;
-            request.timeout = std::chrono::seconds(120);
-            const auto refreshed = SagaEditor::ManagedToolRuntime(toolchain.managedRuntime).Run(
-                SagaEditor::ManagedToolId::Packager,
-                {"generation-refresh", "--project", manifest.string(),
-                 "--engine-root", toolchain.engineRoot.string(),
-                 "--lock", (root / "SagaPackage.lock").string(),
-                 "--generated-out", (root / "Build/Packages").string(),
-                 "--runtime-bridge", toolchain.runtimeBridge.string(),
-                 "--out", (root / "Build/compat-generation.json").string()},
-                std::move(request));
-            ASSERT_TRUE(refreshed.Succeeded())
-                << "packages no longer regenerate from the saved lock: "
-                << refreshed.process.diagnosticCode << ": "
-                << refreshed.process.diagnosticMessage << '\n' << refreshed.process.standardError;
-        }
+        const auto projectFile = ReadText(manifest);
 
         SagaEditor::EditorDocumentWorkspace workspace;
         ASSERT_TRUE(workspace.OpenProject(manifest))
@@ -97,6 +88,24 @@ TEST(ProjectCompatibilityTests, ProjectsFromEarlierVersionsOpenAndPrepareToPlay)
         EXPECT_FALSE(workspace.ActiveScene()->Entities().empty()) << "the scene opens empty";
         EXPECT_TRUE(workspace.DirtyDocumentIds().empty())
             << "opening an old project must not change it until the creator saves";
+
+        // The editor refreshes the packages when a project opens: a lock that
+        // pins an earlier engine's files, or no lock at all, is written for
+        // this engine from the same dependencies.
+        {
+            SagaEditor::ProjectReadinessSession readiness;
+            SagaEditor::PackageStateCatalog catalog;
+            SagaEditor::PackageModuleWorkflow workflow(readiness, catalog);
+            SagaEditor::ScriptAnalysisCoordinator analysis(toolchain);
+            SagaEditor::ScriptProjectionSession projection;
+            SagaEditor::EditorDiagnosticsService diagnostics;
+            SagaEditor::PackageWorkflowController packages(workspace, readiness, catalog,
+                workflow, analysis, projection, diagnostics);
+            const auto refreshed = packages.OpenOrRefresh();
+            ASSERT_EQ(refreshed.status, SagaEditor::PackageWorkflowStatus::Applied)
+                << "the packages no longer refresh: " << refreshed.code << ": " << refreshed.message;
+        }
+        EXPECT_EQ(ReadText(manifest), projectFile) << "the project file must stay as the creator saved it";
 
         const auto prepared = SagaEditor::PlayPreparationPipeline{}.Prepare(
             workspace, {"compatibility", fs::path(SAGA_BUILD_ROOT) / "bin/SagaRuntime", {}, {}, {}});

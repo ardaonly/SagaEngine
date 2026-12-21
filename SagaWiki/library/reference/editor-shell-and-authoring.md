@@ -232,7 +232,9 @@ The Packages panel writes the lock again on its own only when the
 dependencies stay the same: the engine moved or rehashed what the lock pins
 (`Package.Lock.ArtifactHashMismatch`, `Package.Lock.GraphMismatch`,
 `Package.Lock.SchemaOrEngineMismatch`), or the project file changed elsewhere,
-such as a new scene (`Package.Lock.ProjectChanged`). A changed dependency
+such as a new scene (`Package.Lock.ProjectChanged`). A project without a lock
+(`Package.Lock.Missing`) gets one for the dependencies its project file lists,
+written whole while the project lease is held. A changed dependency
 (`Package.Lock.StaleIntent`) waits for the creator in the Packages panel.
 
 A project can list several scenes. Play starts in the scene open in the

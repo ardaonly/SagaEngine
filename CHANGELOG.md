@@ -183,6 +183,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Fixed
 
+- A project without a `SagaPackage.lock`, such as an Empty Project saved by
+  an earlier Saga, gets one when it opens and can be played again.
 - The editor could crash when it closed right after a change to the scene.
 - Uninstalling Saga on Windows also removes its empty `.sagaproj` file type
   entry.
