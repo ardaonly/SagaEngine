@@ -1,153 +1,292 @@
 # SagaEngine
 
-[![Checks](https://github.com/ardaonly/SagaEngine/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/ardaonly/SagaEngine/actions/workflows/checks.yml)
-[![Weekly tests](https://github.com/ardaonly/SagaEngine/actions/workflows/tests.yml/badge.svg?event=schedule)](https://ardaonly.github.io/SagaEngine/status.html)
+**From your first block to your own server.**
 
-SagaEngine is an active open-source game-engine and authoring-toolchain codebase focused on explicit module ownership, authoritative simulation, project/package contracts, C# source authoring, rendering foundations, editor infrastructure, and evidence-bounded development.
+Saga is an open-source game engine for building multiplayer games
+with Visual Blocks and C#.
 
-It is not a finished game-engine product, public SDK, production networking stack, or end-to-end editor workflow. See [SagaWiki](SagaWiki/index.html) for the canonical human-facing documentation and [capability boundaries](SagaWiki/library/governance/non-claims.md) before interpreting repository foundations as product completion.
+Our vision is to give creators the freedom to start small, build
+their own systems, distribute standalone games and run their own
+servers. All within the same project.
 
-Test results for Windows and Linux, updated every week, are on the [test status page](https://ardaonly.github.io/SagaEngine/status.html).
+[Download](#try-saga) ·
+[Documentation](https://ardaonly.github.io/SagaEngine/) ·
+[Samples](Samples/) ·
+[Build from source](#build-from-source) ·
+[Contributing](#contributing)
 
-For a first change, see [Contributing](.github/CONTRIBUTING.md#your-first-contribution).
+> [!NOTE]
+> Saga is in early development. Expect breaking changes, incomplete
+> workflows and experimental features. Multiplayer, standalone
+> distribution and self-hosting are still evolving.
 
-## Development builds
+## Why Saga?
 
-To try the current state of `main` without building it yourself, download the
-newest development build. It is rebuilt after every change to `main` and only
-replaced once both platforms build and package cleanly. These are snapshots of
-work in progress, not releases: expect missing features and breaking changes.
+Making a game should be easy to start and rewarding to master.
 
-- [Windows (x64)](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-windows.zip)
-- [Linux (x64)](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-linux.zip)
+You might begin by placing objects in a scene, connecting blocks
+and pressing Play. Later, you might want to write custom movement,
+design a competitive multiplayer game or build an entirely new
+gameplay system.
 
-Each build reports `X.Y.Z-dev+<commit>` from `Saga --version`.
+You should be able to do all of that without starting over.
 
-## Repository layout
+That's the idea behind Saga.
 
-- `Engine/Source/Runtime` — runtime modules with explicit Public, Private, Tests, and CMake ownership.
-- `Engine/Source/Editor` — editor core/framework, Qt, authoring, Visual Blocks, scripting, collaboration, and experimental modules.
-- `Engine/Source/Programs` — thin program entry points and program-specific integration.
-- `Tools` — project, scripting, packaging, licensing, and developer tooling; [Forge](Tools/Experimental/Forge/README.md) is optional and experimental.
-- `Tests` — unit, architecture, integration, GPU, contract, support, evidence, and fixture areas.
-- `Samples` — sample-owned projects and source.
-- `SagaWiki` — canonical current product and architecture documentation.
-- `LICENSES` — SPDX license texts and authoritative third-party notices.
-- `LICENSING.md` — mixed-license scope and exceptions guide.
+## One project, three ways to work
 
-The legacy top-level source roots are retired. The current map is in [Repository map](SagaWiki/library/start/repository-map.md), and dependency rules are in [Ownership and dependency direction](SagaWiki/library/architecture/ownership-and-dependencies.md).
+Saga adapts its workspace to the way you want to create.
 
-## Build
+| Work mode | Experience |
+| --- | --- |
+| **Quick** | Build scenes with ready-made objects, visual blocks and a focused set of tools. |
+| **Balanced** | Work with Visual Blocks and C# side by side. |
+| **Full Control** | Work directly in C# with advanced tools, diagnostics and project settings. |
 
-SagaEngine uses Conan for third-party dependencies and CMake for configuration and compilation. Forge is experimental and is not required to build SagaEngine.
+Switch between work modes as your needs change.
+Your scenes, scripts and project files stay with you.
 
-### Windows (primary development host)
+## Visual Blocks, real C#
 
-Prerequisites: Visual Studio 2026 Build Tools with the "Desktop development
-with C++" workload plus the *MSVC v143 14.38* toolset, its *ATL* component and
-the *Windows 11 SDK (10.0.26100)*; Git, CMake (3.28 or newer), Ninja,
-Python 3 with Conan 2, sccache, and the .NET 10 SDK. Qt is supplied by Conan
-(qtbase only); a separate Qt installation is not used.
+Visual Blocks are built directly on top of C# source code.
 
-```powershell
-git submodule update --init --recursive
-scripts\build.ps1
-scripts\test.ps1
+When you make a supported change through blocks, Saga edits the
+underlying C# file. You can open that file, understand how it works
+and continue writing code yourself.
+
+Consider the interactive door in [Starter Arena](Samples/StarterArena/).
+
+Its movement speed is defined in
+[DoorController.cs](Samples/StarterArena/Scripts/DoorController.cs).
+
+```csharp
+private const float Speed = 2.5f;
 ```
 
-For the quick test suite after building, run `scripts\test.ps1 -L suite-quick`.
-The first `conan install` builds Qt and the other dependencies from source and
-needs roughly 20 GB of free disk space.
+Change the speed to `5.0` through the Values tab and the door moves
+twice as fast.
 
-<details>
-<summary>Manual Windows build steps</summary>
+Want the door to open only when a player has a key?
+Write that rule in the same script.
 
-`scripts\build.ps1` runs exactly these steps, which can also be run by hand:
+Visual Blocks support a growing subset of C#. More complex
+behaviors can be written directly in code.
 
-```powershell
-conan install . -pr:a Config/conan/profiles/windows-msvc -s:a build_type=Release -s "&:build_type=RelWithDebInfo" --build=missing -of Build/windows-msvc-14.38
-$env:SAGA_ENGINE_VERSION = (Get-Content VERSION -Raw).Trim()
-cmake --preset windows-msvc-14.38   # inside the MSVC 14.38 environment (conanvcvars.bat)
-cmake --build --preset windows-msvc-14.38
+[Learn how Visual Blocks work](SagaWiki/library/editor/csharp-and-visual-blocks.md)
+
+## Multiplayer from the beginning
+
+Multiplayer is a central part of Saga's design.
+
+The engine includes foundations for server-authoritative simulation,
+player ownership, replicated state, movement prediction and
+local multiplayer testing.
+
+### Inside a multiplayer game
+
+[Coin Rush Arena](Samples/CoinRushArena/) is a small multiplayer
+game where up to four players compete to collect coins during
+a 60-second round.
+
+Each player controls a character. The server manages the round,
+decides who collects each coin and shares the scores with everyone.
+
+The game keeps its shared state in ordinary C# fields.
+
+```csharp
+[Sync] public RoundState Round;
+[Sync] public float TimeLeft = RoundSeconds;
+[Sync] public int RedCoins;
+[Sync] public int BlueCoins;
+[Sync] public int GreenCoins;
+[Sync] public int YellowCoins;
 ```
 
-</details>
+Explore the implementation.
 
-### Linux (secondary platform)
+- [Game rules and scoring](Samples/CoinRushArena/Scripts/CoinRushGame.cs)
+- [Player movement](Samples/CoinRushArena/Scripts/Runner.cs)
+- [Player interface](Samples/CoinRushArena/Scripts/CoinRushHud.cs)
 
-Linux is the second supported build platform; it verifies portability, Linux
-packaging and the Qt/XCB product suite with the same Conan and CMake flow.
+The [sample guide](Samples/CoinRushArena/README.md) covers solo
+play, local multiplayer testing, hosting and current limitations.
+
+## Build your world
+
+Saga brings together tools for creating 2D and 3D scenes, adding
+gameplay behaviors and working with reusable content.
+
+The Kit provides ready-made objects such as players, doors,
+coins, checkpoints and jump pads.
+
+[Saga Assets](Engine/Content/Editor/SagaAssets/) includes characters,
+props, buildings and environments with 2D artwork and 3D models.
+
+The content pipeline and editing tools are under active development.
+
+## Your game, your infrastructure
+
+We believe creators should have control over where their games
+run and how they reach their players.
+
+Saga is being built around four principles.
+
+- **Local projects.** Keep your scenes, assets and source code in
+  files you can inspect, edit and version.
+- **Open source.** Explore the engine, understand its internals
+  and modify it to fit your needs.
+- **Standalone distribution.** Build games that can run
+  independently of the editor.
+- **Self-hosting.** Run multiplayer games on infrastructure
+  you control.
+
+Our long-term goal is to make it possible to create, distribute
+and operate a game without depending on a mandatory hosting
+platform.
+
+Single-player games remain part of that vision.
+
+## Try Saga
+
+Development builds are available for Windows and Linux.
+
+- [Windows x64](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-windows.zip)
+- [Linux x64](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-linux.zip)
+
+These builds come from the latest successful
+[Product workflow](https://github.com/ardaonly/SagaEngine/actions/workflows/product.yml)
+and may lag behind the current `main` branch.
+
+Published versions can be found on the
+[Releases page](https://github.com/ardaonly/SagaEngine/releases).
+
+### Sample projects
+
+| Project | Explore |
+| --- | --- |
+| [Empty Project](Samples/EmptyProject/) | A starting point for your own game. |
+| [Starter Arena](Samples/StarterArena/) | Interactive objects, scripting and gameplay fundamentals. |
+| [Coin Rush Arena](Samples/CoinRushArena/) | Multiplayer gameplay, player ownership and synchronized scores. |
+| [Arena Rush](Samples/ArenaRush/) | Gameplay systems, packages and authoring workflows. |
+| [Multiplayer Sandbox](Samples/MultiplayerSandbox/) | Headless multiplayer integration and testing. |
+
+## Under the hood
+
+Saga is built with a modular C++ core, a Qt-based editor and
+a separate game runtime.
+
+| System | Technology |
+| --- | --- |
+| Engine | C++20 |
+| Gameplay scripting | C# |
+| Visual programming | Source-backed Visual Blocks |
+| Editor | Qt 6 |
+| Rendering | Diligent Engine |
+| Simulation | Entity Component System |
+| Networking | Server authority and state replication |
+| Build system | CMake and Conan |
+
+The editor and game runtime run as separate processes.
+
+Projects describe their source files and dependencies, while
+the runtime consumes prepared game artifacts.
+
+[Repository map](SagaWiki/library/start/repository-map.md) ·
+[Architecture](SagaWiki/library/architecture/ownership-and-dependencies.md)
+
+## Project status
+
+Saga is under active development.
+
+Current priorities include improving the creation experience,
+expanding Visual Blocks and C# integration, strengthening multiplayer
+reliability and making standalone distribution more dependable.
+
+- [Changelog](CHANGELOG.md)
+- [Automated tests](https://github.com/ardaonly/SagaEngine/actions/workflows/tests.yml)
+- [Test results](https://ardaonly.github.io/SagaEngine/status.html)
+- [Known limitations](SagaWiki/library/governance/non-claims.md)
+- [Technical debt](SagaWiki/library/governance/technical-debt.md)
+
+## Build from source
+
+Clone the repository with its submodules.
 
 ```sh
-git submodule update --init --recursive
+git clone --recurse-submodules https://github.com/ardaonly/SagaEngine.git
+cd SagaEngine
+```
+
+### Windows
+
+The primary development environment uses:
+
+- Visual Studio 2026 Build Tools with Desktop development with C++
+- MSVC v143 14.38 and ATL
+- Windows 11 SDK 10.0.26100
+- CMake 3.28 or newer
+- Ninja
+- Python 3 and Conan 2
+- sccache
+- .NET 10 SDK
+
+Qt is supplied by Conan.
+
+```powershell
+.\scripts\build.ps1
+.\scripts\test.ps1 -L suite-quick
+```
+
+Run `.\scripts\test.ps1` for the full local test suite.
+
+The first build compiles third-party dependencies and requires
+roughly 20 GB of free disk space.
+
+### Linux
+
+Install GCC 14, CMake, Conan 2, Ninja, sccache, Python 3,
+the .NET 10 SDK and the development libraries required by
+your graphics and window system.
+
+```sh
 conan install . --profile:host=Config/conan/profiles/linux-gcc --build=missing
 export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
 cmake --preset linux-gcc
 cmake --build --preset linux-gcc --parallel 2
 ```
 
-This path expects a GCC-compatible compiler, CMake, Conan 2, Ninja, sccache,
-and the host development libraries used by the enabled Linux graphics/window
-backends.
+## Repository layout
 
-The repository's `shell.nix` exists for the manually triggered
-[Linux (Nix) build lane](.github/workflows/linux-nix.yml) in GitHub Actions,
-which runs these same steps inside it. It is CI infrastructure, not a required
-or recommended development environment.
+| Directory | Contents |
+| --- | --- |
+| [Engine](Engine/) | Engine source, editor, runtime and managed components. |
+| [Samples](Samples/) | Example games and reference implementations. |
+| [Tools](Tools/) | Scripting, packaging and development tools. |
+| [Tests](Tests/) | Integration, architecture and performance tests. |
+| [SagaWiki](SagaWiki/) | Documentation and technical references. |
+| [Config](Config/) | Build profiles and repository configuration. |
 
-The stable root wrappers are (`scripts\build.ps1` and `scripts\test.ps1` on Windows):
+## Contributing
 
-```sh
-scripts/build
-scripts/test
-scripts/verify
-scripts/package
-scripts/wiki build
-scripts/wiki verify
-```
+Saga welcomes contributions from developers, artists, technical
+creators and anyone interested in making game development more
+accessible.
 
-The wiki wrapper owns standard-library-only documentation generation and verification. The other wrappers route to CMake, CTest, the owning verification tools, or SagaPackager and contain no product logic.
+Bug reports, reproducible examples, documentation improvements
+and feedback on the creation experience are welcome.
 
-## Versions and releases
+Start with the [contributing guide](.github/CONTRIBUTING.md)
+and the [repository map](SagaWiki/library/start/repository-map.md).
 
-The engine version lives only in the root `VERSION` file. Everyday builds
-report `X.Y.Z-dev+<commit>` (`Saga --version`); a build of the matching
-`vX.Y.Z` tag reports `X.Y.Z`. User-visible changes go under `[Unreleased]` in
-[CHANGELOG.md](CHANGELOG.md). Cutting a release is a manual edit, commit and
-tag; pushing the tag builds and publishes the packages. See
-[release guide](SagaWiki/library/toolchain/build-package-publish.md#releasing-saga-engine).
+## License
 
-## Public tooling direction
+SagaEngine is an open-source project with a mixed-license structure.
 
-The intentionally small public CLI surface is:
+The core engine uses the [Mozilla Public License 2.0](LICENSE).
+Saga-owned sample projects use the [MIT License](Samples/LICENSE).
 
-- `sagaproject` — `.sagaproj` manifest validation and resolution;
-- `sagascript` — C# analysis, compilation, and source-authoring workflows;
-- `sagapack` — package/profile inspection and staging.
+Bundled artwork and third-party dependencies have their own
+licensing terms.
 
-SagaTools remains the stable dispatcher. Developer checks below `Tools/Developer` are internal unless SagaWiki explicitly promotes them.
-
-Built and packaged Saga runs all three managed tools through one pinned private
-`Microsoft.NETCore.App` runtime. Installed Saga does not require a global
-`dotnet` or .NET SDK; the wrappers resolve the private host and tool DLLs
-relative to the Saga layout.
-
-## Licensing
-
-[LICENSE](LICENSE) is the primary MPL-2.0 license text. [LICENSING.md](LICENSING.md) explains the repository's mixed-license scope and exceptions. [Config/licensing/LICENSE_POLICY.toml](Config/licensing/LICENSE_POLICY.toml) is the machine-readable authority for path-specific licensing. [LICENSES/THIRD_PARTY_NOTICES.md](LICENSES/THIRD_PARTY_NOTICES.md) is the authoritative third-party notice; additional SPDX texts and validation metadata live under `LICENSES/`, `Config/licensing/LICENSE_TEXT_SOURCES.toml`, `.reuse/dep5`, and generated checksums.
-
-Automated GitHub test execution is temporarily disabled while its native test
-graph is redesigned. Existing local test and policy commands remain available;
-see the [testing roadmap](.github/TESTING_ROADMAP.md) for the repository audit,
-required future coverage, and acceptance criteria for restoring CI.
-
-## Documentation
-
-Build and verify [SagaWiki](SagaWiki/index.html), then open it directly:
-
-```sh
-scripts/wiki build
-scripts/wiki verify
-```
-
-No local server, network access, or browser-side Markdown loader is required. Edit the sources under `SagaWiki/library/`; the reader adds search, knowledge-area filters, status boundaries, and historical-source traceability. Historical audits, plans, and reports are not retained as current documentation.
+See [LICENSING.md](LICENSING.md) and
+[Third-Party Notices](LICENSES/THIRD_PARTY_NOTICES.md) for details.
