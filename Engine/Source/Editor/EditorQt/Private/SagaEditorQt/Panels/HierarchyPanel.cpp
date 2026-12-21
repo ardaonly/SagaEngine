@@ -826,7 +826,10 @@ struct HierarchyPanel::Impl
     {
         PopulateScenes();
         const auto* active = workspace ? workspace->ActiveScene() : nullptr;
-        if (active && active == observedScene && RowsMatch(*active)) return;
+        // Every saved edit moves the workspace generation, and the workspace
+        // listener then subscribes again before calling this. The rows hold
+        // only what they show, so they are kept whenever that is unchanged.
+        if (active && RowsMatch(*active)) return;
         displayedRows.clear();
         displayedScene.clear();
         // Rebuilding the rows is not the user picking nothing: clearing
