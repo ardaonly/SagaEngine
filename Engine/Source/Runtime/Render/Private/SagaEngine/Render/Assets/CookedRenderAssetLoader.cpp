@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Render/Assets/CookedRenderAssetLoader.h"
 
+#include "SagaEngine/Render/Backend/IRenderBackend.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -12,6 +15,7 @@
 #include <openssl/evp.h>
 #include <regex>
 #include <sstream>
+#include <string_view>
 
 namespace SagaEngine::Render
 {
@@ -34,7 +38,7 @@ namespace
     return {cross.x / length, cross.y / length, cross.z / length};
 }
 
-/// Cooked meshes carry positions only. Gives each triangle its own corners
+/// Cooked primitives carry positions only. Gives each triangle its own corners
 /// with the face's normal, so flat shapes such as boxes shade per side.
 /// A mesh too large to split gets normals averaged at shared corners.
 void ApplyFaceNormals(MeshLod& lod, std::size_t vertexBudget)
@@ -194,7 +198,108 @@ template <typename Result>
     return true;
 }
 
+// Decode the same bounded, tightly packed buffers the packager validates.
+// Native struct padding and host byte order are never part of the file format.
+bool DecodeBuffer(const nlohmann::json& json, std::size_t limit, std::vector<std::uint8_t>& bytes)
+{
+    if (!json.is_string())
+        return false;
+    const auto& text = json.get_ref<const std::string&>();
+    if (text.empty() || text.size() % 4 || text.size() > (limit + 2) / 3 * 4)
+        return false;
+    const std::size_t padding = text.ends_with("==") ? 2 : text.ends_with("=") ? 1 : 0;
+    const auto end = text.size() - padding;
+    if (text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") < end ||
+        text.find('=') < end)
+        return false;
+    // Padding must not hide non-zero low bits in the final base64 digit.
+    if (padding == 2 && std::string_view{"AQgw"}.find(text[end - 1]) == std::string_view::npos)
+        return false;
+    if (padding == 1 && std::string_view{"AEIMQUYcgkosw048"}.find(text[end - 1]) == std::string_view::npos)
+        return false;
+    bytes.resize(text.size() / 4 * 3);
+    const auto decoded = EVP_DecodeBlock(bytes.data(),
+        reinterpret_cast<const unsigned char*>(text.data()), static_cast<int>(text.size()));
+    if (decoded < 0 || static_cast<std::size_t>(decoded) != bytes.size())
+        return false;
+    bytes.resize(bytes.size() - padding);
+    return !bytes.empty() && bytes.size() <= limit;
+}
+
+std::uint32_t ReadWord(const std::uint8_t* p)
+{
+    return std::uint32_t{p[0]} | (std::uint32_t{p[1]} << 8) |
+           (std::uint32_t{p[2]} << 16) | (std::uint32_t{p[3]} << 24);
+}
+
+bool ReadTriangles(const nlohmann::json& payload, MeshLod& lod, MeshVec3& lo, MeshVec3& hi)
+{
+    constexpr std::size_t stride = 8 * sizeof(float);
+    std::vector<std::uint8_t> vertices, indices;
+    if (!payload.contains("verticesF32") || !payload.contains("indicesU32") ||
+        !DecodeBuffer(payload["verticesF32"], 262144 * stride, vertices) ||
+        !DecodeBuffer(payload["indicesU32"], 1572864 * sizeof(std::uint32_t), indices) ||
+        vertices.size() % stride || indices.size() % 12)
+        return false;
+    lod.vertices.reserve(vertices.size() / stride);
+    for (std::size_t offset = 0; offset < vertices.size(); offset += stride)
+    {
+        std::array<float, 8> v{};
+        for (std::size_t lane = 0; lane < v.size(); ++lane)
+        {
+            v[lane] = std::bit_cast<float>(ReadWord(vertices.data() + offset + lane * 4));
+            if (!std::isfinite(v[lane]))
+                return false;
+        }
+        auto& vertex = lod.vertices.emplace_back();
+        vertex.position = {v[0], v[1], v[2]};
+        vertex.normal = {v[3], v[4], v[5]};
+        vertex.uv0 = {v[6], v[7]};
+        lo = {std::min(lo.x, v[0]), std::min(lo.y, v[1]), std::min(lo.z, v[2])};
+        hi = {std::max(hi.x, v[0]), std::max(hi.y, v[1]), std::max(hi.z, v[2])};
+    }
+    lod.indices.reserve(indices.size() / 4);
+    for (std::size_t i = 0; i < indices.size(); i += 4)
+        lod.indices.push_back(ReadWord(indices.data() + i));
+    return true;
+}
+
+bool ReadAlbedo(const nlohmann::json& image, CookedMaterialLoadResult& result)
+{
+    if (!image.is_object() || !image.contains("width") || !image["width"].is_number_unsigned() ||
+        !image.contains("height") || !image["height"].is_number_unsigned() || !image.contains("rgba8"))
+        return false;
+    const auto width = image["width"].get<std::uint64_t>();
+    const auto height = image["height"].get<std::uint64_t>();
+    if (!width || !height || width > 2048 || height > 2048)
+        return false;
+    result.albedoWidth = static_cast<std::uint32_t>(width);
+    result.albedoHeight = static_cast<std::uint32_t>(height);
+    const auto size = static_cast<std::size_t>(width * height * 4);
+    return DecodeBuffer(image["rgba8"], size, result.albedoRgba) && result.albedoRgba.size() == size;
+}
+
 } // namespace
+
+bool CookedMaterialLoadResult::UploadAlbedo(Backend::IRenderBackend& backend,
+                                            std::vector<TextureHandle>& owned)
+{
+    if (!Succeeded())
+        return false;
+    if (albedoRgba.empty())
+        return true;
+    Backend::TextureUploadDesc upload{};
+    upload.width = albedoWidth;
+    upload.height = albedoHeight;
+    upload.rgba = albedoRgba.data();
+    upload.colorSpace = Backend::TextureColorSpace::Srgb;
+    const auto texture = backend.UploadTexture(upload);
+    if (texture == TextureHandle::kInvalid)
+        return false;
+    owned.push_back(texture);
+    material.textures[static_cast<std::size_t>(MaterialTextureSlot::Albedo)] = texture;
+    return true;
+}
 
 CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifactPath)
 {
@@ -204,8 +309,10 @@ CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifac
         return result;
 
     const auto& payload = document["payload"];
-    if (!payload.is_object() || !payload.contains("vertices") || !payload.contains("indices") ||
-        !payload["vertices"].is_array() || !payload["indices"].is_array())
+    const bool triangles = payload.is_object() && payload.contains("primitive") &&
+                           payload["primitive"] == "triangles";
+    if (!triangles && (!payload.is_object() || !payload.contains("vertices") ||
+        !payload.contains("indices") || !payload["vertices"].is_array() || !payload["indices"].is_array()))
     {
         Fail(result, "RenderArtifact.MeshPayloadInvalid", "Mesh payload needs vertices and indices arrays.");
         return result;
@@ -219,38 +326,46 @@ CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifac
                      std::numeric_limits<float>::lowest()};
     try
     {
-        for (const auto& vertexValue : payload["vertices"])
+        if (triangles && !ReadTriangles(payload, lod, minimum, maximum))
         {
-            if (!vertexValue.is_array() || vertexValue.size() != 3)
-            {
-                Fail(result, "RenderArtifact.MeshPayloadInvalid", "Mesh vertex must have three numbers.");
-                return result;
-            }
-            const auto x = vertexValue[0].get<double>();
-            const auto y = vertexValue[1].get<double>();
-            const auto z = vertexValue[2].get<double>();
-            const auto finiteFloat = [](double value) {
-                return std::isfinite(value) && std::abs(value) <= std::numeric_limits<float>::max();
-            };
-            if (!finiteFloat(x) || !finiteFloat(y) || !finiteFloat(z))
-            {
-                Fail(result, "RenderArtifact.MeshNonFinite", "Mesh vertices must contain finite values.");
-                return result;
-            }
-            MeshVertex vertex{};
-            vertex.position = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
-            vertex.normal = {0.0f, 1.0f, 0.0f};
-            vertex.tangent = {1.0f, 0.0f, 0.0f};
-            lod.vertices.push_back(vertex);
-            minimum.x = std::min(minimum.x, vertex.position.x);
-            minimum.y = std::min(minimum.y, vertex.position.y);
-            minimum.z = std::min(minimum.z, vertex.position.z);
-            maximum.x = std::max(maximum.x, vertex.position.x);
-            maximum.y = std::max(maximum.y, vertex.position.y);
-            maximum.z = std::max(maximum.z, vertex.position.z);
+            Fail(result, "RenderArtifact.MeshPayloadInvalid", "Invalid packed triangle data.");
+            return result;
         }
-        for (const auto& index : payload["indices"])
-            lod.indices.push_back(index.get<std::uint32_t>());
+        if (!triangles)
+        {
+            for (const auto& vertexValue : payload["vertices"])
+            {
+                if (!vertexValue.is_array() || vertexValue.size() != 3)
+                {
+                    Fail(result, "RenderArtifact.MeshPayloadInvalid", "Mesh vertex must have three numbers.");
+                    return result;
+                }
+                const auto x = vertexValue[0].get<double>();
+                const auto y = vertexValue[1].get<double>();
+                const auto z = vertexValue[2].get<double>();
+                const auto finiteFloat = [](double value) {
+                    return std::isfinite(value) && std::abs(value) <= std::numeric_limits<float>::max();
+                };
+                if (!finiteFloat(x) || !finiteFloat(y) || !finiteFloat(z))
+                {
+                    Fail(result, "RenderArtifact.MeshNonFinite", "Mesh vertices must contain finite values.");
+                    return result;
+                }
+                MeshVertex vertex{};
+                vertex.position = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
+                vertex.normal = {0.0f, 1.0f, 0.0f};
+                vertex.tangent = {1.0f, 0.0f, 0.0f};
+                lod.vertices.push_back(vertex);
+                minimum.x = std::min(minimum.x, vertex.position.x);
+                minimum.y = std::min(minimum.y, vertex.position.y);
+                minimum.z = std::min(minimum.z, vertex.position.z);
+                maximum.x = std::max(maximum.x, vertex.position.x);
+                maximum.y = std::max(maximum.y, vertex.position.y);
+                maximum.z = std::max(maximum.z, vertex.position.z);
+            }
+            for (const auto& index : payload["indices"])
+                lod.indices.push_back(index.get<std::uint32_t>());
+        }
     }
     catch (const nlohmann::json::exception& exception)
     {
@@ -267,7 +382,8 @@ CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifac
         return result;
     }
 
-    ApplyFaceNormals(lod, kMaxMeshVerticesPerLod);
+    if (!triangles)
+        ApplyFaceNormals(lod, kMaxMeshVerticesPerLod);
     result.asset.meshId = StableId(artifactId);
     result.asset.debugName = artifactId;
     result.asset.lodCount = 1;
@@ -326,6 +442,11 @@ CookedMaterialLoadResult LoadCookedMaterialArtifact(
                  "RenderArtifact.MaterialSurfaceInvalid",
                  "metallic and roughness must be numbers from 0 to 1.");
             result.material = MakeErrorMaterial();
+            return result;
+        }
+        if (payload.contains("albedo") && !ReadAlbedo(payload["albedo"], result))
+        {
+            Fail(result, "RenderArtifact.AlbedoInvalid", "Invalid RGBA8 base colour image.");
             return result;
         }
         const auto x = payload["baseColor"][0].get<double>();

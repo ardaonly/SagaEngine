@@ -377,6 +377,99 @@ EditorDocumentWorkspace::SceneCreation EditorDocumentWorkspace::CreateScene(
     MarkChanged();
     return {created, {}};
 }
+
+std::string EditorDocumentWorkspace::RegisterStaticModel(const std::string& id, const std::string& bytes)
+{
+    namespace fs = std::filesystem;
+    if (!IsOpen() || !projectSource_) return "Open a project first.";
+    if (projectSource_->Snapshot().dirty) return "Save the project before adding a model.";
+    if (id.empty() || id.front() == '.' || id.back() == '.' || id.starts_with("saga.primitive.") ||
+        id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") !=
+            std::string::npos || bytes.empty())
+        return "Invalid model source.";
+
+    Json manifest = Json::parse(projectSource_->Text(), nullptr, false);
+    if (!manifest.is_object() || (manifest.contains("assets") && !manifest["assets"].is_array()))
+        return "The project file could not be read.";
+    const auto relative = fs::path("Content") / "Models" / id / "model.asset.json";
+    const Json reference = {{"id", id}, {"kind", "static-model"}, {"path", relative.generic_string()}};
+    bool registered = false;
+    for (const auto& [key, value] : manifest.items())
+    {
+        if (!value.is_array()) continue;
+        for (const auto& item : value)
+        {
+            if (!item.is_object()) continue;
+            if (item.contains("id") && item["id"] == id)
+            {
+                if (key != "assets" || registered || item != reference)
+                    return "The project already uses the id " + id + ".";
+                registered = true;
+            }
+            else if (item.contains("path") && item["path"] == relative.generic_string())
+                return "Another source uses " + relative.generic_string() + ".";
+        }
+    }
+
+    std::error_code error;
+    const auto root = fs::canonical(Project()->rootPath, error);
+    if (error) return "The project folder could not be opened.";
+    const auto path = root / relative;
+    auto folder = root;
+    for (const auto& component : relative.parent_path())
+    {
+        folder /= component;
+        const bool create = !registered && folder == path.parent_path();
+        if (!registered)
+        {
+            const bool made = fs::create_directory(folder, error);
+            if (error || (create && !made))
+                return "Cannot create " + relative.generic_string() + " without replacing files.";
+        }
+        if (fs::is_symlink(folder, error) || error || fs::canonical(folder, error) != folder || error)
+            return "The model folder must be inside the project and cannot be a link.";
+    }
+    if (registered)
+    {
+        if (!fs::is_symlink(path, error) && !error && fs::is_regular_file(path, error) && !error &&
+            fs::file_size(path, error) == bytes.size() && !error &&
+            ReadDocumentBytes(path, error) == bytes && !error)
+            return {};
+        return "The model source is missing or has changed. No files were replaced.";
+    }
+
+    // This call alone created the leaf folder. Roll back only our own file.
+    const auto rollback = [&]
+    {
+        fs::remove(path, error);
+        fs::remove(path.parent_path(), error);
+    };
+    std::ofstream output(path, std::ios::binary);
+    output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    output.close();
+    if (!output)
+    {
+        rollback();
+        return "Couldn't write " + relative.generic_string() + ".";
+    }
+    manifest["assets"].push_back(reference);
+    if (!projectSource_->ReplaceText(manifest.dump(2) + "\n") ||
+        projectSource_->Save() != DocumentSaveStatus::Saved)
+    {
+        if (projectSource_->Snapshot().dirty) (void)projectSource_->Reload();
+        rollback();
+        return "Couldn't add the model to the project file.";
+    }
+    manager_->RecordAssetSource(id, relative);
+    listing_.push_back({id, "static-model", relative, ProjectSourceClassification::SourceTruth});
+    std::sort(listing_.begin(), listing_.end(), [](const auto& left, const auto& right)
+    {
+        return left.relativePath.generic_string() < right.relativePath.generic_string();
+    });
+    MarkChanged();
+    return {};
+}
+
 const std::vector<std::unique_ptr<SceneDocument>>& EditorDocumentWorkspace::Scenes() const noexcept { return scenes_; }
 const std::vector<std::unique_ptr<CSharpSourceDocument>>& EditorDocumentWorkspace::Scripts() const noexcept { return scripts_; }
 const std::vector<std::unique_ptr<InputMapDocument>>& EditorDocumentWorkspace::InputMaps() const noexcept { return inputs_; }

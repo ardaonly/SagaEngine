@@ -18,7 +18,11 @@
 #include "KitCardDelegate.h"
 
 #include <QAction>
+#include <QBuffer>
+#include <QByteArray>
 #include <QComboBox>
+#include <QImage>
+#include <QImageReader>
 #include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -58,6 +62,30 @@ enum Section : int
 };
 
 constexpr int kKeyRole = Qt::UserRole + 1;
+
+std::optional<SagaModelImage> DecodeModelPng(const std::vector<std::uint8_t>& png)
+{
+    QByteArray data = QByteArray::fromRawData(reinterpret_cast<const char*>(png.data()),
+                                              static_cast<qsizetype>(png.size()));
+    QBuffer buffer(&data);
+    if (!buffer.open(QIODevice::ReadOnly)) return std::nullopt;
+    QImageReader reader(&buffer, "png");
+    reader.setAutoDetectImageFormat(false);
+    const auto size = reader.size();
+    if (size.isEmpty() || size.width() > 2048 || size.height() > 2048) return std::nullopt;
+    const auto image = reader.read().convertToFormat(QImage::Format_RGBA8888);
+    if (image.isNull() || image.size() != size) return std::nullopt;
+    SagaModelImage result;
+    result.width = static_cast<std::uint32_t>(image.width());
+    result.height = static_cast<std::uint32_t>(image.height());
+    result.rgba8.reserve(result.width * result.height * 4U);
+    for (int y = 0; y < image.height(); ++y)
+    {
+        const auto* row = image.constScanLine(y);
+        result.rgba8.insert(result.rgba8.end(), row, row + image.width() * 4);
+    }
+    return result;
+}
 
 EditorIcon IconForPart(const KitItem& item)
 {
@@ -114,6 +142,7 @@ struct KitPanel::Impl
     QListWidget* cards = nullptr;
     QLabel* notice = nullptr;
     QToolButton* save = nullptr;
+    QToolButton* addModel = nullptr;
     QToolButton* packages = nullptr;
     QLabel* caption = nullptr;
     QFrame* divider = nullptr;
@@ -196,6 +225,11 @@ struct KitPanel::Impl
         BindThemedIcon(save, [this](const QIcon& icon) { save->setIcon(icon); }, EditorIcon::Save,
                        EditorIconSurface::Theme, EditorIconColor::Mono);
         top->addWidget(save);
+        addModel = new QToolButton(widget);
+        addModel->setObjectName("SagaKitAddModel");
+        addModel->setText("Add to scene");
+        addModel->setToolTip("Keep this model in the project and place a copy at the scene origin.");
+        top->addWidget(addModel);
         search = new QLineEdit(widget);
         search->setObjectName("SagaKitSearch");
         search->setPlaceholderText("Search the Kit");
@@ -256,6 +290,11 @@ struct KitPanel::Impl
             auto* item = cards->itemAt(at);
             if (!item) return;
             ShowMenu(item->data(kKeyRole).toString().toStdString(), cards->viewport()->mapToGlobal(at));
+        });
+        QObject::connect(cards, &QListWidget::currentItemChanged, addModel, [this] { UpdateSave(); });
+        QObject::connect(addModel, &QToolButton::clicked, [this]
+        {
+            if (const auto* item = CurrentModel()) AddModel(item->id);
         });
         QObject::connect(save, &QToolButton::clicked, [this] { SaveSelected(); });
         QObject::connect(packages, &QToolButton::clicked, [this]
@@ -490,6 +529,8 @@ struct KitPanel::Impl
                 if (!item->clips.empty()) parts << QString::number(item->clips.size()) + " animations";
                 tip += " · " + parts.join(", ");
                 if (source) tip += "<br>" + Q(source->title).toHtmlEscaped() + ", " + Q(source->license);
+                if (!item->models.empty())
+                    tip += "<br>Choose Add to scene to place the model in a 3D scene.";
                 tip += "<br><i>Double-click to copy it into your project.</i>";
                 AddCard(Picture(*catalog, *item), item->title, "asset/" + item->id, tip,
                         parts.isEmpty() ? std::string{} : parts.front().toStdString());
@@ -499,8 +540,17 @@ struct KitPanel::Impl
         UpdateSave();
     }
 
+    const SagaAssetItem* CurrentModel() const
+    {
+        if (Current() != kAssetsTab || !assets || !cards->currentItem()) return nullptr;
+        const auto key = cards->currentItem()->data(kKeyRole).toString().toStdString();
+        const auto* item = key.starts_with("asset/") ? assets->Find(key.substr(6)) : nullptr;
+        return item && !item->models.empty() ? item : nullptr;
+    }
+
     void UpdateSave()
     {
+        addModel->setVisible(CurrentModel() != nullptr);
         const bool canSave = Current() != kAssetsTab && !SelectedEntity().empty();
         // Saving belongs to My Kit, where the saved parts show.
         save->setVisible(Current() == kMineTab);
@@ -541,6 +591,27 @@ struct KitPanel::Impl
         ShowNotice(placed.note);
     }
 
+    void AddModel(const std::string& id)
+    {
+        const auto* catalog = Assets();
+        const auto* item = catalog ? catalog->Find(id) : nullptr;
+        if (!item) return;
+        if (!workspace || !journal)
+        {
+            ShowNotice("Open a project with a 3D scene to add a model.");
+            return;
+        }
+        const auto placed = PlaceSagaModel(*workspace, *journal, *catalog, *item, DecodeModelPng);
+        if (!placed.entityId)
+        {
+            ShowNotice(placed.failure);
+            return;
+        }
+        if (selection && workspace->ActiveScene())
+            selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
+        ShowNotice(placed.note);
+    }
+
     void CopyAsset(const std::string& id, SagaAssetParts parts)
     {
         const auto* catalog = Assets();
@@ -571,6 +642,8 @@ struct KitPanel::Impl
             const auto* catalog = Assets();
             const auto* item = catalog ? catalog->Find(id) : nullptr;
             if (!item) return;
+            if (!item->models.empty())
+                menu.addAction("Add to scene", [this, id] { AddModel(id); });
             menu.addAction("Copy into project", [this, id] { CopyAsset(id, SagaAssetParts::All); });
             if (!item->models.empty() && !item->costumes.empty())
             {

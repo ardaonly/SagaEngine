@@ -4,12 +4,11 @@
 
 #include "SagaEngine/Resources/Formats/GltfMeshImporter.h"
 
-#include "SagaEngine/Core/Log/Log.h"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 #include <nlohmann/json.hpp>
 #include <cstdio>
 #include <cstring>
@@ -17,8 +16,6 @@
 namespace SagaEngine::Resources {
 
 namespace {
-
-constexpr const char* kLogTag = "Resources";
 
 // ─── GLB constants ─────────────────────────────────────────────────────────
 
@@ -80,6 +77,84 @@ Accessor ResolveAccessor(const Json& root, const std::vector<std::uint8_t>& byte
         offset % width || local % width || count - 1 > (span - local - element) / stride)
         throw std::runtime_error("accessor exceeds its buffer view or is misaligned");
     return {bytes.data() + offset + local, count, stride, width};
+}
+
+double UnitValue(const Json& value)
+{
+    const auto number = value.get<double>();
+    if (!value.is_number() || !(number >= 0 && number <= 1))
+        throw std::runtime_error("material factors must be numbers between zero and one");
+    return number;
+}
+
+void ReadStaticSurface(const Json& root, const Json& primitive,
+                       const std::vector<std::uint8_t>& bin, StaticModel& model)
+{
+    const auto& node = root.at("nodes").at(0);
+    const auto& mesh = root.at("meshes").at(0);
+    if (root.at("asset").at("version") != "2.0" || root.at("nodes").size() != 1 ||
+        root.at("meshes").size() != 1 || mesh.at("primitives").size() != 1 ||
+        Unsigned(node.at("mesh")) != 0 || node.contains("skin") || node.contains("matrix") ||
+        node.contains("rotation") || node.contains("translation") || node.contains("scale") ||
+        node.contains("children") || primitive.contains("targets") || root.contains("animations") ||
+        root.contains("extensionsRequired") || root.at("buffers").size() != 1)
+        throw std::runtime_error("expected one static mesh with one primitive and baked transforms");
+
+    if (root.contains("scenes"))
+    {
+        const auto& nodes = root.at("scenes").at(Field(root, "scene")).at("nodes");
+        if (nodes.size() != 1 || Unsigned(nodes.at(0)) != 0)
+            throw std::runtime_error("the default scene must contain the model");
+    }
+    const auto& attributes = primitive.at("attributes");
+    if (!attributes.contains("NORMAL"))
+        throw std::runtime_error("the mesh needs vertex normals");
+    if (attributes.contains("COLOR_0"))
+        throw std::runtime_error("vertex colour is not supported for placed models");
+    if (!primitive.contains("material"))
+        return;
+    const auto& material = root.at("materials").at(Unsigned(primitive.at("material")));
+    if (material.value("alphaMode", "OPAQUE") != "OPAQUE" || material.value("doubleSided", false) ||
+        material.contains("normalTexture") || material.contains("occlusionTexture") ||
+        material.contains("emissiveTexture") || material.contains("extensions") ||
+        (material.contains("emissiveFactor") && material.at("emissiveFactor") != Json::array({0, 0, 0})))
+        throw std::runtime_error("expected a single opaque base colour material");
+    if (!material.contains("pbrMetallicRoughness"))
+        return;
+    const auto& pbr = material.at("pbrMetallicRoughness");
+    if (!pbr.is_object() || pbr.contains("metallicRoughnessTexture"))
+        throw std::runtime_error("expected scalar metal and roughness settings");
+    if (pbr.contains("metallicFactor"))
+        model.metallic = UnitValue(pbr.at("metallicFactor"));
+    if (pbr.contains("roughnessFactor"))
+        model.roughness = UnitValue(pbr.at("roughnessFactor"));
+    if (pbr.contains("baseColorFactor"))
+    {
+        const auto& color = pbr.at("baseColorFactor");
+        if (!color.is_array() || color.size() != 4)
+            throw std::runtime_error("expected four base colour components");
+        for (std::size_t i = 0; i < 4; ++i)
+            model.baseColor[i] = UnitValue(color.at(i));
+    }
+    if (!pbr.contains("baseColorTexture"))
+        return;
+
+    const auto& binding = pbr.at("baseColorTexture");
+    if (!attributes.contains("TEXCOORD_0") || Field(binding, "texCoord") != 0 ||
+        binding.contains("extensions"))
+        throw std::runtime_error("a textured model needs untransformed TEXCOORD_0");
+    const auto& texture = root.at("textures").at(Unsigned(binding.at("index")));
+    const auto& image = root.at("images").at(Unsigned(texture.at("source")));
+    if (image.contains("uri") || image.at("mimeType") != "image/png")
+        throw std::runtime_error("expected an embedded PNG base colour texture");
+    const auto& view = root.at("bufferViews").at(Unsigned(image.at("bufferView")));
+    const auto limit = Unsigned(root.at("buffers").at(0).at("byteLength"));
+    const auto offset = Field(view, "byteOffset");
+    const auto size = Unsigned(view.at("byteLength"));
+    if (Unsigned(view.at("buffer")) != 0 || limit > bin.size() || offset > limit ||
+        size > limit - offset || size < 24 || size > 8U * 1024U * 1024U || view.contains("byteStride"))
+        throw std::runtime_error("invalid embedded PNG byte range");
+    model.albedoPng.assign(bin.begin() + offset, bin.begin() + offset + size);
 }
 
 } // namespace
@@ -163,7 +238,8 @@ GltfImportResult GltfMeshImporter::ParseGltfJson(
     const std::string&               jsonText,
     const std::vector<std::uint8_t>& binData,
     const std::string&               sourcePath,
-    std::uint64_t                    meshId)
+    std::uint64_t                    meshId,
+    StaticModel*                     model)
 {
     GltfImportResult result;
     try
@@ -172,10 +248,14 @@ GltfImportResult GltfMeshImporter::ParseGltfJson(
         const auto root = Json::parse(jsonText);
         const auto& primitive = root.at("meshes").at(0).at("primitives").at(0);
         if (Field(primitive, "mode", 4) != 4) throw std::runtime_error("expected triangles");
+        if (model)
+            ReadStaticSurface(root, primitive, binData, *model);
         const auto& attributes = primitive.at("attributes");
         const auto positions = ResolveAccessor(root, binData, attributes.at("POSITION"),
                                                "VEC3", 3, Render::kMaxMeshVerticesPerLod);
         const auto vertexCount = positions.count;
+        if (model && vertexCount > 262144)
+            throw std::runtime_error("a placed model supports up to 262144 vertices");
         auto attribute = [&](const char* name, const char* format, unsigned components) {
             if (!attributes.contains(name)) return Accessor{};
             auto a = ResolveAccessor(root, binData, attributes.at(name), format, components,
@@ -193,9 +273,9 @@ GltfImportResult GltfMeshImporter::ParseGltfJson(
         asset.hasTangents = tangents.data != nullptr;
         asset.isStatic = asset.castsShadows = true;
         auto& lod = asset.lods[0];
-    lod.screenDistanceThreshold = 0.0f;
-    lod.vertexCountHint = vertexCount;
-    lod.vertices.resize(vertexCount);
+        lod.screenDistanceThreshold = 0.0f;
+        lod.vertexCountHint = vertexCount;
+        lod.vertices.resize(vertexCount);
 
         Render::MeshVec3 boundsMin{}, boundsMax{};
         for (std::uint32_t i = 0; i < vertexCount; ++i)
@@ -230,6 +310,8 @@ GltfImportResult GltfMeshImporter::ParseGltfJson(
             ? ResolveAccessor(root, binData, primitive.at("indices"), "SCALAR", 1,
                               Render::kMaxMeshIndicesPerLod) : Accessor{};
         const auto indexCount = indices.data ? indices.count : vertexCount;
+        if (model && indexCount > 1572864)
+            throw std::runtime_error("a placed model supports up to 524288 triangles");
         if (indexCount % 3) throw std::runtime_error("incomplete triangle");
         lod.indexCountHint = indexCount;
         lod.indices.resize(indexCount);
@@ -241,30 +323,30 @@ GltfImportResult GltfMeshImporter::ParseGltfJson(
             if (index >= vertexCount) throw std::runtime_error("index out of range");
             lod.indices[i] = index;
         }
-    Render::MeshSubmesh submesh;
-    submesh.indexOffset = 0;
-    submesh.indexCount  = indexCount > 0 ? indexCount : vertexCount;
-    submesh.materialId  = 0;
-    submesh.debugName   = "submesh_0";
-    lod.submeshes.push_back(std::move(submesh));
+        Render::MeshSubmesh submesh;
+        submesh.indexOffset = 0;
+        submesh.indexCount  = indexCount > 0 ? indexCount : vertexCount;
+        submesh.materialId  = 0;
+        submesh.debugName   = "submesh_0";
+        lod.submeshes.push_back(std::move(submesh));
 
-    // Compute bounding box from actual vertex data.
-    {
-        asset.rootBounds.centre = {
-            (boundsMin.x + boundsMax.x) * 0.5f,
-            (boundsMin.y + boundsMax.y) * 0.5f,
-            (boundsMin.z + boundsMax.z) * 0.5f
-        };
-        asset.rootBounds.halfExtents = {
-            (boundsMax.x - boundsMin.x) * 0.5f,
-            (boundsMax.y - boundsMin.y) * 0.5f,
-            (boundsMax.z - boundsMin.z) * 0.5f
-        };
-    }
+        // Compute bounding box from actual vertex data.
+        {
+            asset.rootBounds.centre = {
+                (boundsMin.x + boundsMax.x) * 0.5f,
+                (boundsMin.y + boundsMax.y) * 0.5f,
+                (boundsMin.z + boundsMax.z) * 0.5f
+            };
+            asset.rootBounds.halfExtents = {
+                (boundsMax.x - boundsMin.x) * 0.5f,
+                (boundsMax.y - boundsMin.y) * 0.5f,
+                (boundsMax.z - boundsMin.z) * 0.5f
+            };
+        }
 
-    // Compute approximate GPU size.
-    lod.approxGpuBytes = static_cast<std::uint64_t>(lod.vertices.size()) * sizeof(Render::MeshVertex)
-                       + static_cast<std::uint64_t>(lod.indices.size()) * sizeof(std::uint32_t);
+        // Compute approximate GPU size.
+        lod.approxGpuBytes = static_cast<std::uint64_t>(lod.vertices.size()) * sizeof(Render::MeshVertex)
+                           + static_cast<std::uint64_t>(lod.indices.size()) * sizeof(std::uint32_t);
 
         result.success = true;
         return result;
@@ -339,6 +421,37 @@ GltfImportResult GltfMeshImporter::ImportFromFile(
     std::fclose(file);
 
     return ImportFromBytes(bytes, filePath, meshId);
+}
+
+std::optional<StaticModel> ImportStaticModel(const std::vector<std::uint8_t>& glb,
+                                             std::string& problem)
+{
+    problem.clear();
+    std::vector<std::uint8_t> json, bin;
+    if (glb.size() > 32U * 1024U * 1024U ||
+        !GltfMeshImporter::ExtractGlbChunks(glb, json, bin) || bin.empty())
+    {
+        problem = "Expected a self-contained GLB 2.0 model up to 32 MiB.";
+        return std::nullopt;
+    }
+    StaticModel model;
+    const std::string text(reinterpret_cast<const char*>(json.data()), json.size() - 1);
+    auto result = GltfMeshImporter::ParseGltfJson(text, bin, {}, 0, &model);
+    if (!result.success)
+    {
+        problem = result.diagnostic;
+        return std::nullopt;
+    }
+    auto& lod = result.mesh.lods[0];
+    model.vertices.reserve(lod.vertices.size());
+    for (const auto& vertex : lod.vertices)
+    {
+        const auto& p = vertex.position;
+        const auto& n = vertex.normal;
+        model.vertices.push_back({p.x, p.y, p.z, n.x, n.y, n.z, vertex.uv0.u, vertex.uv0.v});
+    }
+    model.indices = std::move(lod.indices);
+    return model;
 }
 
 } // namespace SagaEngine::Resources

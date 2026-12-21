@@ -4,9 +4,11 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -1320,6 +1322,65 @@ def test_invalid_scene_does_not_replace_current_manifest() -> None:
         assert "Content.Schema.UnknownField" in [item["code"] for item in result["diagnostics"]]
 
 
+def test_static_model_preserves_surface_and_rejects_bad_buffers() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "EmptyProject"
+        shutil.copytree(REPO_ROOT / "Samples" / "EmptyProject", project, ignore=shutil.ignore_patterns("Build"))
+        manifest = project / "EmptyProject.sagaproj"
+        info = load(manifest)
+        relative = "Content/Models/saga.test/model.asset.json"
+        info["assets"].append({"id": "saga.test", "kind": "static-model", "path": relative})
+        write_json(manifest, info)
+
+        def encode(data: bytes) -> str:
+            return base64.b64encode(data).decode("ascii")
+
+        vertices = struct.pack("<24f", 0, 0, 0, 0, 1, 0, 0, 0,
+                               1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1)
+        geometry = {"verticesF32": encode(vertices), "indicesU32": encode(struct.pack("<3I", 0, 1, 2))}
+        image = {"width": 1, "height": 1, "rgba8": "/wAA/w=="}
+        source = {"schemaVersion": 1, "assetId": "saga.test", "kind": "static-model", "geometry": geometry,
+                  "material": {"baseColor": [1, 1, 1, 1], "roughness": 0.47, "metallic": 0,
+                               "shaderDependency": "renderer.solid", "albedo": image},
+                  "provenance": {"license": "CC0-1.0", "author": "Fixture", "origin": "triangle"}}
+        write_json(project / relative, source)
+        out = root / "compiled"
+        result = run_cli("compile-assets", "--project", str(manifest), "--out", str(out))
+        assert result.returncode == 0, result.stderr + result.stdout
+        published = load(out / "manifests" / "current.json")
+        payloads = {entry["artifactId"]: load(out / entry["path"])["payload"] for entry in published["artifacts"]}
+        assert payloads["saga.test.mesh"] == {"primitive": "triangles", **geometry}
+        surface = payloads["saga.test.material"]
+        assert surface["albedo"] == image and surface["roughness"] == 0.47 and surface["metallic"] == 0
+
+        scene_path = project / "Scenes" / "Main.sagascene"
+        scene = load(scene_path)
+        scene["entities"].append({"entityId": "model", "name": "Model", "components": [
+            {"type": "Transform", "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+            {"type": "MeshRenderer", "meshAssetId": "saga.test.mesh", "materialAssetId": "saga.test.material"}]})
+        write_json(scene_path, scene)
+        run_cli("compile-scenes", "--project", str(manifest), "--out", str(root / "scenes"))
+        assert "Scene.Asset.Unresolved" not in [
+            item["code"] for item in load(root / "scenes" / "compile-result.json")["diagnostics"]]
+
+        for field, invalid, code in [
+            ("indicesU32", encode(struct.pack("<3I", 0, 1, 3)), "ModelGeometryInvalid"),
+            ("verticesF32", encode(struct.pack("<f", float("nan")) + vertices[4:]), "ModelGeometryInvalid"),
+            ("rgba8", "AAAA", "ModelAlbedoInvalid"),
+            ("rgba8", "!!!!!!!!", "ModelAlbedoInvalid"),
+        ]:
+            bad = json.loads(json.dumps(source))
+            target = bad["geometry"] if field != "rgba8" else bad["material"]["albedo"]
+            target[field] = invalid
+            write_json(project / relative, bad)
+            rejected = root / ("bad-" + field + "-" + str(len(invalid)))
+            result = run_cli("compile-assets", "--project", str(manifest), "--out", str(rejected))
+            assert result.returncode != 0
+            assert "Asset.Source." + code in [
+                item["code"] for item in load(rejected / "compile-result.json")["diagnostics"]]
+
+
 def test_builtin_primitives_need_no_project_asset() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1458,6 +1519,7 @@ def run_all() -> None:
         test_resolution_failure_injection_preserves_complete_generation,
         test_duplicate_package_artifact_identity_is_rejected,
         test_starter_content_is_deterministic_across_clean_roots,
+        test_static_model_preserves_surface_and_rejects_bad_buffers,
         test_builtin_primitives_need_no_project_asset,
         test_two_dimensional_scene_uses_an_orthographic_camera,
         test_material_surface_values_are_optional_and_range_checked,

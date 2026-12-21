@@ -7,12 +7,18 @@
 #include "SagaEngine/Render/Materials/Material.h"
 #include "SagaEngine/Render/Materials/MeshAsset.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
 
 namespace SagaEngine::Render
 {
+
+namespace Backend
+{
+class IRenderBackend;
+}
 
 struct CookedRenderArtifactDiagnostic
 {
@@ -31,6 +37,14 @@ struct CookedMeshLoadResult
 struct CookedMaterialLoadResult
 {
     MaterialRuntime material{};
+    std::uint32_t albedoWidth = 0;
+    std::uint32_t albedoHeight = 0;
+    std::vector<std::uint8_t> albedoRgba;
+
+    /// Upload once before CreateMaterial. The scene owns texture handles
+    /// until all materials using them (including selection variants) are gone.
+    [[nodiscard]] bool UploadAlbedo(Backend::IRenderBackend& backend,
+                                    std::vector<TextureHandle>& owned);
     std::vector<CookedRenderArtifactDiagnostic> diagnostics;
 
     [[nodiscard]] bool Succeeded() const noexcept { return diagnostics.empty(); }
@@ -46,7 +60,8 @@ inline constexpr float kSolidDefaultRoughness = 0.5f;
 
 /// renderer.solid payloads carry an RGBA `baseColor` and may carry
 /// `metallic` and `roughness`, each a number from 0 to 1. The material is
-/// shaded with OpaqueShadingModel::LitPBR.
+/// shaded with OpaqueShadingModel::LitPBR. A model may carry an sRGB
+/// albedo image, uploaded by the host before creating its material.
 [[nodiscard]] CookedMaterialLoadResult LoadCookedMaterialArtifact(
     const std::filesystem::path& artifactPath,
     ShaderTemplateHandle solidShaderHandle);

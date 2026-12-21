@@ -1,46 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file GltfMeshImporter.h
-/// @brief glTF/GLB mesh importer producing `MeshAsset`.
-///
-/// Layer  : SagaEngine / Resources / Formats
-/// Purpose: Reads a `.gltf` (JSON + external buffers) or `.glb`
-///          (binary container) file and produces a `Render::MeshAsset`
-///          with interleaved vertices, indexed submeshes, and up to
-///          four LODs.  The importer is the bridge between the content
-///          pipeline (DCC tools export glTF) and the engine's runtime
-///          mesh representation.
-///
-///          This importer runs on the CPU during asset load or during
-///          the cook step — it is not a real-time decoder.  The
-///          streaming manager feeds it raw bytes from an `IAssetSource`;
-///          the importer parses those bytes and returns a populated
-///          `MeshAsset`.
-///
-/// Design rules:
-///   - No external glTF library dependency.  The parser is hand-rolled
-///     for the subset of the glTF 2.0 spec that the engine actually
-///     uses (static meshes with normals, tangents, two UV sets, and
-///     indices).  Adding a full tinygltf or cgltf would pull in JSON
-///     and image decoding deps that the resources subsystem does not
-///     need elsewhere.
-///   - GLM-free output.  The importer writes `Render::MeshVertex` and
-///     `Render::MeshVec3` types — the same ones in `MeshAsset.h` — so
-///     the caller never sees a glm::vec3 in a resource header.
-///   - Validation-first.  Every index, stride, and count is checked
-///     against the hard caps in `MeshAsset.h` before a single vertex
-///     is copied.  Pathological imports become early failures, not
-///     heap overflows.
-///
-/// What this header is NOT:
-///   - Not an animation importer.  Skinning, joints, and animation
-///     clips ride a sibling header once skeletal animation lands.
-///   - Not a material importer.  PBR textures and material parameters
-///     are parsed by `GltfMaterialImporter.h` — this file is strictly
-///     geometry.
+/// @brief Shared static geometry reader for mesh streaming and project import.
 
 #pragma once
 
 #include "SagaEngine/Render/Materials/MeshAsset.h"
+#include "SagaEngine/Resources/Formats/StaticModel.h"
 
 #include <cstdint>
 #include <string>
@@ -72,10 +37,8 @@ public:
 
     // ── Import entry points ───────────────────────────────────────────────
 
-    /// Import from raw glTF/GLB bytes.  The `sourcePath` is used only
-    /// for relative buffer references in `.gltf` mode — the importer
-    /// does not touch the filesystem for `.glb` because the binary
-    /// payload is self-contained.
+    /// Import geometry from bytes. The source path labels the output mesh.
+    /// External buffer references are not resolved.
     ///
     /// Threading: reentrant — no instance state is mutated during
     /// the parse, so several threads can call `Import` on the same
@@ -95,6 +58,8 @@ public:
         std::uint64_t      meshId);
 
 private:
+    friend std::optional<StaticModel> ImportStaticModel(const std::vector<std::uint8_t>&, std::string&);
+
     // ─── GLB parsing ──────────────────────────────────────────────────────
 
     /// GLB header: 12 bytes (magic, version, length).
@@ -117,7 +82,8 @@ private:
         const std::string&               jsonText,
         const std::vector<std::uint8_t>& binData,
         const std::string&               sourcePath,
-        std::uint64_t                    meshId);
+        std::uint64_t                    meshId,
+        StaticModel*                     model = nullptr);
 };
 
 } // namespace SagaEngine::Resources

@@ -2550,6 +2550,74 @@ TEST(QtAuthoringPanelsTests, HierarchyShowsWhatEachObjectReallySendsInPlay)
     hierarchy.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, KitPlacesPearlAsReusableUndoableGeometry)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::KitPanel kit;
+    kit.SetDocumentWorkspace(&fixture.workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.SetBackpackFolder(fixture.root / "Backpack");
+    kit.SetSagaAssetsFolder(fs::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor" / "SagaAssets");
+    kit.OnInit();
+    auto* cards = kit.Widget()->findChild<QListWidget*>("SagaKitCards");
+    auto* tabs = kit.Widget()->findChild<QTabBar*>("SagaKitSections");
+    auto* add = kit.Widget()->findChild<QToolButton*>("SagaKitAddModel");
+    auto* notice = kit.Widget()->findChild<QLabel*>("SagaKitNotice");
+    ASSERT_TRUE(cards && tabs && add && notice);
+    EXPECT_TRUE(add->isHidden());
+    tabs->setCurrentIndex(1);
+    const auto pearl = cards->findItems(QStringLiteral("Pearl"), Qt::MatchExactly);
+    ASSERT_EQ(pearl.size(), 1);
+    cards->setCurrentItem(pearl.front());
+    ASSERT_FALSE(add->isHidden());
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_TRUE(scene);
+    const auto count = scene->Entities().size();
+    const auto sources = fixture.workspace.Project()->sources.size();
+    const auto path = fixture.root / "Content" / "Models" / "saga.pearl" / "model.asset.json";
+    ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::TwoD));
+    add->click();
+    EXPECT_FALSE(fs::exists(path));
+    EXPECT_EQ(scene->Entities().size(), count);
+    ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::ThreeD));
+    add->click();
+    ASSERT_EQ(scene->Entities().size(), count + 1) << notice->text().toStdString();
+    EXPECT_TRUE(notice->text().contains(QStringLiteral("CC BY 4.0")));
+    ASSERT_TRUE(fs::is_regular_file(path));
+    const auto id = scene->Entities().back().entityId;
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", id));
+    ASSERT_EQ(fixture.workspace.Project()->sources.size(), sources + 1);
+    EXPECT_EQ(fixture.workspace.Project()->sources.back().kind, "static-model");
+    EXPECT_NE(fixture.workspace.ProjectSource()->Text().find("saga.pearl"), std::string::npos);
+    journal.Undo();
+    EXPECT_EQ(scene->Entities().size(), count);
+    EXPECT_TRUE(fs::exists(path));
+    journal.Redo();
+    add->click();
+    ASSERT_EQ(scene->Entities().size(), count + 2) << notice->text().toStdString();
+    EXPECT_EQ(fixture.workspace.Project()->sources.size(), sources + 1);
+    ASSERT_TRUE(fixture.workspace.SaveAll());
+    ASSERT_TRUE(scene->Reload());
+    const auto* entity = scene->FindEntity(id);
+    ASSERT_TRUE(entity);
+    ASSERT_EQ(entity->components.size(), 2u);
+    EXPECT_EQ(entity->components.back().type, "MeshRenderer");
+    const auto& properties = entity->components.back().canonicalProperties;
+    EXPECT_NE(properties.find("saga.pearl.mesh"), std::string::npos);
+    EXPECT_NE(properties.find("saga.pearl.material"), std::string::npos);
+
+    Write(path, "edited");
+    add->click();
+    EXPECT_EQ(scene->Entities().size(), count + 2);
+    EXPECT_EQ(fs::file_size(path), 6u);
+    EXPECT_TRUE(notice->text().contains(QStringLiteral("changed")));
+    kit.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
 {
     (void)Application();

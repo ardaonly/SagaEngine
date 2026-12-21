@@ -4,6 +4,7 @@
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -34,6 +35,8 @@ public:
     [[nodiscard]] const std::vector<DocumentDiagnostic>& LastDiagnostics() const noexcept;
     void SetOnProjectChanged(std::function<void()> cb);
 private:
+    friend class EditorDocumentWorkspace;
+    void RecordAssetSource(const std::string& id, const std::filesystem::path& relative);
     struct Impl; std::unique_ptr<Impl> m_impl;
 };
 } // namespace SagaEditor

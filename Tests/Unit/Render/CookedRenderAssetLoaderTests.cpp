@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <SagaEngine/Render/Assets/CookedRenderAssetLoader.h>
+#include <SagaEngine/Render/Backend/IRenderBackend.h>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -61,6 +62,49 @@ TEST(CookedRenderAssetLoader, LoadsValidatedMeshAndMaterial)
         static_cast<SagaEngine::Render::ShaderTemplateHandle>(7u)).Succeeded());
     std::filesystem::remove(meshPath);
     std::filesystem::remove(materialPath);
+}
+
+TEST(CookedRenderAssetLoader, KeepsModelNormalsUvsAndAlbedoAndRejectsInvalidBuffers)
+{
+    using namespace SagaEngine::Render;
+    // Three XY positions with deliberately non-face normals, followed by UVs.
+    nlohmann::json mesh = {{"primitive", "triangles"}, {"indicesU32", "AAAAAAEAAAACAAAA"},
+        {"verticesF32", "AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAA"
+                        "AACAPwAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/"}};
+    auto path = WriteArtifact("static-model", "renderer.mesh", mesh);
+    const auto loaded = LoadCookedMeshArtifact(path);
+    ASSERT_TRUE(loaded.Succeeded());
+    const auto& lod = loaded.asset.lods[0];
+    ASSERT_EQ(lod.vertices.size(), 3u);
+    ASSERT_EQ(lod.indices.size(), 3u);
+    EXPECT_FLOAT_EQ(lod.vertices[0].normal.y, 1.0f);
+    EXPECT_FLOAT_EQ(lod.vertices[1].uv0.u, 1.0f);
+    EXPECT_FLOAT_EQ(lod.vertices[2].uv0.v, 1.0f);
+    mesh["indicesU32"] = "AAAAAAEAAAADAAAA";
+    path = WriteArtifact("static-model", "renderer.mesh", mesh);
+    EXPECT_FALSE(LoadCookedMeshArtifact(path).Succeeded());
+    std::filesystem::remove(path);
+
+    const auto shader = static_cast<ShaderTemplateHandle>(7u);
+    nlohmann::json material = {{"baseColor", {1, 1, 1, 1}}, {"shader", "renderer.solid"},
+        {"albedo", {{"width", 1}, {"height", 1}, {"rgba8", "/wAA/w=="}}}};
+    path = WriteArtifact("model-surface", "renderer.material", material);
+    auto surface = LoadCookedMaterialArtifact(path, shader);
+    ASSERT_TRUE(surface.Succeeded());
+    EXPECT_EQ(surface.albedoRgba, (std::vector<std::uint8_t>{255, 0, 0, 255}));
+    Backend::NullRenderBackend backend;
+    std::vector<TextureHandle> owned;
+    ASSERT_TRUE(surface.UploadAlbedo(backend, owned));
+    ASSERT_EQ(owned.size(), 1u);
+    EXPECT_EQ(surface.material.textures[static_cast<std::size_t>(MaterialTextureSlot::Albedo)], owned.front());
+    const auto handle = backend.CreateMaterial(surface.material);
+    backend.DestroyMaterial(handle);
+    backend.DestroyTexture(owned.front());
+
+    material["albedo"]["height"] = 2;
+    path = WriteArtifact("model-surface", "renderer.material", material);
+    EXPECT_FALSE(LoadCookedMaterialArtifact(path, shader).Succeeded());
+    std::filesystem::remove(path);
 }
 
 TEST(CookedRenderAssetLoader, ShadesSolidMaterialsWithMetalRoughness)

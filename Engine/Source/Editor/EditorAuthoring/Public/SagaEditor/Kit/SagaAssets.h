@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "SagaEditor/Kit/KitItems.h"
+
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -105,6 +107,21 @@ struct SagaAssetCatalog
 /// not empty, keeps only that category.
 [[nodiscard]] std::vector<const SagaAssetItem*> SearchSagaAssets(
     const SagaAssetCatalog& catalog, std::string_view text, std::string_view category = {});
+
+/// Tightly packed RGBA8 in PNG row order, decoded by the editor host.
+struct SagaModelImage
+{
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::vector<std::uint8_t> rgba8;
+};
+using SagaModelDecoder = std::optional<SagaModelImage> (*)(const std::vector<std::uint8_t>&);
+
+/// Register the source once and add an undoable instance to a 3D scene.
+/// Undo removes the instance, keeping the source for other scenes and redo.
+[[nodiscard]] KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                          const SagaAssetCatalog& catalog, const SagaAssetItem& item,
+                                          SagaModelDecoder decodePng);
 
 /// Which files of an asset to copy.
 enum class SagaAssetParts

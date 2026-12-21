@@ -4,10 +4,15 @@
 
 #include "SagaEditor/Kit/SagaAssets.h"
 
+#include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEngine/Resources/Formats/StaticModel.h"
+
 #include <nlohmann/json.hpp>
+#include <openssl/evp.h>
 #include <openssl/sha.h>
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <fstream>
 #include <iomanip>
@@ -47,6 +52,37 @@ std::optional<std::string> ReadBytes(const fs::path& path)
     std::ostringstream bytes;
     bytes << file.rdbuf();
     return bytes.str();
+}
+
+// Inputs are bounded at import. EVP writes a trailing NUL.
+std::string Base64(const std::vector<std::uint8_t>& bytes)
+{
+    std::string text(4 * ((bytes.size() + 2) / 3) + 1, '\0');
+    const int count = EVP_EncodeBlock(reinterpret_cast<unsigned char*>(text.data()),
+                                      bytes.data(), static_cast<int>(bytes.size()));
+    text.resize(static_cast<std::size_t>(count));
+    return text;
+}
+
+void AppendWord(std::vector<std::uint8_t>& bytes, std::uint32_t word)
+{
+    for (unsigned shift = 0; shift < 32; shift += 8)
+        bytes.push_back(static_cast<std::uint8_t>(word >> shift));
+}
+
+Json ModelGeometry(const SagaEngine::Resources::StaticModel& model)
+{
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(model.vertices.size() * 32);
+    for (const auto& vertex : model.vertices)
+        for (float lane : vertex)
+            AppendWord(bytes, std::bit_cast<std::uint32_t>(lane));
+    Json geometry = {{"verticesF32", Base64(bytes)}};
+    bytes.clear();
+    for (auto index : model.indices)
+        AppendWord(bytes, index);
+    geometry["indicesU32"] = Base64(bytes);
+    return geometry;
 }
 
 std::string Sha256Hex(std::string_view bytes)
@@ -366,6 +402,62 @@ std::vector<const SagaAssetItem*> SearchSagaAssets(const SagaAssetCatalog& catal
             found.push_back(&item);
     }
     return found;
+}
+
+KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                            const SagaAssetCatalog& catalog, const SagaAssetItem& item,
+                            SagaModelDecoder decodePng)
+{
+    const auto* scene = workspace.ActiveScene();
+    if (!scene || scene->Dimension() != SceneDimension::ThreeD)
+        return {{}, {}, "Open a 3D scene to place a model."};
+    const auto* source = catalog.Source(item.source);
+    if (!SafeId(item.id) || item.title.empty() || item.models.size() != 1 || !source ||
+        source->license.empty() || source->attribution.empty())
+        return {{}, {}, "Expected one catalog model with its license and credit."};
+    const auto& entry = item.models.front();
+    std::error_code error;
+    const auto path = catalog.root / entry.file;
+    if (!SafeRelative(entry.file) || !fs::is_regular_file(path, error) ||
+        fs::file_size(path, error) > 32U * 1024U * 1024U || error)
+        return {{}, {}, "Expected a model file up to 32 MiB."};
+    const auto bytes = ReadBytes(path);
+    if (!bytes || Sha256Hex(*bytes) != entry.sha256)
+        return {{}, {}, "The model does not match its catalog hash."};
+
+    std::string problem;
+    const auto model = SagaEngine::Resources::ImportStaticModel(
+        std::vector<std::uint8_t>(bytes->begin(), bytes->end()), problem);
+    if (!model) return {{}, {}, problem};
+    Json material = {{"shaderDependency", "renderer.solid"}, {"baseColor", model->baseColor},
+                     {"metallic", model->metallic}, {"roughness", model->roughness}};
+    if (!model->albedoPng.empty())
+    {
+        const auto image = decodePng ? decodePng(model->albedoPng) : std::nullopt;
+        if (!image || !image->width || !image->height || image->width > 2048 || image->height > 2048 ||
+            image->rgba8.size() != image->width * image->height * 4U)
+            return {{}, {}, "Expected a PNG texture up to 2048 by 2048 pixels."};
+        material["albedo"] = {{"width", image->width}, {"height", image->height},
+                              {"rgba8", Base64(image->rgba8)}};
+    }
+    const Json asset = {{"schemaVersion", 1}, {"assetId", item.id}, {"kind", "static-model"},
+        {"geometry", ModelGeometry(*model)}, {"material", std::move(material)},
+        {"provenance", {{"license", source->license}, {"author", source->attribution},
+                        {"origin", item.source + "/" + entry.file + " sha256:" + entry.sha256}}}};
+    problem = workspace.RegisterStaticModel(item.id, asset.dump());
+    if (!problem.empty()) return {{}, {}, problem};
+
+    KitItem part;
+    part.displayName = item.title;
+    const auto components = Json::array({
+        {{"type", "Transform"}, {"position", {0, 0, 0}}, {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}},
+        {{"type", "MeshRenderer"}, {"meshAssetId", item.id + ".mesh"},
+         {"materialAssetId", item.id + ".material"}}});
+    part.objects.push_back({item.title, components.dump(), std::nullopt});
+    auto result = PlaceKitItem(workspace, journal, part, std::nullopt);
+    if (result.entityId) result.note += " Credit: " + source->attribution;
+    else result.failure += " The model source stays in the project.";
+    return result;
 }
 
 fs::path SagaAssetProjectFolder(const SagaAssetItem& item)

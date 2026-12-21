@@ -31,7 +31,7 @@ internal sealed record ContentCompileResult
     public IReadOnlyList<SagaProjectKit.Core.ProjectDiagnostic> Diagnostics { get; init; } = [];
 }
 
-internal static class ContentCompiler
+internal static partial class ContentCompiler
 {
     private const string ToolVersion = "0.0.11";
 
@@ -178,28 +178,47 @@ internal static class ContentCompiler
                 $"Asset ids starting with {BuiltinPrimitivePrefix} name the engine's built-in shapes."));
             return;
         }
-        if (String(value, "kind", path, diagnostics) != "primitive")
+        var kind = String(value, "kind", path, diagnostics);
+        var model = kind == "static-model";
+        if ((!model && kind != "primitive") || model != (reference.Kind == "static-model"))
         {
-            diagnostics.Add(Error("Asset.Source.KindUnsupported", path, "Only primitive asset sources are supported."));
+            diagnostics.Add(Error("Asset.Source.KindUnsupported", path,
+                "Use a primitive or a matching static-model asset reference."));
+            return;
         }
         if (!value.TryGetProperty("geometry", out var geometry) || geometry.ValueKind != JsonValueKind.Object)
         {
             diagnostics.Add(Error("Asset.Source.GeometryMissing", path, "Asset geometry must be an object."));
             return;
         }
-        RejectUnknown(geometry, path + "#geometry", ["shape", "dimensions"], diagnostics);
-        var shape = String(geometry, "shape", path, diagnostics);
-        var dimensions = NumberArray(geometry, "dimensions", path, diagnostics);
-        if ((shape == "box" && dimensions.Count != 3) || (shape == "plane" && dimensions.Count != 2) ||
-            (shape is not ("box" or "plane")))
+        var shape = "";
+        IReadOnlyList<double> dimensions = [];
+        if (model)
         {
-            diagnostics.Add(Error("Asset.Source.PrimitiveUnsupported", path,
-                "Primitive geometry must be a box with three dimensions or a plane with two dimensions."));
-            return;
+            RejectUnknown(geometry, path + "#geometry", ["verticesF32", "indicesU32"], diagnostics);
+            if (!ValidModelGeometry(geometry))
+            {
+                diagnostics.Add(Error("Asset.Source.ModelGeometryInvalid", path,
+                    "Expected finite position/normal/UV vertices and complete indexed triangles."));
+                return;
+            }
         }
-        if (dimensions.Any(number => number <= 0))
+        else
         {
-            diagnostics.Add(Error("Asset.Source.DimensionInvalid", path, "Primitive dimensions must be positive."));
+            RejectUnknown(geometry, path + "#geometry", ["shape", "dimensions"], diagnostics);
+            shape = String(geometry, "shape", path, diagnostics);
+            dimensions = NumberArray(geometry, "dimensions", path, diagnostics);
+            if ((shape == "box" && dimensions.Count != 3) || (shape == "plane" && dimensions.Count != 2) ||
+                (shape is not ("box" or "plane")))
+            {
+                diagnostics.Add(Error("Asset.Source.PrimitiveUnsupported", path,
+                    "Primitive geometry must be a box with three dimensions or a plane with two dimensions."));
+                return;
+            }
+            if (dimensions.Any(number => number <= 0))
+            {
+                diagnostics.Add(Error("Asset.Source.DimensionInvalid", path, "Primitive dimensions must be positive."));
+            }
         }
 
         if (!value.TryGetProperty("material", out var material) || material.ValueKind != JsonValueKind.Object)
@@ -208,13 +227,25 @@ internal static class ContentCompiler
             return;
         }
         RejectUnknown(material, path + "#material",
-            ["baseColor", "metallic", "roughness", "shaderDependency"], diagnostics);
+            model ? ["baseColor", "metallic", "roughness", "shaderDependency", "albedo"]
+                  : ["baseColor", "metallic", "roughness", "shaderDependency"], diagnostics);
+        if (model && material.TryGetProperty("albedo", out var image))
+        {
+            RejectUnknown(image, path + "#albedo", ["width", "height", "rgba8"], diagnostics);
+            if (!ValidModelAlbedo(image))
+            {
+                diagnostics.Add(Error("Asset.Source.ModelAlbedoInvalid", path,
+                    "Expected a bounded RGBA8 image matching the declared dimensions."));
+                return;
+            }
+        }
         var color = NumberArray(material, "baseColor", path, diagnostics);
         var shader = String(material, "shaderDependency", path, diagnostics);
-        if (color.Count != 4 || shader != "renderer.solid")
+        if (color.Count != 4 || shader != "renderer.solid" ||
+            (model && color.Any(channel => channel is < 0 or > 1)))
         {
             diagnostics.Add(Error("Asset.Source.MaterialUnsupported", path,
-                "Primitive materials require RGBA baseColor and renderer.solid."));
+                "Materials require RGBA baseColor and renderer.solid."));
         }
         var metallic = OptionalUnitNumber(material, "metallic", path, diagnostics);
         var roughness = OptionalUnitNumber(material, "roughness", path, diagnostics);
@@ -239,7 +270,14 @@ internal static class ContentCompiler
         }
 
         var sourceHash = CanonicalJson.HashFile(path);
-        var meshPayload = BuildMeshPayload(shape, dimensions);
+        var meshPayload = model
+            ? new JsonObject
+            {
+                ["primitive"] = "triangles",
+                ["verticesF32"] = geometry.GetProperty("verticesF32").GetString(),
+                ["indicesU32"] = geometry.GetProperty("indicesU32").GetString(),
+            }
+            : BuildMeshPayload(shape, dimensions);
         var meshId = assetId + ".mesh";
         var mesh = Artifact(meshId, "renderer.mesh", sourceHash, meshPayload, new JsonObject
         {
@@ -263,6 +301,10 @@ internal static class ContentCompiler
         if (roughness is double roughnessValue)
         {
             materialPayload["roughness"] = roughnessValue;
+        }
+        if (model && material.TryGetProperty("albedo", out var albedo))
+        {
+            materialPayload["albedo"] = JsonNode.Parse(albedo.GetRawText());
         }
         var materialId = assetId + ".material";
         var materialArtifact = Artifact(materialId, "renderer.material", sourceHash, materialPayload,

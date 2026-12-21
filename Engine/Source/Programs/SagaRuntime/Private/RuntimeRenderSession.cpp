@@ -51,6 +51,7 @@ struct RuntimeRenderSession::Impl
     std::unique_ptr<SagaEngine::Render::Backend::IRenderBackend> backend;
     std::map<std::string, SagaEngine::Render::World::MeshId> meshes;
     std::map<std::string, SagaEngine::Render::World::MaterialId> materials;
+    std::vector<SagaEngine::Render::TextureHandle> albedoTextures;
     RuntimeEvidenceSession evidence;
     std::size_t lastDrawCount = 0;
     Input::RawInputFrame raw;
@@ -114,10 +115,12 @@ struct RuntimeRenderSession::Impl
             }
             if (!materials.contains(renderer.material.logicalId))
             {
-                const auto loaded = SagaEngine::Render::LoadCookedMaterialArtifact(
+                auto loaded = SagaEngine::Render::LoadCookedMaterialArtifact(
                     artifacts.at(renderer.material.logicalId),
                     static_cast<SagaEngine::Render::ShaderTemplateHandle>(1));
                 if (!loaded.Succeeded()) return Fail("Runtime.Render.MaterialInvalid");
+                if (!loaded.UploadAlbedo(*backend, albedoTextures))
+                    return Fail("Runtime.Render.AlbedoUploadFailed");
                 const auto handle = backend->CreateMaterial(loaded.material);
                 if (handle == SagaEngine::Render::World::MaterialId::kInvalid)
                     return Fail("Runtime.Render.MaterialUploadFailed");
@@ -199,6 +202,9 @@ void RuntimeRenderSession::Shutdown()
     {
         for (const auto& [_, mesh] : impl_->meshes) impl_->backend->DestroyMesh(mesh);
         for (const auto& [_, material] : impl_->materials) impl_->backend->DestroyMaterial(material);
+        for (auto texture : impl_->albedoTextures)
+            impl_->backend->DestroyTexture(texture);
+        impl_->albedoTextures.clear();
         impl_->backend->Shutdown();
         impl_->backend.reset();
     }

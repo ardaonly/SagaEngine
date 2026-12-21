@@ -27,6 +27,7 @@ saga_add_runtime_module(Resources
         Public/SagaEngine/Resources/AssetTypes/MeshStreamer.h
         Public/SagaEngine/Resources/AssetTypes/TextureStreamer.h
         Public/SagaEngine/Resources/FileAssetSource.h
+        Public/SagaEngine/Resources/Formats/StaticModel.h
         Public/SagaEngine/Resources/Formats/TextureImporter.h
         Public/SagaEngine/Resources/IAssetSource.h
         Public/SagaEngine/Resources/ResourceManager.h

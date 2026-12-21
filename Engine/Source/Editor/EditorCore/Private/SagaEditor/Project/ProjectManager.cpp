@@ -125,6 +125,13 @@ void ProjectManager::CloseProject()
 }
 
 bool ProjectManager::IsProjectOpen() const noexcept { return m_impl->open; }
+void ProjectManager::RecordAssetSource(const std::string& id, const std::filesystem::path& relative)
+{
+    auto& project = m_impl->current;
+    project.sources.push_back({"asset", id, "static-model", relative,
+        std::filesystem::path(project.rootPath) / relative});
+}
+
 const ProjectInfo& ProjectManager::GetCurrentProject() const { return m_impl->current; }
 const std::vector<DocumentDiagnostic>& ProjectManager::LastDiagnostics() const noexcept
 { return m_impl->lastDiagnostics; }

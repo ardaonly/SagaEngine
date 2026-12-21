@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Kit/SagaAssets.h"
+#include "SagaEngine/Resources/Formats/StaticModel.h"
 
 #include <nlohmann/json.hpp>
 
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace
@@ -64,6 +66,31 @@ fs::path TinyCatalog(const char* tag, const std::string& hash, const std::string
 // SHA-256 of "abc".
 constexpr const char* kAbcHash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 } // namespace
+
+TEST(SagaAssetsTests, ImportsTheShippedPearlMeshWithItsSurfaceAndRejectsTruncation)
+{
+    const auto catalog = SagaEditor::LoadSagaAssetCatalog(ShippedAssets());
+    ASSERT_TRUE(catalog);
+    const auto* pearl = catalog->Find("saga.pearl");
+    ASSERT_TRUE(pearl);
+    ASSERT_EQ(pearl->models.size(), 1u);
+    const auto& entry = pearl->models.front();
+    std::ifstream input(catalog->root / entry.file, std::ios::binary);
+    ASSERT_TRUE(input);
+    std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    std::string problem;
+    const auto model = SagaEngine::Resources::ImportStaticModel(bytes, problem);
+    ASSERT_TRUE(model) << problem;
+    EXPECT_EQ(model->vertices.size(), 19314u);
+    EXPECT_EQ(model->indices.size(), entry.triangles * 3u);
+    EXPECT_DOUBLE_EQ(model->metallic, 0.0);
+    EXPECT_DOUBLE_EQ(model->roughness, 0.47);
+    ASSERT_GT(model->albedoPng.size(), 24u);
+    EXPECT_EQ(model->albedoPng.front(), 0x89);
+    bytes.pop_back();
+    EXPECT_FALSE(SagaEngine::Resources::ImportStaticModel(bytes, problem));
+    EXPECT_FALSE(problem.empty());
+}
 
 TEST(SagaAssetsTests, TheCatalogThatShipsListsEveryAssetInEnglishWithItsFiles)
 {

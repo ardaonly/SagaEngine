@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MPL-2.0
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace SagaEngine::Resources
+{
+/// One opaque, untransformed triangle mesh prepared for project import.
+/// Vertex lanes are position XYZ, normal XYZ and the first UV pair.
+/// PNG decoding belongs to the authoring host, never to the frame loop.
+struct StaticModel
+{
+    std::vector<std::array<float, 8>> vertices;
+    std::vector<std::uint32_t> indices;
+    std::array<double, 4> baseColor{1, 1, 1, 1};
+    double metallic = 1.0;
+    double roughness = 1.0;
+    std::vector<std::uint8_t> albedoPng;
+};
+
+/// Reads a self-contained GLB. Reject unsupported scenes instead of silently
+/// importing just their first mesh. No files or external URLs are resolved.
+[[nodiscard]] std::optional<StaticModel>
+ImportStaticModel(const std::vector<std::uint8_t>& glb, std::string& problem);
+} // namespace SagaEngine::Resources

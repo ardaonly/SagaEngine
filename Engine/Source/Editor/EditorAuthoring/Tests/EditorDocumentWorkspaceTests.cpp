@@ -92,6 +92,41 @@ TEST(EditorDocumentWorkspaceTests, OpensCanonicalDocumentsAndClassifiesTrackedLo
     fs::remove_all(root);
 }
 
+TEST(EditorDocumentWorkspaceTests, ModelRegistrationProtectsProjectSourcesAndRejectsCollisions)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    const auto project = root / "Project.sagaproj";
+    const auto folder = root / "Content" / "Models";
+    const auto original = R"({"scenes":[{"id":"main","kind":"scene","path":"Scenes/Main.sagascene"}]})";
+    Write(project, original);
+    ASSERT_TRUE(workspace.OpenProject(root));
+    const auto before = workspace.SourceListing().size();
+    EXPECT_FALSE(workspace.RegisterStaticModel("../outside", "{}").empty());
+    EXPECT_FALSE(workspace.RegisterStaticModel("main", "{}").empty());
+    EXPECT_FALSE(fs::exists(folder));
+    ASSERT_TRUE(workspace.ProjectSource()->ReplaceText("{\"draft\":true}"));
+    EXPECT_FALSE(workspace.RegisterStaticModel("saga.test", "{}").empty());
+    EXPECT_TRUE(workspace.ProjectSource()->Snapshot().dirty);
+    ASSERT_TRUE(workspace.ProjectSource()->Reload());
+    Write(folder / "saga.test" / "model.asset.json", "mine");
+    EXPECT_FALSE(workspace.RegisterStaticModel("saga.test", "{}").empty());
+    EXPECT_EQ(Read(folder / "saga.test" / "model.asset.json"), "mine");
+    EXPECT_EQ(Read(project), original);
+    EXPECT_EQ(workspace.SourceListing().size(), before);
+
+    ASSERT_TRUE(workspace.RegisterStaticModel("saga.other", "{}").empty());
+    const auto registered = Read(project);
+    ASSERT_TRUE(workspace.RegisterStaticModel("saga.other", "{}").empty());
+    EXPECT_FALSE(workspace.RegisterStaticModel("saga.other", "different").empty());
+    EXPECT_EQ(Read(project), registered);
+    EXPECT_EQ(workspace.SourceListing().size(), before + 1);
+    EXPECT_EQ(Read(folder / "saga.other" / "model.asset.json"), "{}");
+    fs::remove_all(root);
+}
+
 TEST(EditorDocumentWorkspaceTests, FailedOpenPreservesCurrentWorkspace)
 {
     const auto root = FixtureRoot();

@@ -207,6 +207,7 @@ struct QtRenderHost::Impl
     std::vector<std::size_t> previewIndices;
     std::map<std::string, MeshId> meshes;
     std::map<std::string, MaterialId> materials;
+    std::vector<SagaEngine::Render::TextureHandle> albedoTextures;
     std::map<std::string, MaterialId> highlightedMaterials;
     std::unordered_set<SelectableId> highlighted;
     std::unordered_multimap<SelectableId, std::size_t> drawsBySelection;
@@ -243,7 +244,10 @@ struct QtRenderHost::Impl
             for (const auto& [_, material] : materials) backend->DestroyMaterial(material);
             for (const auto& [_, material] : highlightedMaterials)
                 backend->DestroyMaterial(material);
+            for (auto texture : albedoTextures)
+                backend->DestroyTexture(texture);
         }
+        albedoTextures.clear();
         ClearBindings();
         pickMeshes.clear();
         meshes.clear();
@@ -296,9 +300,14 @@ struct QtRenderHost::Impl
             {
                 const auto path = paths.find(source.materialArtifactId);
                 if (path == paths.end()) { Fail("EditorRender.MaterialMissing: " + source.materialArtifactId); return false; }
-                const auto loaded = SagaEngine::Render::LoadCookedMaterialArtifact(path->second,
+                auto loaded = SagaEngine::Render::LoadCookedMaterialArtifact(path->second,
                     static_cast<SagaEngine::Render::ShaderTemplateHandle>(1));
                 if (!loaded.Succeeded()) { Fail("EditorRender.MaterialInvalid: " + source.materialArtifactId); return false; }
+                if (!loaded.UploadAlbedo(*backend, albedoTextures))
+                {
+                    Fail("EditorRender.AlbedoUploadFailed: " + source.materialArtifactId);
+                    return false;
+                }
                 const auto handle = backend->CreateMaterial(loaded.material);
                 if (handle == MaterialId::kInvalid) { Fail("EditorRender.MaterialUploadFailed"); return false; }
                 materials.emplace(source.materialArtifactId, handle);

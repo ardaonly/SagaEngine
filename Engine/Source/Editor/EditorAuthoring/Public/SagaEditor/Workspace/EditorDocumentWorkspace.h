@@ -72,6 +72,9 @@ public:
         std::string problem;
     };
     [[nodiscard]] SceneCreation CreateScene(const std::string& name, SceneDimension dimension);
+    /// Register a self-contained static model once, before placing instances.
+    /// Returns an empty string on success. Never replace existing content.
+    [[nodiscard]] std::string RegisterStaticModel(const std::string& id, const std::string& bytes);
     /// The scene an exported game starts in: the first one the project file
     /// lists, first in Scenes() too.
     [[nodiscard]] SceneDocument* StartScene() const noexcept;

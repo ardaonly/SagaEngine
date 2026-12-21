@@ -15,3 +15,24 @@ where they came from, into the game project.
   Their license text is in `LICENSE.txt` and their source in `SOURCE.md`.
 
 Every file's SHA-256 is recorded in `catalog.json`.
+
+## Place a 3D model
+
+Open a 3D scene, choose **Kit → Assets**, select a model such as Pearl
+and click **Add to scene**. The model appears selected at the origin.
+Move it with the gizmo and save the scene. Double-click still copies the
+original files without adding an object.
+
+The first placement saves a source at
+`Content/Models/<id>/model.asset.json` and registers it in the project.
+Keep both files with the scene. Further placements share that source.
+Undo removes the instance and leaves the source available for redo or
+another scene. An edited source or an existing unrelated folder blocks
+replacement. Keep the attribution from the source with the game.
+
+This path accepts a single static triangle mesh with baked transforms,
+normals and one opaque material. A base colour texture needs UVs and an
+embedded PNG up to 2048 × 2048. The project stores the decoded RGBA
+pixels, geometry and credit together, so it can build without the catalog.
+The source can be larger than the GLB. For example, Pearl takes about
+7 MB in the project.
