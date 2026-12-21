@@ -1401,6 +1401,10 @@ void DestroyIrradianceVolume(DiligentBackendState& impl, bool everything) noexce
                                      Scene::Camera& camera,
                                      TemporalAAFrame& frame);
 
+/// Drops temporal anti-aliasing's history and where each entity was, as
+/// after a camera cut; the next frame starts them afresh.
+void ForgetTemporalAAHistory(DiligentBackendState& impl) noexcept;
+
 /// Where `entity` was drawn last frame, or nullptr when it was not.
 [[nodiscard]] const EntityMotionHistory* PreviousMotion(const DiligentBackendState& impl,
                                                         std::uint64_t entity) noexcept;

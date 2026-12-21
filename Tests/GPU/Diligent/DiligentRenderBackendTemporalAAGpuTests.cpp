@@ -2,8 +2,8 @@
 /// @file DiligentRenderBackendTemporalAAGpuTests.cpp
 /// @brief GPU tests for temporal anti-aliasing: which mode runs it, that a
 ///        still scene settles with soft edges, that moving objects and a
-///        turning camera leave nothing behind, and that it can be switched
-///        off and on again.
+///        turning camera leave nothing behind, that it can be switched
+///        off and on again, and that a camera cut starts it afresh.
 
 #include "DiligentGpuTestFixture.h"
 
@@ -480,6 +480,29 @@ TEST_F(DiligentTemporalAAGPU, SwitchingOffAndBackOnDrawsTheSameFrame)
     const auto again = RenderStill(HighWith(AntiAliasingMode::Taa), 6);
     EXPECT_EQ(m_Backend.LastFrameDiagnostics().temporalAAPassExecuted, 1u);
     EXPECT_TRUE(SameFrame(first, again));
+}
+
+TEST_F(DiligentTemporalAAGPU, ACutStartsAfreshFromTheNewShot)
+{
+    const auto camera = [](int) { return SagaTests::Render::MakeCamera(); };
+    const auto firstShot = [this](int) { return TiltedQuadAt(-0.6f); };
+    const auto secondShot = [this](int) { return TiltedQuadAt(0.6f); };
+
+    // The second shot's first frame, with nothing kept from before.
+    (void)RenderStill(HighWith(AntiAliasingMode::Smaa), 1);
+    const auto fresh = RenderFrames(HighWith(AntiAliasingMode::Taa), 1, secondShot, camera);
+
+    // After eight frames of the first shot, the cut draws exactly that
+    // frame: the history and the jitter start again.
+    (void)RenderFrames(HighWith(AntiAliasingMode::Taa), 8, firstShot, camera);
+    auto cut = secondShot(0);
+    cut.cameraCut = true;
+    EXPECT_TRUE(SameFrame(RenderAndCapture(camera(0), cut), fresh));
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().temporalAAPassExecuted, 1u);
+
+    // Without it the first shot's frames carry on into the second.
+    (void)RenderFrames(HighWith(AntiAliasingMode::Taa), 8, firstShot, camera);
+    EXPECT_FALSE(SameFrame(RenderAndCapture(camera(0), secondShot(0)), fresh));
 }
 
 TEST_F(DiligentTemporalAAGPU, WithoutToneMappingNothingRuns)

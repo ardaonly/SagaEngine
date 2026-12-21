@@ -379,6 +379,11 @@ void AddTexture(Gfx::GraphicsBindingSetDesc& desc, std::uint32_t slot, Gfx::Text
 
 } // namespace
 
+void ForgetTemporalAAHistory(DiligentBackendState& impl) noexcept
+{
+    ForgetHistory(impl.temporalAA);
+}
+
 bool PrepareTemporalAA(DiligentBackendState& impl,
                        const Quality::AntiAliasingQuality& quality,
                        bool motion,

@@ -60,6 +60,9 @@ struct RuntimeRenderSession::Impl
     Saga::WindowMetrics metrics;
     /// When the previous frame was drawn, for auto exposure's easing.
     std::optional<std::chrono::steady_clock::time_point> lastFrame;
+    /// The entity whose camera drew the previous frame: a switch to another
+    /// one is a cut, so nothing of the old view lingers in the new one.
+    std::optional<std::size_t> lastCamera;
 
     void RefreshSurface()
     {
@@ -363,6 +366,8 @@ bool RuntimeRenderSession::RenderFrame(
         view.drawItems.push_back(item);
     }
     if (!cameraEntity) return impl_->Fail("Runtime.Render.PrimaryCameraMissing");
+    view.cameraCut = impl_->lastCamera && *impl_->lastCamera != cameraIndex;
+    impl_->lastCamera = cameraIndex;
     const auto& transform = transforms[cameraIndex];
     SagaEngine::Render::Scene::Camera camera;
     camera.position = transform.position;

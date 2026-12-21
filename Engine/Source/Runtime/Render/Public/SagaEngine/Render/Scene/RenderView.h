@@ -346,6 +346,13 @@ struct RenderView
     /// such as auto exposure. 0 makes them reach their target at once.
     float frameSeconds = 0.0f;
 
+    /// The camera jumped, or the scene changed all at once, since the frame
+    /// before. What temporal anti-aliasing kept from earlier frames, and
+    /// where each entity was for motion blur, belong to another picture, so
+    /// they are dropped: the frame neither ghosts nor smears the one before.
+    /// Set it on the first frame after a cut.
+    bool cameraCut = false;
+
     // ── Per-frame counters (diagnostic) ──────────────────────────
 
     std::uint32_t visited         = 0;   ///< Entities the culler walked.
@@ -368,6 +375,7 @@ struct RenderView
         lighting = {};
         environment = {};
         frameSeconds = 0.0f;
+        cameraCut = false;
         visited          = 0;
         culledFrustum    = 0;
         culledDistance   = 0;

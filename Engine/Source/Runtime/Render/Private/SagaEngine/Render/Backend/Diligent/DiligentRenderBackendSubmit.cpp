@@ -131,6 +131,11 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         }
     }
 
+    // After a cut, what temporal anti-aliasing kept, and where each entity
+    // was, belong to another picture.
+    if (view.cameraCut)
+        ForgetTemporalAAHistory(impl);
+
     // Temporal anti-aliasing moves the camera by less than a pixel each
     // frame: everything drawn into the scene follows the jittered copy,
     // while the draw list, the shadow cascades and the debug lines keep the

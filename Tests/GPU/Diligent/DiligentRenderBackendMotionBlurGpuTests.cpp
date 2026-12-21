@@ -4,8 +4,8 @@
 ///        path and not across it, with or without temporal anti-aliasing;
 ///        a longer shutter blurs more; a turning camera blurs the whole
 ///        frame; a box standing still in front of a moving one keeps its
-///        edge; and a still frame, or one without the shutter, the quality
-///        or a tone mapper, stays as it was.
+///        edge; a still frame, or one without the shutter, the quality or
+///        a tone mapper, stays as it was; and a camera cut smears nothing.
 
 #include "DiligentGpuTestFixture.h"
 
@@ -345,4 +345,26 @@ TEST_F(DiligentMotionBlurGPU, AStillFrameOrOneWithoutTheShutterQualityOrToneMapp
     (void)RenderAndCapture(camera, direct(-0.5f, 0.5f));
     EXPECT_TRUE(SameFrame(RenderAndCapture(camera, direct(0.0f, 0.5f)), directPlain));
     EXPECT_EQ(m_Backend.LastFrameDiagnostics().motionBlurPassExecuted, 0u);
+}
+
+TEST_F(DiligentMotionBlurGPU, ACutSmearsNeitherTheBoxNorTheJumpingCamera)
+{
+    // After a cut the box that moved and the camera that turned are where
+    // the new shot starts: nothing moved, so nothing is smeared.
+    const auto ahead = LookingAlong(0.0f);
+    const auto plain = RenderAndCapture(ahead, BoxAt(0.0f, 0.0f));
+    (void)RenderAndCapture(ahead, BoxAt(-0.5f, 0.5f));
+    auto cut = BoxAt(0.0f, 0.5f);
+    cut.cameraCut = true;
+    EXPECT_TRUE(SameFrame(RenderAndCapture(ahead, cut), plain));
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().motionBlurPassExecuted, 1u);
+    (void)RenderAndCapture(ahead, BoxAt(-0.5f, 0.5f));
+    EXPECT_FALSE(SameFrame(RenderAndCapture(ahead, BoxAt(0.0f, 0.5f)), plain));
+
+    const auto turned = LookingAlong(0.1f);
+    const auto turnedPlain = RenderAndCapture(turned, BoxAt(0.0f, 0.0f));
+    (void)RenderAndCapture(ahead, BoxAt(0.0f, 0.5f));
+    EXPECT_TRUE(SameFrame(RenderAndCapture(turned, cut), turnedPlain));
+    (void)RenderAndCapture(ahead, BoxAt(0.0f, 0.5f));
+    EXPECT_FALSE(SameFrame(RenderAndCapture(turned, BoxAt(0.0f, 0.5f)), turnedPlain));
 }
