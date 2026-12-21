@@ -66,7 +66,7 @@ namespace
 constexpr const char* kCompositionShellDiagnosticSource =
     "editor.composition.shell";
 constexpr const char* kWorkModeLayoutSettingPrefix = "Editor/WorkModeLayout/";
-constexpr const char* kWorkModeLayoutVersion = "3";
+constexpr const char* kWorkModeLayoutVersion = "4";
 /// Player windows a server Play opens on this computer.
 constexpr std::uint32_t kLocalTestPlayers = 2;
 std::optional<std::vector<std::uint8_t>> DecodeHex(const std::string& text)
@@ -1171,9 +1171,10 @@ void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLay
     for (const auto& panel : m_panels)
         if (auto* inspector = dynamic_cast<InspectorPanel*>(panel.get()))
             inspector->SetDetail(InspectorDetailForWorkMode(mode.id));
-    // Quick shows the objects as cards under the scene; the other modes as a tree.
-    if (auto* hierarchy = dynamic_cast<HierarchyPanel*>(FindPanel("saga.panel.hierarchy")))
-        hierarchy->SetCardView(mode.id == "quick-production");
+    // Quick shows the objects as the first tab of the Kit strip under the
+    // scene; the other modes keep the Hierarchy as a tree beside it.
+    if (auto* kit = dynamic_cast<KitPanel*>(FindPanel("saga.panel.kit")))
+        kit->SetObjectsTab(mode.id == "quick-production");
     (void)m_host->GetUserWorkspaceService().ActivateMode(mode);
     ApplyUserWorkspace(restoreLayout);
     ApplyModePresentation(mode);

@@ -245,10 +245,10 @@ TEST(AuthoringModeTests, QuickPutsTheObjectCardsInAStripUnderTheScene)
         if (group.area == "bottom_strip")
         {
             strip = true;
-            // The Kit is a tab beside the cards, so ready-made parts and
-            // art are one click away without taking room from the scene.
-            EXPECT_EQ(group.panels, (std::vector<std::string>{
-                "saga.panel.hierarchy", "saga.panel.kit"}));
+            // The strip is the Kit, with the objects as its first tab, so
+            // ready-made parts and art are one click away without taking
+            // room from the scene.
+            EXPECT_EQ(group.panels, (std::vector<std::string>{"saga.panel.kit"}));
             EXPECT_GT(group.size, 0);
         }
     }
@@ -313,10 +313,10 @@ TEST(AuthoringModeTests, DescribesWhatAModeSwitchOpenedAndClosed)
     const auto& balanced = service.Modes()[1];
     const auto& full = service.Modes()[2];
     EXPECT_EQ(DescribeWorkModeChange(quick, balanced),
-        "Balanced: Code Box, Assets and Problems opened. "
+        "Balanced: Hierarchy, Code Box, Assets and Problems opened. "
         "The Code Box shows blocks and C# side by side.");
     EXPECT_EQ(DescribeWorkModeChange(full, quick),
-        "Quick: Code Box, Assets, Problems and Console closed.");
+        "Quick: Hierarchy, Code Box, Assets, Problems and Console closed.");
     EXPECT_EQ(DescribeWorkModeChange(balanced, full),
         "Full Control: Console opened. "
         "The Code Box opens on C#.");

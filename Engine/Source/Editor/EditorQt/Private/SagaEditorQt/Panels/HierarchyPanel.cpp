@@ -19,10 +19,12 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
+#include "KitCardDelegate.h"
 
 #include <QAction>
 #include <QComboBox>
 #include <QDropEvent>
+#include <QFrame>
 #include <QFontMetrics>
 #include <QHeaderView>
 #include <QItemSelectionModel>
@@ -139,6 +141,20 @@ struct HierarchyPanel::Impl
     /// the sprite list in Scratch; the tree stays behind it, in step.
     QListWidget* cards     = nullptr;
     bool         cardView  = false;
+    /// The scene picker and the search row; the strip under the scene in
+    /// Quick hides both, because its own header holds the search.
+    QWidget*     sceneBox  = nullptr;
+    QWidget*     searchRow = nullptr;
+    /// The cards and, in the strip, Duplicate and Delete beside them.
+    QWidget*     cardRow   = nullptr;
+    QHBoxLayout* cardRowLayout = nullptr;
+    QWidget*     stripActions = nullptr;
+    QToolButton* stripDuplicate = nullptr;
+    QToolButton* stripDelete = nullptr;
+    QAbstractItemDelegate* plainDelegate = nullptr;
+    KitCardDelegate* stripDelegate = nullptr;
+    bool         stripView = false;
+    bool         cardsBeforeStrip = false;
     QLabel*      notice    = nullptr;
     QAction*     deleteAction = nullptr;
     QAction*     duplicateAction = nullptr;
@@ -181,7 +197,8 @@ struct HierarchyPanel::Impl
         layout->setSpacing(4);
 
         // Which scene is open, and a new one, sit above its objects.
-        auto* sceneRow = new QHBoxLayout();
+        sceneBox = new QWidget(widget);
+        auto* sceneRow = new QHBoxLayout(sceneBox);
         sceneRow->setContentsMargins(0, 0, 0, 0);
         sceneRow->setSpacing(4);
         scenePicker = new QComboBox(widget);
@@ -210,7 +227,7 @@ struct HierarchyPanel::Impl
         startSceneAction->setToolTip(QStringLiteral("An exported game starts in this scene"));
         newSceneButton->setMenu(sceneMenu);
         sceneRow->addWidget(newSceneButton);
-        layout->addLayout(sceneRow);
+        layout->addWidget(sceneBox);
         QObject::connect(scenePicker, &QComboBox::activated, widget, [this](int index)
         {
             if (!workspace || index < 0) return;
@@ -219,7 +236,8 @@ struct HierarchyPanel::Impl
         });
 
         // Adding an object is one visible click away, beside the search.
-        auto* topRow = new QHBoxLayout();
+        searchRow = new QWidget(widget);
+        auto* topRow = new QHBoxLayout(searchRow);
         topRow->setContentsMargins(0, 0, 0, 0);
         topRow->setSpacing(4);
         addButton = new QToolButton(widget);
@@ -233,7 +251,7 @@ struct HierarchyPanel::Impl
         searchBox->setPlaceholderText("Search");
         searchBox->setClearButtonEnabled(true);
         topRow->addWidget(searchBox, 1);
-        layout->addLayout(topRow);
+        layout->addWidget(searchRow);
 
         tree = new EntityTree(widget);
         tree->setObjectName("SagaHierarchyTree");
@@ -331,6 +349,8 @@ struct HierarchyPanel::Impl
         QObject::connect(scatterAction, &QAction::triggered, [this]
         { PlaceSelected<ScatterPlacement>(AskScatterPlacement); });
         QObject::connect(deleteAction, &QAction::triggered, [this] { DeleteSelected(); });
+        QObject::connect(stripDuplicate, &QToolButton::clicked, [this] { DuplicateSelected(); });
+        QObject::connect(stripDelete, &QToolButton::clicked, [this] { DeleteSelected(); });
         QObject::connect(unparentAction, &QAction::triggered, [this]
         {
             const auto id = SelectedId();
@@ -395,7 +415,11 @@ struct HierarchyPanel::Impl
         QObject::connect(tree, &QTreeWidget::itemSelectionChanged, [this]
             { PublishSelection(tree); });
         QObject::connect(cards, &QListWidget::itemSelectionChanged, [this]
-            { PublishSelection(cards); });
+        {
+            PublishSelection(cards);
+            UpdateStripActions();
+        });
+        UpdateStripActions();
     }
 
     void SelectMatches()
@@ -428,13 +452,20 @@ struct HierarchyPanel::Impl
         for (int i = 0; i < cards->count(); ++i)
             cards->item(i)->setHidden(!text.isEmpty() &&
                 !cards->item(i)->text().contains(text, Qt::CaseInsensitive));
+        FitStrip();
     }
 
     /// A card is a big object icon with the name under it. Cards wrap into
     /// rows, so a short strip under the scene holds many objects.
     void BuildCards(QVBoxLayout* layout)
     {
-        cards = new QListWidget(widget);
+        cardRow = new QWidget(widget);
+        cardRow->setObjectName(QStringLiteral("SagaHierarchyCardRow"));
+        auto* row = new QHBoxLayout(cardRow);
+        cardRowLayout = row;
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(10);
+        cards = new QListWidget(cardRow);
         cards->setObjectName(QStringLiteral("SagaHierarchyCards"));
         cards->setViewMode(QListView::IconMode);
         cards->setFlow(QListView::LeftToRight);
@@ -450,8 +481,103 @@ struct HierarchyPanel::Impl
         SizeCards();
         cards->setSelectionMode(QAbstractItemView::ExtendedSelection);
         cards->setContextMenuPolicy(Qt::CustomContextMenu);
+        plainDelegate = cards->itemDelegate();
+        stripDelegate = new KitCardDelegate(cards);
+        row->addWidget(cards, 100);
+
+        // In the strip, what to do with the chosen object sits beside the
+        // cards, after a thin line, as in the editor design.
+        stripActions = new QWidget(cardRow);
+        stripActions->setObjectName(QStringLiteral("SagaHierarchyStripActions"));
+        auto* actions = new QHBoxLayout(stripActions);
+        actions->setContentsMargins(0, 0, 0, 0);
+        actions->setSpacing(10);
+        auto* divider = new QFrame(stripActions);
+        SetStyleRole(divider, "kitDivider");
+        divider->setFixedWidth(1);
+        actions->addWidget(divider);
+        auto* column = new QVBoxLayout();
+        column->setContentsMargins(0, 6, 0, 6);
+        column->setSpacing(2);
+        const auto addStripButton = [this, column](const char* name, const char* text, const char* tip,
+                                              EditorIcon icon)
+        {
+            auto* button = new QToolButton(stripActions);
+            button->setObjectName(QString::fromLatin1(name));
+            button->setText(QString::fromLatin1(text));
+            button->setToolTip(QString::fromLatin1(tip));
+            button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            button->setAutoRaise(true);
+            BindThemedIcon(button, [button](const QIcon& drawn) { button->setIcon(drawn); }, icon,
+                           EditorIconSurface::Theme, EditorIconColor::Mono);
+            column->addWidget(button, 0, Qt::AlignLeft);
+            return button;
+        };
+        stripDuplicate = addStripButton("SagaHierarchyStripDuplicate", "Duplicate",
+                                   "Make a copy of the chosen object (Ctrl+D)", EditorIcon::Duplicate);
+        stripDelete = addStripButton("SagaHierarchyStripDelete", "Delete",
+                                "Remove the chosen objects from the scene (Delete)", EditorIcon::Delete);
+        column->addStretch(1);
+        actions->addLayout(column);
+        stripActions->setVisible(false);
+        row->addWidget(stripActions);
+        // In the strip a few objects keep Duplicate and Delete right beside them.
+        row->addStretch(0);
+
         cards->setVisible(false);
-        layout->addWidget(cards);
+        cardRow->setVisible(false);
+        layout->addWidget(cardRow, 1);
+    }
+
+    /// The strip's cards take only the room they need, so Duplicate and
+    /// Delete sit right after the last one; many objects scroll sideways.
+    void FitStrip()
+    {
+        if (!cardRowLayout) return;
+        cardRowLayout->setStretch(2, stripView ? 1 : 0);
+        if (!stripView)
+        {
+            cards->setMaximumWidth(QWIDGETSIZE_MAX);
+            return;
+        }
+        int shown = 0;
+        for (int row = 0; row < cards->count(); ++row)
+            if (!cards->item(row)->isHidden()) ++shown;
+        const int card = KitCardDelegate::CardSize().width();
+        cards->setMaximumWidth(std::max(shown, 1) * card + 2 * cards->frameWidth() + 4);
+    }
+
+    /// Duplicate needs one chosen object; Delete takes any number.
+    void UpdateStripActions()
+    {
+        if (!stripDuplicate) return;
+        const bool any = !cards->selectedItems().isEmpty();
+        stripDuplicate->setEnabled(any && cards->selectedItems().size() == 1);
+        stripDelete->setEnabled(any);
+    }
+
+    /// One row of Kit-style cards that scrolls sideways, as the Kit's own
+    /// cards do under the scene.
+    void ShowStrip(bool on)
+    {
+        if (on) cardsBeforeStrip = cardView;
+        stripView = on;
+        sceneBox->setVisible(!on);
+        searchRow->setVisible(!on);
+        stripActions->setVisible(on);
+        widget->layout()->setContentsMargins(on ? QMargins(0, 0, 0, 0) : QMargins(4, 4, 4, 4));
+        cards->setItemDelegate(on ? static_cast<QAbstractItemDelegate*>(stripDelegate) : plainDelegate);
+        cards->setFrameShape(on ? QFrame::NoFrame : QFrame::StyledPanel);
+        cards->setSpacing(on ? 0 : 4);
+        cards->setWrapping(!on);
+        cards->setUniformItemSizes(on);
+        cards->setMouseTracking(on);
+        cards->setHorizontalScrollBarPolicy(on ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+        cards->setVerticalScrollBarPolicy(on ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+        SizeCards();
+        RefreshIcons();
+        FitStrip();
+        ShowCards(on || cardsBeforeStrip);
     }
 
     /// The card grid follows the panel's font, so names such as
@@ -459,6 +585,12 @@ struct HierarchyPanel::Impl
     void SizeCards()
     {
         if (!cards) return;
+        if (stripView)
+        {
+            cards->setIconSize(QSize(36, 36));
+            cards->setGridSize(KitCardDelegate::CardSize());
+            return;
+        }
         const QFontMetrics metrics(cards->font());
         const int icon = std::max(40, metrics.height() * 2 + 8);
         const int width = std::max(icon + 32, metrics.horizontalAdvance(QStringLiteral("MainCamera")) + 20);
@@ -471,6 +603,7 @@ struct HierarchyPanel::Impl
         cardView = on;
         if (on) SizeCards();
         cards->setVisible(on);
+        cardRow->setVisible(on);
         tree->setVisible(!on);
         // The network list explains rows of the tree; cards show no costs.
         ApplyNetworkCost();
@@ -721,6 +854,7 @@ struct HierarchyPanel::Impl
         }
         tree->expandAll();
         RefreshIcons();
+        FitStrip();
         ApplyNetworkCost();
         if (!searchBox->text().isEmpty()) ApplySearch(searchBox->text());
         // The selected object stays selected in the new rows.
@@ -896,13 +1030,20 @@ struct HierarchyPanel::Impl
             if (inserted) it->second = MakeEditorIcon(static_cast<EditorIcon>(icon.toInt()));
             item->setIcon(0, it->second);
         }
+        // The strip's cards are drawn big, as the Kit's are.
+        std::unordered_map<int, QIcon> big;
         for (int row = 0; row < cards->count(); ++row)
         {
             auto* card = cards->item(row);
             const QVariant icon = card->data(kIconRole);
             if (!icon.isValid()) continue;
-            auto [it, inserted] = drawn.try_emplace(icon.toInt());
-            if (inserted) it->second = MakeEditorIcon(static_cast<EditorIcon>(icon.toInt()));
+            auto& icons = stripView ? big : drawn;
+            auto [it, inserted] = icons.try_emplace(icon.toInt());
+            if (inserted)
+                it->second = stripView ? MakeEditorIcon(static_cast<EditorIcon>(icon.toInt()),
+                                                        EditorIconSurface::Theme,
+                                                        EditorIconColor::Category, 48)
+                                       : MakeEditorIcon(static_cast<EditorIcon>(icon.toInt()));
             card->setIcon(it->second);
         }
     }
@@ -1081,6 +1222,19 @@ void HierarchyPanel::SetCardView(bool cards)
 }
 
 bool HierarchyPanel::CardView() const noexcept { return m_impl->cardView; }
+
+void HierarchyPanel::SetStripView(bool strip)
+{
+    if (m_impl->stripView == strip) return;
+    m_impl->ShowStrip(strip);
+}
+
+bool HierarchyPanel::StripView() const noexcept { return m_impl->stripView; }
+
+void HierarchyPanel::SetSearchText(const std::string& text)
+{
+    m_impl->searchBox->setText(QString::fromStdString(text));
+}
 
 void HierarchyPanel::SetNetworkCostVisibility(NetworkCostVisibility visibility)
 {

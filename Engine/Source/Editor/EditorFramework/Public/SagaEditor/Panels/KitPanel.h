@@ -47,6 +47,12 @@ public:
     /// Runs an editor command by id; Packages opens the Packages panel.
     void SetCommandRunner(std::function<void(const std::string&)> run);
 
+    /// Quick puts the scene's objects in front of the Kit's tabs, so the
+    /// strip under the scene reads Objects, Kit, Assets, My Kit in one row.
+    /// The Kit tab stays the one shown.
+    void SetObjectsTab(bool on);
+    [[nodiscard]] bool ObjectsTab() const noexcept;
+
     /// Where My Kit keeps saved parts. Defaults to DefaultBackpackFolder().
     void SetBackpackFolder(const std::filesystem::path& folder);
     /// Where the Saga Assets catalog is. Defaults to the editor's content

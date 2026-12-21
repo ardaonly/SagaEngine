@@ -59,7 +59,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     quick.highlights = {"Scene, object cards and a simple Inspector",
                         "Ready-made parts and art in the Kit",
                         "Blocks you snap together, no code in the way"};
-    quick.defaultVisiblePanels = {kHierarchy, kKit, kViewport, kInspector};
+    quick.defaultVisiblePanels = {kKit, kViewport, kInspector};
     quick.defaultCommands = {kPlay, kSave};
     quick.densityPolicy = "comfortable";
     quick.diagnosticPolicy = "essential";
@@ -73,12 +73,13 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
                              "saga.command.view.code_box"};
     // The objects are cards in a strip under the scene, as in Scratch, so
     // the scene keeps the whole width between the window edge and the
-    // Inspector. The Kit is the tab beside them, as Scratch keeps its
+    // Inspector. The strip is the Kit with the objects as its first tab,
+    // so Objects, Kit, Assets and My Kit are one row, as Scratch keeps its
     // library next to the sprites. An opened Code Box sits between the
     // scene and the cards.
     quick.layout.groups = {{"right", {kInspector}, 280},
                            {"bottom", {kCodeBox, kGpuTimings, kReplay}, 260},
-                           {"bottom_strip", {kHierarchy, kKit}, 170}};
+                           {"bottom_strip", {kKit}, 170}};
     quick.layout.ownWindowPanels = {kPackages, kPerformance};
 
     EditorWorkMode balanced;

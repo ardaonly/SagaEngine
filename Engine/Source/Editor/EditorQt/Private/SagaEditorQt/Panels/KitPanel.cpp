@@ -8,6 +8,7 @@
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Kit/SagaAssets.h"
+#include "SagaEditor/Panels/HierarchyPanel.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
@@ -26,6 +27,9 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPixmap>
+#include <QPointer>
+#include <QSignalBlocker>
+#include <QStackedWidget>
 #include <QTabBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -33,6 +37,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -42,12 +47,14 @@ namespace SagaEditor
 {
 namespace
 {
-/// The tabs of the Kit, in the order they are shown.
+/// The tabs of the Kit. Each tab keeps its section in its tab data, so
+/// the Objects tab can come and go in front of them.
 enum Section : int
 {
     kSagaTab = 0,
     kAssetsTab = 1,
     kMineTab = 2,
+    kObjectsTab = 3,
 };
 
 constexpr int kKeyRole = Qt::UserRole + 1;
@@ -109,7 +116,17 @@ struct KitPanel::Impl
     QToolButton* save = nullptr;
     QToolButton* packages = nullptr;
     QLabel* caption = nullptr;
+    QFrame* divider = nullptr;
+    QStackedWidget* pages = nullptr;
     std::function<void(const std::string&)> runCommand;
+
+    /// In Quick the scene's objects are the first tab of the strip: the
+    /// same cards, selection, Duplicate and Delete as the Hierarchy's.
+    std::unique_ptr<HierarchyPanel> objects;
+    QPointer<QWidget> objectsPage;
+    /// What was typed in the search box on each tab.
+    std::map<int, QString> searchTexts;
+    int shownSection = kSagaTab;
 
     EditorDocumentWorkspace* workspace = nullptr;
     UndoRedoStack* journal = nullptr;
@@ -132,6 +149,8 @@ struct KitPanel::Impl
     {
         widget = new QWidget();
         widget->setObjectName("SagaKit");
+        // The tab row names the panel, so its dock shows no title bar.
+        widget->setProperty("sagaNamedByOwnTabs", true);
         auto* layout = new QVBoxLayout(widget);
         layout->setContentsMargins(6, 6, 6, 6);
         layout->setSpacing(6);
@@ -145,14 +164,17 @@ struct KitPanel::Impl
         sections->setDocumentMode(true);
         sections->setExpanding(false);
         sections->setDrawBase(false);
-        sections->addTab("Kit");
-        sections->addTab("Assets");
-        sections->addTab("My Kit");
-        sections->setTabToolTip(kSagaTab, "Ready-made parts with their behavior. Double-click to add one.");
-        sections->setTabToolTip(kAssetsTab, "Characters, props, models and backdrops to copy into your project.");
-        sections->setTabToolTip(kMineTab, "Parts you saved. They are here in every project.");
+        const auto addSection = [this](Section section, const char* title, const char* tip)
+        {
+            const int index = sections->addTab(QString::fromLatin1(title));
+            sections->setTabData(index, static_cast<int>(section));
+            sections->setTabToolTip(index, QString::fromLatin1(tip));
+        };
+        addSection(kSagaTab, "Kit", "Ready-made parts with their behavior. Double-click to add one.");
+        addSection(kAssetsTab, "Assets", "Characters, props, models and backdrops to copy into your project.");
+        addSection(kMineTab, "My Kit", "Parts you saved. They are here in every project.");
         top->addWidget(sections);
-        auto* divider = new QFrame(widget);
+        divider = new QFrame(widget);
         SetStyleRole(divider, "kitDivider");
         divider->setFixedSize(1, 18);
         top->addWidget(divider);
@@ -180,6 +202,9 @@ struct KitPanel::Impl
         search->setClearButtonEnabled(true);
         search->setMinimumWidth(160);
         search->setMaximumWidth(220);
+        auto* lens = search->addAction(QIcon(), QLineEdit::LeadingPosition);
+        BindThemedIcon(search, [lens](const QIcon& icon) { lens->setIcon(icon); }, EditorIcon::Search,
+                       EditorIconSurface::Theme, EditorIconColor::Mono);
         top->addWidget(search, 1);
         packages = new QToolButton(widget);
         packages->setObjectName("SagaKitPackages");
@@ -191,7 +216,9 @@ struct KitPanel::Impl
         top->addWidget(packages);
         layout->addLayout(top);
 
-        cards = new QListWidget(widget);
+        pages = new QStackedWidget(widget);
+        pages->setObjectName("SagaKitPages");
+        cards = new QListWidget(pages);
         cards->setObjectName("SagaKitCards");
         cards->setViewMode(QListWidget::IconMode);
         cards->setItemDelegate(new KitCardDelegate(cards));
@@ -208,7 +235,8 @@ struct KitPanel::Impl
         // in a tall column the cards wrap.
         cards->setFlow(QListView::LeftToRight);
         cards->installEventFilter(new KitWrapWatcher(cards));
-        layout->addWidget(cards, 1);
+        pages->addWidget(cards);
+        layout->addWidget(pages, 1);
 
         notice = new QLabel(widget);
         notice->setObjectName("SagaKitNotice");
@@ -219,7 +247,7 @@ struct KitPanel::Impl
 
 
         QObject::connect(search, &QLineEdit::textChanged, [this] { Populate(); });
-        QObject::connect(sections, &QTabBar::currentChanged, [this] { Populate(); });
+        QObject::connect(sections, &QTabBar::currentChanged, [this] { SwitchSection(); });
         QObject::connect(category, &QComboBox::currentIndexChanged, [this] { Populate(); });
         QObject::connect(cards, &QListWidget::itemActivated,
                          [this](QListWidgetItem* item) { Use(item->data(kKeyRole).toString().toStdString()); });
@@ -235,7 +263,80 @@ struct KitPanel::Impl
         BindThemedIcon(cards, [this](const QIcon&) { Populate(); }, EditorIcon::Part);
     }
 
-    ~Impl() { Detach(); }
+    ~Impl()
+    {
+        Detach();
+        // The objects' widget is a child of the Kit's. Stop the panel while
+        // its widget lives, then take the widget away with it.
+        if (objects && objectsPage)
+        {
+            objects->OnShutdown();
+            QWidget* page = objectsPage;
+            objects.reset();
+            delete page;
+        }
+        else (void)objects.release(); // Its widget is already gone with the Kit's.
+    }
+
+    // ─── Sections ────────────────────────────────────────────────────────────
+
+    [[nodiscard]] int Current() const
+    {
+        const int index = sections->currentIndex();
+        return index < 0 ? kSagaTab : sections->tabData(index).toInt();
+    }
+
+    void Show(Section section)
+    {
+        for (int index = 0; index < sections->count(); ++index)
+            if (sections->tabData(index).toInt() == section) sections->setCurrentIndex(index);
+    }
+
+    /// Each tab keeps its own search, so "Find in scene" never filters the Kit.
+    void SwitchSection()
+    {
+        const int section = Current();
+        if (section != shownSection)
+        {
+            searchTexts[shownSection] = search->text();
+            shownSection = section;
+            const QSignalBlocker blocker(search);
+            search->setText(searchTexts[section]);
+        }
+        Populate();
+    }
+
+    void ShowObjectsTab(bool on)
+    {
+        const bool shown = sections->count() > 0 && sections->tabData(0).toInt() == kObjectsTab;
+        if (on == shown) return;
+        if (on)
+        {
+            if (!objects)
+            {
+                objects = std::make_unique<HierarchyPanel>();
+                objects->SetStripView(true);
+                objects->SetDocumentWorkspace(workspace);
+                objects->SetSelectionManager(selection);
+                objects->SetUndoRedoStack(journal);
+                objects->OnInit();
+                objectsPage = objects->Widget();
+                objectsPage->setObjectName("SagaKitObjects");
+                pages->addWidget(objectsPage);
+            }
+            const QSignalBlocker blocker(sections);
+            sections->insertTab(0, "Objects");
+            sections->setTabData(0, static_cast<int>(kObjectsTab));
+            sections->setTabToolTip(0, "Every object in this scene. Click one to choose it.");
+        }
+        else
+        {
+            if (Current() == kObjectsTab) Show(kSagaTab);
+            const QSignalBlocker blocker(sections);
+            sections->removeTab(0);
+        }
+        SwitchSection();
+    }
 
     void Detach()
     {
@@ -344,8 +445,24 @@ struct KitPanel::Impl
 
     void Populate()
     {
+        const int tab = Current();
+        const bool onObjects = tab == kObjectsTab && objectsPage;
+        // The objects tab is the scene itself: no caption, kinds or Packages.
+        divider->setVisible(!onObjects);
+        caption->setVisible(!onObjects);
+        packages->setVisible(!onObjects);
+        search->setPlaceholderText(onObjects ? "Find in scene" : "Search the Kit");
+        if (onObjects)
+        {
+            category->setVisible(false);
+            ShowNotice({});
+            objects->SetSearchText(search->text().trimmed().toStdString());
+            pages->setCurrentWidget(objectsPage);
+            UpdateSave();
+            return;
+        }
+        pages->setCurrentWidget(cards);
         cards->clear();
-        const int tab = sections->currentIndex();
         category->setVisible(tab == kAssetsTab);
         caption->setText(tab == kSagaTab ? "Ready-to-use objects" :
                          tab == kAssetsTab ? "Models and pictures" : "Parts you saved");
@@ -384,9 +501,9 @@ struct KitPanel::Impl
 
     void UpdateSave()
     {
-        const bool canSave = sections->currentIndex() != kAssetsTab && !SelectedEntity().empty();
+        const bool canSave = Current() != kAssetsTab && !SelectedEntity().empty();
         // Saving belongs to My Kit, where the saved parts show.
-        save->setVisible(sections->currentIndex() == kMineTab);
+        save->setVisible(Current() == kMineTab);
         save->setEnabled(canSave);
     }
 
@@ -489,7 +606,7 @@ struct KitPanel::Impl
             return;
         }
         ReloadBackpack();
-        sections->setCurrentIndex(kMineTab);
+        Show(kMineTab);
         Populate();
         ShowNotice("Saved " + name + " to My Kit. It is there in every project.");
     }
@@ -508,7 +625,11 @@ void KitPanel::OnInit()
     m_impl->Populate();
 }
 
-void KitPanel::OnShutdown() { m_impl->Detach(); }
+void KitPanel::OnShutdown()
+{
+    m_impl->Detach();
+    if (m_impl->objects) m_impl->objects->OnShutdown();
+}
 
 void KitPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace)
 {
@@ -516,12 +637,17 @@ void KitPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace)
         m_impl->workspace->UnsubscribeChanges(m_impl->workspaceSubscription);
     m_impl->workspaceSubscription = EditorDocumentWorkspace::InvalidChangeSubscription;
     m_impl->workspace = workspace;
+    if (m_impl->objects) m_impl->objects->SetDocumentWorkspace(workspace);
     if (workspace)
         m_impl->workspaceSubscription = workspace->SubscribeChanges([impl = m_impl.get()] { impl->UpdateSave(); });
     m_impl->UpdateSave();
 }
 
-void KitPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept { m_impl->journal = journal; }
+void KitPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
+{
+    m_impl->journal = journal;
+    if (m_impl->objects) m_impl->objects->SetUndoRedoStack(journal);
+}
 
 void KitPanel::SetSelectionManager(SelectionManager* selection)
 {
@@ -529,6 +655,7 @@ void KitPanel::SetSelectionManager(SelectionManager* selection)
         m_impl->selection->Unsubscribe(m_impl->selectionSubscription);
     m_impl->selectionSubscribed = false;
     m_impl->selection = selection;
+    if (m_impl->objects) m_impl->objects->SetSelectionManager(selection);
     if (selection)
     {
         m_impl->selectionSubscription =
@@ -555,7 +682,14 @@ void KitPanel::SetSagaAssetsFolder(const std::filesystem::path& folder)
     m_impl->assetsFolder = folder;
     m_impl->assetsLoaded = false;
     m_impl->pictures.clear();
-    if (m_impl->sections->currentIndex() == kAssetsTab) m_impl->Populate();
+    if (m_impl->Current() == kAssetsTab) m_impl->Populate();
+}
+
+void KitPanel::SetObjectsTab(bool on) { m_impl->ShowObjectsTab(on); }
+
+bool KitPanel::ObjectsTab() const noexcept
+{
+    return m_impl->sections->count() > 0 && m_impl->sections->tabData(0).toInt() == kObjectsTab;
 }
 
 } // namespace SagaEditor

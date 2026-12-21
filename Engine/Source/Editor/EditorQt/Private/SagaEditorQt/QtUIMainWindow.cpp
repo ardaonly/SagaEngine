@@ -533,8 +533,11 @@ struct QtUIMainWindow::Impl
                         tabbed = true;
                         break;
                     }
+            // A panel whose own tab row names it (the Kit) needs no bar either.
+            const bool named = dock->widget() &&
+                dock->widget()->property("sagaNamedByOwnTabs").toBool();
             if (auto* bar = dynamic_cast<DockTitleBar*>(dock->titleBarWidget()))
-                bar->SetCollapsed(tabbed);
+                bar->SetCollapsed(tabbed || named);
         }
         for (QTabBar* tabs : window->findChildren<QTabBar*>(QString(),
                                                             Qt::FindDirectChildrenOnly))

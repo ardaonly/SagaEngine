@@ -65,6 +65,15 @@ public:
     /// fit a short strip under the scene (Quick). Off shows the tree.
     void SetCardView(bool cards);
     [[nodiscard]] bool CardView() const noexcept;
+    /// The objects as one row of Kit-style cards for the strip under the
+    /// scene, with Duplicate and Delete beside them and no scene picker or
+    /// search above them: the strip's own header holds the search. Off
+    /// returns to the panel's own rows.
+    void SetStripView(bool strip);
+    [[nodiscard]] bool StripView() const noexcept;
+    /// Shows only the objects whose name holds the text, as the panel's
+    /// own search box does.
+    void SetSearchText(const std::string& text);
 
     // ─── Network cost ─────────────────────────────────────────────────────────
     /// Once a second during Play the panel reads what each object really

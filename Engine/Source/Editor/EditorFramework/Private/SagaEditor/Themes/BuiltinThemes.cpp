@@ -179,6 +179,8 @@ QToolButton[kind="primaryArrow"]::menu-indicator { image: none; width: 0; }
 QFrame[role="kitDivider"] { background: {line}; border: 0; }
 QWidget#SagaKit QListWidget#SagaKitCards { background: {surface}; border: 0; }
 QToolButton#SagaKitPackages { color: {text}; }
+QWidget#SagaKit QListWidget#SagaHierarchyCards { background: {surface}; border: 0; }
+QWidget#SagaHierarchyStripActions QToolButton { color: {text}; padding: 4px 6px; }
 QFrame[role="sceneToolbar"] { background: {surface}; border: 0; border-bottom: 1px solid {line}; }
 QFrame[role="sceneDivider"] { background: {line}; border: 0; }
 QToolButton[kind="sceneTool"] { color: {text}; border: 1px solid transparent; padding: 4px 10px; font-weight: 500; }

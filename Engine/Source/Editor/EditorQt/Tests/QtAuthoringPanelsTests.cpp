@@ -1947,15 +1947,20 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
     ASSERT_NE(statusState, nullptr);
     EXPECT_EQ(statusState->text(), QStringLiteral("Ready"));
     auto* objectsDock = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.hierarchy"));
+    auto* kitDock = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.kit"));
     ASSERT_NE(objectsDock, nullptr);
-    auto* cards = objectsDock->findChild<QListWidget*>(QStringLiteral("SagaHierarchyCards"));
+    ASSERT_NE(kitDock, nullptr);
     auto* objectTree = objectsDock->findChild<QTreeWidget*>(QStringLiteral("SagaHierarchyTree"));
-    ASSERT_NE(cards, nullptr);
     ASSERT_NE(objectTree, nullptr);
-    EXPECT_EQ(owner.dockWidgetArea(objectsDock), Qt::BottomDockWidgetArea)
+    EXPECT_EQ(owner.dockWidgetArea(kitDock), Qt::BottomDockWidgetArea)
         << "Quick shows the objects in a strip under the scene";
-    EXPECT_TRUE(cards->isVisibleTo(objectsDock)) << "as cards";
-    EXPECT_FALSE(objectTree->isVisibleTo(objectsDock));
+    EXPECT_FALSE(objectsDock->isVisible()) << "the strip holds the objects; the tree waits in View";
+    auto* stripTabs = kitDock->findChild<QTabBar*>(QStringLiteral("SagaKitSections"));
+    ASSERT_NE(stripTabs, nullptr);
+    ASSERT_EQ(stripTabs->count(), 4);
+    EXPECT_EQ(stripTabs->tabText(0), QStringLiteral("Objects")) << "Objects, Kit, Assets and My Kit in one row";
+    EXPECT_NE(kitDock->findChild<QListWidget*>(QStringLiteral("SagaHierarchyCards")), nullptr)
+        << "as cards";
 
     full->click();
     QApplication::processEvents();
@@ -2008,7 +2013,7 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
         << "panels that share a side are named by tabs on top";
     EXPECT_EQ(owner.dockWidgetArea(objectsDock), Qt::LeftDockWidgetArea) << "Full Control keeps the tree on the left";
     EXPECT_TRUE(objectTree->isVisibleTo(objectsDock));
-    EXPECT_FALSE(cards->isVisibleTo(objectsDock));
+    EXPECT_FALSE(objectsDock->findChild<QListWidget*>(QStringLiteral("SagaHierarchyCards"))->isVisibleTo(objectsDock));
     EXPECT_NE(owner.findChild<QToolButton*>(QStringLiteral("SagaHierarchyAddButton")), nullptr);
 
     {
@@ -2311,6 +2316,50 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     save->click();
     EXPECT_EQ(cards->findItems(QStringLiteral("Door 2"), Qt::MatchExactly).size(), 1)
         << "a second save keeps the first";
+
+    // Quick: the scene's objects are the strip's first tab, so Objects,
+    // Kit, Assets and My Kit are one row. The Kit stays the tab shown.
+    sections->setCurrentIndex(0);
+    search->clear();
+    kit.SetObjectsTab(true);
+    EXPECT_TRUE(kit.ObjectsTab());
+    ASSERT_EQ(sections->count(), 4);
+    EXPECT_EQ(sections->tabText(0), QStringLiteral("Objects"));
+    EXPECT_EQ(sections->tabText(sections->currentIndex()), QStringLiteral("Kit"));
+    auto* objects = kit.Widget()->findChild<QListWidget*>("SagaHierarchyCards");
+    auto* duplicate = kit.Widget()->findChild<QToolButton*>("SagaHierarchyStripDuplicate");
+    ASSERT_NE(objects, nullptr);
+    ASSERT_NE(duplicate, nullptr);
+    sections->setCurrentIndex(0);
+    EXPECT_TRUE(objects->isVisibleTo(kit.Widget())) << "the objects are cards";
+    EXPECT_FALSE(cards->isVisibleTo(kit.Widget()));
+    EXPECT_EQ(search->placeholderText(), QStringLiteral("Find in scene"));
+    EXPECT_FALSE(kit.Widget()->findChild<QComboBox*>("SagaHierarchyScenePicker")->isVisibleTo(kit.Widget()))
+        << "the strip's header holds the search; nothing sits above the cards";
+    search->setText(QStringLiteral("door"));
+    const auto door = objects->findItems(QStringLiteral("Door"), Qt::MatchExactly);
+    const auto root = objects->findItems(QStringLiteral("Root"), Qt::MatchExactly);
+    ASSERT_EQ(door.size(), 1);
+    ASSERT_EQ(root.size(), 1);
+    EXPECT_FALSE(door.front()->isHidden());
+    EXPECT_TRUE(root.front()->isHidden()) << "Find in scene narrows the objects";
+    sections->setCurrentIndex(1);
+    EXPECT_TRUE(search->text().isEmpty()) << "each tab keeps its own search";
+    EXPECT_EQ(search->placeholderText(), QStringLiteral("Search the Kit"));
+    sections->setCurrentIndex(0);
+    EXPECT_EQ(search->text(), QStringLiteral("door"));
+    // Choosing a card chooses the object; Duplicate copies it in one step.
+    objects->setCurrentItem(door.front());
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", "door"));
+    EXPECT_TRUE(duplicate->isEnabled());
+    const auto before = scene->Entities().size();
+    duplicate->click();
+    EXPECT_EQ(scene->Entities().size(), before + 1);
+    journal.Undo();
+    EXPECT_EQ(scene->Entities().size(), before);
+    kit.SetObjectsTab(false);
+    ASSERT_EQ(sections->count(), 3);
+    EXPECT_EQ(sections->tabText(sections->currentIndex()), QStringLiteral("Kit"));
 
     kit.OnShutdown();
     fs::remove_all(backpack);
