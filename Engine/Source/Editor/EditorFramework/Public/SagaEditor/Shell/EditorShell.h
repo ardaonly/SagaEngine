@@ -131,6 +131,11 @@ private:
     void SyncStatusBar(RuntimePlayState runtimeState, const SceneDocument* scene);
     /// Shows why the last Play failed, once per Play session.
     void ReportPlayFailure();
+    /// Quick's Blocks page: the Code Box in place of the scene.
+    void ShowBlocksPage();
+    void LeaveBlocksPage();
+    /// The one selected object's name in the open scene, or empty.
+    [[nodiscard]] std::string SelectedObjectName() const;
     /// Ticks Single Player or Server + 2 Players in the Play menu.
     void SyncPlayChoice();
     /// Asks for a name and adds a 2D or 3D scene to the project, then shows it.

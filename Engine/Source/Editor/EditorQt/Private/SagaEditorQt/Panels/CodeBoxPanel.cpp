@@ -12,6 +12,8 @@
 #include "SagaEditor/VisualBlocks/BehaviorBlocksController.h"
 #include "SagaEditor/VisualBlocks/ControlledBlockEditController.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEditorQt/EditorIcons.h"
+#include "SagaEditorQt/EditorStyle.h"
 #include "SagaEditorQt/Panels/BehaviorBlocksCanvas.h"
 #include "SagaEditorQt/Panels/ReadOnlyBlocksWidget.h"
 
@@ -200,6 +202,18 @@ void SaveStackPositions(const std::filesystem::path& path, const std::map<std::s
 struct CodeBoxPanel::Impl
 {
     QWidget* widget = nullptr;
+    QWidget* strip = nullptr;
+    /// Quick's Blocks page: the header that takes the strip's place.
+    QWidget* pageHeader = nullptr;
+    QLabel* pageName = nullptr;
+    QToolButton* pageBack = nullptr;
+    QToolButton* pageSettings = nullptr;
+    QToolButton* pageBlocks = nullptr;
+    QToolButton* pageViewCode = nullptr;
+    std::function<void()> backToScene;
+    bool asPage = false;
+    bool presentedBlocksOnly = false;
+    QMargins dockMargins;
     QLabel* identity = nullptr;
     QLabel* state = nullptr;
     /// One tab per C# script of the project; a dot on the tab marks unsaved changes.
@@ -290,7 +304,8 @@ struct CodeBoxPanel::Impl
         layout->setSpacing(0);
         // One thin strip: the scripts as tabs, the state, then the view switch
         // and the "⋯" menu on the right.
-        auto* strip = new QWidget(widget);
+        BuildPageHeader(layout);
+        strip = new QWidget(widget);
         strip->setObjectName(QStringLiteral("CodeBoxStrip"));
         auto* toolbar = new QHBoxLayout(strip);
         toolbar->setContentsMargins(0, 0, 4, 0);
@@ -683,6 +698,115 @@ struct CodeBoxPanel::Impl
     // Blocks need room to read. A docked Code box that is shorter than a few
     // rows of blocks grows when the Blocks tab opens; a floating one is the
     // user's size and stays as it is.
+    void BuildPageHeader(QVBoxLayout* layout)
+    {
+        pageHeader = new QWidget(widget);
+        pageHeader->setObjectName(QStringLiteral("CodeBoxPageHeader"));
+        auto* column = new QVBoxLayout(pageHeader);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(0);
+        auto* row = new QHBoxLayout;
+        row->setContentsMargins(10, 6, 12, 0);
+        row->setSpacing(12);
+        pageBack = new QToolButton(pageHeader);
+        pageBack->setObjectName(QStringLiteral("CodeBoxBackToScene"));
+        pageBack->setText(QStringLiteral("Back to scene"));
+        pageBack->setToolTip(QStringLiteral("Show the scene again"));
+        pageBack->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        pageBack->setAutoRaise(true);
+        BindThemedIcon(pageBack, [button = pageBack](const QIcon& icon) { button->setIcon(icon); },
+                       EditorIcon::Visible, EditorIconSurface::Theme, EditorIconColor::Mono);
+        row->addWidget(pageBack);
+        auto* divider = new QFrame(pageHeader);
+        SetStyleRole(divider, "kitDivider");
+        divider->setFixedSize(1, 18);
+        row->addWidget(divider);
+        auto* icon = new QLabel(pageHeader);
+        icon->setPixmap(MakeEditorIcon(EditorIcon::BlockBehavior, EditorIconSurface::Theme,
+                                       EditorIconColor::Category, 24).pixmap(24, 24));
+        row->addWidget(icon);
+        pageName = new QLabel(pageHeader);
+        pageName->setObjectName(QStringLiteral("CodeBoxPageName"));
+        SetStyleRole(pageName, "pageTitle");
+        row->addWidget(pageName);
+        row->addSpacing(24);
+        pageSettings = new QToolButton(pageHeader);
+        pageSettings->setObjectName(QStringLiteral("CodeBoxPageSettings"));
+        pageSettings->setText(QStringLiteral("Settings"));
+        pageSettings->setToolTip(QStringLiteral("Back to the scene, with this object's settings"));
+        SetButtonKind(pageSettings, "inspectorTab");
+        row->addWidget(pageSettings);
+        pageBlocks = new QToolButton(pageHeader);
+        pageBlocks->setObjectName(QStringLiteral("CodeBoxPageBlocks"));
+        pageBlocks->setText(QStringLiteral("Blocks"));
+        pageBlocks->setCheckable(true);
+        pageBlocks->setChecked(true);
+        pageBlocks->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        SetButtonKind(pageBlocks, "inspectorTab");
+        BindThemedIcon(pageBlocks, [button = pageBlocks](const QIcon& icon) { button->setIcon(icon); },
+                       EditorIcon::BlockBehavior, EditorIconSurface::Theme, EditorIconColor::Category);
+        row->addWidget(pageBlocks);
+        row->addStretch(1);
+        pageViewCode = new QToolButton(pageHeader);
+        pageViewCode->setObjectName(QStringLiteral("CodeBoxViewRelatedCode"));
+        pageViewCode->setText(QStringLiteral("View related code"));
+        pageViewCode->setToolTip(QStringLiteral("Show the C# these blocks write beside them"));
+        pageViewCode->setCheckable(true);
+        pageViewCode->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        BindThemedIcon(pageViewCode, [button = pageViewCode](const QIcon& icon) { button->setIcon(icon); },
+                       EditorIcon::ScriptCSharp, EditorIconSurface::Theme, EditorIconColor::Category);
+        row->addWidget(pageViewCode, 0, Qt::AlignVCenter);
+        column->addLayout(row);
+        auto* rule = new QFrame(pageHeader);
+        SetStyleRole(rule, "inspectorRule");
+        rule->setFixedHeight(1);
+        column->addWidget(rule);
+        pageHeader->setVisible(false);
+        layout->addWidget(pageHeader);
+        const auto back = [this] { if (backToScene) backToScene(); };
+        QObject::connect(pageBack, &QToolButton::clicked, widget, back);
+        QObject::connect(pageSettings, &QToolButton::clicked, widget, back);
+        // Blocks is the page itself; pressing it again keeps it chosen.
+        QObject::connect(pageBlocks, &QToolButton::clicked, widget, [this] { pageBlocks->setChecked(true); });
+        QObject::connect(pageViewCode, &QToolButton::toggled, widget, [this](bool shown)
+        {
+            blockCanvas->SetCodePlacement(shown ? BlockCodePlacement::Beside : BlockCodePlacement::Hidden);
+            pageViewCode->setText(shown ? QStringLiteral("Hide code") : QStringLiteral("View related code"));
+        });
+    }
+
+    void PresentAsPage(const std::string& objectName, std::function<void()> back)
+    {
+        backToScene = std::move(back);
+        pageName->setText(QString::fromStdString(objectName));
+        if (asPage) return;
+        asPage = true;
+        // The page runs edge to edge under the toolbar.
+        dockMargins = widget->layout()->contentsMargins();
+        widget->layout()->setContentsMargins(0, 0, 0, 0);
+        strip->setVisible(false);
+        pageHeader->setVisible(true);
+        {
+            const QSignalBlocker blocker(pageViewCode);
+            pageViewCode->setChecked(false);
+            pageViewCode->setText(QStringLiteral("View related code"));
+        }
+        blockCanvas->SetPaletteSideList(true);
+        ShowView("blocks");
+    }
+
+    void PresentInDock()
+    {
+        if (!asPage) return;
+        asPage = false;
+        backToScene = nullptr;
+        widget->layout()->setContentsMargins(dockMargins);
+        pageHeader->setVisible(false);
+        strip->setVisible(true);
+        blockCanvas->SetPaletteSideList(false);
+        ShowView(presentedBlocksOnly ? std::string("blocks") : chosenView);
+    }
+
     void PresentWorkMode(const std::string& view, const std::string& blockDepth,
                          bool technicalDetails)
     {
@@ -691,6 +815,7 @@ struct CodeBoxPanel::Impl
         save->setVisible(technicalDetails);
         // Quick shows the blocks alone: no code or value tabs around them.
         const bool blocksOnly = view == "blocks" && !technicalDetails;
+        presentedBlocksOnly = blocksOnly;
         tabs->setTabVisible(tabs->indexOf(scriptingTab), !blocksOnly);
         tabs->setTabVisible(tabs->indexOf(blocks), !blocksOnly);
         viewSwitch->setVisible(!blocksOnly);
@@ -709,6 +834,8 @@ struct CodeBoxPanel::Impl
             presentedView = view;
             chosenView = view == "blocks" || view == "split" ? view : std::string("code");
         }
+        // The Blocks page stays on its blocks, with its code shown as the creator left it.
+        if (asPage) return;
         ShowView(blocksOnly ? std::string("blocks") : chosenView);
     }
 
@@ -1376,6 +1503,17 @@ void CodeBoxPanel::SetBlockLook(const std::string& look)
     else if (look == "puzzle") impl_->blockCanvas->SetTheme(BlockTheme::SoftPuzzle);
     else impl_->blockCanvas->FollowEditorTheme();
 }
+
+void CodeBoxPanel::PresentAsPage(const std::string& objectName, std::function<void()> backToScene)
+{
+    impl_->PresentAsPage(objectName, std::move(backToScene));
+}
+
+void CodeBoxPanel::PresentInDock() { impl_->PresentInDock(); }
+
+bool CodeBoxPanel::PresentedAsPage() const noexcept { return impl_->asPage; }
+
+void CodeBoxPanel::SetOpenPackages(std::function<void()> open) { impl_->blockCanvas->SetOpenPackages(std::move(open)); }
 
 void CodeBoxPanel::RequestDefinition() { impl_->StartLanguageRequest("definition", true); }
 void CodeBoxPanel::RequestReferences() { impl_->StartLanguageRequest("references", true); }

@@ -65,6 +65,9 @@ public:
                    UIDockArea         area)            override;
     void UndockPanel(const std::string& panelId)      override;
     void FocusPanel (const std::string& panelId)      override;
+    void ShowPanelAsPage(const std::string& panelId)  override;
+    void ShowScene()                                  override;
+    [[nodiscard]] std::string PagePanel() const       override;
     void SetPanelVisible(const std::string& panelId,
                          bool               visible)  override;
 

@@ -1013,7 +1013,8 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     chipsLayout_->setContentsMargins(14, 10, 14, 10);
     chipsLayout_->setSpacing(6);
     layout->addWidget(chips_);
-    layout->addWidget(Rule(this, ChromeFor(theme_).border));
+    chipsRule_ = Rule(this, ChromeFor(theme_).border);
+    layout->addWidget(chipsRule_);
 
     auto* splitter = new QSplitter(Qt::Vertical, this);
     split_ = splitter;
@@ -1024,10 +1025,16 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     bodyLayout->setContentsMargins(0, 0, 0, 0);
     bodyLayout->setSpacing(0);
     auto* paletteColumn = new QWidget(body);
+    paletteColumn_ = paletteColumn;
     paletteColumn->setFixedWidth(300);
     auto* paletteColumnLayout = new QVBoxLayout(paletteColumn);
     paletteColumnLayout->setContentsMargins(0, 0, 0, 0);
     paletteColumnLayout->setSpacing(0);
+    paletteTitle_ = new QLabel(QStringLiteral("Add a block"), paletteColumn);
+    paletteTitle_->setObjectName(QStringLiteral("SagaBlocksPaletteTitle"));
+    paletteTitle_->setContentsMargins(14, 14, 10, 0);
+    paletteTitle_->setVisible(false);
+    paletteColumnLayout->addWidget(paletteTitle_);
     paletteSearch_ = new QLineEdit(paletteColumn);
     paletteSearch_->setObjectName(QStringLiteral("SagaBlocksSearch"));
     paletteSearch_->setAccessibleName(QStringLiteral("Find a block"));
@@ -1051,6 +1058,26 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     paletteLayout_->setSpacing(6);
     paletteLayout_->setAlignment(Qt::AlignTop);
     paletteScroll_->setWidget(palette_);
+    // The side list: the categories beside the blocks, as in Quick.
+    categoryList_ = new QWidget(paletteColumn);
+    categoryList_->setObjectName(QStringLiteral("SagaBlocksCategoryList"));
+    categoryList_->setAttribute(Qt::WA_StyledBackground);
+    categoryList_->setFixedWidth(144);
+    categoryListLayout_ = new QVBoxLayout(categoryList_);
+    categoryListLayout_->setContentsMargins(0, 8, 0, 8);
+    categoryListLayout_->setSpacing(0);
+    categoryListLayout_->setAlignment(Qt::AlignTop);
+    categoryList_->setVisible(false);
+    addPackage_ = new QToolButton(paletteColumn);
+    addPackage_->setObjectName(QStringLiteral("SagaBlocksAddPackage"));
+    addPackage_->setText(QStringLiteral("Add package"));
+    addPackage_->setToolTip(QStringLiteral("Get more blocks from a package"));
+    addPackage_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    addPackage_->setAutoRaise(true);
+    addPackage_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    addPackage_->setIcon(MakeEditorIcon(EditorIcon::Package, EditorIconSurface::Theme, EditorIconColor::Category));
+    addPackage_->setVisible(false);
+    QObject::connect(addPackage_, &QToolButton::clicked, this, [this] { if (openPackages_) openPackages_(); });
     eventsScroll_ = new QScrollArea(body);
     eventsScroll_->setWidgetResizable(true);
     eventsScroll_->setFrameShape(QFrame::NoFrame);
@@ -1063,7 +1090,13 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     eventsLayout_->setContentsMargins(22, 22, 22, 22);
     eventsLayout_->setSpacing(18);
     eventsScroll_->setWidget(events_);
-    paletteColumnLayout->addWidget(paletteScroll_, 1);
+    auto* paletteRow = new QHBoxLayout;
+    paletteRow->setContentsMargins(0, 0, 0, 0);
+    paletteRow->setSpacing(0);
+    paletteRow->addWidget(categoryList_);
+    paletteRow->addWidget(paletteScroll_, 1);
+    paletteColumnLayout->addLayout(paletteRow, 1);
+    paletteColumnLayout->addWidget(addPackage_);
     bodyLayout->addWidget(paletteColumn);
     bodyLayout->addWidget(Rule(body, ChromeFor(theme_).border, true));
     bodyLayout->addWidget(eventsScroll_, 1);
@@ -1213,12 +1246,36 @@ void BehaviorBlocksCanvas::FollowEditorTheme()
 void BehaviorBlocksCanvas::SetPaletteCategory(const std::string& category)
 {
     paletteCategory_ = category;
-    for (auto* chip : chips_->findChildren<QToolButton*>())
-    {
-        const QSignalBlocker blocker(chip);
-        chip->setChecked(chip->property("category").toString().toStdString() == category);
-    }
+    for (QWidget* holder : {chips_, categoryList_})
+        for (auto* chip : holder->findChildren<QToolButton*>())
+        {
+            const QSignalBlocker blocker(chip);
+            chip->setChecked(chip->property("category").toString().toStdString() == category);
+        }
     BuildPalette();
+}
+
+void BehaviorBlocksCanvas::SetPaletteSideList(bool sideList)
+{
+    if (sideList_ == sideList) return;
+    sideList_ = sideList;
+    chips_->setVisible(!sideList);
+    chipsRule_->setVisible(!sideList);
+    categoryList_->setVisible(sideList);
+    paletteTitle_->setVisible(sideList);
+    paletteColumn_->setFixedWidth(sideList ? 420 : 300);
+    addPackage_->setVisible(sideList && openPackages_);
+    paletteSearch_->setPlaceholderText(sideList ? QStringLiteral("Search blocks")
+                                                : QStringLiteral("Find a block, such as move or score"));
+    // The list always has one category open, the events first.
+    if (sideList && paletteCategory_.empty()) paletteCategory_ = kCategoryIds[kEvents];
+    Rebuild();
+}
+
+void BehaviorBlocksCanvas::SetOpenPackages(std::function<void()> open)
+{
+    openPackages_ = std::move(open);
+    addPackage_->setVisible(sideList_ && openPackages_);
 }
 
 void BehaviorBlocksCanvas::Select(const std::string& blockId)
@@ -1480,6 +1537,13 @@ void BehaviorBlocksCanvas::ApplyChrome()
     static_cast<DotCanvas*>(events_)->SetColors(chrome.canvas, chrome.dots);
     footerTitle_->setFont(SansFont(11, 600));
     footerTitle_->setText(FooterTitle(sourceName_));
+    paletteTitle_->setFont(SansFont(14, 600));
+    categoryList_->setStyleSheet(QStringLiteral("QWidget#SagaBlocksCategoryList { background: %1;"
+        " border-right: 1px solid %2; }").arg(chrome.footer.name(), border));
+    addPackage_->setFont(SansFont(12, 600));
+    addPackage_->setStyleSheet(QStringLiteral("QToolButton { color: %1; border: 0; border-top: 1px solid %2;"
+        " padding: 10px 14px; text-align: left; } QToolButton:hover { background: %3; }")
+        .arg(text, border, chrome.footer.name()));
     footerNote_->setFont(SansFont(11, 400));
     highlighter_->SetDark(chrome.dark);
     status_->setStyleSheet(QStringLiteral("color: %1;").arg(muted));
@@ -1488,6 +1552,10 @@ void BehaviorBlocksCanvas::ApplyChrome()
 void BehaviorBlocksCanvas::BuildChips()
 {
     ClearLayout(chipsLayout_);
+    ClearLayout(categoryListLayout_);
+    QWidget* const holder = sideList_ ? categoryList_ : chips_;
+    QLayout* const target = sideList_ ? static_cast<QLayout*>(categoryListLayout_) : chipsLayout_;
+    const auto chrome = ChromeFor(theme_);
     // A package's category gets a chip only once the package gives the palette blocks.
     bool physics = false;
     for (const auto& entry : projection_.palette)
@@ -1498,7 +1566,7 @@ void BehaviorBlocksCanvas::BuildChips()
     for (int category = 0; category < kCode; ++category)
     {
         if (category == kPhysics && !physics) continue;
-        auto* chip = new QToolButton(chips_);
+        auto* chip = new QToolButton(holder);
         chip->setObjectName(QStringLiteral("saga.blocks.chip.%1").arg(QString::fromLatin1(kCategoryIds[category])));
         chip->setProperty("category", QString::fromLatin1(kCategoryIds[category]));
         chip->setText(QString::fromLatin1(kCategoryNames[category]));
@@ -1507,7 +1575,8 @@ void BehaviorBlocksCanvas::BuildChips()
         chip->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         chip->setFont(SansFont(12, 500));
         chip->setToolTip(QStringLiteral("Show only %1 blocks in the palette").arg(QString::fromLatin1(kCategoryNames[category])));
-        QPixmap marker(14, 14);
+        // In the side list the marker keeps a gap before the name.
+        QPixmap marker(sideList_ ? 26 : 14, 14);
         marker.setDevicePixelRatio(2.0);
         marker.fill(Qt::transparent);
         {
@@ -1519,7 +1588,7 @@ void BehaviorBlocksCanvas::BuildChips()
             else painter.drawRect(QRectF(0, 0, 7, 7));
         }
         chip->setIcon(QIcon(marker));
-        chip->setIconSize(QSize(7, 7));
+        chip->setIconSize(QSize(sideList_ ? 13 : 7, 7));
         QString style;
         switch (theme_)
         {
@@ -1537,10 +1606,21 @@ void BehaviorBlocksCanvas::BuildChips()
                 " border-radius: 3px; padding: 4px 8px; } QToolButton:checked { border-color: #C8CCD3; }");
             break;
         }
+        if (sideList_)
+        {
+            // A plain list row: the open category is marked by a line on its left.
+            style = QStringLiteral("QToolButton { background: transparent; color: %1; border: 0;"
+                " border-left: 2px solid transparent; padding: 7px 10px; text-align: left; }"
+                " QToolButton:hover { color: %2; }"
+                " QToolButton:checked { background: %3; color: %2; border-left-color: %4; font-weight: 600; }")
+                .arg(chrome.muted.name(), chrome.text.name(), chrome.panel.name(), chrome.accent.name());
+            chip->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            chip->setToolTip(QStringLiteral("Show the %1 blocks").arg(QString::fromLatin1(kCategoryNames[category])));
+        }
         chip->setStyleSheet(style);
         QObject::connect(chip, &QToolButton::clicked, this, [this, id = std::string(kCategoryIds[category])](bool checked)
-        { SetPaletteCategory(checked ? id : std::string{}); });
-        chipsLayout_->addWidget(chip);
+        { SetPaletteCategory(checked || sideList_ ? id : std::string{}); });
+        target->addWidget(chip);
     }
 }
 
@@ -1799,13 +1879,31 @@ void BehaviorBlocksCanvas::BuildPalette()
     const auto chrome = ChromeFor(theme_);
     const auto heading = [&](int category)
     {
+        // The side list already names the category.
+        if (sideList_) return;
         auto* label = new QLabel(QString::fromLatin1(kCategoryNames[category]).toUpper(), palette_);
         label->setFont(SansFont(11, 600));
         label->setStyleSheet(QStringLiteral("color: %1; margin-top: 8px;").arg(CategoryColor(theme_, category).name()));
         paletteLayout_->addWidget(label);
     };
+    // A search in the side list looks through every category.
     const auto shows = [&](int category)
-    { return paletteCategory_.empty() || paletteCategory_ == kCategoryIds[category]; };
+    {
+        return paletteCategory_.empty() || (sideList_ && !paletteFilter_.isEmpty()) ||
+            paletteCategory_ == kCategoryIds[category];
+    };
+    // In the side list each block fills the row and ends with a +.
+    const auto addPlus = [&](QPushButton* button, QHBoxLayout* row, const QColor& color)
+    {
+        if (!sideList_) return;
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        row->addStretch(1);
+        auto* plus = new QLabel(QStringLiteral("+"), button);
+        plus->setObjectName(QStringLiteral("SagaBlocksPaletteAdd"));
+        plus->setFont(SansFont(16, 500));
+        plus->setStyleSheet(QStringLiteral("color: %1; padding-left: 8px;").arg(color.name()));
+        row->addWidget(plus);
+    };
     const auto found = [&](const QString& text)
     { return paletteFilter_.isEmpty() || text.contains(paletteFilter_, Qt::CaseInsensitive); };
     const auto matches = [&](const BehaviorBlockTemplate& entry)
@@ -1841,9 +1939,11 @@ void BehaviorBlocksCanvas::BuildPalette()
                     row->addSpacing(7);
                 }
                 AddTokens(row, entry, {{"w", EventLabel(missing).toStdString(), -1}}, {}, {}, kEvents, true, false);
+                addPlus(entry, row, look.text);
                 QObject::connect(entry, &QPushButton::clicked, this, [this, name = type.type, missing]
                 { (void)Apply({.kind = "addEvent", .typeName = name, .event = missing}); });
-                paletteLayout_->addWidget(entry, 0, Qt::AlignLeft);
+                if (sideList_) paletteLayout_->addWidget(entry);
+                else paletteLayout_->addWidget(entry, 0, Qt::AlignLeft);
             }
         if (!headed && !paletteCategory_.empty() && paletteFilter_.isEmpty())
         {
@@ -1902,8 +2002,10 @@ void BehaviorBlocksCanvas::BuildPalette()
         // An if with an else reads differently from a plain if.
         if (entry.bodies > 1) tokens.push_back({"kw", theme_ == BlockTheme::CodeLine ? " ... else" : "... else", -1});
         AddTokens(row, button, tokens, entry.templateId, entry.inputs, entryCategory, false, false);
+        addPlus(button, row, look.text);
         QObject::connect(button, &QPushButton::clicked, this, [this, id = entry.templateId] { (void)AddFromPalette(id); });
-        target->addWidget(button, 0, Qt::AlignLeft);
+        if (sideList_) target->addWidget(button);
+        else target->addWidget(button, 0, Qt::AlignLeft);
     };
     for (const BehaviorBlockTemplate* entry : everyday)
         addEntry(*entry);

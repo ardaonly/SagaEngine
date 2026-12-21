@@ -1671,6 +1671,81 @@ TEST(QtAuthoringPanelsTests, RestoredFloatingDockIsClampedToReachableScreen)
     EXPECT_TRUE(available.intersects(dock->frameGeometry()));
 }
 
+TEST(QtAuthoringPanelsTests, APanelShownAsThePageTakesTheSceneAndGivesItBack)
+{
+    (void)Application();
+    QMainWindow owner;
+    owner.resize(1200, 800);
+    auto* stack = new QStackedWidget(&owner);
+    owner.setCentralWidget(stack);
+    SagaEditor::QtUIMainWindow window(owner, *stack);
+    auto* scene = new QLabel(QStringLiteral("Scene"));
+    auto* inspector = new QLabel(QStringLiteral("Inspector"));
+    auto* blocks = new QLabel(QStringLiteral("Blocks"));
+    window.DockPanel(scene, "saga.panel.viewport", "Scene", SagaEditor::UIDockArea::Center);
+    window.DockPanel(inspector, "saga.panel.inspector", "Inspector", SagaEditor::UIDockArea::Right);
+    window.DockPanel(blocks, "saga.panel.code_box", "Code Box", SagaEditor::UIDockArea::Bottom);
+    window.SetPanelVisible("saga.panel.code_box", false);
+    owner.show();
+    QApplication::processEvents();
+    ASSERT_TRUE(window.PagePanel().empty());
+
+    window.ShowPanelAsPage("saga.panel.code_box");
+    QApplication::processEvents();
+    EXPECT_EQ(window.PagePanel(), "saga.panel.code_box");
+    EXPECT_TRUE(blocks->isVisible()) << "the Code Box fills the page";
+    EXPECT_FALSE(scene->isVisible());
+    EXPECT_FALSE(inspector->isVisible());
+    // A panel hidden while the page shows stays hidden once the scene is back.
+    window.SetPanelVisible("saga.panel.inspector", false);
+    window.ShowScene();
+    QApplication::processEvents();
+    EXPECT_TRUE(window.PagePanel().empty());
+    EXPECT_TRUE(scene->isVisible());
+    EXPECT_FALSE(blocks->isVisible()) << "the Code Box goes back to its closed dock";
+    EXPECT_FALSE(inspector->isVisible());
+    EXPECT_EQ(owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.code_box"))->widget(), blocks);
+
+    window.SetPanelVisible("saga.panel.inspector", true);
+    window.ShowPanelAsPage("saga.panel.code_box");
+    window.FocusPanel("saga.panel.inspector");
+    QApplication::processEvents();
+    EXPECT_TRUE(window.PagePanel().empty()) << "another panel brings the scene back";
+    EXPECT_TRUE(inspector->isVisible());
+    EXPECT_TRUE(scene->isVisible());
+}
+
+TEST(QtAuthoringPanelsTests, CodeBoxAsQuicksBlocksPageNamesTheObjectAndGoesBack)
+{
+    (void)Application();
+    SagaEditor::CodeBoxPanel panel;
+    panel.OnInit();
+    QWidget* root = panel.Widget();
+    auto* header = root->findChild<QWidget*>(QStringLiteral("CodeBoxPageHeader"));
+    ASSERT_NE(header, nullptr);
+    EXPECT_FALSE(header->isVisibleTo(root)) << "a docked Code Box keeps its own strip";
+    int back = 0;
+    panel.PresentAsPage("Door", [&back] { ++back; });
+    EXPECT_TRUE(panel.PresentedAsPage());
+    EXPECT_TRUE(header->isVisibleTo(root));
+    EXPECT_FALSE(root->findChild<QWidget*>(QStringLiteral("CodeBoxStrip"))->isVisibleTo(root));
+    EXPECT_EQ(root->findChild<QLabel*>(QStringLiteral("CodeBoxPageName"))->text(), QStringLiteral("Door"));
+    EXPECT_TRUE(root->findChild<QWidget*>(QStringLiteral("SagaBlocksCategoryList"))->isVisibleTo(root))
+        << "the palette lists its categories beside the blocks";
+    auto* footer = root->findChild<QWidget*>(QStringLiteral("SagaBlocksFooter"));
+    EXPECT_FALSE(footer->isVisibleTo(root));
+    root->findChild<QToolButton*>(QStringLiteral("CodeBoxViewRelatedCode"))->click();
+    EXPECT_TRUE(footer->isVisibleTo(root)) << "View related code shows the C# beside the blocks";
+    root->findChild<QToolButton*>(QStringLiteral("CodeBoxBackToScene"))->click();
+    root->findChild<QToolButton*>(QStringLiteral("CodeBoxPageSettings"))->click();
+    EXPECT_EQ(back, 2);
+    panel.PresentInDock();
+    EXPECT_FALSE(panel.PresentedAsPage());
+    EXPECT_FALSE(header->isVisibleTo(root));
+    EXPECT_TRUE(root->findChild<QWidget*>(QStringLiteral("CodeBoxStrip"))->isVisibleTo(root));
+    EXPECT_FALSE(root->findChild<QWidget*>(QStringLiteral("SagaBlocksCategoryList"))->isVisibleTo(root));
+}
+
 TEST(QtAuthoringPanelsTests, OpeningBlocksGivesAShortDockedCodeBoxRoom)
 {
     (void)Application();

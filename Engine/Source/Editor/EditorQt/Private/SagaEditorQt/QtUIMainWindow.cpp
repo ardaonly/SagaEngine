@@ -298,6 +298,13 @@ struct QtUIMainWindow::Impl
     QTimer*                                       dockChromeTimer = nullptr;
     QFrame*                                       toast = nullptr;
     QLabel*                                       toastText = nullptr;
+    /// A panel shown as the whole page, as Quick's Blocks page: the host it
+    /// sits in, its content while it is there, and the docks it hid with
+    /// whether each showed, so the scene comes back as it was.
+    QWidget*                                      pageHost = nullptr;
+    std::string                                   pagePanelId;
+    QPointer<QWidget>                             pageContent;
+    std::vector<std::pair<QPointer<QDockWidget>, bool>> pageDocks;
     QTimer*                                       toastTimer = nullptr;
     std::unordered_map<std::string, std::vector<QAction*>> commandActions;
     QAction* playAction = nullptr; ///< The primary toolbar button: Play, or Stop while playing.
@@ -605,8 +612,80 @@ struct QtUIMainWindow::Impl
         }
     }
 
+    void ShowPage(const std::string& panelId)
+    {
+        if (pagePanelId == panelId) return;
+        LeavePage();
+        const auto dock = dockMap.find(panelId);
+        if (dock == dockMap.end() || !dock->second->widget()) return;
+        if (!pageHost)
+        {
+            pageHost = new QWidget();
+            pageHost->setObjectName(QStringLiteral("SagaEditorPage"));
+            auto* layout = new QVBoxLayout(pageHost);
+            layout->setContentsMargins(0, 0, 0, 0);
+            layout->setSpacing(0);
+        }
+        pagePanelId = panelId;
+        pageDocks.clear();
+        for (const auto& [id, other] : dockMap)
+        {
+            pageDocks.emplace_back(other, other->isVisible());
+            other->hide();
+        }
+        pageContent = dock->second->widget();
+        pageHost->layout()->addWidget(pageContent);
+        pageContent->show();
+        if (centralStack)
+        {
+            if (centralStack->indexOf(pageHost) < 0) centralStack->addWidget(pageHost);
+            centralStack->setCurrentWidget(pageHost);
+        }
+        else
+        {
+            if (QWidget* scene = window->takeCentralWidget()) scene->hide();
+            window->setCentralWidget(pageHost);
+            pageHost->show();
+        }
+    }
+
+    void LeavePage()
+    {
+        if (pagePanelId.empty()) return;
+        const auto dock = dockMap.find(pagePanelId);
+        if (pageContent && dock != dockMap.end()) dock->second->setWidget(pageContent);
+        if (centralStack)
+        {
+            if (centralWidget) centralStack->setCurrentWidget(centralWidget);
+        }
+        else if (window->centralWidget() == pageHost)
+        {
+            // The window keeps the page host, unshown, for the next page.
+            (void)window->takeCentralWidget();
+            pageHost->hide();
+            if (centralWidget)
+            {
+                window->setCentralWidget(centralWidget);
+                centralWidget->show();
+            }
+        }
+        for (auto& [other, shown] : pageDocks)
+            if (other) other->setVisible(shown);
+        pageDocks.clear();
+        pageContent = nullptr;
+        pagePanelId.clear();
+        if (dockChromeTimer) ScheduleDockChrome();
+    }
+
     ~Impl()
     {
+        LeavePage();
+        if (pageHost)
+        {
+            if (centralStack) centralStack->removeWidget(pageHost);
+            delete pageHost;
+            pageHost = nullptr;
+        }
         // The product window survives ReturnHome. Disconnect the editor before
         // restoring its menu bar or removing docks that can still emit signals.
         delete editorContext;
@@ -1242,6 +1321,7 @@ void QtUIMainWindow::SetCommandChecked(const std::string& commandId, bool checke
 
 void QtUIMainWindow::ResetWorkspaceLayout()
 {
+    m_impl->LeavePage();
     const auto place = [this](const char* id, Qt::DockWidgetArea area)
     {
         const auto it = m_impl->dockMap.find(id);
@@ -1266,6 +1346,7 @@ void QtUIMainWindow::ResetWorkspaceLayout()
 
 void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
 {
+    m_impl->LeavePage();
     if (layout.groups.empty())
     {
         ResetWorkspaceLayout();
@@ -1519,6 +1600,13 @@ void QtUIMainWindow::UndockPanel(const std::string& panelId)
 
 void QtUIMainWindow::FocusPanel(const std::string& panelId)
 {
+    // Another panel brings the scene back; the page's own panel is already in view.
+    if (!m_impl->pagePanelId.empty() && panelId != m_impl->pagePanelId) m_impl->LeavePage();
+    if (panelId == m_impl->pagePanelId)
+    {
+        if (m_impl->pageContent) m_impl->pageContent->setFocus();
+        return;
+    }
     auto it = m_impl->dockMap.find(panelId);
     if (it != m_impl->dockMap.end())
     {
@@ -1537,6 +1625,21 @@ void QtUIMainWindow::FocusPanel(const std::string& panelId)
 
 void QtUIMainWindow::SetPanelVisible(const std::string& panelId, bool visible)
 {
+    // Over a page, a dock is shown or hidden once the scene is back.
+    if (!m_impl->pagePanelId.empty())
+    {
+        if (panelId == m_impl->pagePanelId)
+        {
+            if (!visible) m_impl->LeavePage();
+            else return;
+        }
+        else
+        {
+            for (auto& [dock, shown] : m_impl->pageDocks)
+                if (dock && dock->objectName().toStdString() == panelId) shown = visible;
+            if (m_impl->dockMap.count(panelId)) return;
+        }
+    }
     auto dockIt = m_impl->dockMap.find(panelId);
     if (dockIt != m_impl->dockMap.end())
     {
@@ -1553,14 +1656,23 @@ void QtUIMainWindow::SetPanelVisible(const std::string& panelId, bool visible)
 
 // ─── Layout Persistence ───────────────────────────────────────────────────────
 
+void QtUIMainWindow::ShowPanelAsPage(const std::string& panelId) { m_impl->ShowPage(panelId); }
+
+void QtUIMainWindow::ShowScene() { m_impl->LeavePage(); }
+
+std::string QtUIMainWindow::PagePanel() const { return m_impl->pagePanelId; }
+
 std::vector<uint8_t> QtUIMainWindow::SaveState() const
 {
+    // A page is a moment, not a layout: the saved layout is the scene's.
+    m_impl->LeavePage();
     const QByteArray raw = m_impl->window->saveState();
     return std::vector<uint8_t>(raw.begin(), raw.end());
 }
 
 bool QtUIMainWindow::RestoreState(const std::vector<uint8_t>& state)
 {
+    m_impl->LeavePage();
     const QByteArray raw(reinterpret_cast<const char*>(state.data()),
                          static_cast<qsizetype>(state.size()));
     if (!m_impl->window->restoreState(raw)) return false;

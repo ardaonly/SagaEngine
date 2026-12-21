@@ -505,3 +505,51 @@ TEST(BehaviorBlocksCanvasTests, CodeReadsInTheSameColorsBeforeAndAfterTheScriptT
     const QFont font = SagaEditor::CodeFont(13);
     EXPECT_TRUE(font.fixedPitch());
 }
+
+TEST(BehaviorBlocksCanvasTests, QuicksPaletteListsTheCategoriesBesideTheBlocks)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    bool packagesOpened = false;
+    canvas.SetOpenPackages([&packagesOpened] { packagesOpened = true; });
+    canvas.SetPaletteSideList(true);
+
+    auto* list = Find<QWidget>(canvas, QStringLiteral("SagaBlocksCategoryList"));
+    ASSERT_NE(list, nullptr);
+    EXPECT_TRUE(list->isVisibleTo(&canvas));
+    EXPECT_FALSE(Find<QWidget>(canvas, QStringLiteral("SagaBlocksChips"))->isVisibleTo(&canvas));
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Add a block")));
+    // One category at a time, the events first.
+    auto* events = list->findChild<QToolButton*>(QStringLiteral("saga.blocks.chip.Events"));
+    ASSERT_NE(events, nullptr);
+    EXPECT_TRUE(events->isChecked());
+    EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.event.Door.OnStart")), nullptr);
+    EXPECT_EQ(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate")), nullptr);
+    EXPECT_FALSE(canvas.findChildren<QLabel*>(QStringLiteral("SagaBlocksPaletteAdd")).isEmpty())
+        << "each block in the list ends with a +";
+
+    list->findChild<QToolButton*>(QStringLiteral("saga.blocks.chip.Motion"))->click();
+    ASSERT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate")), nullptr);
+    EXPECT_EQ(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.event.Door.OnStart")), nullptr);
+    list->findChild<QToolButton*>(QStringLiteral("saga.blocks.chip.Motion"))->click();
+    EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate")), nullptr)
+        << "pressing the open category again keeps it open";
+
+    // A search looks through every category.
+    canvas.SetPaletteFilter(QStringLiteral("show"));
+    EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.looks.visible")), nullptr);
+    canvas.SetPaletteFilter({});
+
+    auto* addPackage = Find<QToolButton>(canvas, QStringLiteral("SagaBlocksAddPackage"));
+    ASSERT_NE(addPackage, nullptr);
+    EXPECT_TRUE(addPackage->isVisibleTo(&canvas));
+    addPackage->click();
+    EXPECT_TRUE(packagesOpened);
+
+    canvas.SetPaletteSideList(false);
+    EXPECT_FALSE(list->isVisibleTo(&canvas));
+    EXPECT_TRUE(Find<QWidget>(canvas, QStringLiteral("SagaBlocksChips"))->isVisibleTo(&canvas));
+    EXPECT_NE(Find<QToolButton>(canvas, QStringLiteral("saga.blocks.chip.Motion")), nullptr);
+}

@@ -98,6 +98,13 @@ public:
     void EditNote(const std::string& blockId, const std::string& current);
     /// Shows only palette blocks whose words, description or C# contain `text`.
     void SetPaletteFilter(const QString& text);
+    /// Quick's palette: "Add a block" over the search, the categories as a
+    /// list beside the blocks, one category at a time, and a + on each block.
+    /// Off, the categories are chips over the canvas.
+    void SetPaletteSideList(bool sideList);
+    [[nodiscard]] bool PaletteSideList() const noexcept { return sideList_; }
+    /// Shows "Add package" under the side list's blocks; empty hides it.
+    void SetOpenPackages(std::function<void()> open);
 
     /// Where the creator dragged each event's stack of blocks on the canvas,
     /// by event id. Events without a place stay in the column on the left.
@@ -142,6 +149,14 @@ private:
     BlockCodePlacement codePlacement_ = BlockCodePlacement::Below;
     BlockDepth depth_ = BlockDepth::Mixed;
     bool moreControlOpen_ = false;
+    bool sideList_ = false;
+    std::function<void()> openPackages_;
+    QWidget* paletteColumn_ = nullptr;
+    QLabel* paletteTitle_ = nullptr;
+    QWidget* categoryList_ = nullptr;
+    QVBoxLayout* categoryListLayout_ = nullptr;
+    QToolButton* addPackage_ = nullptr;
+    QWidget* chipsRule_ = nullptr;
     std::string paletteCategory_;
     QString paletteFilter_;
     QLineEdit* paletteSearch_ = nullptr;

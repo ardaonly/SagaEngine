@@ -5,6 +5,7 @@
 #include "SagaEditor/Panels/IPanel.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -64,6 +65,16 @@ public:
     /// How blocks are drawn: "" follows the editor theme, or "swiss",
     /// "code" or "puzzle".
     void SetBlockLook(const std::string& look);
+    /// Quick's Blocks page: a header names the object, with Back to scene,
+    /// Settings, Blocks and View related code; the palette lists its
+    /// categories beside the blocks. Back to scene and Settings call
+    /// `backToScene`.
+    void PresentAsPage(const std::string& objectName, std::function<void()> backToScene);
+    /// Back to the Code Box's own strip, as a panel under the scene.
+    void PresentInDock();
+    [[nodiscard]] bool PresentedAsPage() const noexcept;
+    /// Opens the packages from "Add package" under the page's palette.
+    void SetOpenPackages(std::function<void()> open);
 
 private:
     struct Impl;

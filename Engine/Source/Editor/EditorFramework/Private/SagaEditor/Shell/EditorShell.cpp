@@ -729,6 +729,12 @@ void EditorShell::RegisterDefaultPanels()
     {
         codeBoxPanel->OpenScript(script);
         if (!m_window) return;
+        // Quick opens the blocks as a page of their own, in place of the scene.
+        if (m_activeAuthoringModeId == "quick-production")
+        {
+            ShowBlocksPage();
+            return;
+        }
         m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);
         m_window->FocusPanel(codeBoxPanel->GetPanelId());
     });
@@ -817,6 +823,33 @@ void EditorShell::OfferRecovery()
     SyncWorkflowCommandState();
 }
 
+void EditorShell::ShowBlocksPage()
+{
+    if (!m_window || !m_codeBoxPanel) return;
+    m_codeBoxPanel->SetOpenPackages([this]
+    { (void)m_host->GetCommandDispatcher().Dispatch("saga.command.view.packages"); });
+    m_codeBoxPanel->PresentAsPage(SelectedObjectName(), [this] { LeaveBlocksPage(); });
+    m_window->ShowPanelAsPage(m_codeBoxPanel->GetPanelId());
+}
+
+void EditorShell::LeaveBlocksPage()
+{
+    if (m_window) m_window->ShowScene();
+    if (m_codeBoxPanel) m_codeBoxPanel->PresentInDock();
+}
+
+std::string EditorShell::SelectedObjectName() const
+{
+    const auto* scene = m_host ? m_host->GetDocumentWorkspace().ActiveScene() : nullptr;
+    if (!scene) return {};
+    const auto& picked = m_host->GetSelectionManager().GetAll();
+    if (picked.size() != 1) return {};
+    for (const auto& entity : scene->Entities())
+        if (SceneSelectionId(scene->SceneId(), entity.entityId) == picked.front())
+            return entity.name.empty() ? entity.entityId : entity.name;
+    return {};
+}
+
 void EditorShell::SyncStatusBar(RuntimePlayState runtimeState, const SceneDocument* scene)
 {
     // What the editor is doing.
@@ -878,8 +911,9 @@ void EditorShell::SyncStatusBar(RuntimePlayState runtimeState, const SceneDocume
     // The keys that help next.
     const bool playing = runtimeState == RuntimePlayState::Running ||
         runtimeState == RuntimePlayState::Starting || runtimeState == RuntimePlayState::Preparing;
+    const bool blocksPage = m_codeBoxPanel && m_codeBoxPanel->PresentedAsPage();
     m_window->SetStatusHint(!scene ? std::string{} :
-        playing ? "F5  Stop" : "F5  Play");
+        playing ? "F5  Stop" : blocksPage ? "Drag a block or use + to insert it" : "F5  Play");
 
     // While the game runs, the keys that play it, read once per Play from
     // the project's controls.
@@ -966,6 +1000,11 @@ void EditorShell::SyncWorkflowCommandState()
         m_window->SetCommandChecked("saga.command.viewport.preview_sun",
                                     viewport->PreviewSunEnabled());
     const auto* activeScene = projectOpen ? workspace.ActiveScene() : nullptr;
+    // The window can put the scene back by itself (a new layout, another
+    // panel); the Code Box then goes back to its own strip.
+    if (m_codeBoxPanel && m_codeBoxPanel->PresentedAsPage() &&
+        m_window->PagePanel() != m_codeBoxPanel->GetPanelId())
+        m_codeBoxPanel->PresentInDock();
     SyncStatusBar(runtimeState, activeScene);
     setEnabled("saga.command.scene.two_dimensional", activeScene != nullptr && !playActive);
     setEnabled("saga.command.file.new_scene_2d", projectOpen && !playActive);
@@ -1019,7 +1058,8 @@ void EditorShell::ReportPlayFailure()
     if (diagnostics.empty())
         diagnostics.push_back({snapshot.diagnosticCode, snapshot.message, {}, 0, 0});
     // The strip over the scene says it where the creator is looking, with
-    // Try again and the run's log.
+    // Try again and the run's log, so the Blocks page gives the scene back.
+    if (m_codeBoxPanel && m_codeBoxPanel->PresentedAsPage()) LeaveBlocksPage();
     if (auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")))
     {
         std::string message = diagnostics.front().message;

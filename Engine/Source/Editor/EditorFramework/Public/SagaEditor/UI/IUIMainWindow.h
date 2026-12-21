@@ -135,6 +135,14 @@ public:
     virtual void SetPanelVisible(const std::string& panelId,
                                  bool               visible) = 0;
 
+    /// Shows a docked panel as the whole page under the toolbar, in place of
+    /// the scene and the panels around it, as Quick's Blocks page does.
+    virtual void ShowPanelAsPage(const std::string& /*panelId*/) {}
+    /// Puts the scene and the panels around it back after a page.
+    virtual void ShowScene() {}
+    /// The panel shown as the page, or empty while the scene shows.
+    [[nodiscard]] virtual std::string PagePanel() const { return {}; }
+
     // ─── Layout Persistence ───────────────────────────────────────────────────
 
     /// Serialise the current window and dock arrangement to a byte blob.

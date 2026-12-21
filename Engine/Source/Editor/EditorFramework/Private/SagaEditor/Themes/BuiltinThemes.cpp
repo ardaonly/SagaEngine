@@ -180,6 +180,12 @@ QToolButton[kind="primaryArrow"]:hover { background: {muted}; }
 QToolButton[kind="primaryArrow"]:disabled { background: {line}; }
 QToolButton[kind="primaryArrow"]::menu-indicator { image: none; width: 0; }
 QFrame[role="kitDivider"] { background: {line}; border: 0; }
+QWidget#CodeBoxPageHeader { background: {surface}; }
+QLabel[role="pageTitle"] { color: {text}; font-size: 16px; font-weight: 600; }
+QToolButton#CodeBoxBackToScene { color: {text}; border: 1px solid {line}; padding: 4px 8px; }
+QToolButton#CodeBoxBackToScene:hover { border-color: {lineStrong}; }
+QToolButton#CodeBoxViewRelatedCode { color: {text}; border: 1px solid {line}; padding: 5px 10px; background: {surface}; }
+QToolButton#CodeBoxViewRelatedCode:hover, QToolButton#CodeBoxViewRelatedCode:checked { border-color: {text}; }
 QWidget#SagaKit QListWidget#SagaKitCards { background: {surface}; border: 0; }
 QToolButton#SagaKitPackages { color: {text}; }
 QWidget#SagaKit QListWidget#SagaHierarchyCards { background: {surface}; border: 0; }
