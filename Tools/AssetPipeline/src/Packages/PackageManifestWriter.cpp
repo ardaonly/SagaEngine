@@ -35,7 +35,9 @@ constexpr std::uint32_t kSchemaVersion = 1;
 
 [[nodiscard]] bool IsSafeRelativePath(const std::filesystem::path& path)
 {
-    if (path.empty() || path.is_absolute())
+    // On Windows "/tmp/x" is not absolute, yet it names the root of the
+    // current drive; any root at all leaves the package.
+    if (path.empty() || path.is_absolute() || path.has_root_path())
     {
         return false;
     }
