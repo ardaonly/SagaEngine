@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -84,6 +85,9 @@ public:
     /// Called with the C# file "Add Behavior" made or reused, so the shell
     /// can show it in the Code box.
     void SetOpenScriptHandler(std::function<void(CSharpSourceDocument&)> handler);
+    /// Called with the selected object and the distance its "Show range in
+    /// scene" draws as a ring, or with no value when no ring shows.
+    void SetShowRangeHandler(std::function<void(const std::string&, std::optional<float>)> handler);
     /// What the "New Behavior..." menu entry does after asking for a name:
     /// creates or reuses Scripts/<Name>.cs, attaches it to the selected
     /// object and opens it. Empty on success, otherwise why it could not.

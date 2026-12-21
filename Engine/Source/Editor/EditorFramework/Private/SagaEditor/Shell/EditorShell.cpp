@@ -725,6 +725,12 @@ void EditorShell::RegisterDefaultPanels()
     codeBox->SetLanguageServiceSession(&m_host->GetSagaScriptLanguageServiceSession());
     auto* codeBoxPanel = codeBox.get();
     m_codeBoxPanel = codeBoxPanel;
+    // "Show range in scene" draws a distance setting as a ring in the scene.
+    inspectorPanel->SetShowRangeHandler([this](const std::string& entityId, std::optional<float> meters)
+    {
+        if (auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")))
+            viewport->ShowRange(entityId, meters);
+    });
     inspectorPanel->SetOpenScriptHandler([this, codeBoxPanel](CSharpSourceDocument& script)
     {
         codeBoxPanel->OpenScript(script);

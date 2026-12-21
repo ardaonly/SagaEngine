@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace SagaEditor
@@ -56,6 +57,13 @@ public:
     void ShowPlayProblem(const std::string& message, const std::filesystem::path& log);
     void HidePlayProblem();
     [[nodiscard]] bool PlayProblemShown() const noexcept;
+
+    /// Draws a distance setting in the scene: a ring of `meters` around the
+    /// object with its value on a label, on the ground in 3D and on the
+    /// screen's plane in 2D. No value takes the ring away.
+    void ShowRange(const std::string& sceneEntityId, std::optional<float> meters);
+    [[nodiscard]] std::string RangeEntity() const;
+    [[nodiscard]] float RangeMeters() const noexcept;
 
     void OnInit()     override;
     void OnShutdown() override;

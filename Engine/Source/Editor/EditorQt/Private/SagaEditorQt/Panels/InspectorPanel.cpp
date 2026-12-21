@@ -346,6 +346,20 @@ struct InspectorPanel::Impl
     /// Each behavior setting shows its value again when the scene or the
     /// script changes, without rebuilding the rows under the cursor.
     std::vector<std::function<void()>> settingRefreshers;
+    /// Draws a distance setting in the scene, or takes it away with no value.
+    std::function<void(const std::string&, std::optional<float>)> showRange;
+    /// Which distance setting the scene shows: empty for the first one, "-"
+    /// for none, otherwise "<behavior>/<setting>". It lasts while the editor runs.
+    std::string rangeChoice;
+    struct RangeRow
+    {
+        std::string key;
+        std::string moduleId;
+        std::string name;
+        std::string attachment;
+        QPointer<QCheckBox> toggle;
+    };
+    std::vector<RangeRow> rangeRows;
 
     ComponentEditorRegistry* registry        = nullptr; ///< Non-owning.
     InspectorBinder*         binder          = nullptr; ///< Non-owning.
@@ -617,6 +631,40 @@ struct InspectorPanel::Impl
         sceneGroup->setVisible(false);
         quickHeader->setVisible(false);
         settingRefreshers.clear();
+        rangeRows.clear();
+        if (showRange) showRange({}, std::nullopt);
+    }
+
+    /// The distance setting the scene shows now, if any.
+    const RangeRow* ShownRange() const
+    {
+        if (rangeChoice == "-") return nullptr;
+        for (const auto& row : rangeRows)
+            if (rangeChoice.empty() || row.key == rangeChoice) return &row;
+        return nullptr;
+    }
+
+    /// Keeps the switches and the scene's ring in step with the choice and the value.
+    void ShowChosenRange()
+    {
+        const auto* shown = ShownRange();
+        for (const auto& row : rangeRows)
+            if (row.toggle)
+            {
+                const QSignalBlocker blocker(row.toggle);
+                row.toggle->setChecked(&row == shown);
+            }
+        if (!showRange) return;
+        if (!shown)
+        {
+            showRange(selectedEntityId, std::nullopt);
+            return;
+        }
+        const auto current = CurrentSetting(shown->moduleId, shown->name);
+        if (!current) return;
+        const auto own = OwnSettings(shown->attachment).value(QString::fromStdString(shown->name));
+        const double value = own.isDouble() ? own.toDouble() : current->DefaultNumber().value_or(0.0);
+        showRange(selectedEntityId, static_cast<float>(value));
     }
 
     const SceneEntityReadModel* ResolveEntity(SelectableId selected) const
@@ -1144,6 +1192,33 @@ struct InspectorPanel::Impl
         }
         sceneForm->addRow(defaultLine);
 
+        // A distance can be seen in the scene, as a ring around the object.
+        if (declared.unit == "m")
+        {
+            auto* line = new QWidget(sceneGroup);
+            auto* row = new QHBoxLayout(line);
+            row->setContentsMargins(0, 0, 0, 0);
+            row->setSpacing(6);
+            auto* eye = new QLabel(line);
+            eye->setPixmap(MakeEditorIcon(EditorIcon::Visible, EditorIconSurface::Theme, EditorIconColor::Mono)
+                               .pixmap(16, 16));
+            row->addWidget(eye);
+            auto* words = new QLabel(QStringLiteral("Show range in scene"), line);
+            row->addWidget(words, 1);
+            QCheckBox* toggle = Quick() ? static_cast<QCheckBox*>(new InspectorSwitch(line)) : new QCheckBox(line);
+            toggle->setObjectName(objectName + QStringLiteral("Range"));
+            toggle->setToolTip(QStringLiteral("Draw this distance as a ring around the object in the scene"));
+            row->addWidget(toggle);
+            sceneForm->addRow(line);
+            const auto rangeKey = moduleId + "/" + name;
+            rangeRows.push_back({rangeKey, moduleId, name, attachment, toggle});
+            QObject::connect(toggle, &QCheckBox::toggled, [this, rangeKey](bool on)
+            {
+                rangeChoice = on ? rangeKey : std::string("-");
+                ShowChosenRange();
+            });
+        }
+
         const auto refresh = [this, moduleId, attachment, name, key, number, slider, defaultText,
                               resetButton, defaultLine, declared]
         {
@@ -1168,6 +1243,7 @@ struct InspectorPanel::Impl
             // The default shows only beside a value of this object's own.
             resetButton->setVisible(mine);
             defaultLine->setVisible(mine);
+            if (declared.unit == "m") ShowChosenRange();
         };
         refresh();
         settingRefreshers.push_back(refresh);
@@ -1638,6 +1714,11 @@ void InspectorPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
 void InspectorPanel::SetOpenScriptHandler(std::function<void(CSharpSourceDocument&)> handler)
 {
     m_impl->openScript = std::move(handler);
+}
+
+void InspectorPanel::SetShowRangeHandler(std::function<void(const std::string&, std::optional<float>)> handler)
+{
+    m_impl->showRange = std::move(handler);
 }
 
 std::string InspectorPanel::AddBehavior(std::string_view typedName)

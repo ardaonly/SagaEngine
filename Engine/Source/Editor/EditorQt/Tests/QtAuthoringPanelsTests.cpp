@@ -941,6 +941,68 @@ public sealed class DoorOpener : SagaBehavior
     inspector.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, ADistanceSettingShowsItsRangeInTheScene)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    std::string ringEntity;
+    std::optional<float> ringMeters;
+    inspector.SetShowRangeHandler([&](const std::string& entity, std::optional<float> meters)
+    {
+        ringEntity = entity;
+        ringMeters = meters;
+    });
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    ASSERT_EQ(inspector.AddBehavior("door opener"), "");
+    SagaEditor::CSharpSourceDocument* script = nullptr;
+    for (const auto& candidate : fixture.workspace.Scripts())
+        if (candidate->Snapshot().canonicalSourcePath.stem() == "DoorOpener") script = candidate.get();
+    ASSERT_NE(script, nullptr);
+    ASSERT_TRUE(script->ReplaceText(R"cs(using SagaEngine.Scripting;
+
+public sealed class DoorOpener : SagaBehavior
+{
+    [SagaSetting("m", Min = 0, Max = 10)]
+    public float OpeningDistance = 3;
+    [SagaSetting("m/s", Min = 0, Max = 10)]
+    public float Speed = 3;
+}
+)cs"));
+    inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
+    QApplication::processEvents();
+    auto* widget = inspector.Widget();
+    auto* shown = widget->findChild<QCheckBox*>("SagaInspectorSetting.OpeningDistanceRange");
+    ASSERT_NE(shown, nullptr) << "a distance can be seen in the scene";
+    EXPECT_EQ(widget->findChild<QCheckBox*>("SagaInspectorSetting.SpeedRange"), nullptr)
+        << "a speed is not a distance";
+    EXPECT_TRUE(shown->isChecked()) << "the first distance shows at first";
+    EXPECT_EQ(ringEntity, "door");
+    ASSERT_TRUE(ringMeters.has_value());
+    EXPECT_FLOAT_EQ(*ringMeters, 3.0f);
+
+    widget->findChild<QDoubleSpinBox*>("SagaInspectorSetting.OpeningDistance")->setValue(4.5);
+    QApplication::processEvents();
+    ASSERT_TRUE(ringMeters.has_value());
+    EXPECT_FLOAT_EQ(*ringMeters, 4.5f) << "the ring follows the value";
+
+    shown->click();
+    EXPECT_FALSE(ringMeters.has_value()) << "turned off, the ring goes";
+    shown->click();
+    ASSERT_TRUE(ringMeters.has_value());
+
+    selection.ClearSelection();
+    QApplication::processEvents();
+    EXPECT_FALSE(ringMeters.has_value()) << "nothing selected, nothing drawn";
+    inspector.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, InspectorReadsAddressesAsWordsInBalanced)
 {
     (void)Application();

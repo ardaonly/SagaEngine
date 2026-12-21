@@ -10,6 +10,7 @@
 #include "SagaEditor/SceneEditing/SceneTransformSelection.h"
 #include <QToolTip>
 
+#include "SagaEditor/Gizmos/RangeRing.h"
 #include "SagaEditor/Gizmos/TransformGizmo.h"
 #include "SagaEditor/Processes/ToolProcessRunner.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
@@ -342,6 +343,18 @@ public:
     }
 
     bool selectOnly = false;
+    /// A distance setting shown in the scene: the object and its ring's size.
+    std::string rangeEntity;
+    float rangeMeters = 0.0f;
+    void ShowRange(const std::string& entityId, std::optional<float> meters)
+    {
+        const std::string entity = meters ? entityId : std::string{};
+        const float size = meters.value_or(0.0f);
+        if (entity == rangeEntity && size == rangeMeters) return;
+        rangeEntity = entity;
+        rangeMeters = size;
+        RequestFrame();
+    }
     bool snapAlways = false;
     /// The scene bar listens here for tool, view and scene changes.
     std::function<void()> onViewChanged;
@@ -1415,7 +1428,7 @@ private:
             return;
         }
         const auto frame = GizmoFrame();
-        if (!frame) { host.SetOverlayLines({}); return; }
+        if (!frame) { host.SetOverlayLines(RangeLines()); return; }
         const auto height = static_cast<float>(PhysicalHeight());
         auto lines = gizmo.Draw(camera, frame->pivot,
             TransformGizmo::ConfigFor(camera, frame->pivot, height),
@@ -1449,8 +1462,26 @@ private:
                 lines[i].thickness += 2.5f;
             }
         }
-        host.SetOverlayLines(std::move(lines));
+        // The range ring lies under the handles.
+        auto all = RangeLines();
+        all.insert(all.end(), lines.begin(), lines.end());
+        host.SetOverlayLines(std::move(all));
     }
+
+    /// The ring of the distance setting the Inspector shows in the scene,
+    /// around the object's own position.
+    std::vector<TransformGizmoLine> RangeLines() const
+    {
+        if (rangeEntity.empty() || !(rangeMeters > 0.0f) || !observedScene) return {};
+        for (const auto& entity : host.LayoutEntities())
+            if (entity.sceneEntityId == rangeEntity)
+                return RangeRingOverlay(camera, entity.worldTransform.position, rangeMeters,
+                    observedScene->Dimension() == SceneDimension::TwoD,
+                    static_cast<float>(PhysicalWidth()), static_cast<float>(PhysicalHeight()),
+                    static_cast<float>(devicePixelRatioF()));
+        return {};
+    }
+
 
     void UpdateGizmoHover(const QPointF& position)
     {
@@ -2168,6 +2199,12 @@ void WorldViewportPanel::HidePlayProblem()
 {
     if (m_impl->playProblem && m_impl->playProblem->isVisibleTo(m_impl->frame)) m_impl->playProblem->hide();
 }
+void WorldViewportPanel::ShowRange(const std::string& sceneEntityId, std::optional<float> meters)
+{
+    m_impl->surface->ShowRange(sceneEntityId, meters);
+}
+std::string WorldViewportPanel::RangeEntity() const { return m_impl->surface->rangeEntity; }
+float WorldViewportPanel::RangeMeters() const noexcept { return m_impl->surface->rangeMeters; }
 bool WorldViewportPanel::PlayProblemShown() const noexcept
 {
     return m_impl->playProblem && m_impl->playProblem->isVisibleTo(m_impl->frame);
