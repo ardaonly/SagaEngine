@@ -6,6 +6,8 @@ bin/
 obj/
 Install/
 /dist/
+# Reports and traces the CI test jobs write next to the checkout.
+/test-results/
 build/
 packages/
 target/
