@@ -104,6 +104,26 @@ TEST(EditorPreferencesTests, AnEmptyToolbarChoiceStillKeepsPlay)
         fixture.modes.Modes()[2].toolbarCommands);
 }
 
+TEST(EditorPreferencesTests, AnyModeCanShowHighOrLowBlocks)
+{
+    Fixture fixture;
+    const auto& quick = fixture.modes.Modes()[0];
+    EXPECT_EQ(fixture.preferences.Effective(quick).blockDepth, "high") << "Quick starts on high blocks";
+    EXPECT_FALSE(fixture.preferences.SetBlockDepth("quick-production", "raw"));
+    ASSERT_TRUE(fixture.preferences.SetBlockDepth("quick-production", "low"));
+    EditorPreferencesService reloaded;
+    reloaded.Init(fixture.settings);
+    EXPECT_EQ(reloaded.Effective(quick).blockDepth, "low");
+    EXPECT_EQ(reloaded.Effective(fixture.modes.Modes()[2]).blockDepth, "low");
+    ASSERT_TRUE(reloaded.SetBlockDepth("full-control", "high"));
+    EXPECT_EQ(reloaded.Effective(fixture.modes.Modes()[2]).blockDepth, "high")
+        << "Full Control is not locked to low blocks either";
+    reloaded.ResetMode("quick-production");
+    EXPECT_EQ(reloaded.Effective(quick).blockDepth, "high");
+    reloaded.ResetAll(fixture.modes.Modes());
+    EXPECT_EQ(reloaded.Effective(fixture.modes.Modes()[2]).blockDepth, "low");
+}
+
 TEST(EditorPreferencesTests, BlockLookIsOneChoiceForEveryMode)
 {
     Fixture fixture;

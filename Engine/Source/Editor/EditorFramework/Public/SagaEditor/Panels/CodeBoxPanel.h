@@ -62,6 +62,9 @@ public:
     void SetWorkModePresentation(const std::string& view,
                                  const std::string& blockDepth,
                                  bool technicalDetails);
+    /// Called with "high", "mixed" or "low" when the creator picks a block
+    /// level on the Code Box; the shell keeps it as this mode's choice.
+    void SetOnBlockDepthChosen(std::function<void(const std::string&)> chosen);
     /// How blocks are drawn: "" follows the editor theme, or "swiss",
     /// "code" or "puzzle".
     void SetBlockLook(const std::string& look);

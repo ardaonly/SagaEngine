@@ -127,6 +127,9 @@ WorkModePreferences EditorPreferencesService::ForMode(const std::string& modeId)
     const std::string view = settings_->GetString(Key(modeId, "CodeBoxView"), {});
     if (IsCodeBoxView(view))
         result.codeBoxView = view;
+    const std::string depth = settings_->GetString(Key(modeId, "BlockDepth"), {});
+    if (IsBlockDepth(depth))
+        result.blockDepth = depth;
     const std::string details = settings_->GetString(Key(modeId, "TechnicalDetails"), {});
     if (details == "on") result.technicalDetails = true;
     if (details == "off") result.technicalDetails = false;
@@ -146,6 +149,18 @@ bool EditorPreferencesService::SetCodeBoxView(const std::string& modeId,
         return false;
     if (view.empty()) settings_->Remove(Key(modeId, "CodeBoxView"));
     else settings_->SetString(Key(modeId, "CodeBoxView"), view);
+    settings_->Flush();
+    Notify();
+    return true;
+}
+
+bool EditorPreferencesService::SetBlockDepth(const std::string& modeId,
+                                             const std::string& depth)
+{
+    if (!settings_ || !IsModeId(modeId) || (!depth.empty() && !IsBlockDepth(depth)))
+        return false;
+    if (depth.empty()) settings_->Remove(Key(modeId, "BlockDepth"));
+    else settings_->SetString(Key(modeId, "BlockDepth"), depth);
     settings_->Flush();
     Notify();
     return true;
@@ -203,7 +218,7 @@ void EditorPreferencesService::ResetMode(const std::string& modeId)
 {
     if (!settings_ || !IsModeId(modeId))
         return;
-    for (const char* name : {"CodeBoxView", "TechnicalDetails", "Toolbar", "NetworkCost"})
+    for (const char* name : {"CodeBoxView", "BlockDepth", "TechnicalDetails", "Toolbar", "NetworkCost"})
         settings_->Remove(Key(modeId, name));
     settings_->Flush();
     Notify();
@@ -214,7 +229,7 @@ void EditorPreferencesService::ResetAll(const std::vector<EditorWorkMode>& modes
     if (!settings_)
         return;
     for (const auto& mode : modes)
-        for (const char* name : {"CodeBoxView", "TechnicalDetails", "Toolbar", "NetworkCost"})
+        for (const char* name : {"CodeBoxView", "BlockDepth", "TechnicalDetails", "Toolbar", "NetworkCost"})
             settings_->Remove(Key(mode.id, name));
     settings_->Remove(TextScaleSettingKey);
     settings_->Remove(BlockLookSettingKey);
@@ -230,7 +245,7 @@ EffectiveWorkModePresentation EditorPreferencesService::Effective(
     const WorkModePreferences own = ForMode(mode.id);
     EffectiveWorkModePresentation result;
     result.codeBoxView = own.codeBoxView.empty() ? mode.codeBoxView : own.codeBoxView;
-    result.blockDepth = mode.blockDepth;
+    result.blockDepth = own.blockDepth.empty() ? mode.blockDepth : own.blockDepth;
     result.technicalDetails = own.technicalDetails.value_or(mode.technicalDetails);
     result.toolbarCommands = own.toolbarCommands.value_or(mode.toolbarCommands);
     result.blockLook = BlockLook();
@@ -258,6 +273,11 @@ const std::vector<std::string>& EditorPreferencesService::ToolbarCandidates()
 bool EditorPreferencesService::IsCodeBoxView(const std::string& view)
 {
     return view == "blocks" || view == "split" || view == "code";
+}
+
+bool EditorPreferencesService::IsBlockDepth(const std::string& depth)
+{
+    return depth == "high" || depth == "mixed" || depth == "low";
 }
 
 bool EditorPreferencesService::IsNetworkCost(const std::string& when)

@@ -1809,6 +1809,36 @@ TEST(QtAuthoringPanelsTests, CodeBoxAsQuicksBlocksPageNamesTheObjectAndGoesBack)
     EXPECT_FALSE(root->findChild<QWidget*>(QStringLiteral("SagaBlocksCategoryList"))->isVisibleTo(root));
 }
 
+TEST(QtAuthoringPanelsTests, EveryModeCanSwitchBetweenHighAndLowBlocks)
+{
+    (void)Application();
+    SagaEditor::CodeBoxPanel panel;
+    panel.OnInit();
+    QWidget* root = panel.Widget();
+    std::vector<std::string> chosen;
+    panel.SetOnBlockDepthChosen([&chosen](const std::string& depth) { chosen.push_back(depth); });
+    panel.SetWorkModePresentation("blocks", "high", false);
+    auto* level = root->findChild<QWidget*>(QStringLiteral("CodeBoxLevel"));
+    ASSERT_NE(level, nullptr);
+    EXPECT_TRUE(level->isVisibleTo(root)) << "Quick shows only blocks, and still offers the low level";
+    const auto button = [root](const char* name)
+    { return root->findChild<QToolButton*>(QString::fromLatin1(name)); };
+    EXPECT_TRUE(button("CodeBoxLevel.high")->isChecked());
+    button("CodeBoxLevel.low")->click();
+    EXPECT_EQ(chosen, (std::vector<std::string>{"low"}));
+    EXPECT_TRUE(button("CodeBoxLevel.low")->isChecked());
+    panel.PresentAsPage("Door", [] {});
+    EXPECT_TRUE(button("CodeBoxPageLevel.low")->isChecked()) << "the Blocks page shows the same level";
+    button("CodeBoxPageLevel.high")->click();
+    EXPECT_EQ(chosen.back(), "high");
+    EXPECT_TRUE(button("CodeBoxLevel.high")->isChecked());
+    panel.PresentInDock();
+    panel.SetWorkModePresentation("code", "low", true);
+    EXPECT_FALSE(level->isVisibleTo(root)) << "the C# view has no block level";
+    EXPECT_TRUE(button("CodeBoxLevel.low")->isChecked());
+    EXPECT_EQ(chosen.size(), 2u) << "a work mode's own level is not a choice the creator made";
+}
+
 TEST(QtAuthoringPanelsTests, OpeningBlocksGivesAShortDockedCodeBoxRoom)
 {
     (void)Application();
@@ -2409,6 +2439,14 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
         EXPECT_EQ(host.GetEditorPreferences().Effective(modes.Active()).codeBoxView, "blocks")
             << "the personal choice is kept for this mode";
         EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("Blocks"));
+        auto* lowBlocks = dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeBlockDepth.low"));
+        ASSERT_NE(lowBlocks, nullptr);
+        EXPECT_TRUE(lowBlocks->isChecked()) << "Full Control starts on low blocks";
+        dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeBlockDepth.high"))->click();
+        QApplication::processEvents();
+        EXPECT_EQ(host.GetEditorPreferences().Effective(modes.Active()).blockDepth, "high")
+            << "Full Control can show high blocks too";
+        EXPECT_TRUE(codeDock->findChild<QToolButton*>(QStringLiteral("CodeBoxLevel.high"))->isChecked());
         EXPECT_EQ(dialog.findChild<QWidget*>(QStringLiteral("SagaCustomizeEditorPage.layouts")), nullptr)
             << "there are no saved layouts to manage";
         EXPECT_NE(dialog.findChild<QComboBox*>(QStringLiteral("SagaCustomizeTextSize")), nullptr);

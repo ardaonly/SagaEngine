@@ -51,6 +51,7 @@
 #include <QTextBlock>
 #include <QTabWidget>
 #include <QTimer>
+#include <tuple>
 #include <QToolTip>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -223,6 +224,15 @@ struct CodeBoxPanel::Impl
     QButtonGroup* viewButtons = nullptr;
     /// The view the creator picked last, or the work mode's when it changed.
     std::string chosenView = "code";
+    /// High | Mixed | Low: which blocks show. Every mode can show any level;
+    /// the mode only picks where it starts. One switch on the strip, one on
+    /// Quick's Blocks page.
+    QWidget* levelSwitch = nullptr;
+    QButtonGroup* levelButtons = nullptr;
+    QWidget* pageLevelSwitch = nullptr;
+    QButtonGroup* pageLevelButtons = nullptr;
+    std::string blockDepth = "mixed";
+    std::function<void(const std::string&)> depthChosen;
     /// Check, Definition, References and Symbols as buttons: Full Control only.
     QWidget* technicalTools = nullptr;
     /// Everything else (and the same tools in the simpler modes) under "⋯".
@@ -370,6 +380,8 @@ struct CodeBoxPanel::Impl
         toolbar->addStretch(1);
         toolbar->addWidget(recover); toolbar->addWidget(discardRecovery);
         toolbar->addWidget(restartService); toolbar->addWidget(technicalTools); toolbar->addWidget(save);
+        levelSwitch = MakeLevelSwitch(strip, QStringLiteral("CodeBoxLevel"), levelButtons);
+        toolbar->addWidget(levelSwitch);
         toolbar->addWidget(viewSwitch); toolbar->addWidget(moreButton);
         layout->addWidget(strip);
         tabs = new QTabWidget(widget);
@@ -747,6 +759,9 @@ struct CodeBoxPanel::Impl
                        EditorIcon::BlockBehavior, EditorIconSurface::Theme, EditorIconColor::Category);
         row->addWidget(pageBlocks);
         row->addStretch(1);
+        pageLevelSwitch = MakeLevelSwitch(pageHeader, QStringLiteral("CodeBoxPageLevel"), pageLevelButtons);
+        row->addWidget(pageLevelSwitch, 0, Qt::AlignVCenter);
+        row->addSpacing(12);
         pageViewCode = new QToolButton(pageHeader);
         pageViewCode->setObjectName(QStringLiteral("CodeBoxViewRelatedCode"));
         pageViewCode->setText(QStringLiteral("View related code"));
@@ -773,6 +788,58 @@ struct CodeBoxPanel::Impl
             blockCanvas->SetCodePlacement(shown ? BlockCodePlacement::Beside : BlockCodePlacement::Hidden);
             pageViewCode->setText(shown ? QStringLiteral("Hide code") : QStringLiteral("View related code"));
         });
+    }
+
+    /// High, Mixed and Low as one row of buttons; a press shows that level
+    /// at once and keeps it for this work mode.
+    QWidget* MakeLevelSwitch(QWidget* parent, const QString& objectName, QButtonGroup*& group)
+    {
+        auto* box = new QWidget(parent);
+        box->setObjectName(objectName);
+        box->setAccessibleName(QStringLiteral("Block level"));
+        auto* row = new QHBoxLayout(box);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(0);
+        group = new QButtonGroup(box);
+        group->setExclusive(true);
+        for (const auto& [depth, label, tip] : {
+                 std::tuple{"high", "High", "Blocks in plain sentences"},
+                 std::tuple{"mixed", "Mixed", "Plain sentences, with the exact engine blocks beside them"},
+                 std::tuple{"low", "Low", "The exact engine calls, the same C# one level down"}})
+        {
+            auto* button = new QToolButton(box);
+            button->setObjectName(QStringLiteral("%1.%2").arg(objectName, QString::fromLatin1(depth)));
+            button->setProperty("depth", QString::fromLatin1(depth));
+            button->setText(QString::fromLatin1(label));
+            button->setToolTip(QString::fromLatin1(tip));
+            button->setCheckable(true);
+            button->setAutoRaise(true);
+            group->addButton(button);
+            row->addWidget(button);
+        }
+        QObject::connect(group, &QButtonGroup::buttonClicked, box, [this](QAbstractButton* button)
+        {
+            const std::string depth = button->property("depth").toString().toStdString();
+            ShowDepth(depth);
+            // The level is a personal choice for this mode, never a change to the script.
+            if (depthChosen) depthChosen(depth);
+        });
+        return box;
+    }
+
+    void ShowDepth(const std::string& depth)
+    {
+        blockDepth = depth;
+        blockCanvas->SetDepth(depth == "high" ? BlockDepth::High
+                              : depth == "low" ? BlockDepth::Low
+                                               : BlockDepth::Mixed);
+        for (QButtonGroup* group : {levelButtons, pageLevelButtons})
+        {
+            if (!group) continue;
+            const QSignalBlocker blocker(group);
+            for (auto* button : group->buttons())
+                button->setChecked(button->property("depth").toString().toStdString() == depth);
+        }
     }
 
     void PresentAsPage(const std::string& objectName, std::function<void()> back)
@@ -825,9 +892,7 @@ struct CodeBoxPanel::Impl
         technicalTools->setVisible(technicalDetails);
         saveAction->setVisible(!technicalDetails);
         if (!stateText.isEmpty()) SetState(stateText);
-        blockCanvas->SetDepth(blockDepth == "high"  ? BlockDepth::High
-                              : blockDepth == "low" ? BlockDepth::Low
-                                                    : BlockDepth::Mixed);
+        ShowDepth(blockDepth);
         // The view follows a new work mode only, so a view the creator picked stays.
         if (view != presentedView)
         {
@@ -843,6 +908,7 @@ struct CodeBoxPanel::Impl
     /// Code: the C# editor.
     void ShowView(const std::string& view)
     {
+        if (levelSwitch) levelSwitch->setVisible(view != "code");
         if (view == "code")
         {
             tabs->setCurrentWidget(scriptingTab);
@@ -1524,6 +1590,11 @@ std::string CodeBoxPanel::CodePlace() const
 }
 
 void CodeBoxPanel::SetOpenPackages(std::function<void()> open) { impl_->blockCanvas->SetOpenPackages(std::move(open)); }
+
+void CodeBoxPanel::SetOnBlockDepthChosen(std::function<void(const std::string&)> chosen)
+{
+    impl_->depthChosen = std::move(chosen);
+}
 
 void CodeBoxPanel::SetBlockValuePanel(bool shown) { impl_->blockCanvas->SetValuePanelEnabled(shown); }
 

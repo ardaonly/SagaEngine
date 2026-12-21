@@ -78,6 +78,12 @@ constexpr ViewChoice kCodeBoxViews[] = {
     {"code", "C#"},
 };
 
+constexpr ViewChoice kBlockDepths[] = {
+    {"high", "High blocks: plain sentences"},
+    {"mixed", "Mixed: sentences, with the exact engine blocks beside them"},
+    {"low", "Low blocks: the exact engine calls"},
+};
+
 QLabel* Note(const QString& text, const char* role, QWidget* parent)
 {
     auto* label = new QLabel(text, parent);
@@ -138,6 +144,8 @@ struct CustomizeEditorDialog::Impl
     QButtonGroup* modeButtons = nullptr;
     QLabel* modeScope = nullptr;
     QButtonGroup* codeBoxViews = nullptr;
+    QButtonGroup* blockDepths = nullptr;
+    QLabel* blockDepthDefault = nullptr;
     QLabel* codeBoxDefault = nullptr;
     QCheckBox* technicalDetails = nullptr;
     QComboBox* networkCost = nullptr;
@@ -251,6 +259,19 @@ struct CustomizeEditorDialog::Impl
                 defaultView = QString::fromLatin1(view.label);
         codeBoxDefault->setText(QStringLiteral("%1 starts on %2.")
                                     .arg(ModeShortName(*mode), defaultView));
+        for (QAbstractButton* button : blockDepths->buttons())
+        {
+            const QSignalBlocker block(button);
+            button->setChecked(button->property("depth").toString().toStdString() ==
+                               effective.blockDepth);
+        }
+        QString defaultDepth = QString::fromStdString(mode->blockDepth);
+        for (const ViewChoice& depth : kBlockDepths)
+            if (mode->blockDepth == depth.value)
+                defaultDepth = QString::fromLatin1(depth.label).section(QLatin1Char(':'), 0, 0);
+        blockDepthDefault->setText(QStringLiteral(
+            "%1 starts on %2. The Code Box can switch level at any time.")
+                                       .arg(ModeShortName(*mode), defaultDepth));
         {
             const QSignalBlocker block(technicalDetails);
             technicalDetails->setChecked(effective.technicalDetails);
@@ -469,6 +490,22 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
         column->addWidget(d.codeBoxDefault);
         column->addSpacing(12);
 
+        column->addWidget(MakeKickerLabel(QStringLiteral("Blocks show"), page));
+        d.blockDepths = new QButtonGroup(this);
+        d.blockDepths->setExclusive(true);
+        for (const ViewChoice& depth : kBlockDepths)
+        {
+            auto* radio = new QRadioButton(QString::fromLatin1(depth.label), page);
+            radio->setObjectName(QStringLiteral("SagaCustomizeBlockDepth.%1")
+                                     .arg(QString::fromLatin1(depth.value)));
+            radio->setProperty("depth", QString::fromLatin1(depth.value));
+            d.blockDepths->addButton(radio);
+            column->addWidget(radio);
+        }
+        d.blockDepthDefault = Note({}, "faint", page);
+        column->addWidget(d.blockDepthDefault);
+        column->addSpacing(12);
+
         column->addWidget(MakeKickerLabel(QStringLiteral("Technical details"), page));
         d.technicalDetails = new QCheckBox(QStringLiteral(
             "Show code navigation tools in the Code Box (definition, references, symbols)"),
@@ -529,6 +566,12 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
             {
                 (void)m_impl->host.GetEditorPreferences().SetCodeBoxView(
                     m_impl->editedMode, button->property("view").toString().toStdString());
+            });
+        QObject::connect(d.blockDepths, &QButtonGroup::buttonClicked, this,
+            [this](QAbstractButton* button)
+            {
+                (void)m_impl->host.GetEditorPreferences().SetBlockDepth(
+                    m_impl->editedMode, button->property("depth").toString().toStdString());
             });
         QObject::connect(d.technicalDetails, &QCheckBox::toggled, this,
             [this](bool visible)

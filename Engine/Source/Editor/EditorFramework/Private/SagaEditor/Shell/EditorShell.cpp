@@ -723,6 +723,13 @@ void EditorShell::RegisterDefaultPanels()
     codeBox->SetAnalysisCoordinator(&m_host->GetScriptAnalysisCoordinator());
     codeBox->SetProjectionSession(&m_host->GetScriptProjectionSession());
     codeBox->SetLanguageServiceSession(&m_host->GetSagaScriptLanguageServiceSession());
+    // High or low blocks are a personal choice in every mode, kept per mode.
+    codeBox->SetOnBlockDepthChosen([this](const std::string& depth)
+    {
+        if (m_host)
+            (void)m_host->GetEditorPreferences().SetBlockDepth(
+                m_host->GetEditorWorkModeService().Active().id, depth);
+    });
     auto* codeBoxPanel = codeBox.get();
     m_codeBoxPanel = codeBoxPanel;
     // "Show range in scene" draws a distance setting as a ring in the scene.

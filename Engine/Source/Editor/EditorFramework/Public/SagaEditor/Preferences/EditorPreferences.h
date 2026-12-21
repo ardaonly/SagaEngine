@@ -23,6 +23,9 @@ struct EditorWorkMode;
 struct WorkModePreferences
 {
     std::string codeBoxView;                ///< "", "blocks", "split" or "code".
+    /// Which blocks the Code Box shows: "", "high", "mixed" or "low". Any
+    /// mode can show either level; the mode only picks where it starts.
+    std::string blockDepth;
     std::optional<bool> technicalDetails;   ///< Show advanced tool buttons.
     std::optional<std::vector<std::string>> toolbarCommands;
     /// When Play shows what each object sends over the network: "", "off",
@@ -79,6 +82,8 @@ public:
 
     [[nodiscard]] WorkModePreferences ForMode(const std::string& modeId) const;
     [[nodiscard]] bool SetCodeBoxView(const std::string& modeId, const std::string& view);
+    /// "" follows the mode; otherwise "high", "mixed" or "low".
+    [[nodiscard]] bool SetBlockDepth(const std::string& modeId, const std::string& depth);
     [[nodiscard]] bool SetTechnicalDetails(const std::string& modeId,
                                            std::optional<bool> visible);
     [[nodiscard]] bool SetToolbarCommands(const std::string& modeId,
@@ -95,6 +100,7 @@ public:
     /// The name a toolbar command shows; the id itself when it has none.
     [[nodiscard]] static std::string ToolbarCommandLabel(const std::string& commandId);
     [[nodiscard]] static bool IsCodeBoxView(const std::string& view);
+    [[nodiscard]] static bool IsBlockDepth(const std::string& depth);
     [[nodiscard]] static bool IsNetworkCost(const std::string& when);
 
     void SetOnChanged(Changed changed);
