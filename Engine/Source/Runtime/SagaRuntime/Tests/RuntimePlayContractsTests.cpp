@@ -351,6 +351,11 @@ TEST(RuntimeStartupReadyV1Tests, RejectsMissingMalformedAndUnsupportedRecords)
     EXPECT_FALSE(ParseRuntimeStartupReadyV1("not-json", "session", hash).Valid());
     auto unsupported = Json::parse(SerializeRuntimeStartupReadyV1(
         {1, "session", hash, "Ready"}));
+    unsupported["status"] = true;
+    EXPECT_FALSE(ParseRuntimeStartupReadyV1(unsupported.dump(), "session", hash).Valid());
+    unsupported["status"] = "Ready";
+    unsupported["schemaVersion"] = "1";
+    EXPECT_FALSE(ParseRuntimeStartupReadyV1(unsupported.dump(), "session", hash).Valid());
     unsupported["schemaVersion"] = 2;
     EXPECT_FALSE(ParseRuntimeStartupReadyV1(
         unsupported.dump(2) + "\n", "session", hash).Valid());

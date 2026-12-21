@@ -169,7 +169,15 @@ publish_ready() {
             : > "$here/$mode.server.stopped"
             exit 0
         fi
-        if [ "$mode" = net-leave ]; then sleep 0.3; exit 0; fi
+        ready="${ready%.json}.$role.json"
+        if [ "$mode" = net-partial ]; then
+            case "$role" in
+                player-1) exit 1 ;;
+                player-2) session=old-session ;;
+            esac
+        fi
+        publish_ready
+        if [ "$mode" = net-leave ] || [ "$mode" = net-partial ]; then sleep 0.3; exit 0; fi
         while [ ! -f "$stop" ]; do sleep 0.05; done
         exit 0
         ;;
@@ -1401,6 +1409,9 @@ TEST(RuntimeProcessControllerTests, ServerPlayOpensTwoPlayerWindowsThatJoinIt)
     ASSERT_TRUE(controller.Start(workspace, request));
     ASSERT_TRUE(WaitForState(controller, SagaEditor::RuntimePlayState::Running));
     ASSERT_TRUE(WaitForFile(root / "net-record.player-2.args"));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (controller.Snapshot().playersJoined < 2 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     const auto running = controller.Snapshot();
     controller.Stop();
     (void)WaitForTerminal(controller);
@@ -1433,6 +1444,24 @@ TEST(RuntimeProcessControllerTests, ServerPlayOpensTwoPlayerWindowsThatJoinIt)
         EXPECT_NE(std::find(player.begin(), player.end(), "--net-cost"), player.end()) << index;
         EXPECT_EQ(std::find(player.begin(), player.end(), "--headless"), player.end()) << index;
     }
+}
+
+TEST(RuntimeProcessControllerTests, OnlyPlayersReadyForThisSessionCountAsJoined)
+{
+    SagaEditor::EditorDocumentWorkspace workspace;
+    ASSERT_TRUE(workspace.OpenProject(StarterArenaProject()));
+    SagaEditor::RuntimeProcessController controller;
+    auto request = HelperRequest("players-partial", "net-partial");
+    request.networkPlayers = 3;
+    request.gracefulStopTimeout = std::chrono::seconds(2);
+    ASSERT_TRUE(controller.Start(workspace, request));
+    const auto snapshot = WaitForTerminal(controller);
+    controller.Shutdown();
+
+    // Player 1 exited before joining. Player 2 reported another session.
+    // Player 3 was ready before closing, so it counts exactly once.
+    EXPECT_TRUE(Terminal(snapshot.state));
+    EXPECT_EQ(snapshot.playersJoined, 1U);
 }
 
 TEST(RuntimeProcessControllerTests, ServerStopsWhenEveryPlayerWindowCloses)

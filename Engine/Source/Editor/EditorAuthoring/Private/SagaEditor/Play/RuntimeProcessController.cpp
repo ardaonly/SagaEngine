@@ -140,6 +140,7 @@ struct PlayerWindow
     std::thread thread;
     std::atomic_bool started{false};
     std::atomic_bool finished{false};
+    bool readyChecked = false; // Only the Play worker reads startup records.
     ToolProcessResult result;
 };
 
@@ -428,8 +429,27 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
             slot.finished = true;
         });
         players.push_back(std::move(window));
-        std::scoped_lock lock(mutex_);
-        snapshot_.playersJoined = static_cast<std::uint32_t>(players.size());
+    };
+
+    // Starting a process does not mean it joined. The runtime publishes its
+    // own ready record atomically after joining and loading the first world.
+    const auto collectPlayerReadiness = [&]
+    {
+        for (const auto& window : players)
+        {
+            if (window->readyChecked) continue;
+            const auto path = TaggedPath(startupReadyPath, window->tag);
+            std::error_code error;
+            if (!std::filesystem::is_regular_file(path, error)) continue;
+            const auto bytes = ReadBytes(path);
+            if (bytes.empty()) continue;
+            window->readyChecked = true;
+            if (!SagaRuntime::Play::ParseRuntimeStartupReadyV1(
+                    bytes, request.playSessionId, prepared.canonicalManifestHash).Valid())
+                continue;
+            std::scoped_lock lock(mutex_);
+            ++snapshot_.playersJoined;
+        }
     };
 
     process.onPoll = [&, this]
@@ -472,11 +492,12 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
             internalCancellation = true;
         }
         if (!networked || !startupReady || stopRequested_.load() || playersLeft) return;
-        // Open the player windows one at a time: each starts only once the
-        // one before it is running, so no window holds another's output pipe.
+        collectPlayerReadiness();
+        // Start windows one at a time to avoid sharing output pipes. If a
+        // process failed before its first poll, still launch the next one.
         if (players.size() < playerCount)
         {
-            if (players.empty() || players.back()->started.load())
+            if (players.empty() || players.back()->started.load() || players.back()->finished.load())
                 openPlayerWindow(static_cast<std::uint32_t>(players.size()) + 1);
             return;
         }
@@ -491,6 +512,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
     };
     const auto result = ToolProcessRunner{}.Run(process);
     playersGuard.JoinAll();
+    collectPlayerReadiness();
     std::string playerProblem;
     for (const auto& window : players)
     {

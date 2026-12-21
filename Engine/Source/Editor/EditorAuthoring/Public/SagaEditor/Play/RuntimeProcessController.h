@@ -56,7 +56,7 @@ struct RuntimeProcessSnapshot
     int exitCode = -1;
     /// The port the local server listens on, or 0 when playing alone.
     std::uint16_t networkPort = 0;
-    /// Player windows opened so far for a server Play.
+    /// Player windows that reported ready for this session and manifest, including those since closed.
     std::uint32_t playersJoined = 0;
     /// For a server Play: where the server and each player window write,
     /// once a second, what each object and behavior sends (net-cost*.json).

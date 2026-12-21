@@ -406,9 +406,10 @@ RuntimeStartupReadyParseResult ParseRuntimeStartupReadyV1(
     }
     if (!ExactFields(root, {"canonicalLaunchManifestHash", "playSessionId",
                             "schemaVersion", "status"}) ||
-        root.value("schemaVersion", -1) != 1 || !NonEmptyString(root, "playSessionId") ||
+        !root.contains("schemaVersion") || !root["schemaVersion"].is_number_integer() ||
+        root["schemaVersion"] != 1 || !NonEmptyString(root, "playSessionId") ||
         !NonEmptyString(root, "canonicalLaunchManifestHash") ||
-        root.value("status", std::string{}) != "Ready" ||
+        !root.contains("status") || root["status"] != "Ready" ||
         !IsSha256(root.value("canonicalLaunchManifestHash", std::string{})))
     {
         parsed.diagnostics.push_back(Error("Runtime.StartupReady.SchemaInvalid",
