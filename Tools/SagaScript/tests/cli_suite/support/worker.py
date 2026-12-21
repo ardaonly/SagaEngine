@@ -36,6 +36,9 @@ def prepare_worker_request(
     env = os.environ.copy()
     env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagascript-dotnet-home"))
     env.setdefault("NUGET_PACKAGES", os.path.join(tempfile.gettempdir(), "sagascript-nuget-blockf"))
+    # The packager pins the runtime bridge it is given, so that assembly is
+    # built before the first worker test resolves its packages.
+    ensure_cli_built(env)
     ensure_packager_built(env)
     project_path = next(project_root.glob("*.sagaproj"))
     package_root = root / f"packages-{operation_id}"
