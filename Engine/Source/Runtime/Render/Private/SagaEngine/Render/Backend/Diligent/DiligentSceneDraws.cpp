@@ -468,6 +468,8 @@ GpuObjectConstants SceneObjectConstants(const DrawRecord& record, bool sampleSha
                          mat.emissive.z * emissiveScale,
                          0.0f);
     object.material = F4(mat.metallic, mat.roughness, mat.normalScale, mat.alphaCutoff);
+    if (mat.shadingModel == OpaqueShadingModel::LitPBR)
+        object.clearCoat = F4(mat.clearCoat, mat.clearCoatRoughness, 0.0f, 0.0f);
     const std::uint32_t bits = TextureBits(mat) | (IsLit(mat.shadingModel) && mat.receivesShadows
                                                        ? kObjectReceivesLocalShadows
                                                        : 0u);

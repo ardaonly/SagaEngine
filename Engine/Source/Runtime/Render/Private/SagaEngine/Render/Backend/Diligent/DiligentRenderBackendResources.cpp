@@ -127,6 +127,11 @@ World::MaterialId DiligentRenderBackend::CreateMaterial(const MaterialRuntime& r
     gpu.metallic        = runtime.metallic;
     gpu.roughness       = runtime.roughness;
     gpu.normalScale     = runtime.normalScale;
+    const auto unit = [](float value, float fallback) {
+        return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : fallback;
+    };
+    gpu.clearCoat = unit(runtime.clearCoat, 0.0f);
+    gpu.clearCoatRoughness = unit(runtime.clearCoatRoughness, 0.1f);
 
     auto id = static_cast<World::MaterialId>(m_Impl->nextMaterialId++);
     m_Impl->materialCache[id] = std::move(gpu);

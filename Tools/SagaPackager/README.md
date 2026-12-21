@@ -34,9 +34,10 @@ content-addressed objects, and atomically replaces `manifests/current.json`.
 Runtime-facing records use logical ids and hashes only. Render owns the neutral
 mesh/material artifact loaders and maps them into the existing `MeshAsset`,
 `MaterialRuntime`, and `renderer.solid` path.
-A material source may set `metallic` and `roughness` from 0 to 1; they reach
-the artifact only when set, so existing material hashes do not change, and a
-value out of range fails as `Asset.Source.MaterialSurfaceInvalid`.
+A material source may set `metallic`, `roughness`, `clearCoat` and
+`clearCoatRoughness` from 0 to 1; they reach the artifact only when set, so
+existing material hashes do not change, and a value out of range fails as
+`Asset.Source.MaterialSurfaceInvalid`.
 
 `resolve` runs offline. Built-ins use the exact engine version and obtain
 executable artifacts exclusively from the trusted distribution. Resolution

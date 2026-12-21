@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import os
 import shutil
@@ -1481,6 +1482,8 @@ def test_material_surface_values_are_optional_and_range_checked() -> None:
         asset = load(asset_path)
         asset["material"]["metallic"] = 0
         asset["material"]["roughness"] = 0.9
+        asset["material"]["clearCoat"] = 1
+        asset["material"]["clearCoatRoughness"] = 0.05
         write_json(asset_path, asset)
         surfaced = root / "surfaced"
         result = compile_starter(project, surfaced)
@@ -1493,13 +1496,16 @@ def test_material_surface_values_are_optional_and_range_checked() -> None:
                      if item["artifactId"] == "starter-arena.ground.material")
         payload = load(surfaced / entry["path"])["payload"]
         assert payload["metallic"] == 0 and payload["roughness"] == 0.9
+        assert payload["clearCoat"] == 1 and payload["clearCoatRoughness"] == 0.05
 
-        asset["material"]["roughness"] = 1.5
-        write_json(asset_path, asset)
-        refused = root / "refused"
-        assert compile_starter(project, refused).returncode != 0
-        assert "Asset.Source.MaterialSurfaceInvalid" in [
-            item["code"] for item in load(refused / "compile-result.json")["diagnostics"]]
+        for key in ("roughness", "clearCoat", "clearCoatRoughness"):
+            refused_asset = copy.deepcopy(asset)
+            refused_asset["material"][key] = 1.5
+            write_json(asset_path, refused_asset)
+            refused = root / ("refused-" + key)
+            assert compile_starter(project, refused).returncode != 0, key
+            assert "Asset.Source.MaterialSurfaceInvalid" in [
+                item["code"] for item in load(refused / "compile-result.json")["diagnostics"]], key
 
 
 def run_all() -> None:

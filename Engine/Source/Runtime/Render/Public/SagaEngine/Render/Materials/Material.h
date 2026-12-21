@@ -225,6 +225,13 @@ struct MaterialRuntime
     float                 normalScale = 1.0f;
     /// rgb = emissive colour, w = intensity (0 disables emission).
     MaterialVec4          emissive{0.0f, 0.0f, 0.0f, 0.0f};
+    /// A clear varnish over the surface, as on car paint or lacquered
+    /// wood: 0 none, 1 a full coat with its own sharp highlight and
+    /// reflection. It follows the mesh's own normal, so a normal map's
+    /// detail lies under it. LitPBR only; 0 to 1.
+    float clearCoat = 0.0f;
+    /// How rough the coat is, 0 to 1; 0.1 by default, as in Unreal.
+    float clearCoatRoughness = 0.1f;
 
     /// Flat parameter arrays, indexed 1:1 with the shader template's
     /// parameter block.  Unused slots are zero.  Keeping everything

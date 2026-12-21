@@ -109,6 +109,7 @@ struct GpuObjectConstants
     GpuFloat4   emissive;         ///< rgb premultiplied by intensity
     GpuFloat4   material;         ///< x metallic, y roughness, z normal scale, w alpha cutoff
     GpuFloat4   flags;            ///< x shading model, y sample shadows, z alpha test, w texture bits
+    GpuFloat4 clearCoat;          ///< x coat (0 none), y its roughness
 };
 
 struct GpuBoneConstants
@@ -117,7 +118,7 @@ struct GpuBoneConstants
 };
 
 static_assert(sizeof(GpuFrameConstants) == (4 + kSceneMaxShadowCascades) * 64 + 27 * 16);
-static_assert(sizeof(GpuObjectConstants) == 2 * 64 + 7 * 16);
+static_assert(sizeof(GpuObjectConstants) == 2 * 64 + 8 * 16);
 static_assert(sizeof(GpuBoneConstants) == kSceneMaxBones * 64);
 
 } // namespace SagaEngine::Render::Backend

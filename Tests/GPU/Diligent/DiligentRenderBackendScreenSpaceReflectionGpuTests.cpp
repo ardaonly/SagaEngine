@@ -5,8 +5,9 @@
 ///        image belongs, that a ray passing behind a cube shows what lies
 ///        beyond it and the mirrored cube ends where its underside belongs,
 ///        that rough surfaces and rays that find nothing keep
-///        the reflections of the sky, and that turning them off draws the
-///        frame drawn before they existed.
+///        the reflections of the sky, that a clear coat over a rough floor
+///        shows the cube, and that turning them off draws the frame drawn
+///        before they existed.
 
 #include "DiligentGpuTestFixture.h"
 
@@ -247,6 +248,41 @@ TEST_F(DiligentScreenSpaceReflectionGPU, AFloorRougherThanTheLimitKeepsItsFrame)
     const auto with = RenderWith(HighWithReflections(true), MakeView(rough, true));
     EXPECT_EQ(m_Backend.LastFrameDiagnostics().screenSpaceReflectionPassExecuted, 1u);
     EXPECT_TRUE(SameFrame(without, with));
+}
+
+TEST_F(DiligentScreenSpaceReflectionGPU, AClearCoatOverARoughFloorShowsTheCube)
+{
+    // A rough dark floor shows no image of the cube; a smooth coat over it
+    // does, traced on the coat.
+    const std::array<std::uint8_t, 4> dark{40u, 40u, 40u, 255u};
+    const auto texture = m_Backend.CreateTexture(1u, 1u, dark.data());
+    auto floor = SagaTests::Render::MakeMaterial(990u,
+                                                 texture,
+                                                 EngineRender::MaterialCullMode::None,
+                                                 EngineRender::OpaqueShadingModel::LitPBR);
+    floor.roughness = 0.9f;
+    const auto bare = m_Backend.CreateMaterial(floor);
+    floor.materialId = 991u;
+    floor.clearCoat = 1.0f;
+    floor.clearCoatRoughness = 0.0f;
+    const auto coated = m_Backend.CreateMaterial(floor);
+
+    const Math::Vec3 image{0.0f, -0.4f, 0.5f};
+    const auto redness = [](SagaTests::Render::Rgba8 pixel) { return int(pixel.r) - int(pixel.g); };
+    const auto bareWith = PixelOf(RenderWith(HighWithReflections(true), MakeView(bare, true)),
+                                  image);
+    const auto coatedWithout = PixelOf(
+        RenderWith(HighWithReflections(false), MakeView(coated, true)), image);
+    const auto coatedWith = PixelOf(RenderWith(HighWithReflections(true), MakeView(coated, true)),
+                                    image);
+    EXPECT_LT(redness(bareWith), 0);
+    EXPECT_LT(redness(coatedWithout), 0);
+    EXPECT_GT(redness(coatedWith), redness(coatedWithout) + 12)
+        << int(coatedWith.r) << " " << int(coatedWith.g);
+
+    m_Backend.DestroyMaterial(bare);
+    m_Backend.DestroyMaterial(coated);
+    m_Backend.DestroyTexture(texture);
 }
 
 TEST_F(DiligentScreenSpaceReflectionGPU, RaysThatFindNothingKeepTheSkysReflection)

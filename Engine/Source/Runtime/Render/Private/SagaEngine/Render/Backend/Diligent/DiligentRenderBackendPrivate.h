@@ -139,6 +139,8 @@ struct MaterialGPU
     float               metallic = 0.0f;
     float               roughness = 0.6f;
     float               normalScale = 1.0f;
+    float clearCoat = 0.0f;
+    float clearCoatRoughness = 0.1f;
 };
 
 struct MeshIdHash

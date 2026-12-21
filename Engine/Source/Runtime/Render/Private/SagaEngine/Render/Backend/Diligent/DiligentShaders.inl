@@ -99,6 +99,7 @@ cbuffer SagaConstants1 // object
     float4   g_Emissive;
     float4   g_Material;         // x metallic, y roughness, z normal scale, w alpha cutoff
     float4   g_ObjectFlags;      // x shading model, y sample shadows, z render queue, w texture bits
+    float4   g_ClearCoat;        // x coat (0 none), y its roughness
 };
 
 struct SceneVSInput
@@ -738,28 +739,45 @@ float3 SpecularGGX(float3 N, float3 V, float3 L, float3 F0, float roughness, out
     return (D * G * F) / max(4.0 * NdotV * NdotL, 0.0001) * SAGA_PI;
 }
 
+// Light `radiance` (without the cosine) from `L` lights a surface that
+// gave `under`; the clear coat on top, on the mesh's own normal, reflects
+// its share and lets the rest through.
+float3 UnderCoat(float3 under, float3 geomNormal, float3 V, float3 L, float3 radiance)
+{
+    if (g_ClearCoat.x <= 0.0)
+        return under;
+    float3 F;
+    float3 coat = SpecularGGX(geomNormal, V, L, 0.04, max(g_ClearCoat.y, 0.04), F);
+    return under * (1.0 - g_ClearCoat.x * F.x) +
+           g_ClearCoat.x * coat * radiance * saturate(dot(geomNormal, L));
+}
+
 // What local light `index` adds to a surface; with `shadowed`, past the
 // casters between them.
 float3 LocalLightShading(int index, float3 worldPos, float3 geomNormal, float3 N, float3 V,
                          float3 F0, float roughness, float3 diffuseColor, bool pbr, bool shadowed)
 {
     float3 L;
-    float3 radiance = LocalLightRadiance(index, worldPos, L) * saturate(dot(N, L));
-    if (all(radiance <= 0.0))
+    float3 light = LocalLightRadiance(index, worldPos, L);
+    float3 radiance = light * saturate(dot(N, L));
+    bool coated = pbr && g_ClearCoat.x > 0.0;
+    if (all(radiance <= 0.0) && !coated)
         return 0.0;
-    if (shadowed)
+    if (shadowed && any(light > 0.0))
     {
         float3 lightPos = g_LocalLightData.Load(int3(index * 3, 0, 0)).xyz;
-        radiance *= LocalLightShadow(index, lightPos, worldPos, geomNormal, L,
-                                     length(lightPos - worldPos));
-        if (all(radiance <= 0.0))
+        float visibility = LocalLightShadow(index, lightPos, worldPos, geomNormal, L,
+                                            length(lightPos - worldPos));
+        radiance *= visibility;
+        light *= visibility;
+        if (all(light <= 0.0))
             return 0.0;
     }
     if (!pbr)
         return diffuseColor * radiance;
     float3 F;
     float3 spec = SpecularGGX(N, V, L, F0, roughness, F);
-    return (diffuseColor * (1.0 - F) + spec) * radiance;
+    return UnderCoat((diffuseColor * (1.0 - F) + spec) * radiance, geomNormal, V, L, light);
 }
 
 #if defined(SAGA_REFLECTION_INPUTS) || defined(SAGA_MOTION_VECTORS)
@@ -885,6 +903,27 @@ float4 main(in ScenePSInput PSIn) : SV_Target
                                        FogVisibility(PSIn.WorldPos);
             Out.AmbientReflection.rgb = AmbientReflection(PSIn.WorldPos, R, roughness);
 #endif
+            // The clear coat reflects the sky and the probes on the mesh's
+            // own normal and passes the rest of their light to the surface
+            // under it. Screen-space reflections then trace the coat's
+            // reflection, and the surface under it keeps its probes'.
+            if (g_ClearCoat.x > 0.0)
+            {
+                float coatRoughness = max(g_ClearCoat.y, 0.04);
+                float coatNdotV = saturate(dot(geomN, V));
+                float coatF = 0.04 + 0.96 * pow(1.0 - coatNdotV, 5.0);
+                float3 coatR = reflect(-V, geomN);
+                float coatVisibility = SpecularOcclusion(coatNdotV, ambientVisibility, coatRoughness);
+                float3 coatWeight = g_ClearCoat.x * EnvBRDFApprox(0.04, coatRoughness, coatNdotV) *
+                                    (occlusion * coatVisibility);
+                float3 coatReflection = AmbientReflection(PSIn.WorldPos, coatR, coatRoughness);
+                color = color * (1.0 - g_ClearCoat.x * coatF) + coatWeight * coatReflection;
+#ifdef SAGA_REFLECTION_INPUTS
+                Out.NormalRoughness = float4(geomN, coatRoughness);
+                Out.ReflectionWeight.rgb = coatWeight * FogVisibility(PSIn.WorldPos);
+                Out.AmbientReflection.rgb = coatReflection;
+#endif
+            }
         }
 #ifdef SAGA_REFLECTION_INPUTS
         else
@@ -901,11 +940,12 @@ float4 main(in ScenePSInput PSIn) : SV_Target
             if (g_ObjectFlags.y > 0.5)
                 visibility = min(visibility, ContactShadow(PSIn.Pos.xy, queue));
             float3 radiance = g_LightColor.rgb * g_LightColor.w * ndl * visibility;
+            float3 light = g_LightColor.rgb * g_LightColor.w * visibility;
             if (pbr)
             {
                 float3 F;
                 float3 spec = SpecularGGX(N, V, L, F0, roughness, F);
-                color += (diffuseColor * (1.0 - F) + spec) * radiance;
+                color += UnderCoat((diffuseColor * (1.0 - F) + spec) * radiance, geomN, V, L, light);
             }
             else
             {

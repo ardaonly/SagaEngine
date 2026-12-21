@@ -227,8 +227,8 @@ internal static partial class ContentCompiler
             return;
         }
         RejectUnknown(material, path + "#material",
-            model ? ["baseColor", "metallic", "roughness", "shaderDependency", "albedo"]
-                  : ["baseColor", "metallic", "roughness", "shaderDependency"], diagnostics);
+            model ? ["baseColor", "metallic", "roughness", "clearCoat", "clearCoatRoughness", "shaderDependency", "albedo"]
+                  : ["baseColor", "metallic", "roughness", "clearCoat", "clearCoatRoughness", "shaderDependency"], diagnostics);
         if (model && material.TryGetProperty("albedo", out var image))
         {
             RejectUnknown(image, path + "#albedo", ["width", "height", "rgba8"], diagnostics);
@@ -249,6 +249,8 @@ internal static partial class ContentCompiler
         }
         var metallic = OptionalUnitNumber(material, "metallic", path, diagnostics);
         var roughness = OptionalUnitNumber(material, "roughness", path, diagnostics);
+        var clearCoat = OptionalUnitNumber(material, "clearCoat", path, diagnostics);
+        var clearCoatRoughness = OptionalUnitNumber(material, "clearCoatRoughness", path, diagnostics);
 
         if (!value.TryGetProperty("provenance", out var provenance) || provenance.ValueKind != JsonValueKind.Object)
         {
@@ -301,6 +303,14 @@ internal static partial class ContentCompiler
         if (roughness is double roughnessValue)
         {
             materialPayload["roughness"] = roughnessValue;
+        }
+        if (clearCoat is double clearCoatValue)
+        {
+            materialPayload["clearCoat"] = clearCoatValue;
+        }
+        if (clearCoatRoughness is double clearCoatRoughnessValue)
+        {
+            materialPayload["clearCoatRoughness"] = clearCoatRoughnessValue;
         }
         if (model && material.TryGetProperty("albedo", out var albedo))
         {

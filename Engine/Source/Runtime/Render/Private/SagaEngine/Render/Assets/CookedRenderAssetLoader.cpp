@@ -436,11 +436,14 @@ CookedMaterialLoadResult LoadCookedMaterialArtifact(
         result.material.metallic = kSolidDefaultMetallic;
         result.material.roughness = kSolidDefaultRoughness;
         if (!ReadUnitInterval(payload, "metallic", result.material.metallic) ||
-            !ReadUnitInterval(payload, "roughness", result.material.roughness))
+            !ReadUnitInterval(payload, "roughness", result.material.roughness) ||
+            !ReadUnitInterval(payload, "clearCoat", result.material.clearCoat) ||
+            !ReadUnitInterval(payload, "clearCoatRoughness", result.material.clearCoatRoughness))
         {
             Fail(result,
                  "RenderArtifact.MaterialSurfaceInvalid",
-                 "metallic and roughness must be numbers from 0 to 1.");
+                 "metallic, roughness, clearCoat and clearCoatRoughness must be numbers from 0 to "
+                 "1.");
             result.material = MakeErrorMaterial();
             return result;
         }

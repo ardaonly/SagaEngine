@@ -123,28 +123,38 @@ TEST(CookedRenderAssetLoader, ShadesSolidMaterialsWithMetalRoughness)
     EXPECT_EQ(plain.material.shadingModel, OpaqueShadingModel::LitPBR);
     EXPECT_FLOAT_EQ(plain.material.metallic, SagaEngine::Render::kSolidDefaultMetallic);
     EXPECT_FLOAT_EQ(plain.material.roughness, SagaEngine::Render::kSolidDefaultRoughness);
+    EXPECT_FLOAT_EQ(plain.material.clearCoat, 0.0f);
+    EXPECT_FLOAT_EQ(plain.material.clearCoatRoughness, 0.1f);
 
     const auto metalPath = WriteArtifact("surface-metal",
                                          "renderer.material",
                                          {{"baseColor", {0.9, 0.7, 0.3, 1.0}},
                                           {"metallic", 1},
                                           {"roughness", 0.25},
+                                          {"clearCoat", 1},
+                                          {"clearCoatRoughness", 0.05},
                                           {"shader", "renderer.solid"}});
     const auto metal = LoadCookedMaterialArtifact(metalPath, handle);
     ASSERT_TRUE(metal.Succeeded());
     EXPECT_FLOAT_EQ(metal.material.metallic, 1.0f);
     EXPECT_FLOAT_EQ(metal.material.roughness, 0.25f);
+    EXPECT_FLOAT_EQ(metal.material.clearCoat, 1.0f);
+    EXPECT_FLOAT_EQ(metal.material.clearCoatRoughness, 0.05f);
 
-    for (const auto& bad : {nlohmann::json(1.5), nlohmann::json(-0.1), nlohmann::json("rough")})
+    for (const char* key : {"roughness", "clearCoat", "clearCoatRoughness"})
     {
-        const auto badPath = WriteArtifact(
-            "surface-bad",
-            "renderer.material",
-            {{"baseColor", {1, 1, 1, 1}}, {"roughness", bad}, {"shader", "renderer.solid"}});
-        const auto rejected = LoadCookedMaterialArtifact(badPath, handle);
-        ASSERT_FALSE(rejected.Succeeded()) << bad.dump();
-        EXPECT_EQ(rejected.diagnostics[0].diagnosticId, "RenderArtifact.MaterialSurfaceInvalid");
-        std::filesystem::remove(badPath);
+        for (const auto& bad : {nlohmann::json(1.5), nlohmann::json(-0.1), nlohmann::json("rough")})
+        {
+            const auto badPath = WriteArtifact(
+                "surface-bad",
+                "renderer.material",
+                {{"baseColor", {1, 1, 1, 1}}, {key, bad}, {"shader", "renderer.solid"}});
+            const auto rejected = LoadCookedMaterialArtifact(badPath, handle);
+            ASSERT_FALSE(rejected.Succeeded()) << key << " " << bad.dump();
+            EXPECT_EQ(rejected.diagnostics[0].diagnosticId,
+                      "RenderArtifact.MaterialSurfaceInvalid");
+            std::filesystem::remove(badPath);
+        }
     }
     std::filesystem::remove(plainPath);
     std::filesystem::remove(metalPath);
