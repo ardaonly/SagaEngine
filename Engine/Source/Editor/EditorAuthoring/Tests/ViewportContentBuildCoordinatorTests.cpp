@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <fstream>
 
 namespace
 {
@@ -23,6 +24,92 @@ SagaEditor::ViewportContentBuildResult Success(
 {
     return {request, true, false, std::move(root), {}, {}};
 }
+}
+
+TEST(ViewportContentBuildCoordinatorTests, ReuseRequiresMatchingDiskInputsAndProject)
+{
+    auto previous = Request("previous");
+    previous.sceneDiskHash = "disk";
+    auto current = previous;
+    current.operationId = "next";
+    ++current.requestedAtRevision;
+    current.sceneSourceHash = "unsaved-edit";
+    EXPECT_TRUE(SagaEditor::CanReuseViewportContent(previous, current));
+
+    // Reuse of cooked files never makes an obsolete live revision publishable.
+    SagaEditor::ViewportContentBuildCoordinator coordinator;
+    ASSERT_TRUE(coordinator.Request(previous));
+    EXPECT_FALSE(coordinator.Complete(Success(previous, "/old"), current).publish);
+
+    for (const auto member : {&SagaEditor::ViewportContentBuildRequest::projectIdentity,
+                              &SagaEditor::ViewportContentBuildRequest::projectManifestHash,
+                              &SagaEditor::ViewportContentBuildRequest::sceneSourceIdentity,
+                              &SagaEditor::ViewportContentBuildRequest::sceneDiskHash,
+                              &SagaEditor::ViewportContentBuildRequest::assetSourceHash,
+                              &SagaEditor::ViewportContentBuildRequest::packageGenerationIdentity,
+                              &SagaEditor::ViewportContentBuildRequest::packageGenerationHash})
+    {
+        auto changed = current;
+        (changed.*member) += "-updated";
+        EXPECT_FALSE(SagaEditor::CanReuseViewportContent(previous, changed));
+    }
+    ++current.workspaceGeneration;
+    EXPECT_FALSE(SagaEditor::CanReuseViewportContent(previous, current));
+}
+
+TEST(ViewportContentBuildCoordinatorTests, FileChangeDuringPackagingPreservesPublishedRoot)
+{
+    SagaEditor::ViewportContentBuildCoordinator coordinator;
+    const auto first = *coordinator.Request(Request("first"));
+    ASSERT_TRUE(coordinator.Complete(Success(first, "/good"), first).publish);
+    const auto next = *coordinator.Request(Request("second"));
+    auto result = Success(next, "/stale");
+    result.inputsChanged = true;
+    const auto completed = coordinator.Complete(std::move(result), next);
+    EXPECT_FALSE(completed.publish);
+    EXPECT_TRUE(completed.stale);
+    EXPECT_EQ(coordinator.PublishedRoot(), std::filesystem::path("/good"));
+    EXPECT_FALSE(coordinator.Active());
+}
+
+TEST(ViewportContentBuildCoordinatorTests, ScanUsesOwnedPathsDetectsSameSizeEditsAndHonoursCancellation)
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::temp_directory_path() / ("saga-viewport-inputs-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(fs::create_directories(root / "Assets/sub"));
+    struct Cleanup
+    {
+        fs::path path;
+        ~Cleanup() { std::error_code error; fs::remove_all(path, error); }
+    } cleanup{root};
+    auto request = Request("files");
+    request.projectRoot = root;
+    request.projectManifestPath = root / "Project.sagaproj";
+    request.sceneSourcePath = root / "Scene.sagascene";
+    std::ofstream(request.sceneSourcePath) << "{}";
+    request.assetSources.push_back({"materials:Assets", root / "Assets"});
+    std::ofstream(request.projectManifestPath) << "{}";
+    const auto asset = root / "Assets/sub/paint.txt";
+    std::ofstream(asset) << "red";
+    const auto initial = SagaEditor::ResolveViewportContentInputs(request);
+    ASSERT_TRUE(initial);
+    const auto unchanged = SagaEditor::ResolveViewportContentInputs(request);
+    ASSERT_TRUE(unchanged);
+    EXPECT_TRUE(SagaEditor::CanReuseViewportContent(*initial, *unchanged));
+    std::ofstream(asset) << "sky";
+    const auto changed = SagaEditor::ResolveViewportContentInputs(request);
+    ASSERT_TRUE(changed);
+    EXPECT_NE(changed->assetSourceHash, initial->assetSourceHash);
+    EXPECT_FALSE(SagaEditor::CanReuseViewportContent(*initial, *changed));
+    std::ofstream(request.sceneSourcePath) << "{ }";
+    const auto saved = SagaEditor::ResolveViewportContentInputs(request);
+    ASSERT_TRUE(saved);
+    EXPECT_FALSE(SagaEditor::CanReuseViewportContent(*changed, *saved));
+    const std::atomic_bool cancelled{true};
+    EXPECT_FALSE(SagaEditor::ResolveViewportContentInputs(request, &cancelled));
+    fs::remove(request.projectManifestPath);
+    EXPECT_FALSE(SagaEditor::ResolveViewportContentInputs(request));
 }
 
 TEST(ViewportContentBuildCoordinatorTests, StaleBuildCannotPublish)

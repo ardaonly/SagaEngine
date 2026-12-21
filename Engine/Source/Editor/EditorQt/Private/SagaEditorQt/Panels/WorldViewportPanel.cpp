@@ -59,6 +59,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -99,6 +100,52 @@ ViewportContentBuildResult CompileViewportContent(
             process.diagnosticMessage : process.standardError;
     }
     return result;
+}
+
+// Runs entirely in QtConcurrent. The workspace, widgets and render host stay on the GUI thread.
+ViewportContentBuildResult PrepareViewportContent(
+    const ViewportContentBuildRequest& inputs,
+    const std::optional<ViewportContentBuildRequest>& previous,
+    const std::filesystem::path& publishedRoot,
+    const std::shared_ptr<std::atomic_bool>& cancellation)
+{
+    ViewportContentBuildResult result;
+    result.request = inputs;
+    const auto failed = [&]
+    {
+        result.passed = false;
+        result.cancelled = cancellation->load(std::memory_order_acquire);
+        result.diagnosticCode = "EditorRender.ContentReadFailed";
+        result.diagnosticMessage = "Cannot read viewport content inputs.";
+        return result;
+    };
+    try
+    {
+        auto before = ResolveViewportContentInputs(inputs, cancellation.get());
+        if (!before) return failed();
+        std::error_code error;
+        if (previous && CanReuseViewportContent(*previous, *before) && !publishedRoot.empty() &&
+            std::filesystem::is_directory(publishedRoot, error) &&
+            !std::filesystem::is_empty(publishedRoot, error) && !error)
+        {
+            result.passed = true;
+            result.contentRoot = publishedRoot;
+        }
+        else
+        {
+            result = CompileViewportContent(inputs, cancellation);
+            if (result.cancelled) return result;
+            const auto after = ResolveViewportContentInputs(inputs, cancellation.get());
+            if (!after) return failed();
+            result.inputsChanged = *before != *after;
+        }
+        if (result.passed && !result.inputsChanged) result.verifiedInputs = std::move(before);
+        return result;
+    }
+    catch (const std::exception&)
+    {
+        return failed();
+    }
 }
 
 MouseButton Buttons(Qt::MouseButtons value)
@@ -151,28 +198,38 @@ public:
         resizeTimer.setInterval(16);
         QObject::connect(&resizeTimer, &QTimer::timeout, this, [this]
         {
+            if (!CanRenderViewport()) return;
+            resizeDeferred = false;
             host.Resize(PhysicalWidth(), PhysicalHeight(), static_cast<float>(devicePixelRatioF()));
             RequestFrame();
         });
-        // Every workspace change (each key typed in a script, each step of a
-        // drag) used to hash the project's asset folders on disk right away.
-        // Changes in a burst now start one content build when they settle;
-        // scene edits still redraw at once through the scene subscription.
+        // Coalesce workspace notifications before dispatching the file scan.
         contentBuildTimer.setSingleShot(true);
         contentBuildTimer.setInterval(200);
         QObject::connect(&contentBuildTimer, &QTimer::timeout, this, [this] { StartContentBuild(); });
         QObject::connect(contentWatcher, &QFutureWatcher<ViewportContentBuildResult>::finished,
             this, [this]
         {
-            const auto result = contentWatcher->result();
+            if (shuttingDown) return;
+            auto result = contentWatcher->result();
             auto current = workspace
-                ? CaptureViewportContentBuildRequest(*workspace, result.request.operationId)
+                ? CaptureViewportContentInputs(*workspace, result.request.operationId)
                 : std::nullopt;
-            auto completed = contentBuilds.Complete(result, current);
+            auto verified = std::move(result.verifiedInputs);
+            const bool deferPending = !CanRenderViewport() && contentBuilds.Pending();
+            if (deferPending)
+            {
+                contentBuilds.Cancel();
+                contentDeferred = true;
+            }
+            auto completed = contentBuilds.Complete(std::move(result), current);
+            if (deferPending) return;
             if (completed.publish)
             {
                 contentDiagnostic.clear();
                 diagnosticLabel->hide();
+                publishedInputs = std::move(verified);
+                if (contentRoot == completed.contentRoot && snapGeometryReady) return;
                 // A held feature ID belongs to the old mesh topology.
                 if (transformDrag && meshPreview)
                 {
@@ -183,7 +240,7 @@ public:
                 contentRoot = completed.contentRoot;
                 RebuildScene();
             }
-            else if (!completed.diagnosticCode.empty())
+            else if (!completed.stale && !completed.diagnosticCode.empty())
             {
                 contentDiagnostic = completed.diagnosticCode + ": " + completed.diagnosticMessage;
                 if (contentRoot.empty())
@@ -194,7 +251,7 @@ public:
                 }
             }
             if (completed.nextRequest) LaunchContentBuild(*completed.nextRequest);
-            else if (completed.stale && !shuttingDown) StartContentBuild();
+            else if (completed.stale && workspace && !contentBuildTimer.isActive()) QueueContentScan();
         });
     }
 
@@ -301,7 +358,7 @@ public:
         if (workspace)
         {
             workspaceSubscription = workspace->SubscribeChanges([this]
-            { SyncViewStateRoot(); BindScene(); contentBuildTimer.start(); });
+            { SyncViewStateRoot(); BindScene(); QueueContentScan(); });
         }
         SyncViewStateRoot(); BindScene(); StartContentBuild();
     }
@@ -474,6 +531,7 @@ protected:
     QPaintEngine* paintEngine() const override { return nullptr; }
     void paintEvent(QPaintEvent*) override
     {
+        if (!CanRenderViewport()) return;
         // Coalesce mouse events. Only the last valid delta needs to reach the renderer.
         if (transformDrag && !previousTool) host.PreviewTransforms(*transformDrag);
         UpdateGizmoOverlay();
@@ -496,11 +554,17 @@ protected:
                 diagnosticLabel->show();
             }
         }
-        RebuildScene(); RequestFrame();
+        if (contentDeferred) QueueContentScan();
+        if (resizeDeferred) resizeTimer.start();
+        if (!snapGeometryReady) RebuildScene();
+        RequestFrame();
     }
     void hideEvent(QHideEvent* event) override
     {
         qApp->removeEventFilter(this);
+        if (contentBuildTimer.isActive()) contentDeferred = true;
+        contentBuildTimer.stop();
+        resizeTimer.stop();
         StopPainting();
         ResetViewportInput();
         host.Hide();
@@ -522,7 +586,8 @@ protected:
         if (paint) paint->CancelStroke();
         CancelBox();
         diagnosticLabel->setGeometry(rect());
-        resizeTimer.start();
+        resizeDeferred = true;
+        if (CanRenderViewport()) resizeTimer.start();
         QWidget::resizeEvent(event);
     }
     void mousePressEvent(QMouseEvent* event) override
@@ -623,13 +688,21 @@ protected:
             UpdateGizmoDrag(position, event->modifiers().testFlag(Qt::ControlModifier));
             lastPosition = position; RequestFrame(); return;
         }
-        if (!event->buttons()) UpdateGizmoHover(position);
         input.mouseDeltaX = static_cast<float>(position.x() - lastPosition.x());
         input.mouseDeltaY = static_cast<float>(position.y() - lastPosition.y());
         input.cursorX = static_cast<float>(position.x() * devicePixelRatioF());
         input.cursorY = static_cast<float>(position.y() * devicePixelRatioF());
         input.viewportW = static_cast<float>(PhysicalWidth()); input.viewportH = static_cast<float>(PhysicalHeight());
         input.buttons = Buttons(event->buttons()); input.modifiers = Modifiers(event->modifiers());
+        if (!event->buttons())
+        {
+            const auto previous = hoveredHandle;
+            UpdateGizmoHover(position);
+            lastPosition = position;
+            input.mouseDeltaX = input.mouseDeltaY = 0.0f;
+            if (previous != hoveredHandle) RequestFrame();
+            return;
+        }
         // The flight timer owns keyboard translation. Mouse events only turn the view.
         input.deltaSeconds = 0.0f;
         (void)controller.Tick(input); input.mouseDeltaX = input.mouseDeltaY = 0.0f;
@@ -1095,11 +1168,27 @@ private:
         return surface;
     }
 
+    bool CanRenderViewport() const
+    {
+        return !shuttingDown && isVisible() && !window()->isMinimized();
+    }
+
+    void QueueContentScan()
+    {
+        if (shuttingDown) return;
+        contentDeferred = !CanRenderViewport();
+        if (!contentDeferred) contentBuildTimer.start();
+    }
+
     void RequestFrame()
     {
-        if (!isVisible() || framePending) return;
+        if (!CanRenderViewport() || framePending) return;
         framePending = true;
-        QTimer::singleShot(0, this, [this] { framePending = false; update(); });
+        QTimer::singleShot(0, this, [this]
+        {
+            framePending = false;
+            if (CanRenderViewport()) update();
+        });
     }
 
     void BindScene()
@@ -1179,7 +1268,7 @@ private:
     {
         if (paint && paint->Surface()) paint->CancelStroke();
         snapGeometryReady = false;
-        if (!observedScene || contentRoot.empty()) return;
+        if (!observedScene || contentRoot.empty() || !CanRenderViewport()) return;
         auto built = BuildEditorRenderSceneSnapshot(*observedScene);
         if (built.Succeeded())
             snapGeometryReady = host.LoadScene(std::move(built.snapshot), contentRoot);
@@ -1189,7 +1278,9 @@ private:
     void StartContentBuild()
     {
         if (shuttingDown || !workspace || !contentWatcher) return;
-        auto request = CaptureViewportContentBuildRequest(
+        contentDeferred = !CanRenderViewport();
+        if (contentDeferred) return;
+        auto request = CaptureViewportContentInputs(
             *workspace, "viewport-" + std::to_string(++nextContentOperation));
         if (!request) return;
         if (auto start = contentBuilds.Request(std::move(*request))) LaunchContentBuild(*start);
@@ -1201,8 +1292,9 @@ private:
         contentCancellation = std::make_shared<std::atomic_bool>(false);
         const auto cancellation = contentCancellation;
         contentWatcher->setFuture(QtConcurrent::run(
-            [request = std::move(request), cancellation]() mutable
-            { return CompileViewportContent(std::move(request), cancellation); }));
+            [request = std::move(request), previous = snapGeometryReady ? publishedInputs : std::nullopt,
+             root = contentRoot, cancellation]
+            { return PrepareViewportContent(request, previous, root, cancellation); }));
     }
 
     void StopContentBuild()
@@ -1804,6 +1896,9 @@ private:
             workspace->UnsubscribeChanges(workspaceSubscription);
         workspace = nullptr; workspaceSubscription = EditorDocumentWorkspace::InvalidChangeSubscription;
         contentBuildTimer.stop();
+        contentDeferred = false;
+        publishedInputs.reset();
+        snapGeometryReady = false;
     }
     void DetachSelection()
     {
@@ -1840,6 +1935,9 @@ private:
     std::filesystem::path viewStateRoot;
     std::string contentDiagnostic;
     QPointF lastPosition, pressPosition;
+    std::optional<ViewportContentBuildRequest> publishedInputs;
+    bool contentDeferred = false;
+    bool resizeDeferred = false;
     bool framePending = false;
     bool layoutClick = false;
     std::uint64_t layoutRevision = 0;

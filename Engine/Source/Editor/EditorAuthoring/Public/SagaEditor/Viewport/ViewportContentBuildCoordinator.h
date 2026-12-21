@@ -2,15 +2,24 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace SagaEditor
 {
 
 class EditorDocumentWorkspace;
+
+struct ViewportAssetSource final
+{
+    std::string identity;
+    std::filesystem::path path;
+    bool operator==(const ViewportAssetSource&) const = default;
+};
 
 struct ViewportContentBuildRequest final
 {
@@ -26,6 +35,9 @@ struct ViewportContentBuildRequest final
     std::string packageGenerationIdentity;
     std::string packageGenerationHash;
     std::uint64_t requestedAtRevision = 0;
+    std::filesystem::path sceneSourcePath{};
+    std::string sceneDiskHash{};
+    std::vector<ViewportAssetSource> assetSources{};
 
     bool operator==(const ViewportContentBuildRequest&) const = default;
 };
@@ -38,6 +50,8 @@ struct ViewportContentBuildResult final
     std::filesystem::path contentRoot;
     std::string diagnosticCode;
     std::string diagnosticMessage;
+    std::optional<ViewportContentBuildRequest> verifiedInputs{};
+    bool inputsChanged = false;
 };
 
 struct ViewportContentBuildCompletion final
@@ -72,6 +86,19 @@ private:
     std::filesystem::path publishedRoot_;
     bool cancelled_ = false;
 };
+
+/// Copy workspace values on its owning thread. No file reads or widget references.
+[[nodiscard]] std::optional<ViewportContentBuildRequest>
+CaptureViewportContentInputs(const EditorDocumentWorkspace& workspace, std::string operationId);
+
+/// Read the manifest, asset trees and package generation from a worker.
+[[nodiscard]] std::optional<ViewportContentBuildRequest>
+ResolveViewportContentInputs(ViewportContentBuildRequest request,
+                             const std::atomic_bool* cancellation = nullptr);
+
+/// The packager reads disk inputs. Publication still checks the live scene revision.
+[[nodiscard]] bool CanReuseViewportContent(const ViewportContentBuildRequest& published,
+                                           const ViewportContentBuildRequest& candidate);
 
 [[nodiscard]] std::optional<ViewportContentBuildRequest>
 CaptureViewportContentBuildRequest(const EditorDocumentWorkspace& workspace,
