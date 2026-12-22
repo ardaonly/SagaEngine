@@ -1,29 +1,36 @@
 # SPDX-License-Identifier: MPL-2.0
 #
-# Writes the sample projects' SagaPackage.lock files again with Saga's own
-# packager, for when an engine change (a new RuntimeBridge, a changed engine
-# package) leaves them pinning files that no longer exist.
-#
-# Started by hand only (Actions > Refresh sample locks > Run workflow). It
-# builds just the RuntimeBridge and the packager, exactly as the CMake build
-# does, resolves StarterArena, ArenaRush and CoinRushArena, checks each new
-# lock with lock-verify and shows what changed. Linux and Windows do the same
-# work; a lock must not depend on the machine, so the run is red when the two
-# disagree. The new locks are the "sample-locks" artifact. Nothing is pushed:
-# someone commits the locks after reading the change.
+# Pushes check the committed locks without rewriting them. Manual runs also
+# produce candidate locks for a reviewed package or API change. Both modes
+# verify the selected generations on Linux and Windows and never push files.
 name: Refresh sample locks
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/refresh-sample-locks.yml"
+      - "Directory.Build.props"
+      - "global.json"
+      - "Engine/Distribution/Packages/**"
+      - "Engine/Managed/SagaScript.RuntimeBridge/**"
+      - "Tools/SagaPackager/src/**"
+      - "Tools/SagaPackager/tests/test_sagapack_cli.py"
+      - "Tools/SagaPackager/SagaPackager.csproj"
+      - "Tools/SagaProjectKit/Core/**"
+      - "Samples/*/SagaPackage.lock"
+      - "Samples/*/*.sagaproj"
 
 permissions:
   contents: read
 
 concurrency:
-  group: refresh-sample-locks-${{ github.ref }}
+  group: refresh-sample-locks-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
+  LOCK_COMMAND: ${{ github.event_name == 'push' && 'generation-refresh' || 'resolve' }}
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_NOLOGO: "1"
   DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
@@ -48,25 +55,26 @@ jobs:
         run: |
           dotnet --version
           dotnet build Engine/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.csproj \
-            --configuration Release --output "$RUNNER_TEMP/bridge" --nologo --verbosity minimal
+            --configuration Release --output "$RUNNER_TEMP/Managed/SagaScript.RuntimeBridge" --nologo --verbosity minimal
           dotnet build Tools/SagaPackager/SagaPackager.csproj \
             --configuration Release --output "$RUNNER_TEMP/packager" --nologo --verbosity minimal
-          sha256sum "$RUNNER_TEMP/bridge/SagaScript.RuntimeBridge.dll"
+          sha256sum "$RUNNER_TEMP/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.dll"
 
-      - name: Resolve and verify the sample locks
+      - name: Prepare and verify the sample locks
         run: |
           status=0
           for sample in StarterArena ArenaRush CoinRushArena; do
             lock="Samples/$sample/SagaPackage.lock"
             cp "$lock" "$RUNNER_TEMP/$sample.old.lock"
-            dotnet "$RUNNER_TEMP/packager/sagapack.dll" resolve \
+            dotnet "$RUNNER_TEMP/packager/sagapack.dll" "$LOCK_COMMAND" \
               --project "Samples/$sample/$sample.sagaproj" --engine-root . \
               --lock "$lock" --generated-out "$RUNNER_TEMP/generated/$sample" \
-              --runtime-bridge "$RUNNER_TEMP/bridge/SagaScript.RuntimeBridge.dll" \
+              --runtime-bridge "$RUNNER_TEMP/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.dll" \
               --out "$RUNNER_TEMP/$sample.resolve.json" || status=1
             dotnet "$RUNNER_TEMP/packager/sagapack.dll" lock-verify \
               --project "Samples/$sample/$sample.sagaproj" --engine-root . --lock "$lock" \
-              --runtime-bridge "$RUNNER_TEMP/bridge/SagaScript.RuntimeBridge.dll" \
+              --generated-out "$RUNNER_TEMP/generated/$sample" \
+              --runtime-bridge "$RUNNER_TEMP/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.dll" \
               --out "$RUNNER_TEMP/$sample.verify.json" || status=1
             {
               echo "### $sample"
@@ -76,6 +84,15 @@ jobs:
             } | tee -a "$GITHUB_STEP_SUMMARY"
           done
           exit $status
+
+      - name: Check lock stability and migration
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          SAGA_BUILD_DIR: ${{ runner.temp }}
+        run: |
+          git diff --exit-code -- 'Samples/*/SagaPackage.lock'
+          python Tools/SagaPackager/tests/test_sagapack_cli.py --locks
 
       - name: Upload the locks
         if: ${{ !cancelled() }}
@@ -107,32 +124,42 @@ jobs:
         run: |
           dotnet --version
           dotnet build Engine/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.csproj `
-            --configuration Release --output "$env:RUNNER_TEMP/bridge" --nologo --verbosity minimal
+            --configuration Release --output "$env:RUNNER_TEMP/Managed/SagaScript.RuntimeBridge" --nologo --verbosity minimal
           if ($LASTEXITCODE -ne 0) { exit 1 }
           dotnet build Tools/SagaPackager/SagaPackager.csproj `
             --configuration Release --output "$env:RUNNER_TEMP/packager" --nologo --verbosity minimal
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Get-FileHash "$env:RUNNER_TEMP/bridge/SagaScript.RuntimeBridge.dll" -Algorithm SHA256
+          Get-FileHash "$env:RUNNER_TEMP/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.dll" -Algorithm SHA256
 
-      - name: Resolve and verify the sample locks
+      - name: Prepare and verify the sample locks
         shell: pwsh
         run: |
           $status = 0
           foreach ($sample in 'StarterArena', 'ArenaRush', 'CoinRushArena') {
             $lock = "Samples/$sample/SagaPackage.lock"
-            dotnet "$env:RUNNER_TEMP/packager/sagapack.dll" resolve `
+            dotnet "$env:RUNNER_TEMP/packager/sagapack.dll" $env:LOCK_COMMAND `
               --project "Samples/$sample/$sample.sagaproj" --engine-root . `
               --lock $lock --generated-out "$env:RUNNER_TEMP/generated/$sample" `
-              --runtime-bridge "$env:RUNNER_TEMP/bridge/SagaScript.RuntimeBridge.dll" `
+              --runtime-bridge "$env:RUNNER_TEMP/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.dll" `
               --out "$env:RUNNER_TEMP/$sample.resolve.json"
             if ($LASTEXITCODE -ne 0) { $status = 1 }
             dotnet "$env:RUNNER_TEMP/packager/sagapack.dll" lock-verify `
               --project "Samples/$sample/$sample.sagaproj" --engine-root . --lock $lock `
-              --runtime-bridge "$env:RUNNER_TEMP/bridge/SagaScript.RuntimeBridge.dll" `
+              --generated-out "$env:RUNNER_TEMP/generated/$sample" `
+              --runtime-bridge "$env:RUNNER_TEMP/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.dll" `
               --out "$env:RUNNER_TEMP/$sample.verify.json"
             if ($LASTEXITCODE -ne 0) { $status = 1 }
           }
           exit $status
+
+      - name: Check lock stability and migration
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          SAGA_BUILD_DIR: ${{ runner.temp }}
+        run: |
+          git diff --exit-code -- 'Samples/*/SagaPackage.lock'
+          python Tools/SagaPackager/tests/test_sagapack_cli.py --locks
 
       - name: Upload the locks
         if: ${{ !cancelled() }}

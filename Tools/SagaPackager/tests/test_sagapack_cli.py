@@ -12,6 +12,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -1583,16 +1584,21 @@ def test_material_surface_values_are_optional_and_range_checked() -> None:
                 item["code"] for item in load(refused / "compile-result.json")["diagnostics"]], key
 
 
+LOCK_TESTS = (
+    test_package_resolution_is_offline_and_deterministic_across_roots,
+    test_lock_verify_rejects_stale_intent_and_corrupt_artifact_hash,
+    test_lock_verify_names_a_project_change_that_keeps_its_dependencies,
+    test_lock_upgrade_requires_a_verified_v1_graph,
+    test_lock_verify_rejects_mismatched_selected_generation,
+    test_runtime_bridge_mutation_before_generation_publish_preserves_current,
+)
+
+
 def run_all() -> None:
     tests = [
         lambda: run_package_transaction_tests(
             run_cli, load, REPO_ROOT, ARENA_ROOT, RUNTIME_BRIDGE_ASSEMBLY),
-        test_package_resolution_is_offline_and_deterministic_across_roots,
-        test_lock_verify_rejects_stale_intent_and_corrupt_artifact_hash,
-        test_lock_verify_names_a_project_change_that_keeps_its_dependencies,
-        test_lock_upgrade_requires_a_verified_v1_graph,
-        test_lock_verify_rejects_mismatched_selected_generation,
-        test_runtime_bridge_mutation_before_generation_publish_preserves_current,
+        *LOCK_TESTS,
         test_resolution_rejects_missing_artifacts_modules_and_provenance_gaps,
         test_project_local_package_cannot_supply_executable_artifacts,
         test_local_data_resolves_only_selected_modules,
@@ -1634,4 +1640,9 @@ def run_all() -> None:
 
 
 if __name__ == "__main__":
-    run_all()
+    if sys.argv[1:] == ["--locks"]:
+        for test in LOCK_TESTS:
+            test()
+        print(f"{len(LOCK_TESTS)} package lock tests passed")
+    else:
+        run_all()
