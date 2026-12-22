@@ -723,6 +723,10 @@ struct PackagesPanel::Impl
         status->setWordWrap(true);
         status->setContentsMargins(16, 6, 16, 6);
         layout->addWidget(status);
+        retry = new QPushButton(QStringLiteral("Retry Package Refresh"), widget);
+        retry->setObjectName(QStringLiteral("PackageRetryRefresh"));
+        retry->hide();
+        layout->addWidget(retry);
         technical = new QWidget(widget);
         auto* technicalLayout = new QVBoxLayout(technical);
         technicalLayout->setContentsMargins(0, 0, 0, 0);
@@ -737,11 +741,10 @@ struct PackagesPanel::Impl
         auto* actions = new QHBoxLayout();
         enable = new QPushButton("Enable module…", technical);
         disable = new QPushButton("Disable module…", technical);
-        retry = new QPushButton("Retry Package Refresh", technical);
         recover = new QPushButton("Recover Transaction…", technical);
         undo = new QPushButton("Package Undo…", technical);
         redo = new QPushButton("Package Redo…", technical);
-        for (auto* action : {enable, disable, retry, recover, undo, redo})
+        for (auto* action : {enable, disable, recover, undo, redo})
             actions->addWidget(action);
         technicalLayout->addLayout(actions);
         const auto dispatch = [this](const char* id)
@@ -1205,6 +1208,7 @@ struct PackagesPanel::Impl
             model.Rows()[static_cast<std::size_t>(index)].canEnable);
         disable->setEnabled(idle && index >= 0 &&
             model.Rows()[static_cast<std::size_t>(index)].canDisable);
+        retry->setVisible(snapshot.canRetry);
         retry->setEnabled(!watcher->isRunning() && snapshot.canRetry);
         recover->setEnabled(!watcher->isRunning() &&
             snapshot.state == PackageWorkflowControllerState::RecoveryRequired);
