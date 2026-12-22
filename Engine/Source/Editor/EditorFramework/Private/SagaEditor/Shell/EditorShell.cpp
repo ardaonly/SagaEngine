@@ -1137,8 +1137,8 @@ void EditorShell::ReportPlayFailure()
     {
         std::string message = diagnostics.front().message;
         // The log has its own button; the sentence that names its folder goes.
-        if (const auto log = message.find(" Its log is SagaRuntime.log"); log != std::string::npos)
-            message.erase(log);
+        if (const auto logPos = message.find(" Its log is SagaRuntime.log"); logPos != std::string::npos)
+            message.erase(logPos);
         if (diagnostics.size() > 1)
             message += " (" + std::to_string(diagnostics.size() - 1) +
                 (diagnostics.size() == 2 ? " more problem" : " more problems") + " in Problems)";

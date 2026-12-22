@@ -24,6 +24,8 @@ std::string Lower(std::string value)
 // palette, so both themes always style exactly the same widgets.
 // Spacing follows the 4 px grid; every corner is square and nothing has
 // a shadow or gradient.
+// Keep each literal below MSVC's 16,380-byte limit. Adjacent literals
+// form a single stylesheet at compile time.
 constexpr std::string_view kTemplate = R"QSS(
 * { outline: 0; }
 QWidget { color: {text}; font-size: 13px; }
@@ -91,7 +93,8 @@ QMenu::item { padding: 6px 24px 6px 12px; }
 QMenu::item:selected { background: {accentSoft}; color: {text}; }
 QMenu::item:disabled { color: {faint}; }
 QMenu::separator { height: 1px; background: {line}; margin: 4px 0; }
-
+)QSS"
+    R"QSS(
 QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {
     background: {surface}; color: {text}; border: 1px solid {lineStrong};
     padding: 5px 7px; selection-background-color: {accentSoft}; selection-color: {text}; }
@@ -170,7 +173,8 @@ QFrame#SagaInspectorByObjectRow { border: 0; border-top: 1px solid {line}; }
 QToolButton#SagaInspectorByObjectName { color: {text}; border: 0; padding: 0; background: transparent; }
 QToolButton#SagaInspectorByObjectName:hover { color: {accent}; }
 QLabel#SagaInspectorByObjectValue { font-family: "JetBrains Mono"; }
-
+)QSS"
+    R"QSS(
 QToolBar#SagaEditorWorkspaceToolbar { padding: 0 8px 0 4px; spacing: 0px; min-height: 48px; }
 QToolBar#SagaEditorWorkspaceToolbar::separator { margin: 14px 6px; }
 QLabel[role="brand"] { font-size: 17px; font-weight: 700; }
