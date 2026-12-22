@@ -8,11 +8,13 @@
 
 #include <array>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <vector>
 
 namespace
 {
@@ -185,6 +187,146 @@ TEST(CookedRenderAssetLoader, GivesEachSideOfABoxItsOwnNormal)
         if (n.y > 0.99f) ++up;
     }
     EXPECT_EQ(up, 6) << "only the top side faces up";
+    std::filesystem::remove(path);
+}
+
+TEST(CookedRenderAssetLoader, GivesADetailedMeshCoarserLevelsWithTheirOwnNormals)
+{
+    // A welded sphere of radius 1 with 2,304 triangles, as the packager
+    // cooks positions and indices.
+    constexpr int kAround = 48;
+    constexpr int kDown = 25;
+    constexpr double kPi = 3.141592653589793;
+    nlohmann::json vertices = nlohmann::json::array({{0.0, 1.0, 0.0}});
+    for (int ring = 1; ring < kDown; ++ring)
+        for (int step = 0; step < kAround; ++step)
+        {
+            const double theta = kPi * ring / kDown;
+            const double phi = 2.0 * kPi * step / kAround;
+            vertices.push_back({std::sin(theta) * std::cos(phi),
+                                std::cos(theta),
+                                std::sin(theta) * std::sin(phi)});
+        }
+    vertices.push_back({0.0, -1.0, 0.0});
+    const int bottom = static_cast<int>(vertices.size()) - 1;
+    const auto at = [](int ring, int step) { return 1 + (ring - 1) * kAround + step % kAround; };
+    nlohmann::json indices = nlohmann::json::array();
+    for (int step = 0; step < kAround; ++step)
+    {
+        for (const int index : {0,
+                                at(1, step + 1),
+                                at(1, step),
+                                bottom,
+                                at(kDown - 1, step),
+                                at(kDown - 1, step + 1)})
+            indices.push_back(index);
+    }
+    for (int ring = 1; ring + 1 < kDown; ++ring)
+        for (int step = 0; step < kAround; ++step)
+            for (const int index : {at(ring, step),
+                                    at(ring, step + 1),
+                                    at(ring + 1, step + 1),
+                                    at(ring, step),
+                                    at(ring + 1, step + 1),
+                                    at(ring + 1, step)})
+                indices.push_back(index);
+    const auto path = WriteArtifact(
+        "sphere",
+        "renderer.mesh",
+        {{"primitive", "sphere"}, {"vertices", vertices}, {"indices", indices}});
+    const auto loaded = SagaEngine::Render::LoadCookedMeshArtifact(path);
+    ASSERT_TRUE(loaded.Succeeded());
+    ASSERT_GE(loaded.asset.lodCount, 3u);
+    for (std::uint8_t level = 0; level < loaded.asset.lodCount; ++level)
+    {
+        SCOPED_TRACE(static_cast<int>(level));
+        const auto& lod = loaded.asset.lods[level];
+        if (level > 0)
+        {
+            EXPECT_LT(lod.indices.size(), loaded.asset.lods[level - 1].indices.size());
+            EXPECT_GT(lod.screenDistanceThreshold,
+                      loaded.asset.lods[level - 1].screenDistanceThreshold);
+        }
+        // Every level shades per face like the first, outwards.
+        ASSERT_EQ(lod.vertices.size(), lod.indices.size());
+        for (const auto& vertex : lod.vertices)
+        {
+            const auto& n = vertex.normal;
+            const auto& p = vertex.position;
+            EXPECT_NEAR(n.x * n.x + n.y * n.y + n.z * n.z, 1.0f, 1.0e-4f);
+            EXPECT_GT(n.x * p.x + n.y * p.y + n.z * p.z, 0.0f);
+        }
+        ASSERT_EQ(lod.submeshes.size(), 1u);
+        EXPECT_EQ(lod.submeshes[0].indexCount, lod.indices.size());
+        EXPECT_EQ(lod.indexCountHint, lod.indices.size());
+    }
+    std::filesystem::remove(path);
+}
+
+TEST(CookedRenderAssetLoader, GivesADetailedModelCoarserLevelsThatKeepItsNormals)
+{
+    // A smooth sphere of radius 1 cooked as a model: positions, normals and
+    // texture coordinates packed as little-endian floats.
+    constexpr int kAround = 48;
+    constexpr int kDown = 25;
+    constexpr float kPi = 3.14159265f;
+    std::vector<float> packed;
+    const auto add = [&](float x, float y, float z, float u, float v) {
+        packed.insert(packed.end(), {x, y, z, x, y, z, u, v});
+    };
+    add(0.0f, 1.0f, 0.0f, 0.5f, 0.0f);
+    for (int ring = 1; ring < kDown; ++ring)
+        for (int step = 0; step < kAround; ++step)
+        {
+            const float theta = kPi * ring / kDown;
+            const float phi = 2.0f * kPi * step / kAround;
+            add(std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi),
+                static_cast<float>(step) / kAround, static_cast<float>(ring) / kDown);
+        }
+    add(0.0f, -1.0f, 0.0f, 0.5f, 1.0f);
+    const auto bottom = static_cast<std::uint32_t>(packed.size() / 8 - 1);
+    const auto at = [](int ring, int step) {
+        return static_cast<std::uint32_t>(1 + (ring - 1) * kAround + step % kAround);
+    };
+    std::vector<std::uint32_t> indices;
+    for (int step = 0; step < kAround; ++step)
+        indices.insert(indices.end(), {0u, at(1, step + 1), at(1, step), bottom, at(kDown - 1, step),
+                                       at(kDown - 1, step + 1)});
+    for (int ring = 1; ring + 1 < kDown; ++ring)
+        for (int step = 0; step < kAround; ++step)
+            indices.insert(indices.end(), {at(ring, step), at(ring, step + 1), at(ring + 1, step + 1),
+                                           at(ring, step), at(ring + 1, step + 1), at(ring + 1, step)});
+    const auto base64 = [](const void* data, std::size_t size) {
+        std::string text(4 * ((size + 2) / 3), '\0');
+        EVP_EncodeBlock(reinterpret_cast<unsigned char*>(text.data()),
+                        static_cast<const unsigned char*>(data), static_cast<int>(size));
+        return text;
+    };
+    const auto path = WriteArtifact("smooth-sphere", "renderer.mesh",
+        {{"primitive", "triangles"},
+         {"verticesF32", base64(packed.data(), packed.size() * sizeof(float))},
+         {"indicesU32", base64(indices.data(), indices.size() * sizeof(std::uint32_t))}});
+    const auto loaded = SagaEngine::Render::LoadCookedMeshArtifact(path);
+    ASSERT_TRUE(loaded.Succeeded());
+    ASSERT_GE(loaded.asset.lodCount, 3u);
+    for (std::uint8_t level = 1; level < loaded.asset.lodCount; ++level)
+    {
+        SCOPED_TRACE(static_cast<int>(level));
+        const auto& lod = loaded.asset.lods[level];
+        EXPECT_LT(lod.indices.size(), loaded.asset.lods[level - 1].indices.size());
+        // Shared, smooth vertices that keep the normals they were cooked with.
+        EXPECT_LT(lod.vertices.size(), lod.indices.size());
+        for (const auto& vertex : lod.vertices)
+        {
+            const auto& n = vertex.normal;
+            const auto& p = vertex.position;
+            EXPECT_NEAR(n.x, p.x, 1.0e-6f);
+            EXPECT_NEAR(n.y, p.y, 1.0e-6f);
+            EXPECT_NEAR(n.z, p.z, 1.0e-6f);
+        }
+        ASSERT_EQ(lod.submeshes.size(), 1u);
+        EXPECT_EQ(lod.submeshes[0].indexCount, lod.indices.size());
+    }
     std::filesystem::remove(path);
 }
 

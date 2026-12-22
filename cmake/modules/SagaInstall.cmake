@@ -16,6 +16,12 @@ function(saga_setup_install)
         DESTINATION "Licenses/Saga/LICENSES"
         COMPONENT SagaDevelopment
     )
+
+    # meshoptimizer is compiled into the engine; its MIT notice goes with it.
+    install(FILES "${SAGA_ROOT}/Vendor/meshoptimizer/LICENSE"
+        DESTINATION "Licenses/ThirdParty/Vendor/meshoptimizer"
+        COMPONENT SagaDevelopment
+    )
     install(TARGETS
         SagaCoreLog
         SagaDiagnostics
@@ -27,6 +33,7 @@ function(saga_setup_install)
         SagaServerLib
         SagaUiBackend
         SagaPersistenceBackend
+        VendorMeshoptimizer
         EXPORT SagaEngineTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
             COMPONENT SagaDevelopment

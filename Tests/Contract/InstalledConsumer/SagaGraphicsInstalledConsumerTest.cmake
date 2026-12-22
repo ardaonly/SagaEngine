@@ -50,6 +50,7 @@ set(_required_installed_files
     "Licenses/ThirdParty/Vendor/Diligent/Volk-License.md"
     "Licenses/ThirdParty/Vendor/Diligent/stb_image_write_license.txt"
     "Licenses/ThirdParty/Vendor/Diligent/xxHash-License.txt"
+    "Licenses/ThirdParty/Vendor/meshoptimizer/LICENSE"
 
     "include/SagaEngine/Graphics/Graphics.h"
     "lib/cmake/SagaEngine/SagaEngineConfig.cmake"

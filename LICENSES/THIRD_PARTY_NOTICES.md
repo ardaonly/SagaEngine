@@ -88,6 +88,7 @@ retained in the vendor tree.
 |---|---:|---|---|
 | SMAA (Subpixel Morphological Antialiasing) | upstream commit `71c806a8` | MIT | Shader source and lookup tables from the `Vendor/SMAA/` submodule, compiled into the renderer |
 | XeGTAO (ground truth ambient occlusion) | upstream commit `a5b1686c` | MIT | `XeGTAO.h` and `XeGTAO.hlsli` copied into `Vendor/XeGTAO/`, compiled into the renderer |
+| meshoptimizer | 1.3, upstream commit `9e1f07b1` | MIT | Four source files and `meshoptimizer.h` copied into `Vendor/meshoptimizer/src/`, built as the `VendorMeshoptimizer` static library and linked into the engine to make meshes' levels of detail |
 
 `Vendor/SMAA/` is a submodule pinned to <https://github.com/iryoku/smaa>,
 with the upstream `LICENSE.txt` at its root.
@@ -99,6 +100,17 @@ distributions.
 the upstream `LICENSE` beside them and the commit they came from in
 `UPSTREAM_COMMIT.txt`. Only the shader code is used; the rest of the upstream
 repository is not part of SagaEngine.
+
+`Vendor/meshoptimizer/src/` holds five unmodified files from
+<https://github.com/zeux/meshoptimizer> (`src/`): `meshoptimizer.h`,
+`allocator.cpp`, `simplifier.cpp`, `vcacheoptimizer.cpp` and
+`vfetchoptimizer.cpp`. The upstream `LICENSE.md`, unchanged but named
+`LICENSE`, sits in `Vendor/meshoptimizer/` with the commit they came from in
+`UPSTREAM_COMMIT.txt`. Because the code is compiled into the engine, the
+license is installed with the development SDK under
+`Licenses/ThirdParty/Vendor/meshoptimizer/` and with distributions under
+`licenses/ThirdParty/meshoptimizer/`. The rest of the upstream repository is
+not part of SagaEngine.
 
 ## Editor dependencies
 

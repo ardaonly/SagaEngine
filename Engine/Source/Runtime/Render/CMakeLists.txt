@@ -2,7 +2,7 @@
 saga_add_runtime_module(Render
     MODULE_DIR Engine/Source/Runtime/Render
     TARGET SagaEngine
-    PRIVATE_DEPS nlohmann_json::nlohmann_json OpenSSL::Crypto
+    PRIVATE_DEPS nlohmann_json::nlohmann_json OpenSSL::Crypto VendorMeshoptimizer
     SOURCES
         Private/SagaEngine/Render/Assets/CookedRenderAssetLoader.cpp
         Private/SagaEngine/Render/Assets/RenderAssetManifest.cpp
@@ -10,6 +10,7 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Culling/CullingPipeline.cpp
         Private/SagaEngine/Render/Materials/MaterialGraphContract.cpp
         Private/SagaEngine/Render/Materials/MaterialRuntimeContract.cpp
+        Private/SagaEngine/Render/Materials/MeshLodGenerator.cpp
         Private/SagaEngine/Render/Materials/TerrainMesh.cpp
         Private/SagaEngine/Render/Materials/TerrainTileCache.cpp
         Private/SagaEngine/Render/RenderGraph/RGCompilation.cpp
@@ -36,6 +37,7 @@ saga_add_runtime_module(Render
         Public/SagaEngine/Render/Materials/MaterialGraphContract.h
         Public/SagaEngine/Render/Materials/MaterialRuntimeContract.h
         Public/SagaEngine/Render/Materials/MeshAsset.h
+        Public/SagaEngine/Render/Materials/MeshLodGenerator.h
         Public/SagaEngine/Render/Materials/TerrainMesh.h
         Public/SagaEngine/Render/Materials/TerrainTileCache.h
         Public/SagaEngine/Render/RenderCore.h

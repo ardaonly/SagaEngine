@@ -2,8 +2,7 @@
 #include "SagaEngine/Render/Assets/CookedRenderAssetLoader.h"
 
 #include "SagaEngine/Render/Backend/IRenderBackend.h"
-
-#include <nlohmann/json.hpp>
+#include "SagaEngine/Render/Materials/MeshLodGenerator.h"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +11,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 #include <regex>
 #include <sstream>
@@ -382,21 +382,30 @@ CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifac
         return result;
     }
 
-    if (!triangles)
-        ApplyFaceNormals(lod, kMaxMeshVerticesPerLod);
+    // Coarser levels come from the vertices and indices as cooked. Cooked
+    // primitives then give each level its own face normals; models keep the
+    // normals they were cooked with.
+    result.asset.lodCount = 1;
+    (void)GenerateMeshLods(result.asset);
+    for (std::uint8_t level = 0; level < result.asset.lodCount; ++level)
+    {
+        auto& each = result.asset.lods[level];
+        if (!triangles)
+            ApplyFaceNormals(each, kMaxMeshVerticesPerLod);
+        each.vertexCountHint = static_cast<std::uint32_t>(each.vertices.size());
+        each.indexCountHint = static_cast<std::uint32_t>(each.indices.size());
+        each.approxGpuBytes = each.vertices.size() * sizeof(MeshVertex) +
+                              each.indices.size() * sizeof(std::uint32_t);
+        each.submeshes = {{0u, each.indexCountHint, 0u, artifactId}};
+    }
     result.asset.meshId = StableId(artifactId);
     result.asset.debugName = artifactId;
-    result.asset.lodCount = 1;
     result.asset.rootBounds.centre = {(minimum.x + maximum.x) * 0.5f,
                                       (minimum.y + maximum.y) * 0.5f,
                                       (minimum.z + maximum.z) * 0.5f};
     result.asset.rootBounds.halfExtents = {(maximum.x - minimum.x) * 0.5f,
                                            (maximum.y - minimum.y) * 0.5f,
                                            (maximum.z - minimum.z) * 0.5f};
-    lod.vertexCountHint = static_cast<std::uint32_t>(lod.vertices.size());
-    lod.indexCountHint = static_cast<std::uint32_t>(lod.indices.size());
-    lod.approxGpuBytes = lod.vertices.size() * sizeof(MeshVertex) + lod.indices.size() * sizeof(std::uint32_t);
-    lod.submeshes.push_back({0u, lod.indexCountHint, 0u, artifactId});
     return result;
 }
 

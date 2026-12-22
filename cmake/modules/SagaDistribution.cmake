@@ -419,6 +419,13 @@ function(saga_setup_distribution)
         )
     endif()
 
+    # The engine in every product carries meshoptimizer's code, so its MIT
+    # notice ships with them.
+    install(FILES "${SAGA_ROOT}/Vendor/meshoptimizer/LICENSE"
+        DESTINATION licenses/ThirdParty/meshoptimizer
+        COMPONENT SagaDistribution
+    )
+
     add_custom_target(SagaDistribution
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${SAGA_DISTRIBUTION_DIR}"
         COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}"

@@ -168,6 +168,7 @@
 
     set(SAGA_RENDER_UNIT_TEST_SOURCES
         "${SAGA_ROOT}/Tests/Unit/Render/CookedRenderAssetLoaderTests.cpp"
+        "${SAGA_ROOT}/Tests/Unit/Render/MeshLodGeneratorTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/CullingPipelineTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/FrustumTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsBindingValidationTests.cpp"

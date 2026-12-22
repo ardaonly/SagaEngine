@@ -7,6 +7,7 @@
 #include "DiligentGpuTestFixture.h"
 
 #include "SagaEngine/Render/Backend/Diligent/DiligentScenePasses.h"
+#include "SagaEngine/Render/Materials/MeshLodGenerator.h"
 
 #include <algorithm>
 #include <cmath>
@@ -42,6 +43,56 @@ namespace
     camera.RecomputeViewProj();
     camera.RecomputeFrustum();
     return camera;
+}
+
+/// A welded sphere of radius 0.5 with smooth normals: `around` segments
+/// round and `down` from pole to pole.
+[[nodiscard]] EngineRender::MeshAsset Sphere(std::uint32_t around, std::uint32_t down)
+{
+    constexpr float kPi = 3.14159265f;
+    EngineRender::MeshAsset asset{};
+    asset.debugName = "LodSphere";
+    asset.lodCount = 1;
+    auto& lod = asset.lods[0];
+    const auto vertex = [](float x, float y, float z) {
+        EngineRender::MeshVertex v{};
+        v.position = {0.5f * x, 0.5f * y, 0.5f * z};
+        v.normal = {x, y, z};
+        v.tangent = {1.0f, 0.0f, 0.0f};
+        v.handedness = 1.0f;
+        return v;
+    };
+    lod.vertices.push_back(vertex(0.0f, 0.0f, 1.0f));
+    for (std::uint32_t ring = 1; ring < down; ++ring)
+    {
+        const float theta = kPi * static_cast<float>(ring) / static_cast<float>(down);
+        for (std::uint32_t step = 0; step < around; ++step)
+        {
+            const float phi = 2.0f * kPi * static_cast<float>(step) / static_cast<float>(around);
+            lod.vertices.push_back(vertex(
+                std::sin(theta) * std::cos(phi), std::sin(theta) * std::sin(phi), std::cos(theta)));
+        }
+    }
+    lod.vertices.push_back(vertex(0.0f, 0.0f, -1.0f));
+    const auto bottom = static_cast<std::uint32_t>(lod.vertices.size() - 1u);
+    const auto at = [around](std::uint32_t ring, std::uint32_t step) {
+        return 1u + (ring - 1u) * around + step % around;
+    };
+    for (std::uint32_t step = 0; step < around; ++step)
+    {
+        lod.indices.insert(lod.indices.end(), {0u, at(1, step), at(1, step + 1)});
+        lod.indices.insert(lod.indices.end(), {bottom, at(down - 1, step + 1), at(down - 1, step)});
+    }
+    for (std::uint32_t ring = 1; ring + 1 < down; ++ring)
+        for (std::uint32_t step = 0; step < around; ++step)
+        {
+            const auto a = at(ring, step);
+            const auto b = at(ring, step + 1);
+            const auto c = at(ring + 1, step);
+            const auto d = at(ring + 1, step + 1);
+            lod.indices.insert(lod.indices.end(), {a, c, d, a, d, b});
+        }
+    return asset;
 }
 
 /// The cube helper's mesh with a second level that is the box's lower half
@@ -278,4 +329,63 @@ TEST_F(DiligentLodGPU, TheShadowIsCastByTheLevelThatIsSeen)
     EXPECT_LT(LuminanceAt(camera, tall, far), lit * 0.6f);
     EXPECT_GT(LuminanceAt(camera, low, far), lit * 0.85f);
     m_Backend.DestroyMesh(box);
+}
+
+TEST_F(DiligentLodGPU, AGeneratedLevelLooksTheSameWhereItStarts)
+{
+    // A smooth sphere with 4,000 triangles, given its levels by the
+    // generator, drawn just past where its second level starts.
+    auto asset = Sphere(64, 32);
+    ASSERT_GE(EngineRender::GenerateMeshLods(asset), 2u);
+    const float start = asset.lods[1].screenDistanceThreshold;
+    const auto sphere = m_Backend.CreateMesh(asset);
+    ASSERT_NE(sphere, EngineRender::World::MeshId::kInvalid);
+
+    const auto camera = MakeGroundCamera();
+    auto view = MakeView();
+    DrawItem item{};
+    item.mesh = sphere;
+    item.material = boxMat;
+    const float y = start * 1.05f;
+    item.model = Math::Mat4::FromTranslation({0.0f, y, 0.5f});
+    view.drawItems.push_back(item);
+
+    UseQuality(Quality::RenderQualityPreset::High, 4.0f);
+    const auto finest = RenderAndCapture(camera, view);
+    ASSERT_EQ(m_Backend.LastFrameDiagnostics().mainPassDrawsByLod[0], 2u);
+    UseQuality(Quality::RenderQualityPreset::High, 1.0f);
+    const auto coarser = RenderAndCapture(camera, view);
+    ASSERT_EQ(m_Backend.LastFrameDiagnostics().mainPassDrawsByLod[1], 1u);
+
+    // The coarsest level drawn this close, in place of the second.
+    auto forced = view;
+    forced.drawItems.back().lod = static_cast<std::uint8_t>(asset.lodCount - 1u);
+    const auto coarsest = RenderAndCapture(camera, forced);
+    ASSERT_EQ(m_Backend.LastFrameDiagnostics().mainPassDrawsByLod[asset.lodCount - 1u], 1u);
+
+    const auto changedPixels = [&](const RenderFrameCapture& other, std::uint32_t& covered) {
+        std::uint32_t changed = 0;
+        covered = 0;
+        for (std::uint32_t py = 0; py < finest.height; ++py)
+            for (std::uint32_t px = 0; px < finest.width; ++px)
+            {
+                const auto a = SagaTests::Render::PixelAt(finest, px, py);
+                const auto b = SagaTests::Render::PixelAt(other, px, py);
+                if (SagaTests::Render::IsDominantRed(a))
+                    ++covered;
+                if (std::abs(SagaTests::Render::Luminance(a) - SagaTests::Render::Luminance(b)) >
+                    24.0f)
+                    ++changed;
+            }
+        return changed;
+    };
+    // Where the level starts, the change covers about a pixel of a 1080
+    // pixel view, so under one in a hundred of the sphere's pixels move
+    // here; the coarsest level, drawn as close, moves many more.
+    std::uint32_t covered = 0;
+    const auto second = changedPixels(coarser, covered);
+    ASSERT_GT(covered, 100u);
+    EXPECT_LE(second, covered / 100u) << covered << " sphere pixels";
+    EXPECT_GT(changedPixels(coarsest, covered), 4u * second + covered / 100u);
+    m_Backend.DestroyMesh(sphere);
 }
