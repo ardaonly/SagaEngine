@@ -190,6 +190,11 @@ QFrame[role="kitDivider"] { background: {line}; border: 0; }
 QWidget#CodeBoxPageHeader { background: {surface}; }
 QWidget#CodeBoxSymbols { background: {surface}; border-right: 1px solid {line}; }
 QWidget#SagaProjectPanel { background: {surface}; }
+QLabel#SagaHomeProjectsTitle { font-size: 30px; font-weight: 600; }
+QLabel#SagaHomeNewProjectTitle { font-size: 22px; font-weight: 600; }
+QListWidget#SagaHomeRecentProjects { border: 1px solid {line}; border-bottom: 0; background: {surface}; }
+QFrame#SagaHomeRecentRow { background: {surface}; border: 0; border-bottom: 1px solid {line}; }
+QLabel#SagaHomeRecentTile { background: {accentSoft}; }
 QTreeWidget#SagaProjectTree { border: 0; background: {surface}; outline: 0; }
 QTreeWidget#SagaProjectTree::item { padding: 4px 2px; border: 0; }
 QListWidget#CodeBoxSymbolList { border: 0; background: {surface}; outline: 0; }

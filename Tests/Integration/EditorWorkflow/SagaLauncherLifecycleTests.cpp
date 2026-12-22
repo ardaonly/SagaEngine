@@ -124,6 +124,9 @@ SagaEditor::ProjectToolResult CreateEmptyProject(SagaProduct::SagaMainWindow& wi
     return window.CreateProject(root, "Roundtrip", SagaEditor::ProjectTemplateId::Empty);
 }
 
+// Home picks the mode a new project opens in from a list.
+#include <QComboBox>
+
 TEST(SagaHomeUiTest, PermanentHomeActionsAndModesExist)
 {
     SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
@@ -134,70 +137,75 @@ TEST(SagaHomeUiTest, PermanentHomeActionsAndModesExist)
     EXPECT_NE(window.findChild<QPushButton*>("SagaHomeNewProject"), nullptr);
     EXPECT_NE(window.findChild<QPushButton*>("SagaHomeOpenProject"), nullptr);
     EXPECT_NE(window.findChild<QListWidget*>("SagaHomeRecentProjects"), nullptr);
-    // Depth is chosen with three chips; exactly one is selected.
-    int checked = 0;
-    for (const char* mode : {"quick-production", "balanced", "full-control"})
-    {
-        auto* chip = window.findChild<QPushButton*>(
-            QStringLiteral("SagaHomeMode.%1").arg(QString::fromLatin1(mode)));
-        ASSERT_NE(chip, nullptr) << mode;
-        EXPECT_TRUE(chip->isCheckable());
-        EXPECT_EQ(chip->property("modeId").toString(), QString::fromLatin1(mode));
-        checked += chip->isChecked() ? 1 : 0;
-    }
-    EXPECT_EQ(checked, 1);
+    // New project opens in one of the three modes, picked under its name.
+    auto* openIn = window.findChild<QComboBox*>("SagaHomeOpenIn");
+    ASSERT_NE(openIn, nullptr);
+    ASSERT_EQ(openIn->count(), 3);
+    QStringList ids;
+    for (int index = 0; index < openIn->count(); ++index) ids << openIn->itemData(index).toString();
+    EXPECT_EQ(ids, (QStringList{"quick-production", "balanced", "full-control"}));
+    EXPECT_GE(openIn->currentIndex(), 0);
 }
 
-TEST(SagaHomeUiTest, DepthChipStoresTheSelectedWorkMode)
+TEST(SagaHomeUiTest, OpenInStoresTheSelectedWorkMode)
 {
     SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
-    QPushButton* original = nullptr;
-    for (auto* chip : window.findChildren<QPushButton*>())
-        if (chip->objectName().startsWith("SagaHomeMode.") && chip->isChecked())
-            original = chip;
-    ASSERT_NE(original, nullptr);
-    auto* fullControl = window.findChild<QPushButton*>("SagaHomeMode.full-control");
-    ASSERT_NE(fullControl, nullptr);
-    fullControl->click();
+    auto* openIn = window.findChild<QComboBox*>("SagaHomeOpenIn");
+    ASSERT_NE(openIn, nullptr);
+    const int original = openIn->currentIndex();
+    const int full = openIn->findData(QStringLiteral("full-control"));
+    ASSERT_GE(full, 0);
+    openIn->setCurrentIndex(full);
+    Q_EMIT openIn->activated(full);
     QApplication::processEvents();
-    EXPECT_TRUE(fullControl->isChecked());
-    auto* description = window.findChild<QLabel*>("SagaHomeModeDescription");
-    ASSERT_NE(description, nullptr);
-    EXPECT_TRUE(description->text().startsWith("Code first"));
-
     {
         SagaProduct::SagaMainWindow reopened(QApplication::applicationFilePath().toStdString());
-        auto* restored = reopened.findChild<QPushButton*>("SagaHomeMode.full-control");
+        auto* restored = reopened.findChild<QComboBox*>("SagaHomeOpenIn");
         ASSERT_NE(restored, nullptr);
-        EXPECT_TRUE(restored->isChecked());
+        EXPECT_EQ(restored->currentData().toString(), QStringLiteral("full-control"));
     }
     // Leave the stored work mode as the test found it.
-    original->click();
+    openIn->setCurrentIndex(original);
+    Q_EMIT openIn->activated(original);
     QApplication::processEvents();
 }
 
-TEST(SagaHomeUiTest, ModeCardsShowAnIconAndWhatEachModeGives)
+TEST(SagaHomeUiTest, OpenInShowsEachModeWithItsIconAndWhatItGives)
 {
     SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
     QApplication::processEvents();
-    for (const char* mode : {"quick-production", "balanced", "full-control"})
+    auto* openIn = window.findChild<QComboBox*>("SagaHomeOpenIn");
+    ASSERT_NE(openIn, nullptr);
+    for (int index = 0; index < openIn->count(); ++index)
     {
-        auto* card = window.findChild<QPushButton*>(
-            QStringLiteral("SagaHomeMode.%1").arg(QString::fromLatin1(mode)));
-        ASSERT_NE(card, nullptr) << mode;
-        EXPECT_EQ(card->property("kind").toString(), QStringLiteral("modeCard"));
-        EXPECT_NE(card->findChild<QLabel*>(QStringLiteral("SagaWorkModeCardName")), nullptr) << mode;
-        EXPECT_NE(card->findChild<QLabel*>(QStringLiteral("SagaWorkModeCardIcon")), nullptr) << mode;
-        EXPECT_GE(card->findChildren<QLabel*>(QStringLiteral("SagaWorkModeCardBullet")).size(), 2)
-            << mode << " says what it gives in a few short lines";
-        EXPECT_FALSE(card->accessibleDescription().isEmpty()) << "the tagline is read out";
-        EXPECT_GE(card->minimumWidth(), 240) << "the depth choice is easy to see";
+        EXPECT_FALSE(openIn->itemIcon(index).isNull()) << index;
+        EXPECT_FALSE(openIn->itemData(index, Qt::ToolTipRole).toString().isEmpty())
+            << "the tagline says what the mode gives";
     }
-    auto* full = window.findChild<QPushButton*>(QStringLiteral("SagaHomeMode.full-control"));
-    EXPECT_EQ(full->findChild<QLabel*>(QStringLiteral("SagaWorkModeCardName"))->text(),
-              QStringLiteral("Full Control"));
+    EXPECT_EQ(openIn->itemText(openIn->findData(QStringLiteral("full-control"))), QStringLiteral("Full Control"));
+    auto* note = window.findChild<QLabel*>("SagaHomeModeDescription");
+    ASSERT_NE(note, nullptr);
+    EXPECT_EQ(note->text(), QStringLiteral("You can switch modes at any time."));
     EXPECT_EQ(window.findChild<QFrame*>(QStringLiteral("SagaHomeMyLayouts")), nullptr)
         << "Home offers the three modes and nothing beside them";
+}
+
+TEST(SagaHomeUiTest, HomeOffersTemplatesAndANameForANewProject)
+{
+    SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
+    QApplication::processEvents();
+    auto* starter = window.findChild<QPushButton*>("SagaHomeTemplateFirstGame");
+    auto* simple = window.findChild<QPushButton*>("SagaHomeTemplateEmpty");
+    auto* name = window.findChild<QLineEdit*>("SagaHomeProjectName");
+    auto* create = window.findChild<QPushButton*>("SagaHomeNewProject");
+    ASSERT_TRUE(starter && simple && name && create);
+    EXPECT_TRUE(starter->isChecked()) << "the 3D starter comes picked";
+    EXPECT_FALSE(name->text().isEmpty());
+    EXPECT_TRUE(create->isEnabled()) << "the name Saga suggests is free";
+    name->setText("Bad:Name");
+    EXPECT_FALSE(create->isEnabled());
+    name->setText("");
+    EXPECT_FALSE(create->isEnabled());
 }
 
 TEST(SagaHomeUiTest, NewProjectDialogValidatesNameAndDestination)

@@ -193,26 +193,26 @@ SagaNewProjectDialog::SagaNewProjectDialog(
     Validate();
 }
 
+QString SagaNewProjectDialog::DestinationProblem(const QString& name, const std::filesystem::path& location)
+{
+    QString problem = FolderNameProblem(name);
+    if (!problem.isEmpty()) return problem;
+    if (location.empty()) return QStringLiteral("Choose a location.");
+    std::error_code error;
+    if (std::filesystem::exists(location / name.toStdWString(), error))
+        return QStringLiteral("A folder with this name already exists here. Choose another name.");
+    return {};
+}
+
 void SagaNewProjectDialog::Validate()
 {
     const QString name = name_->text().trimmed();
     const QString location = location_->text().trimmed();
-    QString problem = FolderNameProblem(name);
+    const std::filesystem::path folder(location.toStdWString());
+    const QString problem = DestinationProblem(name, folder);
     std::filesystem::path destination;
-    if (problem.isEmpty())
-    {
-        if (location.isEmpty())
-        {
-            problem = QStringLiteral("Choose a location.");
-        }
-        else
-        {
-            destination = std::filesystem::path(location.toStdWString()) / name.toStdWString();
-            std::error_code error;
-            if (std::filesystem::exists(destination, error))
-                problem = QStringLiteral("A folder with this name already exists here. Choose another name.");
-        }
-    }
+    if (FolderNameProblem(name).isEmpty() && !location.isEmpty())
+        destination = folder / name.toStdWString();
     destination_->setText(destination.empty() ? QString() :
         QStringLiteral("Saga creates %1").arg(QString::fromStdWString(destination.wstring())));
     problem_->setText(problem);

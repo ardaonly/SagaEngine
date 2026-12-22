@@ -267,11 +267,17 @@ bool SagaRecentProjectsStore::Remember(const SagaLauncherProjectSummary& project
     }
 
     auto recent = Load();
+    // A project found again after it moved takes the place of its old,
+    // missing entry.
     recent.erase(std::remove_if(recent.begin(),
                                 recent.end(),
                                 [&](const auto& entry) {
+                                    std::error_code missing;
                                     return entry.canonicalManifestPath ==
-                                           project.canonicalManifestPath;
+                                               project.canonicalManifestPath ||
+                                           (!project.projectId.empty() &&
+                                            entry.projectId == project.projectId &&
+                                            !std::filesystem::exists(entry.canonicalManifestPath, missing));
                                 }),
                  recent.end());
 

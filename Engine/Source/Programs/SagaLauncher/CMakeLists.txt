@@ -25,6 +25,8 @@ saga_add_program(SagaLauncher
         Private/Launcher/SagaMainWindow.h
         Private/Launcher/SagaNewProjectDialog.cpp
         Private/Launcher/SagaNewProjectDialog.h
+        Private/Launcher/SagaProjectsPage.cpp
+        Private/Launcher/SagaProjectsPage.h
         Private/Processes/SagaProcessLauncher.cpp
         Private/Processes/SagaProcessLauncher.h
         Private/Processes/SagaProcessService.cpp

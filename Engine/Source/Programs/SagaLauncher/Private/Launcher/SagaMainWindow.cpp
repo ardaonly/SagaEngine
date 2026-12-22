@@ -3,6 +3,7 @@
 
 #include "App/SagaAppConfig.h"
 #include "Launcher/SagaNewProjectDialog.h"
+#include "Launcher/SagaProjectsPage.h"
 #include "Projects/SagaProjectCatalog.h"
 #include "SagaEditor/Authoring/AuthoringMode.h"
 #include "SagaEditor/Commands/CommandRegistry.h"
@@ -213,40 +214,6 @@ SagaMainWindowState SagaMainWindow::State() const noexcept { return state_; }
 
 namespace
 {
-// A card that behaves like a button: the whole surface is clickable.
-class ClickableCard final : public QFrame
-{
-public:
-    explicit ClickableCard(std::function<void()> onClick, QWidget* parent)
-        : QFrame(parent), onClick_(std::move(onClick))
-    {
-        SagaEditor::SetStyleRole(this, onClick_ ? "clickableCard" : "card");
-        if (onClick_)
-            setCursor(Qt::PointingHandCursor);
-    }
-
-protected:
-    void mouseReleaseEvent(QMouseEvent* event) override
-    {
-        if (onClick_ && event->button() == Qt::LeftButton && rect().contains(event->pos()))
-            onClick_();
-        QFrame::mouseReleaseEvent(event);
-    }
-
-private:
-    std::function<void()> onClick_;
-};
-
-QLabel* IconLabel(SagaEditor::EditorIcon icon, int size, QWidget* parent,
-                  SagaEditor::EditorIconColor color = SagaEditor::EditorIconColor::Category)
-{
-    auto* label = new QLabel(parent);
-    label->setPixmap(SagaEditor::MakeEditorIcon(
-        icon, SagaEditor::EditorIconSurface::Theme, color, size).pixmap(size, size));
-    label->setFixedSize(size, size);
-    return label;
-}
-
 QLabel* RoleLabel(const QString& text, const char* role, QWidget* parent)
 {
     auto* label = new QLabel(text, parent);
@@ -343,171 +310,38 @@ QWidget* SagaMainWindow::BuildProjectsPage(QWidget* parent)
     auto* scroll = new QScrollArea(parent);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    auto* page = new QWidget(scroll);
-    SagaEditor::SetStyleRole(page, "page");
-    page->setAttribute(Qt::WA_StyledBackground);
-    scroll->setWidget(page);
-    auto* outer = new QHBoxLayout(page);
-    outer->setContentsMargins(32, 32, 32, 32);
-    auto* column = new QVBoxLayout();
-    column->setSpacing(0);
-    outer->addLayout(column, 1);
-    outer->addStretch(0);
-    page->setMaximumWidth(QWIDGETSIZE_MAX);
-
-    column->addWidget(RoleLabel(QStringLiteral("Projects"), "pageTitle", page));
-    column->addSpacing(4);
-    column->addWidget(RoleLabel(QStringLiteral("Start a new game or continue where you left off."),
-        "muted", page));
-    column->addSpacing(24);
-
-    // ── Call to action ──────────────────────────────────────────────────────
-    auto* callout = new QFrame(page);
-    SagaEditor::SetStyleRole(callout, "callout");
-    auto* calloutRow = new QHBoxLayout(callout);
-    calloutRow->setContentsMargins(20, 16, 16, 16);
-    auto* calloutText = new QVBoxLayout();
-    calloutText->setSpacing(2);
-    calloutText->addWidget(RoleLabel(QStringLiteral("What will you make today?"),
-        "sectionTitle", callout));
-    calloutText->addWidget(RoleLabel(QStringLiteral(
-        "Pick a template, give it a name, and Saga opens it ready to play."),
-        "onDarkMuted", callout));
-    calloutRow->addLayout(calloutText, 1);
-    auto* newProject = new QPushButton(QStringLiteral("New project"), callout);
-    newProject->setObjectName("SagaHomeNewProject");
-    newProject->setIcon(SagaEditor::MakeEditorIcon(SagaEditor::EditorIcon::Add,
-                                                   SagaEditor::EditorIconSurface::Dark));
-    SagaEditor::SetButtonKind(newProject, "accent");
-    calloutRow->addWidget(newProject, 0, Qt::AlignVCenter);
-    column->addWidget(callout);
-    column->addSpacing(24);
-    QObject::connect(newProject, &QPushButton::clicked, this, [this]
-    {
-        StartNewProject(SagaEditor::ProjectTemplateId::StarterArena);
-    });
-
-    // ── Templates ───────────────────────────────────────────────────────────
-    column->addWidget(SagaEditor::MakeKickerLabel(QStringLiteral("New project"), page));
-    column->addSpacing(8);
-    auto* cards = new QHBoxLayout();
-    cards->setSpacing(12);
-    const auto addCard = [&](SagaEditor::EditorIcon icon, const QString& title,
-                             const QString& body, const QString& footnote,
-                             const char* objectName, std::function<void()> onClick)
-    {
-        auto* card = new ClickableCard(std::move(onClick), page);
-        card->setObjectName(objectName);
-        card->setMinimumWidth(240);
-        auto* layout = new QVBoxLayout(card);
-        layout->setContentsMargins(16, 16, 16, 16);
-        layout->setSpacing(4);
-        const bool enabled = card->property("role").toString() == "clickableCard";
-        layout->addWidget(IconLabel(icon, 20, card, enabled
-            ? SagaEditor::EditorIconColor::Category : SagaEditor::EditorIconColor::Mono));
-        layout->addSpacing(8);
-        layout->addWidget(RoleLabel(title, enabled ? "sectionTitle" : "faint", card));
-        auto* description = RoleLabel(body, enabled ? "muted" : "faint", card);
-        description->setWordWrap(true);
-        layout->addWidget(description);
-        if (!footnote.isEmpty())
-        {
-            layout->addSpacing(4);
-            layout->addWidget(RoleLabel(footnote, "faint", card));
-        }
-        layout->addStretch();
-        cards->addWidget(card, 1);
-    };
-    addCard(SagaEditor::EditorIcon::Player, QStringLiteral("First game"),
-        QStringLiteral("A small arena with a door that opens when you press E. Play it, then change it."),
-        {}, "SagaHomeTemplateFirstGame",
-        [this] { StartNewProject(SagaEditor::ProjectTemplateId::StarterArena); });
-    addCard(SagaEditor::EditorIcon::Part, QStringLiteral("Empty project"),
-        QStringLiteral("A ground, a light, a camera and a player start. Build from there."),
-        {}, "SagaHomeTemplateEmpty",
-        [this] { StartNewProject(SagaEditor::ProjectTemplateId::Empty); });
-    cards->addStretch(1);
-    column->addLayout(cards);
-    column->addSpacing(24);
-
-    // ── Depth ───────────────────────────────────────────────────────────────
-    column->addWidget(SagaEditor::MakeKickerLabel(QStringLiteral("How deep do you want to go?"), page));
-    column->addSpacing(4);
-    column->addWidget(RoleLabel(QStringLiteral(
-        "Start simple and go deeper as you learn. Every mode opens the same project."),
-        "muted", page));
-    column->addSpacing(12);
-    auto* modeCards = new QHBoxLayout();
-    modeCards->setSpacing(12);
-    modes_ = new QButtonGroup(page);
-    modes_->setExclusive(true);
-    const auto& workModes = authoringModes_->Modes();
-    for (std::size_t index = 0; index < workModes.size(); ++index)
-    {
-        auto* card = SagaEditor::MakeWorkModeCard(workModes[index], page);
-        card->setObjectName(QStringLiteral("SagaHomeMode.%1").arg(
-            QString::fromStdString(workModes[index].id)));
-        modes_->addButton(card, static_cast<int>(index));
-        modeCards->addWidget(card, 1);
-    }
-    column->addLayout(modeCards);
-    column->addSpacing(10);
-    modeDescription_ = RoleLabel({}, "muted", page);
-    modeDescription_->setObjectName("SagaHomeModeDescription");
-    modeDescription_->setWordWrap(true);
-    column->addWidget(modeDescription_);
-    column->addSpacing(4);
-    column->addWidget(RoleLabel(QStringLiteral(
-        "You can switch any time from the top of the editor. Customize Editor (Ctrl+,) "
-        "changes what each mode shows."), "faint", page));
-    QObject::connect(modes_, &QButtonGroup::idClicked, this, [this](int index)
-    {
-        const auto& modes = authoringModes_->Modes();
-        if (index < 0 || static_cast<std::size_t>(index) >= modes.size())
-            return;
-        authoringMode_ = modes[static_cast<std::size_t>(index)].id;
-        (void)authoringModes_->SetActive(authoringMode_);
-        ShowAuthoringMode(authoringMode_);
-    });
-    ShowAuthoringMode(authoringMode_);
-    column->addSpacing(24);
-
-    // ── Recent projects ─────────────────────────────────────────────────────
-    auto* recentHeader = new QHBoxLayout();
-    recentHeader->addWidget(SagaEditor::MakeKickerLabel(QStringLiteral("Recent"), page));
-    recentHeader->addStretch();
-    auto* open = new QPushButton(QStringLiteral("Open project…"), page);
-    open->setObjectName("SagaHomeOpenProject");
-    open->setIcon(SagaEditor::MakeEditorIcon(SagaEditor::EditorIcon::OpenFolder));
-    recentHeader->addWidget(open);
-    column->addLayout(recentHeader);
-    column->addSpacing(8);
-    recents_ = new QListWidget(page);
-    recents_->setObjectName("SagaHomeRecentProjects");
-    recents_->setMinimumHeight(220);
-    recents_->setSpacing(0);
-    recents_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    column->addWidget(recents_, 1);
-    recentsEmpty_ = RoleLabel(QStringLiteral(
-        "No projects yet. Create one above, or open a project folder you already have."),
-        "faint", page);
-    recentsEmpty_->setObjectName("SagaHomeRecentEmpty");
-    column->addWidget(recentsEmpty_);
-    column->addStretch();
-
-    QObject::connect(open, &QPushButton::clicked, this, [this]
+    projects_ = new SagaProjectsPage(authoringModes_->Modes(), scroll);
+    scroll->setWidget(projects_);
+    projects_->onOpenFile = [this]
     {
         const QString path = QFileDialog::getOpenFileName(
             this, "Open Saga Project", {}, "Saga Project (*.sagaproj)");
         if (!path.isEmpty())
-            (void)OpenProject(path.toStdString());
-    });
-    QObject::connect(recents_, &QListWidget::itemActivated, this,
-        [this](QListWidgetItem* item)
-        {
-            if (item && (item->flags() & Qt::ItemIsEnabled))
-                (void)OpenProject(item->data(Qt::UserRole).toString().toStdString());
-        });
+            (void)OpenProject(path.toStdWString());
+    };
+    projects_->onOpen = [this](const std::filesystem::path& manifest) { (void)OpenProject(manifest); };
+    // A moved project is found again where it is now; opening it takes the
+    // place of its old entry in Recent.
+    projects_->onLocate = [this](const std::filesystem::path& manifest)
+    {
+        const QString path = QFileDialog::getOpenFileName(
+            this, "Where is this project now?", QString::fromStdWString(manifest.parent_path().parent_path().wstring()),
+            "Saga Project (*.sagaproj)");
+        if (!path.isEmpty())
+            (void)OpenProject(path.toStdWString());
+    };
+    projects_->onModeChosen = [this](const std::string& modeId)
+    {
+        authoringMode_ = modeId;
+        (void)authoringModes_->SetActive(authoringMode_);
+        ShowAuthoringMode(authoringMode_);
+    };
+    projects_->onCreate = [this](const SagaEditor::ProjectCreationPrompt& prompt)
+    {
+        const auto result = CreateProject(prompt.destination, prompt.displayName, prompt.templateId);
+        if (!result.passed) ShowProjectCreationFailure(this, result);
+    };
+    ShowAuthoringMode(authoringMode_);
     return scroll;
 }
 
@@ -709,15 +543,7 @@ void SagaMainWindow::RebuildHome()
 
 void SagaMainWindow::ShowAuthoringMode(const std::string& modeId)
 {
-    const auto& modes = authoringModes_->Modes();
-    for (std::size_t index = 0; index < modes.size(); ++index)
-    {
-        if (modeId != modes[index].id)
-            continue;
-        if (auto* card = modes_->button(static_cast<int>(index)))
-            card->setChecked(true);
-        modeDescription_->setText(QString::fromStdString(modes[index].tagline));
-    }
+    if (projects_) projects_->ShowMode(modeId);
 }
 
 void SagaMainWindow::ApplyPersonalPresentation()
@@ -766,43 +592,13 @@ SagaEditor::ProjectToolResult SagaMainWindow::CreateProject(
 
 void SagaMainWindow::RefreshRecents()
 {
-    recents_->clear();
+    if (!projects_) return;
+    std::vector<SagaProjectsPageRecent> rows;
     SagaRecentProjectsStore store(RecentPath());
     for (const auto& recent : store.Load())
-    {
-        const QString manifest = QString::fromStdString(recent.canonicalManifestPath.string());
-        auto* item = new QListWidgetItem(recents_);
-        item->setData(Qt::UserRole, manifest);
-        item->setToolTip(manifest);
-        // The row widget draws the text; the item keeps only the accessible
-        // name, so a disabled (missing) item has nothing to paint under it.
-        item->setData(Qt::AccessibleTextRole, QString::fromStdString(recent.displayName));
-
-        auto* row = new QWidget(recents_);
-        auto* layout = new QHBoxLayout(row);
-        layout->setContentsMargins(12, 10, 12, 10);
-        layout->setSpacing(12);
-        layout->addWidget(IconLabel(SagaEditor::EditorIcon::Folder, 16, row, recent.exists
-            ? SagaEditor::EditorIconColor::Category : SagaEditor::EditorIconColor::Mono));
-        auto* text = new QVBoxLayout();
-        text->setSpacing(2);
-        auto* name = new QLabel(QString::fromStdString(recent.displayName), row);
-        QFont nameFont = name->font();
-        nameFont.setWeight(QFont::Medium);
-        name->setFont(nameFont);
-        text->addWidget(name);
-        text->addWidget(RoleLabel(recent.exists ? manifest :
-            QStringLiteral("Missing: %1").arg(manifest), "faint", row));
-        layout->addLayout(text, 1);
-        layout->addWidget(RoleLabel(RelativeTime(recent.lastOpenedUtc), "faint", row));
-        item->setSizeHint(QSize(0, row->sizeHint().height()));
-        recents_->setItemWidget(item, row);
-        if (!recent.exists)
-            item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
-    }
-    const bool empty = recents_->count() == 0;
-    recents_->setVisible(!empty);
-    recentsEmpty_->setVisible(empty);
+        rows.push_back({QString::fromStdString(recent.displayName), recent.canonicalManifestPath,
+                        recent.exists, RelativeTime(recent.lastOpenedUtc)});
+    projects_->SetRecents(rows);
 }
 
 bool SagaMainWindow::OpenProject(const std::filesystem::path& project)

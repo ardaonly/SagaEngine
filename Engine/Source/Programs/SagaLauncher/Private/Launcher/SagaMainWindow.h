@@ -23,6 +23,8 @@ class QStackedWidget;
 
 namespace SagaProduct
 {
+class SagaProjectsPage;
+
 enum class SagaMainWindowState
 {
     Home, OpeningProject, Editor, ReturningHome, FatalStartupError
@@ -70,10 +72,7 @@ private:
     bool editorDirty_ = false;
     QStackedWidget* stack_ = nullptr;
     QWidget* home_ = nullptr;
-    QListWidget* recents_ = nullptr;
-    QLabel* recentsEmpty_ = nullptr;
-    QButtonGroup* modes_ = nullptr;
-    QLabel* modeDescription_ = nullptr;
+    SagaProjectsPage* projects_ = nullptr;
     QButtonGroup* themes_ = nullptr;
     std::unique_ptr<SagaEditor::ThemeRegistry> themeRegistry_;
     std::unique_ptr<SagaEditor::QtSettingsStore> settings_;

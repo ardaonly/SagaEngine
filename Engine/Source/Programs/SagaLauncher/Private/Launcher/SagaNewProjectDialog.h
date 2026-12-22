@@ -32,6 +32,11 @@ public:
     /// Documents\Saga Projects.
     [[nodiscard]] static std::filesystem::path DefaultLocation();
 
+    /// Why a project named `name` cannot be made in `location`, in a
+    /// sentence; empty when it can.
+    [[nodiscard]] static QString DestinationProblem(const QString& name,
+                                                    const std::filesystem::path& location);
+
     /// Runs the dialog; nullopt when the user cancels.
     [[nodiscard]] static std::optional<SagaEditor::ProjectCreationPrompt> Ask(
         QWidget* parent,
