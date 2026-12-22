@@ -307,6 +307,10 @@ struct QtUIMainWindow::Impl
     std::string                                   pagePanelId;
     QPointer<QWidget>                             pageContent;
     std::vector<std::pair<QPointer<QDockWidget>, bool>> pageDocks;
+    /// Full Control's Code Box page puts the code in the middle and keeps
+    /// the docks around it: Problems and Console under it, the selection
+    /// beside it. Only the Code Box's own dock waits for the scene.
+    bool                                          pageKeepsDocks = false;
     QTimer*                                       toastTimer = nullptr;
     std::unordered_map<std::string, std::vector<QAction*>> commandActions;
     QAction* playAction = nullptr; ///< The primary toolbar button: Play, or Stop while playing.
@@ -614,9 +618,9 @@ struct QtUIMainWindow::Impl
         }
     }
 
-    void ShowPage(const std::string& panelId)
+    void ShowPage(const std::string& panelId, bool keepDocks = false)
     {
-        if (pagePanelId == panelId) return;
+        if (pagePanelId == panelId && pageKeepsDocks == keepDocks) return;
         LeavePage();
         const auto dock = dockMap.find(panelId);
         if (dock == dockMap.end() || !dock->second->widget()) return;
@@ -629,9 +633,11 @@ struct QtUIMainWindow::Impl
             layout->setSpacing(0);
         }
         pagePanelId = panelId;
+        pageKeepsDocks = keepDocks;
         pageDocks.clear();
         for (const auto& [id, other] : dockMap)
         {
+            if (keepDocks && other != dock->second) continue;
             pageDocks.emplace_back(other, other->isVisible());
             other->hide();
         }
@@ -649,6 +655,7 @@ struct QtUIMainWindow::Impl
             window->setCentralWidget(pageHost);
             pageHost->show();
         }
+        SyncFullControlTabs();
     }
 
     void LeavePage()
@@ -676,7 +683,20 @@ struct QtUIMainWindow::Impl
         pageDocks.clear();
         pageContent = nullptr;
         pagePanelId.clear();
+        pageKeepsDocks = false;
         if (dockChromeTimer) ScheduleDockChrome();
+        SyncFullControlTabs();
+    }
+
+    /// The second row's tab follows what the middle shows: the code once it
+    /// is there, the scene once it is back.
+    void SyncFullControlTabs()
+    {
+        if (!fullControlBar) return;
+        const bool code = pageKeepsDocks && pagePanelId == "saga.panel.code_box";
+        const char* tab = code ? "SagaFullControlPageCodeBox" : pagePanelId.empty() ? "SagaFullControlPageScene" : nullptr;
+        if (auto* button = tab ? fullControlBar->findChild<QToolButton*>(QString::fromLatin1(tab)) : nullptr)
+            button->setChecked(true);
     }
 
     ~Impl()
@@ -757,6 +777,8 @@ struct QtUIMainWindow::Impl
         const bool wanted = activeWorkMode == "full-control";
         if (!wanted)
         {
+            // The code goes back under the scene with the mode that put it there.
+            if (pageKeepsDocks) LeavePage();
             if (fullControlBar) fullControlBar->hide();
             return;
         }
@@ -782,7 +804,7 @@ struct QtUIMainWindow::Impl
         struct Page { const char* name; const char* label; const char* command; };
         static constexpr Page kPages[] = {
             {"Project", "Project", "saga.command.view.project_sources"},
-            {"CodeBox", "Code Box", "saga.command.view.code_box"},
+            {"CodeBox", "Code Box", ""},
             {"Scene", "Scene", ""},
             {"Packages", "Packages", "saga.command.view.packages"},
             {"Performance", "Performance", "saga.command.view.performance_transition"},
@@ -798,10 +820,14 @@ struct QtUIMainWindow::Impl
             group->addButton(tab);
             row->addWidget(tab);
             const std::string command = page.command;
-            QObject::connect(tab, &QToolButton::clicked, tab, [this, command]
+            const bool code = std::string_view(page.name) == "CodeBox";
+            QObject::connect(tab, &QToolButton::clicked, tab, [this, command, code]
             {
                 // The scene is the window's middle: showing it closes a page.
-                if (command.empty()) LeavePage();
+                // Code Box puts the code there instead, as in the editor
+                // design, with the docks kept around it.
+                if (code) ShowPage("saga.panel.code_box", true);
+                else if (command.empty()) LeavePage();
                 else if (onCommand) onCommand(command);
             });
             if (std::string_view(page.name) == "Scene") tab->setChecked(true);
@@ -1698,8 +1724,11 @@ void QtUIMainWindow::UndockPanel(const std::string& panelId)
 
 void QtUIMainWindow::FocusPanel(const std::string& panelId)
 {
-    // Another panel brings the scene back; the page's own panel is already in view.
-    if (!m_impl->pagePanelId.empty() && panelId != m_impl->pagePanelId) m_impl->LeavePage();
+    // Another panel brings the scene back; the page's own panel is already in
+    // view. Beside the code in the middle, a dock opens where it is.
+    if (!m_impl->pagePanelId.empty() && panelId != m_impl->pagePanelId &&
+        !(m_impl->pageKeepsDocks && m_impl->dockMap.count(panelId)))
+        m_impl->LeavePage();
     if (panelId == m_impl->pagePanelId)
     {
         if (m_impl->pageContent) m_impl->pageContent->setFocus();
@@ -1735,7 +1764,7 @@ void QtUIMainWindow::SetPanelVisible(const std::string& panelId, bool visible)
         {
             for (auto& [dock, shown] : m_impl->pageDocks)
                 if (dock && dock->objectName().toStdString() == panelId) shown = visible;
-            if (m_impl->dockMap.count(panelId)) return;
+            if (m_impl->dockMap.count(panelId) && !m_impl->pageKeepsDocks) return;
         }
     }
     auto dockIt = m_impl->dockMap.find(panelId);

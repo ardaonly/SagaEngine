@@ -2726,9 +2726,9 @@ TEST(QtAuthoringPanelsTests, FullControlHasASecondRowForItsPages)
     bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlGoToSymbol"))->click();
     bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlBuild"))->click();
     scene->click();
-    const std::vector<std::string> expected{"saga.command.view.code_box", "saga.command.view.project_sources",
+    const std::vector<std::string> expected{"saga.command.view.project_sources",
                                             "saga.command.script.symbols", "saga.command.file.export_game"};
-    EXPECT_EQ(commands, expected) << "Scene shows the scene without a command";
+    EXPECT_EQ(commands, expected) << "Code Box and Scene choose the middle without a command";
 
     window.SetWorkModes(modes, "balanced");
     QApplication::processEvents();
@@ -2736,6 +2736,78 @@ TEST(QtAuthoringPanelsTests, FullControlHasASecondRowForItsPages)
     window.SetWorkModes(modes, "full-control");
     EXPECT_EQ(owner.findChildren<QToolBar*>(QStringLiteral("SagaFullControlBar")).size(), 1)
         << "coming back shows the same row";
+}
+
+TEST(QtAuthoringPanelsTests, FullControlsCodeBoxTabPutsTheCodeInTheMiddle)
+{
+    (void)Application();
+    QMainWindow owner;
+    owner.resize(1280, 800);
+    auto* stack = new QStackedWidget(&owner);
+    owner.setCentralWidget(stack);
+    SagaEditor::QtUIMainWindow window(owner, *stack);
+    auto* scene = new QLabel(QStringLiteral("Scene"));
+    auto* inspector = new QLabel(QStringLiteral("Inspector"));
+    auto* code = new QLabel(QStringLiteral("Code"));
+    auto* problems = new QLabel(QStringLiteral("Problems"));
+    window.DockPanel(scene, "saga.panel.viewport", "Scene", SagaEditor::UIDockArea::Center);
+    window.DockPanel(inspector, "saga.panel.inspector", "Inspector", SagaEditor::UIDockArea::Right);
+    window.DockPanel(code, "saga.panel.code_box", "Code Box", SagaEditor::UIDockArea::Bottom);
+    window.DockPanel(problems, "saga.panel.problems", "Problems", SagaEditor::UIDockArea::Bottom);
+    std::vector<SagaEditor::EditorWorkMode> modes(2);
+    modes[0].id = "balanced";
+    modes[1].id = "full-control";
+    window.SetWorkModes(modes, "full-control");
+    owner.show();
+    QApplication::processEvents();
+    auto* bar = owner.findChild<QToolBar*>(QStringLiteral("SagaFullControlBar"));
+    ASSERT_NE(bar, nullptr);
+    auto* sceneTab = bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlPageScene"));
+    auto* codeTab = bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlPageCodeBox"));
+    ASSERT_TRUE(sceneTab && codeTab);
+    auto* codeDock = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.code_box"));
+    ASSERT_NE(codeDock, nullptr);
+
+    codeTab->click();
+    QApplication::processEvents();
+    EXPECT_EQ(window.PagePanel(), "saga.panel.code_box");
+    EXPECT_TRUE(code->isVisible()) << "the code fills the middle";
+    EXPECT_FALSE(scene->isVisible());
+    EXPECT_FALSE(codeDock->isVisible()) << "its empty dock waits for the scene";
+    EXPECT_TRUE(inspector->isVisible()) << "the docks stay around the code";
+    EXPECT_TRUE(problems->isVisible());
+
+    // A dock beside the code opens and closes where it is.
+    window.FocusPanel("saga.panel.problems");
+    window.SetPanelVisible("saga.panel.inspector", false);
+    QApplication::processEvents();
+    EXPECT_EQ(window.PagePanel(), "saga.panel.code_box");
+    EXPECT_FALSE(inspector->isVisible());
+    window.SetPanelVisible("saga.panel.inspector", true);
+    window.SetPanelVisible("saga.panel.code_box", true);
+    QApplication::processEvents();
+    EXPECT_TRUE(inspector->isVisible());
+    EXPECT_EQ(window.PagePanel(), "saga.panel.code_box") << "showing the Code Box keeps it in the middle";
+
+    sceneTab->click();
+    QApplication::processEvents();
+    EXPECT_TRUE(window.PagePanel().empty());
+    EXPECT_TRUE(scene->isVisible());
+    EXPECT_EQ(codeDock->widget(), code);
+    EXPECT_TRUE(code->isVisible()) << "the code goes back under the scene";
+
+    codeTab->click();
+    window.FocusPanel("saga.panel.viewport");
+    QApplication::processEvents();
+    EXPECT_TRUE(window.PagePanel().empty()) << "the scene's own panel brings it back";
+    EXPECT_TRUE(sceneTab->isChecked()) << "the row follows what the middle shows";
+
+    codeTab->click();
+    window.SetWorkModes(modes, "balanced");
+    QApplication::processEvents();
+    EXPECT_TRUE(window.PagePanel().empty()) << "Balanced keeps the code under the scene";
+    EXPECT_TRUE(scene->isVisible());
+    EXPECT_EQ(codeDock->widget(), code);
 }
 
 TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
