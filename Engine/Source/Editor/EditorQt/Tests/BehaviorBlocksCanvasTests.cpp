@@ -916,3 +916,42 @@ TEST(BehaviorBlocksCanvasTests, AValueBoxReadsAsItsValueBlockUntilItIsEdited)
     EXPECT_FALSE(value->isVisible());
     EXPECT_EQ(line->text(), QStringLiteral("Self.Position.Y"));
 }
+
+TEST(BehaviorBlocksCanvasTests, AValueBoxOffersValueBlocksInItsMenu)
+{
+    (void)Application();
+    std::string projection(kProjection);
+    // The projection offers a value and a condition.
+    const auto end = projection.rfind('}');
+    projection.insert(end, R"json(, "values": [
+      {"templateId": "value.my-y", "category": "Detect", "label": "my height position", "code": "Self.Position.Y",
+       "condition": false, "words": [{"t": "w", "x": "my height position"}]},
+      {"templateId": "value.pressed", "category": "Control", "label": "{action} is pressed",
+       "code": "Input.IsPressed(\"Jump\")", "condition": true,
+       "words": [{"t": "value", "x": "Jump"}, {"t": "w", "x": "is pressed"}]}])json");
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(projection));
+
+    // The if's condition box offers the condition first.
+    auto* condition = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/2.0"));
+    ASSERT_NE(condition, nullptr);
+    EXPECT_TRUE(condition->toolTip().contains(QStringLiteral("value block")));
+    emit condition->customContextMenuRequested(QPoint(2, 2));
+    QMenu* values = nullptr;
+    for (auto* widget : QApplication::topLevelWidgets())
+        if (auto* found = widget->findChild<QMenu*>(QStringLiteral("saga.blocks.values"))) values = found;
+    ASSERT_NE(values, nullptr);
+    ASSERT_EQ(values->actions().size(), 2);
+    EXPECT_EQ(values->actions()[0]->text(), QStringLiteral("[Jump] is pressed"));
+    EXPECT_EQ(values->actions()[1]->text(), QStringLiteral("my height position"));
+    values->actions()[0]->trigger();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(applied.size(), 1u);
+    EXPECT_EQ(applied[0].kind, "setSlot");
+    EXPECT_EQ(applied[0].value, "Input.IsPressed(\"Jump\")");
+    values->parentWidget()->close();
+}

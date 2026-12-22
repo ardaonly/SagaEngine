@@ -2125,6 +2125,44 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
             { if (guard) guard->setText(QString::fromStdString(*previous)); });
         });
         layout->addWidget(line);
+        // A value box can take a value block: its menu offers them, conditions
+        // first in a box that holds a condition. Text and names keep their own menu.
+        if ((slot.kind == "Number" || slot.kind == "Rate" || slot.kind == "Expression") && !projection_.values.empty())
+        {
+            line->setContextMenuPolicy(Qt::CustomContextMenu);
+            line->setToolTip(line->toolTip() + QStringLiteral("\nRight-click to use a value block"));
+            const bool condition = slot.valueCondition || slot.name == "condition" || slot.name == "first" ||
+                slot.name == "second";
+            QObject::connect(line, &QLineEdit::customContextMenuRequested, this,
+                [this, guard, commit, previous, condition](const QPoint& at)
+            {
+                if (!guard) return;
+                auto* menu = guard->createStandardContextMenu();
+                menu->setAttribute(Qt::WA_DeleteOnClose);
+                menu->addSeparator();
+                auto* values = menu->addMenu(QStringLiteral("Use a value block"));
+                values->setObjectName(QStringLiteral("saga.blocks.values"));
+                for (const bool conditions : {condition, !condition})
+                    for (const auto& value : projection_.values)
+                    {
+                        if (value.condition != conditions) continue;
+                        QStringList words;
+                        for (const auto& [kind, text] : value.words)
+                            words << (kind == "value" ? QStringLiteral("[%1]").arg(QString::fromStdString(text))
+                                                      : QString::fromStdString(text));
+                        auto* action = values->addAction(words.join(QLatin1Char(' ')));
+                        action->setProperty("sagaValueBlock", QString::fromStdString(value.templateId));
+                        action->setToolTip(QString::fromStdString(value.code));
+                        QObject::connect(action, &QAction::triggered, this, [guard, commit, previous, code = value.code]
+                        {
+                            if (guard) guard->setText(QString::fromStdString(code));
+                            commit(code, [guard, previous]
+                            { if (guard) guard->setText(QString::fromStdString(*previous)); });
+                        });
+                    }
+                menu->popup(guard->mapToGlobal(at));
+            });
+        }
         // A value whose C# is a known value reads as that value block, round
         // for a value and square for a condition; choosing it opens its C#.
         if (!slot.valueWords.empty() && theme_ != BlockTheme::CodeLine)

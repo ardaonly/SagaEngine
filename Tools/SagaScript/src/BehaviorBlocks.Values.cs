@@ -8,6 +8,7 @@
 // the box edits that C#.
 
 using System.Globalization;
+using System.Text.Json.Nodes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
@@ -16,33 +17,37 @@ namespace SagaScript;
 internal static partial class BehaviorBlocks
 {
     /// <summary>One value block: its words, with {name} for each value inside it, and the C# it stands for.</summary>
-    private sealed record ValueTemplate(string Id, string Category, string Label, string Code, bool Condition = false);
+    private sealed record ValueTemplate(string Id, string Category, string Label, string Code, bool Condition = false)
+    {
+        /// <summary>The values it starts with when it is put in a box, as C#, one per {name} of the label.</summary>
+        public string[] Defaults { get; init; } = [];
+    }
 
     private static readonly ValueTemplate[] ValueTemplates =
     [
         new("value.my-y", Detect, "my height position", "Self.Position.Y"),
         new("value.my-x", Detect, "my side position", "Self.Position.X"),
         new("value.my-z", Detect, "my depth position", "Self.Position.Z"),
-        new("value.distance", Detect, "distance to {target}", "DistanceTo({0})"),
+        new("value.distance", Detect, "distance to {target}", "DistanceTo({0})") { Defaults = ["\"Player\""] },
         new("value.game-time", Detect, "the game time", "Time.Elapsed"),
         new("value.frame", Detect, "the frame number", "Time.Frame"),
-        new("value.input", Detect, "how far {action} is pushed", "Input.Value({0})"),
-        new("value.random", MathCategory, "a random number from {min} to {max}", "Random.Range({0}, {1})"),
-        new("value.round", MathCategory, "{value} rounded off", "MathF.Round({0})"),
-        new("value.floor", MathCategory, "{value} rounded down", "MathF.Floor({0})"),
-        new("value.ceiling", MathCategory, "{value} rounded up", "MathF.Ceiling({0})"),
-        new("value.absolute", MathCategory, "{value} without its sign", "MathF.Abs({0})"),
-        new("value.square-root", MathCategory, "the square root of {value}", "MathF.Sqrt({0})"),
-        new("value.smaller", MathCategory, "the smaller of {a} and {b}", "MathF.Min({0}, {1})"),
-        new("value.larger", MathCategory, "the larger of {a} and {b}", "MathF.Max({0}, {1})"),
-        new("value.shared", Variables, "shared {name}", "Shared.Get({0})"),
-        new("value.pressed", Control, "{action} is pressed", "Input.IsPressed({0})", Condition: true),
-        new("value.held", Control, "{action} is held", "Input.IsHeld({0})", Condition: true),
-        new("value.released", Control, "{action} is released", "Input.IsReleased({0})", Condition: true),
-        new("value.near", Control, "near {target} within {meters} meters", "IsNear({0}, {1})", Condition: true),
-        new("value.touching", Control, "touching {target}", "IsTouching({0})", Condition: true),
+        new("value.input", Detect, "how far {action} is pushed", "Input.Value({0})") { Defaults = ["\"Throttle\""] },
+        new("value.random", MathCategory, "a random number from {min} to {max}", "Random.Range({0}, {1})") { Defaults = ["1", "10"] },
+        new("value.round", MathCategory, "{value} rounded off", "MathF.Round({0})") { Defaults = ["2.5f"] },
+        new("value.floor", MathCategory, "{value} rounded down", "MathF.Floor({0})") { Defaults = ["2.5f"] },
+        new("value.ceiling", MathCategory, "{value} rounded up", "MathF.Ceiling({0})") { Defaults = ["2.5f"] },
+        new("value.absolute", MathCategory, "{value} without its sign", "MathF.Abs({0})") { Defaults = ["-3"] },
+        new("value.square-root", MathCategory, "the square root of {value}", "MathF.Sqrt({0})") { Defaults = ["16"] },
+        new("value.smaller", MathCategory, "the smaller of {a} and {b}", "MathF.Min({0}, {1})") { Defaults = ["1", "2"] },
+        new("value.larger", MathCategory, "the larger of {a} and {b}", "MathF.Max({0}, {1})") { Defaults = ["1", "2"] },
+        new("value.shared", Variables, "shared {name}", "Shared.Get({0})") { Defaults = ["\"score\""] },
+        new("value.pressed", Control, "{action} is pressed", "Input.IsPressed({0})", Condition: true) { Defaults = ["\"Jump\""] },
+        new("value.held", Control, "{action} is held", "Input.IsHeld({0})", Condition: true) { Defaults = ["\"Jump\""] },
+        new("value.released", Control, "{action} is released", "Input.IsReleased({0})", Condition: true) { Defaults = ["\"Jump\""] },
+        new("value.near", Control, "near {target} within {meters} meters", "IsNear({0}, {1})", Condition: true) { Defaults = ["\"Player\"", "3"] },
+        new("value.touching", Control, "touching {target}", "IsTouching({0})", Condition: true) { Defaults = ["\"Coin\""] },
         new("value.shown", Detect, "I am shown", "Self.Visible", Condition: true),
-        new("value.exists", Detect, "{target} is in the game", "World.Find({0}).Exists", Condition: true),
+        new("value.exists", Detect, "{target} is in the game", "World.Find({0}).Exists", Condition: true) { Defaults = ["\"Coin\""] },
     ];
 
     /// <summary>Each value block's C# parsed once, with its values as named holes.</summary>
@@ -64,6 +69,30 @@ internal static partial class BehaviorBlocks
     }
 
     private static int HoleCount(string label) => SplitLabel(label).Count(part => part.StartsWith('{'));
+
+    /// <summary>
+    /// The value blocks a box can take, each with the C# it writes when it is
+    /// chosen and its words; the editor offers them on a value box.
+    /// </summary>
+    private static JsonArray ValuesJson()
+    {
+        var values = new JsonArray();
+        foreach (var template in ValueTemplates)
+        {
+            var code = string.Format(CultureInfo.InvariantCulture, template.Code, template.Defaults.Cast<object>().ToArray());
+            var words = DescribeValue(SyntaxFactory.ParseExpression(code))?.Words ?? [new Token("w", template.Label)];
+            values.Add(new JsonObject
+            {
+                ["templateId"] = template.Id,
+                ["category"] = template.Category,
+                ["label"] = template.Label,
+                ["code"] = code,
+                ["condition"] = template.Condition,
+                ["words"] = TokensJson(words),
+            });
+        }
+        return values;
+    }
 
     /// <summary>A value box's C# as a value block, or null when it is not one of them.</summary>
     private static (string Id, bool Condition, List<Token> Words)? DescribeValue(ExpressionSyntax node)

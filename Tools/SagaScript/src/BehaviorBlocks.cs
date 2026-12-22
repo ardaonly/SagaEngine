@@ -1127,6 +1127,7 @@ internal static partial class BehaviorBlocks
         {
             ["behaviors"] = behaviors,
             ["palette"] = PaletteJson(),
+            ["values"] = ValuesJson(),
             ["libraryDiagnostics"] = current!.Diagnostics.DeepClone(),
         };
     }

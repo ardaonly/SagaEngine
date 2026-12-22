@@ -146,6 +146,15 @@ BehaviorBlocksProjection ParseBehaviorBlocksProjection(const std::string& payloa
                 entry.value("description", std::string{}), entry.value("ownerType", std::string{}),
                 entry.value("faster", std::string{}), entry.value("family", std::string{}),
                 entry.value("choice", std::string{})});
+        for (const auto& value : payload.value("values", Json::array()))
+        {
+            BehaviorBlockValue parsed{value.value("templateId", std::string{}), value.value("category", std::string{}),
+                value.value("label", std::string{}), value.value("code", std::string{}), value.value("condition", false),
+                {}};
+            for (const auto& word : value.value("words", Json::array()))
+                parsed.words.emplace_back(word.value("t", std::string{}), word.value("x", std::string{}));
+            result.values.push_back(std::move(parsed));
+        }
         for (const auto& diagnostic : payload.value("libraryDiagnostics", Json::array()))
             result.libraryDiagnostics.push_back(diagnostic.value("message", std::string{}));
     }

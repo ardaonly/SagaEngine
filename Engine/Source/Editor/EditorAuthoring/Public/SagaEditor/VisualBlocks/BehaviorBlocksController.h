@@ -166,6 +166,18 @@ struct BehaviorBlockTemplate final
     std::string choice; ///< The word that picks this block in its family.
 };
 
+/// A value block a value box can take, such as "distance to Player".
+/// code is the C# written in the box when it is chosen.
+struct BehaviorBlockValue final
+{
+    std::string templateId;
+    std::string category;
+    std::string label;
+    std::string code;
+    bool condition = false; ///< A condition, such as "Jump is pressed", for an if or a yes or no box.
+    std::vector<std::pair<std::string, std::string>> words; ///< (kind, text): w or value.
+};
+
 struct BehaviorBlocksProjection final
 {
     std::string documentId;
@@ -173,6 +185,7 @@ struct BehaviorBlocksProjection final
     std::string sourceHash;
     std::vector<BehaviorBlocksType> behaviors;
     std::vector<BehaviorBlockTemplate> palette;
+    std::vector<BehaviorBlockValue> values; ///< The value blocks a value box offers.
     /// Why a method marked [SagaBlock] did not become a block, one line each.
     std::vector<std::string> libraryDiagnostics;
     std::string diagnostic; ///< Why there is no projection; empty when there is one.

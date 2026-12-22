@@ -59,7 +59,10 @@ def test_value_boxes_read_as_value_blocks() -> None:
             # Editing a box with a value block still edits its C#.
             _request(5, "blocks/plan", root, **identity, payload={**exact, "operation": {
                 "kind": "setSlot", "blockId": "Lab/OnUpdate/1", "slot": 0, "value": "DistanceTo(\"Coin\")"}}),
-            _request(6, "shutdown", root),
+            # A value block chosen for a box writes its C# there.
+            _request(6, "blocks/plan", root, **identity, payload={**exact, "operation": {
+                "kind": "setSlot", "blockId": "Lab/OnUpdate/3", "slot": 1, "value": "MathF.Floor(2.5f)"}}),
+            _request(7, "shutdown", root),
         ]
         responses, stderr, code = _run(messages)
         assert code == 0, stderr
@@ -78,6 +81,16 @@ def test_value_boxes_read_as_value_blocks() -> None:
         assert _block(move["slots"][1]) == ("value.my-y", False, ["my height position"])
         assert _block(move["slots"][0]) is None
         assert _block(say["slots"][0]) == ("value.shared", False, ["shared", "score"])
+
+        offered = {item["templateId"]: item for item in by_id[4]["payload"]["values"]}
+        assert len(offered) == 23
+        assert offered["value.floor"]["code"] == "MathF.Floor(2.5f)" and offered["value.floor"]["condition"] is False
+        assert [w["x"] for w in offered["value.floor"]["words"]] == ["2.5", "rounded down"]
+        assert offered["value.pressed"]["condition"] is True
+        assert offered["value.near"]["code"] == "IsNear(\"Player\", 3)"
+        chosen = by_id[6]["payload"]
+        assert chosen.get("accepted") is True, chosen
+        assert "        Self.Move(0, MathF.Floor(2.5f), 0);\n" in chosen["candidateText"]
 
         edited = by_id[5]["payload"]
         assert edited.get("accepted") is True, edited

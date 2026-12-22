@@ -388,7 +388,9 @@ method "When Jump happens", and each of the behavior's own methods as
   for `Input.IsPressed("Jump")`, "I am shown" for `Self.Visible`). A value
   inside it shows in brackets. Choosing the value block opens its C# in the
   box, and editing it edits that C#; a sum or anything else that is not one
-  known value keeps showing its C#.
+  known value keeps showing its C#. A value box's right-click menu has "Use a value
+  block", which writes the chosen value block's C# in the box with its
+  starting values; a condition box lists the conditions first.
 - Blocks read as sentences: their first word starts with a capital, as in
   "When Jump is pressed" or "Move up 2 meters"; the C# is not changed.
 - Anything else still shows its C# in a block, so nothing is hidden.
