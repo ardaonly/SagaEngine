@@ -123,8 +123,10 @@ std::vector<BehaviorSetting> ReadBehaviorSettings(std::string_view source)
     std::vector<std::string> comment;
     std::optional<BehaviorSetting> pending;
     std::istringstream stream{std::string(source)};
+    std::uint32_t number = 0;
     for (std::string line; std::getline(stream, line);)
     {
+        ++number;
         auto text = Trim(line);
         if (text.rfind("///", 0) == 0)
         {
@@ -153,6 +155,7 @@ std::vector<BehaviorSetting> ReadBehaviorSettings(std::string_view source)
             pending->name = match[2].str();
             pending->label = Words(pending->name);
             pending->defaultText = match[3].matched ? Trim(match[3].str()) : std::string{};
+            pending->line = number;
             settings.push_back(std::move(*pending));
             pending.reset();
             continue;

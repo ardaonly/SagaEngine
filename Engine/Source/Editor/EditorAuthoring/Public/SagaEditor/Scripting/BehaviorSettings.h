@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,6 +27,7 @@ struct BehaviorSetting
     std::optional<double> min;
     std::optional<double> max;
     std::string description; ///< The field's /// summary, in one line.
+    std::uint32_t line = 0;  ///< The line of the field, counted from 1.
 
     [[nodiscard]] bool Numeric() const noexcept { return type != "string"; }
     /// The default as a number; empty for text or a value the code computes.

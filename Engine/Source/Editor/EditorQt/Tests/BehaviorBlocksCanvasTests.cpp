@@ -335,6 +335,26 @@ TEST(BehaviorBlocksCanvasTests, AChosenValueIsBoxedInItsLineOfCSharp)
     canvas.SetCodePlacement(SagaEditor::BlockCodePlacement::Beside);
     EXPECT_FALSE(canvas.PaletteShown());
 
+    // Beside the C#, a picker names the method the blocks show, and a note
+    // says the blocks are the file's own code.
+    auto* picker = Find<QComboBox>(canvas, QStringLiteral("SagaBlocksEventPicker"));
+    auto* linked = Find<QLabel>(canvas, QStringLiteral("SagaBlocksSourceLinked"));
+    ASSERT_NE(picker, nullptr);
+    ASSERT_NE(linked, nullptr);
+    EXPECT_TRUE(picker->isVisible());
+    ASSERT_EQ(picker->count(), 1);
+    EXPECT_EQ(picker->itemText(0), QStringLiteral("OnUpdate"));
+    EXPECT_EQ(canvas.ShownEvent(), QStringLiteral("OnUpdate"));
+    EXPECT_TRUE(linked->isVisible());
+    EXPECT_TRUE(linked->toolTip().contains(QStringLiteral("Door.cs")));
+    canvas.ShowEvent("Door/OnUpdate");
+    EXPECT_EQ(canvas.Selected(), "Door/OnUpdate") << "the method's hat block is chosen";
+    canvas.SetCodePlacement(SagaEditor::BlockCodePlacement::Below);
+    EXPECT_FALSE(picker->isVisible()) << "under the blocks the C# needs no picker";
+    EXPECT_FALSE(linked->isVisible());
+    canvas.SetCodePlacement(SagaEditor::BlockCodePlacement::Beside);
+    canvas.Select({});
+
     const auto boxed = [&]() -> QString
     {
         for (const auto& selection : code->extraSelections())

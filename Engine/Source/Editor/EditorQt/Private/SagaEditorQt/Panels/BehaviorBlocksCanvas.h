@@ -114,6 +114,11 @@ public:
     /// With the C# beside the blocks, the palette waits behind "Add a block"
     /// so the blocks and their code share the width; this opens or closes it.
     void SetPaletteShown(bool shown);
+    /// Beside its C#: the method the blocks show, as "OnUpdate", and the
+    /// method of the chosen block. Empty when there is none.
+    [[nodiscard]] QString ShownEvent() const;
+    /// Brings a method's blocks into view and chooses its hat block.
+    void ShowEvent(const std::string& eventId);
     [[nodiscard]] bool PaletteShown() const noexcept { return paletteShown_; }
     /// Shows "Add package" under the side list's blocks; empty hides it.
     void SetOpenPackages(std::function<void()> open);
@@ -176,6 +181,10 @@ private:
     bool sideList_ = false;
     bool paletteShown_ = true;
     QToolButton* paletteToggle_ = nullptr;
+    QComboBox* eventPicker_ = nullptr; ///< Beside its C#: which method the blocks show first.
+    QLabel* sourceLinked_ = nullptr;   ///< Beside its C#: the blocks are the file's own code.
+    void FillEventPicker();
+    void FollowEventPicker();
     std::function<void()> openPackages_;
     QWidget* paletteColumn_ = nullptr;
     QLabel* paletteTitle_ = nullptr;

@@ -941,6 +941,73 @@ public sealed class DoorOpener : SagaBehavior
     inspector.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, BalancedLinksABehaviorsSettingsToTheirLineOfCSharp)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    const SagaEditor::CSharpSourceDocument* opened = nullptr;
+    std::uint32_t openedLine = 0;
+    inspector.SetOpenScriptHandler([&](SagaEditor::CSharpSourceDocument& script) { opened = &script; openedLine = 0; });
+    inspector.SetOpenScriptLineHandler([&](SagaEditor::CSharpSourceDocument& script, std::uint32_t line)
+    {
+        opened = &script;
+        openedLine = line;
+    });
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    ASSERT_EQ(inspector.AddBehavior("door opener"), "");
+    SagaEditor::CSharpSourceDocument* script = nullptr;
+    for (const auto& candidate : fixture.workspace.Scripts())
+        if (candidate->Snapshot().canonicalSourcePath.stem() == "DoorOpener") script = candidate.get();
+    ASSERT_NE(script, nullptr);
+    ASSERT_TRUE(script->ReplaceText(R"cs(using SagaEngine.Scripting;
+
+public sealed class DoorOpener : SagaBehavior
+{
+    [SagaSetting("m", Min = 0, Max = 10)]
+    public float OpeningDistance = 3;
+    [SagaSetting("m/s", Min = 0, Max = 10)]
+    public float Speed = 3;
+}
+)cs"));
+    inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
+    QApplication::processEvents();
+    auto* widget = inspector.Widget();
+    EXPECT_EQ(widget->findChild<QWidget*>("SagaInspectorSourceLink"), nullptr) << "Quick shows no code";
+
+    inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
+    QApplication::processEvents();
+    auto* file = widget->findChild<QToolButton*>("SagaInspectorSourceFile");
+    auto* line = widget->findChild<QToolButton*>("SagaInspectorSourceLine");
+    ASSERT_NE(file, nullptr);
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(file->text(), QStringLiteral("DoorOpener.cs"));
+    EXPECT_EQ(line->text(), QStringLiteral("Line 6")) << "the first setting's field";
+
+    // The line follows the setting being worked on.
+    widget->resize(320, 600);
+    widget->show();
+    widget->activateWindow();
+    auto* speed = widget->findChild<QDoubleSpinBox*>("SagaInspectorSetting.Speed");
+    ASSERT_NE(speed, nullptr);
+    speed->setFocus();
+    QApplication::processEvents();
+    EXPECT_EQ(line->text(), QStringLiteral("Line 8"));
+    line->click();
+    EXPECT_EQ(opened, script);
+    EXPECT_EQ(openedLine, 8u) << "the line opens the C# there";
+    file->click();
+    EXPECT_EQ(opened, script);
+    EXPECT_EQ(openedLine, 0u) << "the file opens the C# as it is";
+    inspector.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, ADistanceSettingShowsItsRangeInTheScene)
 {
     (void)Application();

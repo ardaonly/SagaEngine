@@ -85,6 +85,8 @@ public:
     /// Called with the C# file "Add Behavior" made or reused, so the shell
     /// can show it in the Code box.
     void SetOpenScriptHandler(std::function<void(CSharpSourceDocument&)> handler);
+    /// Opens a behavior's C# at a line, from the link under its settings.
+    void SetOpenScriptLineHandler(std::function<void(CSharpSourceDocument&, std::uint32_t)> handler);
     /// Called with the selected object and the distance its "Show range in
     /// scene" draws as a ring, or with no value when no ring shows.
     void SetShowRangeHandler(std::function<void(const std::string&, std::optional<float>)> handler);

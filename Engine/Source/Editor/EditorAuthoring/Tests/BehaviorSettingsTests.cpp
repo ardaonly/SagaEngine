@@ -58,6 +58,10 @@ TEST(BehaviorSettingsTests, ReadsEachSettingWithItsUnitRangeAndDefault)
     EXPECT_EQ(settings[4].type, "string");
     EXPECT_EQ(settings[4].DefaultString(), "Hi \"you\"");
     EXPECT_FALSE(settings[4].DefaultNumber().has_value());
+    // Each setting knows the line of its field, so the editor can show it in the C#.
+    EXPECT_EQ(settings[0].line, 8u);
+    EXPECT_EQ(settings[1].line, 11u);
+    EXPECT_EQ(settings[2].line, 13u) << "the attribute's own line";
 }
 
 TEST(BehaviorSettingsTests, WritesLiteralsAsCSharpDoes)

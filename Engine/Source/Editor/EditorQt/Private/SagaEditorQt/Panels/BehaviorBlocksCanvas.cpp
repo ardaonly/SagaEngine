@@ -504,6 +504,45 @@ private:
 /// A block on the canvas: drawn in its look, dragged to move it, and a
 /// place to drop a block before it (or inside it, for a container).
 /// The words over the C# that the blocks write.
+/// The method picker over the blocks, drawn as the design's "OnUpdate"
+/// with a small arrow after it rather than as a boxed field.
+class MethodPicker final : public QComboBox
+{
+public:
+    using QComboBox::QComboBox;
+
+    QSize sizeHint() const override
+    {
+        auto font = this->font();
+        font.setWeight(QFont::DemiBold);
+        const QFontMetrics metrics(font);
+        int widest = 0;
+        for (int index = 0; index < count(); ++index)
+            widest = std::max(widest, metrics.horizontalAdvance(itemText(index)));
+        return {widest + 30, metrics.height() + 10};
+    }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        if (underMouse() || hasFocus())
+            painter.fillRect(rect(), palette().color(QPalette::Window));
+        auto font = this->font();
+        font.setWeight(QFont::DemiBold);
+        painter.setFont(font);
+        painter.setPen(palette().color(QPalette::Text));
+        const QRect text = rect().adjusted(6, 0, -18, 0);
+        painter.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, currentText());
+        const QPointF at(rect().right() - 10.0, rect().center().y() + 0.5);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(palette().color(QPalette::Text));
+        painter.drawPolygon(QPolygonF{at + QPointF(-4, -2), at + QPointF(4, -2), at + QPointF(0, 3)});
+    }
+};
+
 /// The C# beside the blocks, with its line numbers in a narrow column on
 /// the left, as a code editor shows them.
 class NumberedCode final : public QPlainTextEdit
@@ -1083,7 +1122,23 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     paletteToggle_->setAutoRaise(true);
     paletteToggle_->setVisible(false);
     toolbarLayout->insertWidget(0, paletteToggle_);
+    // Beside the C#, the method picker the design shows as "OnUpdate", and
+    // a note that the blocks are the file's own code, written back to it.
+    eventPicker_ = new MethodPicker(toolbar);
+    eventPicker_->setAttribute(Qt::WA_Hover);
+    eventPicker_->setObjectName(QStringLiteral("SagaBlocksEventPicker"));
+    eventPicker_->setAccessibleName(QStringLiteral("Method"));
+    eventPicker_->setToolTip(QStringLiteral("Show the blocks of one method"));
+    eventPicker_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    eventPicker_->setVisible(false);
+    toolbarLayout->insertWidget(1, eventPicker_);
+    QObject::connect(eventPicker_, &QComboBox::activated, this, [this](int index)
+    { ShowEvent(eventPicker_->itemData(index).toString().toStdString()); });
     toolbarLayout->addStretch(0);
+    sourceLinked_ = new QLabel(QStringLiteral("Source linked"), toolbar);
+    sourceLinked_->setObjectName(QStringLiteral("SagaBlocksSourceLinked"));
+    sourceLinked_->setVisible(false);
+    toolbarLayout->addWidget(sourceLinked_);
     QObject::connect(paletteToggle_, &QToolButton::toggled, this, [this](bool shown) { SetPaletteShown(shown); });
     layout->addWidget(toolbar);
     QObject::connect(themeSelector_, &QComboBox::currentIndexChanged, this, [this](int index)
@@ -1289,6 +1344,7 @@ void BehaviorBlocksCanvas::SetSource(const QString& fileName, const QString& tex
 {
     sourceName_ = fileName;
     footerTitle_->setText(FooterTitle(fileName));
+    FillEventPicker();
     footerTitle_->setToolTip(footerTitle_->text());
     if (code_->toPlainText() != text)
     {
@@ -1354,6 +1410,7 @@ void BehaviorBlocksCanvas::SetPaletteSideList(bool sideList)
     chipsRule_->setVisible(!sideList && paletteShown_);
     if (sideList) SetPaletteShown(true);
     paletteToggle_->setVisible(!sideList && codePlacement_ == BlockCodePlacement::Beside);
+    FillEventPicker();
     categoryList_->setVisible(sideList);
     paletteTitle_->setVisible(sideList);
     paletteColumn_->setFixedWidth(sideList ? 420 : 300);
@@ -1377,6 +1434,53 @@ void BehaviorBlocksCanvas::SetPaletteShown(bool shown)
         paletteToggle_->setChecked(shown);
     }
     if (shown && paletteToggle_->isVisible()) paletteSearch_->setFocus();
+}
+
+void BehaviorBlocksCanvas::FillEventPicker()
+{
+    if (!eventPicker_ || !sourceLinked_) return;
+    const bool beside = codePlacement_ == BlockCodePlacement::Beside && !sideList_;
+    const QSignalBlocker quiet(eventPicker_);
+    eventPicker_->clear();
+    for (const auto& type : projection_.behaviors)
+        for (const auto& event : type.events)
+            eventPicker_->addItem(QString::fromStdString(event.event.empty() ? event.label : event.event),
+                                  QString::fromStdString(event.id));
+    eventPicker_->setVisible(beside && eventPicker_->count() > 0);
+    sourceLinked_->setVisible(beside && !sourceName_.isEmpty() && eventPicker_->count() > 0);
+    sourceLinked_->setToolTip(QStringLiteral("These blocks are the code of %1, and every change is written back to it.")
+                                  .arg(sourceName_));
+    sourceLinked_->setStyleSheet(QStringLiteral("color: %1;").arg(ChromeFor(theme_).accent.name()));
+    FollowEventPicker();
+}
+
+void BehaviorBlocksCanvas::FollowEventPicker()
+{
+    if (!eventPicker_) return;
+    // The picker names the method of the chosen block, else keeps its own choice.
+    for (int index = 0; index < eventPicker_->count(); ++index)
+    {
+        const auto id = eventPicker_->itemData(index).toString().toStdString();
+        if (!selected_.empty() && (selected_ == id || selected_.rfind(id + "/", 0) == 0))
+        {
+            const QSignalBlocker quiet(eventPicker_);
+            eventPicker_->setCurrentIndex(index);
+            return;
+        }
+    }
+}
+
+QString BehaviorBlocksCanvas::ShownEvent() const
+{
+    return eventPicker_ && !eventPicker_->isHidden() ? eventPicker_->currentText() : QString();
+}
+
+void BehaviorBlocksCanvas::ShowEvent(const std::string& eventId)
+{
+    if (eventId.empty()) return;
+    Select(eventId);
+    if (auto* section = events_->findChild<QWidget*>(QString::fromStdString("saga.blocks.event." + eventId)))
+        eventsScroll_->ensureWidgetVisible(section, 24, 24);
 }
 
 void BehaviorBlocksCanvas::SetOpenPackages(std::function<void()> open)
@@ -2191,6 +2295,7 @@ void BehaviorBlocksCanvas::SetCodePlacement(BlockCodePlacement placement)
     // Beside its C#, the palette waits behind "Add a block" (Quick keeps its list).
     paletteToggle_->setVisible(placement == BlockCodePlacement::Beside && !sideList_);
     SetPaletteShown(placement != BlockCodePlacement::Beside || sideList_);
+    FillEventPicker();
     if (placement == BlockCodePlacement::Beside)
     {
         split_->setOrientation(Qt::Horizontal);
@@ -2350,6 +2455,7 @@ void BehaviorBlocksCanvas::Rebuild()
     ApplyChrome();
     BuildChips();
     BuildPalette();
+    FillEventPicker();
     ClearLayout(eventsLayout_);
     const auto chrome = ChromeFor(theme_);
     for (const auto& type : projection_.behaviors)
@@ -2683,6 +2789,7 @@ void BehaviorBlocksCanvas::ShowSelection()
         frame->setProperty("sagaSelected", selected);
         frame->update();
     }
+    FollowEventPicker();
     ShowCodeLines();
     const auto first = LinesOf(selected_).first;
     if (first > 0 && static_cast<int>(first) <= code_->blockCount() && !code_->hasFocus())

@@ -22,6 +22,7 @@
 #include "EntityIcon.h"
 
 #include <QAbstractButton>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QSlider>
@@ -53,7 +54,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <functional>
+#include <map>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <utility>
@@ -369,6 +373,7 @@ struct InspectorPanel::Impl
         EditorDocumentWorkspace::InvalidChangeSubscription;
     UndoRedoStack* journal = nullptr;
     std::function<void(CSharpSourceDocument&)> openScript;
+    std::function<void(CSharpSourceDocument&, std::uint32_t)> openScriptLine;
     SelectionSubscription selectionSubscription = kInvalidSelectionSubscription;
     SceneDocument* observedScene = nullptr;
     SceneDocument::ChangeSubscription sceneSubscription = SceneDocument::InvalidChangeSubscription;
@@ -843,6 +848,9 @@ struct InspectorPanel::Impl
             // Quick names the script in the title and puts on/off beside it.
             if (Quick() && type == "BehaviorAttachment" &&
                 (key == "behaviorModuleId" || key == "enabled")) continue;
+            // Balanced shows the object's own values as the settings below.
+            if (detail == InspectorDetail::Standard && type == "BehaviorAttachment" &&
+                key == "instanceConfiguration") continue;
             const auto value = it.value();
             const auto name = QString::fromStdString("SagaInspector" + type + "." + key);
             ComponentField field{type, attachment, key};
@@ -924,6 +932,9 @@ struct InspectorPanel::Impl
             sceneForm->addRow(label, editor);
             componentFields.push_back(std::move(field));
         }
+        // Balanced shows a behavior's settings too, after its own fields, with
+        // the link to its C# under them.
+        if (detail == InspectorDetail::Standard && type == "BehaviorAttachment") AddBehaviorSettings(component);
         if (Quick()) AddRule();
     }
 
@@ -1039,6 +1050,65 @@ struct InspectorPanel::Impl
             sceneForm->addRow(QStringLiteral("Apply changes to"), scope);
         }
         for (const auto& setting : settings) AddSettingRow(setting, moduleId, attachment, scope);
+        if (!Quick()) AddSourceLink(moduleId, *script, settings);
+    }
+
+    /// Under a behavior's settings in Balanced and Full Control: its C# file,
+    /// and the line of the setting last worked on, which opens the code there.
+    void AddSourceLink(const std::string& moduleId, const CSharpSourceDocument& script,
+                       const std::vector<BehaviorSetting>& settings)
+    {
+        auto* row = new QWidget(sceneGroup);
+        row->setObjectName(QStringLiteral("SagaInspectorSourceLink"));
+        auto* layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 6, 0, 0);
+        layout->setSpacing(6);
+        auto* file = new QToolButton(row);
+        file->setObjectName(QStringLiteral("SagaInspectorSourceFile"));
+        file->setText(QString::fromStdString(script.Snapshot().canonicalSourcePath.filename().string()));
+        file->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        file->setAutoRaise(true);
+        file->setToolTip(QStringLiteral("Open the C# in the Code Box"));
+        BindThemedIcon(file, [file](const QIcon& icon) { file->setIcon(icon); }, EditorIcon::ScriptCSharp);
+        auto* line = new QToolButton(row);
+        line->setObjectName(QStringLiteral("SagaInspectorSourceLine"));
+        line->setAutoRaise(true);
+        SetButtonKind(line, "link");
+        layout->addWidget(file);
+        layout->addStretch(1);
+        layout->addWidget(line);
+        // The line follows the setting being worked on; the first one at first.
+        std::map<QString, std::uint32_t> lines;
+        for (const auto& setting : settings) lines.emplace(QString::fromStdString(setting.name), setting.line);
+        auto shown = std::make_shared<std::uint32_t>(settings.empty() ? 0u : settings.front().line);
+        const auto show = [line, shown] { line->setText(QStringLiteral("Line %1").arg(*shown)); line->setVisible(*shown > 0); };
+        show();
+        QObject::connect(qApp, &QApplication::focusChanged, row, [lines, shown, show](QWidget*, QWidget* now)
+        {
+            for (auto* widget = now; widget; widget = widget->parentWidget())
+            {
+                const auto name = widget->objectName();
+                if (!name.startsWith(QStringLiteral("SagaInspectorSetting."))) continue;
+                auto key = name.mid(static_cast<int>(std::strlen("SagaInspectorSetting.")));
+                for (const auto& [setting, at] : lines)
+                    if (key.startsWith(setting) && at > 0)
+                    {
+                        *shown = at;
+                        show();
+                        return;
+                    }
+            }
+        });
+        const auto open = [this, moduleId](std::uint32_t at)
+        {
+            auto* found = FindBehaviorScript(moduleId);
+            if (!found) return;
+            if (openScriptLine && at > 0) openScriptLine(*found, at);
+            else if (openScript) openScript(*found);
+        };
+        QObject::connect(file, &QToolButton::clicked, row, [open] { open(0); });
+        QObject::connect(line, &QToolButton::clicked, row, [open, shown] { open(*shown); });
+        sceneForm->addRow(row);
     }
 
     void AddSettingRow(const BehaviorSetting& declared, const std::string& moduleId,
@@ -1714,6 +1784,11 @@ void InspectorPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
 void InspectorPanel::SetOpenScriptHandler(std::function<void(CSharpSourceDocument&)> handler)
 {
     m_impl->openScript = std::move(handler);
+}
+
+void InspectorPanel::SetOpenScriptLineHandler(std::function<void(CSharpSourceDocument&, std::uint32_t)> handler)
+{
+    m_impl->openScriptLine = std::move(handler);
 }
 
 void InspectorPanel::SetShowRangeHandler(std::function<void(const std::string&, std::optional<float>)> handler)

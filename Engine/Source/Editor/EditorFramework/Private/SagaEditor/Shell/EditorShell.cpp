@@ -751,6 +751,15 @@ void EditorShell::RegisterDefaultPanels()
         m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);
         m_window->FocusPanel(codeBoxPanel->GetPanelId());
     });
+    // The link under a behavior's settings opens its C# at the setting's line.
+    inspectorPanel->SetOpenScriptLineHandler([this, codeBoxPanel](CSharpSourceDocument& script, std::uint32_t line)
+    {
+        codeBoxPanel->OpenScript(script);
+        codeBoxPanel->RevealLine(line);
+        if (!m_window) return;
+        m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);
+        m_window->FocusPanel(codeBoxPanel->GetPanelId());
+    });
     m_host->GetCommandRegistry().Register({"saga.command.script.analyze", "Analyze C#", "Script",
         [codeBoxPanel] { codeBoxPanel->Analyze(); }});
     m_host->GetCommandRegistry().Register({"saga.command.script.cancel", "Cancel Analysis", "Script",
