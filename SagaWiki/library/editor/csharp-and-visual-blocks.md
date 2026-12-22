@@ -87,8 +87,8 @@ built-in blocks already show keep their built-in block.
 `[SagaBlock]` is optional, for when the defaults are not enough:
 
 ```csharp
-[SagaBlock("save number {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
-    Code = "Context.State.TrySetInt32({key}, {value});")]
+[SagaBlock("save {~} {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
+    Family = "save", Choice = "number", Code = "Context.State.TrySetInt32({key}, {value});")]
 public bool TrySetInt32(string key, int value) { ... }
 ```
 
@@ -98,7 +98,11 @@ behavior's members. `Level = BlockLevel.Low` marks a block that exposes the
 exact engine call, so one library can offer everyday blocks and precise ones.
 The attribute also offers a method that would not be found on its own, such as
 one that returns a value, and `Hidden = true` keeps a method out of the
-palette. A `[SagaBlock]` that cannot become a block (an unknown parameter in
+palette. `Family` and `Choice` make one block for one job: the methods of a
+class that share a family show as one block, `{~}` in the label is where its
+word goes, and picking a word switches the call, as saving yes or no, a
+number or text does here, and as freeze and unfreeze, sleep and wake do in
+the physics package. A `[SagaBlock]` that cannot become a block (an unknown parameter in
 the label, a `ref` parameter, no way to reach the method) is reported with its
 reason in the Blocks tab, never dropped silently.
 

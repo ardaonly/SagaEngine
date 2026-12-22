@@ -54,6 +54,7 @@ FAMILY_SOURCE = (
     "        Self.Position += Vector3.Up * 2;\n"
     "        Self.Visible = false;\n"
     "        World.Find(\"Door\").Color = Color.Green;\n"
+    "        Context.State.TrySetBool(\"door\", true);\n"
     "    }\n"
     "}\n"
 )
@@ -81,6 +82,11 @@ FAMILY_WORDS = {
     "looks.color": ["me", "the object"],
 }
 
+# A library declares its families with [SagaBlock] Family and Choice.
+SAVE_BOOL = "api:M:SagaEngine.Scripting.ScriptStatePort.TrySetBool(System.String,System.Boolean)"
+SAVE_NUMBER = "api:M:SagaEngine.Scripting.ScriptStatePort.TrySetInt32(System.String,System.Int32)"
+SAVE_TEXT = "api:M:SagaEngine.Scripting.ScriptStatePort.TrySetString(System.String,System.String)"
+
 # blockId, the block it becomes, and the C# it then has.
 SWAPS = [
     ("Lab/OnUpdate/0", "control.if-held",
@@ -98,6 +104,8 @@ SWAPS = [
     ("Lab/OnUpdate/12", "motion.step-back", "        Self.Position -= Self.Forward * 2;\n"),
     ("Lab/OnUpdate/13", "game.object-shown", "        World.Find(\"Door\").Visible = false;\n"),
     ("Lab/OnUpdate/14", "looks.color", "        Self.Color = Color.Green;\n"),
+    # A library's family: a value of another kind gives way to the new box's own.
+    ("Lab/OnUpdate/15", SAVE_NUMBER, "        Context.State.TrySetInt32(\"door\", 0);\n"),
 ]
 
 
@@ -139,6 +147,10 @@ def test_one_block_for_one_job() -> None:
             # The palette's own block of the family shows its word on the block.
             assert {"t": "choice", "x": words[0]} in palette[head]["words"], palette[head]["words"]
         assert "family" not in palette["game.say"] and "choice" not in palette["game.say"]
+        saves = [palette[item] for item in (SAVE_BOOL, SAVE_NUMBER, SAVE_TEXT)]
+        assert [item.get("family") for item in saves] == [SAVE_BOOL] * 3, saves
+        assert [item["choice"] for item in saves] == ["yes or no", "number", "text"]
+        assert not [item for item in projection.get("libraryDiagnostics", []) if "Family" in item["id"]]
 
         blocks = projection["behaviors"][0]["events"][0]["blocks"]
         jump = blocks[0]
@@ -159,6 +171,8 @@ def test_one_block_for_one_job() -> None:
         assert [item["x"] for item in blocks[12]["words"]] == ["move", "up", "2", "meters"]
         assert [item["x"] for item in blocks[13]["words"]] == ["show", "me", "false"]
         assert [item["x"] for item in blocks[14]["words"]] == ["set color of", "the object", "Door", "to", "Green"]
+        assert [item["x"] for item in blocks[15]["words"]] == ["save", "yes or no", "true", "as", "door"]
+        assert [item["choice"] for item in blocks[15]["choices"]] == ["yes or no", "number", "text"]
 
         for offset, (_, template, code_line) in enumerate(SWAPS):
             result = by_id[10 + offset]["payload"]

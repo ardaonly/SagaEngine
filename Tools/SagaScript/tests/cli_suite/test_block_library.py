@@ -328,6 +328,12 @@ def test_physics_package_blocks_read_in_both_levels() -> None:
         assert palette[jump]["faster"] == "Bodies.SetVelocity"
         assert "faster" not in palette[near]
         assert palette[near]["level"] == "Low" and palette[impulse]["level"] == "Low"
+        # One block for one job: freeze and unfreeze, sleep and wake are one block each.
+        freeze, unfreeze = prefix + "ScriptPhysics.Freeze", prefix + "ScriptPhysics.Unfreeze"
+        sleep, wake = prefix + "ScriptBodies.Sleep", prefix + "ScriptBodies.Wake"
+        assert (palette[freeze]["family"], palette[unfreeze]["family"]) == (freeze, freeze)
+        assert [item["x"] for item in palette[unfreeze]["words"]] == ["unfreeze", "me"]
+        assert (palette[wake]["family"], palette[wake]["choice"]) == (sleep, "wake up")
         # A question is an if block with a body.
         assert palette[ground]["container"] is True
         assert palette[ground]["code"] == "if (Physics.IsOnGround())\n{\n}"

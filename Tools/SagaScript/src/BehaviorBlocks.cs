@@ -66,6 +66,12 @@ internal sealed record BlockTemplate(
 
     /// <summary>The low-level call that does this block's work for many objects at once, if any.</summary>
     public string Faster { get; init; } = "";
+
+    /// <summary>A library block's family ([SagaBlock] Family, named with its class); empty for none.</summary>
+    public string Family { get; init; } = "";
+
+    /// <summary>The word that picks a library block in its family.</summary>
+    public string Choice { get; init; } = "";
 }
 
 /// <summary>

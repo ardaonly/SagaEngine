@@ -118,7 +118,7 @@ internal static class BehaviorBlockLibrary
 
     /// <summary>What a block's words and C# come from: the attribute, or the method itself.</summary>
     private sealed record Options(string Label, string Category, string Level, string Code, string Description,
-        bool Reported, string Faster = "")
+        bool Reported, string Faster = "", string Family = "", string Choice = "")
     {
         public static Options From(AttributeData attribute, IMethodSymbol method)
         {
@@ -128,7 +128,7 @@ internal static class BehaviorBlockLibrary
                 Named(attribute, "Category"),
                 attribute.NamedArguments.FirstOrDefault(item => item.Key == "Level").Value.Value is 1 ? "Low" : "High",
                 Named(attribute, "Code"), description.Length > 0 ? description : Summary(method), true,
-                Named(attribute, "Faster"));
+                Named(attribute, "Faster"), Named(attribute, "Family"), Named(attribute, "Choice"));
         }
 
         public static Options Automatic(IMethodSymbol method) =>
@@ -285,6 +285,14 @@ internal static class BehaviorBlockLibrary
 
         var names = Placeholders(label);
         if (names is null) { Refuse("Blocks.Library.InvalidLabel", $"'{label}' has an unclosed {{ or an empty {{}}."); return null; }
+        // One block for one job: a family's word goes where the label has {~}.
+        var marked = label.Contains("{~}", StringComparison.Ordinal);
+        if (marked != (options.Family.Length > 0) || options.Family.Length > 0 && options.Choice.Trim().Length == 0)
+        {
+            Refuse("Blocks.Library.InvalidFamily",
+                "A block in a family needs Family, Choice and {~} in its label where the word goes.");
+            return null;
+        }
         var parameters = method.Parameters;
         foreach (var name in names)
         {
@@ -381,6 +389,8 @@ internal static class BehaviorBlockLibrary
             Description = options.Description,
             DocumentationId = docId,
             Faster = options.Faster,
+            Family = options.Family.Length == 0 ? "" : method.ContainingType.ToDisplayString() + "/" + options.Family,
+            Choice = options.Choice.Trim(),
         };
     }
 
@@ -490,6 +500,8 @@ internal static class BehaviorBlockLibrary
             var close = label.IndexOf('}', open + 1);
             if (close < 0) return null;
             var name = label[(open + 1)..close].Trim();
+            // {~} is where a family's word goes, not a parameter.
+            if (name == "~") { start = close + 1; continue; }
             if (name.Length == 0 || !SyntaxFacts.IsValidIdentifier(name)) return null;
             names.Add(name);
             start = close + 1;

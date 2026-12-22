@@ -164,14 +164,16 @@ public sealed class ScriptPhysics
     }
 
     /// <summary>Stops the object where it is: nothing pushes it and it does not fall, until Unfreeze.</summary>
-    [SagaBlock("freeze", Category = "Physics", Description = "Holds this object still until unfreeze.")]
+    [SagaBlock("{~} me", Category = "Physics", Family = "freeze", Choice = "freeze",
+        Description = "Holds this object still until unfreeze.")]
     public void Freeze()
     {
         if (OwnedHere(Self)) Host?.TrySetBodySetting(Self.EntityHandle, BodySetting.Frozen, 1.0);
     }
 
     /// <summary>Lets a frozen object move and fall again.</summary>
-    [SagaBlock("unfreeze", Category = "Physics", Description = "Lets a frozen object move and fall again.")]
+    [SagaBlock("{~} me", Category = "Physics", Family = "freeze", Choice = "unfreeze",
+        Description = "Lets a frozen object move and fall again.")]
     public void Unfreeze()
     {
         if (OwnedHere(Self)) Host?.TrySetBodySetting(Self.EntityHandle, BodySetting.Frozen, 0.0);

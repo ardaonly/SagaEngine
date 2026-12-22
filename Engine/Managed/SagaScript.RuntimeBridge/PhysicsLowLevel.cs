@@ -301,14 +301,14 @@ public sealed class ScriptBodies
     public bool SetCollidesWith(GameObject body, uint layers) => Write(body, BodySetting.CollidesWith, layers);
 
     /// <summary>Lets this object rest: it stops moving and costs nothing until something wakes it.</summary>
-    [SagaBlock("go to sleep", Category = "Physics", Level = BlockLevel.Low,
+    [SagaBlock("{~}", Category = "Physics", Level = BlockLevel.Low, Family = "sleep", Choice = "go to sleep",
         Description = "A sleeping body costs nothing until it is hit or pushed.")]
     public bool Sleep() => Sleep(Self);
 
     public bool Sleep(GameObject body) => Write(body, BodySetting.Asleep, 1.0);
 
     /// <summary>Wakes this object so it moves and falls again.</summary>
-    [SagaBlock("wake up", Category = "Physics", Level = BlockLevel.Low,
+    [SagaBlock("{~}", Category = "Physics", Level = BlockLevel.Low, Family = "sleep", Choice = "wake up",
         Description = "Wakes a sleeping body.")]
     public bool Wake() => Wake(Self);
 

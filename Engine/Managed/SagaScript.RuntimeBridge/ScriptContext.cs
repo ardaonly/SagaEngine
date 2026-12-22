@@ -200,14 +200,14 @@ public sealed class ScriptStatePort
         return Host is not null && Host.TryAddInt32(key, delta, out value);
     }
 
-    [SagaBlock("save {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
-        Code = "Context.State.TrySetBool({key}, {value});",
+    [SagaBlock("save {~} {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
+        Family = "save", Choice = "yes or no", Code = "Context.State.TrySetBool({key}, {value});",
         Description = "Stores a yes or no value in the shared game state.")]
     public bool TrySetBool(string key, bool value) =>
         Host is not null && Host.TrySetBool(key, value);
 
-    [SagaBlock("save number {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
-        Code = "Context.State.TrySetInt32({key}, {value});",
+    [SagaBlock("save {~} {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
+        Family = "save", Choice = "number", Code = "Context.State.TrySetInt32({key}, {value});",
         Description = "Stores a whole number in the shared game state.")]
     public bool TrySetInt32(string key, int value) =>
         Host is not null && Host.TrySetInt32(key, value);
@@ -215,8 +215,8 @@ public sealed class ScriptStatePort
     public bool TrySetDouble(string key, double value) =>
         Host is not null && Host.TrySetDouble(key, value);
 
-    [SagaBlock("save text {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
-        Code = "Context.State.TrySetString({key}, {value});",
+    [SagaBlock("save {~} {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
+        Family = "save", Choice = "text", Code = "Context.State.TrySetString({key}, {value});",
         Description = "Stores a piece of text in the shared game state.")]
     public bool TrySetString(string key, string value) =>
         Host is not null && Host.TrySetString(key, value);
@@ -658,10 +658,15 @@ public sealed class GameObject
     {
         get
         {
-            var degrees = Rotation;
-            var (sinX, cosX) = MathF.SinCos(degrees.X * (MathF.PI / 180f));
-            var (sinY, cosY) = MathF.SinCos(degrees.Y * (MathF.PI / 180f));
-            return new Vector3(-sinY * cosX, sinX, -cosY * cosX);
+            // The stored rotation turns (0, 0, -1) straight away, without a
+            // trip through Euler angles: the same direction, several times faster.
+            if (Host is null ||
+                !Host.TryGetEntityVector(Handle, EntityVectorProperty.Rotation, out var x, out var y, out var z, out var w))
+                return new Vector3(0, 0, -1);
+            var length = x * x + y * y + z * z + w * w;
+            if (length <= 0f) return new Vector3(0, 0, -1);
+            var scale = 2f / length;
+            return new Vector3(-(x * z + w * y) * scale, -(y * z - w * x) * scale, (x * x + y * y) * scale - 1f);
         }
     }
 

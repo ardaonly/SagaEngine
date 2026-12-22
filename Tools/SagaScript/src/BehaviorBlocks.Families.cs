@@ -50,16 +50,33 @@ internal static partial class BehaviorBlocks
         Families.SelectMany(family => family.Select(member => (member.Id, Family: family[0].Id, member.Choice)))
             .ToDictionary(member => member.Id, member => (member.Family, member.Choice), StringComparer.Ordinal);
 
-    /// <summary>The family a block belongs to and its word there; null for a block of its own.</summary>
-    private static (string Family, string Choice)? FamilyOf(string templateId) =>
-        FamilyIndex.TryGetValue(templateId, out var member) ? member : null;
+    /// <summary>
+    /// The family a block belongs to, named by the block the palette shows,
+    /// and its word there; null for a block of its own. A library's families
+    /// come from [SagaBlock] Family and Choice.
+    /// </summary>
+    private static (string Family, string Choice)? FamilyOf(string templateId)
+    {
+        if (FamilyIndex.TryGetValue(templateId, out var member)) return member;
+        if (!templateId.StartsWith(BehaviorBlockLibrary.ApiPrefix, StringComparison.Ordinal)) return null;
+        var template = AllTemplates.FirstOrDefault(item => item.Id == templateId);
+        if (template is not { Family.Length: > 0 }) return null;
+        var head = AllTemplates.First(item => item.Family == template.Family);
+        return (head.Id, template.Choice);
+    }
 
-    /// <summary>The other words a block can be switched to, its own first; empty for a block of its own.</summary>
-    private static IReadOnlyList<(string Id, string Choice)> Choices(string templateId) =>
-        FamilyOf(templateId) is { } member ? Families.First(family => family[0].Id == member.Family) : [];
+    /// <summary>The words a block can be switched to, in the family's order; empty for a block of its own.</summary>
+    private static IReadOnlyList<(string Id, string Choice)> Choices(string templateId)
+    {
+        if (FamilyOf(templateId) is not { } member) return [];
+        if (FamilyIndex.ContainsKey(templateId)) return Families.First(family => family[0].Id == member.Family);
+        var family = AllTemplates.First(item => item.Id == templateId).Family;
+        return AllTemplates.Where(item => item.Family == family).Select(item => (item.Id, item.Choice)).ToList();
+    }
 
     /// <summary>The word a label shows where it has <see cref="ChoiceMark"/>.</summary>
-    private static Token ChoiceToken(BlockTemplate template) => new("choice", FamilyOf(template.Id)?.Choice ?? "");
+    private static Token ChoiceToken(BlockTemplate template) =>
+        new("choice", template.Choice.Length > 0 ? template.Choice : FamilyOf(template.Id)?.Choice ?? "");
 
     /// <summary>
     /// Changes a block to another one of its family, such as "pressed" to
@@ -93,7 +110,7 @@ internal static partial class BehaviorBlocks
             var wanted = template.Slots[slot];
             var old = description.Slots.FirstOrDefault(item => item.Name == wanted.Name) ??
                 (description.Slots.Count == template.Slots.Length ? description.Slots[slot] : null);
-            if (old is not null) values[slot] = SwapValue(old, wanted.Kind);
+            if (old is not null && SwapValue(old, wanted.Kind) is { } value) values[slot] = value;
         }
         var code = StatementCode(template, values);
         var replacement = SyntaxFactory.ParseStatement(code);
@@ -111,14 +128,18 @@ internal static partial class BehaviorBlocks
         return source.Remove(statement.SpanStart, statement.Span.Length).Insert(statement.SpanStart, code);
     }
 
-    /// <summary>A value as C# for a box of <paramref name="kind"/>; C# that is not a plain value stays as it is.</summary>
-    private static string SwapValue(Slot old, BlockSlotKind kind)
+    /// <summary>
+    /// A value as C# for a box of <paramref name="kind"/>. C# that is not a
+    /// plain value stays as it is; a plain value of another kind, such as
+    /// true for a number box, gives way to the new box's own value (null).
+    /// </summary>
+    private static string? SwapValue(Slot old, BlockSlotKind kind)
     {
         if (!old.Editable) return old.Node.ToString();
         var numeric = old.Kind is BlockSlotKind.Number or BlockSlotKind.Rate;
         if (old.Kind == kind || numeric && kind is BlockSlotKind.Number or BlockSlotKind.Rate)
             return FormatSlot(kind, old.Value);
         if (numeric && kind == BlockSlotKind.Expression) return FormatSlot(BlockSlotKind.Number, old.Value);
-        return old.Node.ToString();
+        return old.Kind == BlockSlotKind.Expression ? old.Node.ToString() : null;
     }
 }

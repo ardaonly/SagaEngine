@@ -66,4 +66,16 @@ public sealed class SagaBlockAttribute : Attribute
 
     /// <summary>Keeps the method out of the palette; calls of it still show as their C#.</summary>
     public bool Hidden { get; init; }
+
+    /// <summary>
+    /// One block for one job: methods of one class that share a family, such as
+    /// <c>"freeze"</c> for Freeze and Unfreeze, show as one block, and the word
+    /// <see cref="Choice"/> on it picks which one runs. The label marks where
+    /// that word goes with <c>{~}</c>, for example <c>"{~} me"</c>. The palette
+    /// shows the first method of the family.
+    /// </summary>
+    public string Family { get; init; } = "";
+
+    /// <summary>The word that picks this method in its <see cref="Family"/>, such as <c>"unfreeze"</c>.</summary>
+    public string Choice { get; init; } = "";
 }
