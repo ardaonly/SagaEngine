@@ -122,6 +122,28 @@ DrawList BuildDrawList(DiligentBackendState& impl,
                        const Scene::Camera& camera,
                        const std::vector<Scene::DrawItem>& items);
 
+/// Whether the box `bounds` under `model` may land in the view `viewProj`
+/// draws: false only when all eight corners lie beyond one of its clip
+/// planes. Without `cullDepth` only the planes beside the view count, so
+/// casters between a light and its view shade it too. `margin` widens the
+/// side planes by that fraction of the view, for a camera that is jittered
+/// after the test.
+[[nodiscard]] bool BoundsTouchView(const MeshAabb& bounds,
+                                   const ::SagaEngine::Math::Mat4& model,
+                                   const ::SagaEngine::Math::Mat4& viewProj,
+                                   bool cullDepth,
+                                   float margin = 0.0f) noexcept;
+
+/// The draws of `list` that the camera's `viewProj` can see, in the same
+/// order. A draw goes out only when its mesh's bounds lie wholly outside
+/// the view; skinned draws and meshes without bounds always stay, since
+/// their bind pose bounds may not hold them. The shadow passes keep the
+/// whole list, because a caster out of view can still shade what is in it.
+/// Adds each draw left out to `culled`.
+[[nodiscard]] DrawList CullDrawListToView(const DrawList& list,
+                                          const ::SagaEngine::Math::Mat4& viewProj,
+                                          std::uint32_t& culled);
+
 /// The frame constants: camera, lights, shadow, fog, sky and post settings.
 [[nodiscard]] GpuFrameConstants BuildFrameConstants(DiligentBackendState& impl,
                                                     const Scene::Camera& camera,

@@ -329,35 +329,6 @@ struct ShadowDraw
     std::uint64_t viewMask = 0u; ///< Bit i: the caster reaches view i.
 };
 
-/// Whether the box `bounds` under `model` may land in the view `viewProj`
-/// draws: false only when all eight corners lie beyond one of its clip
-/// planes. Without `cullDepth` only the planes beside the view count, so
-/// casters between the light and the view shade it too.
-[[nodiscard]] bool TouchesView(const MeshAabb& bounds,
-                               const ::SagaEngine::Math::Mat4& model,
-                               const ::SagaEngine::Math::Mat4& viewProj,
-                               bool cullDepth) noexcept
-{
-    const auto toClip = viewProj * model;
-    std::uint32_t inside = 0u; // Bit p: some corner is inside plane p.
-    for (std::uint32_t corner = 0; corner < 8u; ++corner)
-    {
-        const ::SagaEngine::Math::Vec3 local{
-            bounds.centre.x + ((corner & 1u) ? bounds.halfExtents.x : -bounds.halfExtents.x),
-            bounds.centre.y + ((corner & 2u) ? bounds.halfExtents.y : -bounds.halfExtents.y),
-            bounds.centre.z + ((corner & 4u) ? bounds.halfExtents.z : -bounds.halfExtents.z)};
-        const auto clip = toClip.TransformPointHomogeneous(local);
-        const float x = clip[0];
-        const float y = clip[1];
-        const float z = clip[2];
-        const float w = clip[3];
-        inside |= (x >= -w ? 1u : 0u) | (x <= w ? 2u : 0u) | (y >= -w ? 4u : 0u) |
-                  (y <= w ? 8u : 0u) | (z >= 0.0f ? 16u : 0u) | (z <= w ? 32u : 0u);
-    }
-    const std::uint32_t needed = cullDepth ? 63u : 15u;
-    return (inside & needed) == needed;
-}
-
 /// The views a caster is drawn into. Skinned casters move away from their
 /// bind pose bounds, so they go into every view.
 [[nodiscard]] std::uint64_t ViewMaskOf(const DrawRecord& record,
@@ -371,7 +342,8 @@ struct ShadowDraw
     std::uint64_t mask = 0u;
     for (std::size_t view = 0; view < views.size(); ++view)
     {
-        if (TouchesView(record.mesh->bounds, record.item->model, views[view].viewProj, cullDepth))
+        if (BoundsTouchView(
+                record.mesh->bounds, record.item->model, views[view].viewProj, cullDepth))
             mask |= std::uint64_t{1} << view;
     }
     return mask;

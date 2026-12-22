@@ -173,6 +173,70 @@ DrawList BuildDrawList(Impl& impl,
     return list;
 }
 
+bool BoundsTouchView(const MeshAabb& bounds,
+                     const Mat4& model,
+                     const Mat4& viewProj,
+                     bool cullDepth,
+                     float margin) noexcept
+{
+    const auto toClip = viewProj * model;
+    const float side = 1.0f + margin;
+    std::uint32_t inside = 0u; // Bit p: some corner is inside plane p.
+    for (std::uint32_t corner = 0; corner < 8u; ++corner)
+    {
+        const Vec3 local{
+            bounds.centre.x + ((corner & 1u) ? bounds.halfExtents.x : -bounds.halfExtents.x),
+            bounds.centre.y + ((corner & 2u) ? bounds.halfExtents.y : -bounds.halfExtents.y),
+            bounds.centre.z + ((corner & 4u) ? bounds.halfExtents.z : -bounds.halfExtents.z)};
+        const auto clip = toClip.TransformPointHomogeneous(local);
+        const float x = clip[0];
+        const float y = clip[1];
+        const float z = clip[2];
+        const float w = clip[3];
+        const float reach = w * side;
+        inside |= (x >= -reach ? 1u : 0u) | (x <= reach ? 2u : 0u) | (y >= -reach ? 4u : 0u) |
+                  (y <= reach ? 8u : 0u) | (z >= 0.0f ? 16u : 0u) | (z <= w ? 32u : 0u);
+    }
+    const std::uint32_t needed = cullDepth ? 63u : 15u;
+    return (inside & needed) == needed;
+}
+
+namespace
+{
+/// Temporal anti-aliasing moves the camera by up to half a pixel after the
+/// test. A hundredth of the view covers that in any view at least 100
+/// pixels across, and keeps only a thin band of extra draws in a large one.
+constexpr float kViewCullMargin = 0.01f;
+
+void KeepVisible(const std::vector<DrawRecord>& records,
+                 const Mat4& viewProj,
+                 std::vector<DrawRecord>& kept,
+                 std::uint32_t& culled)
+{
+    kept.reserve(records.size());
+    for (const auto& record : records)
+    {
+        if (!record.skinned && record.mesh->hasBounds &&
+            !BoundsTouchView(
+                record.mesh->bounds, record.item->model, viewProj, true, kViewCullMargin))
+        {
+            ++culled;
+            continue;
+        }
+        kept.push_back(record);
+    }
+}
+} // namespace
+
+DrawList CullDrawListToView(const DrawList& list, const Mat4& viewProj, std::uint32_t& culled)
+{
+    SAGA_PROFILE_BLOCK("Render::CullDrawListToView");
+    DrawList visible;
+    KeepVisible(list.opaque, viewProj, visible.opaque, culled);
+    KeepVisible(list.transparent, viewProj, visible.transparent, culled);
+    return visible;
+}
+
 // ─── Frame constants ─────────────────────────────────────────────────
 
 GpuFrameConstants BuildFrameConstants(Impl& impl,

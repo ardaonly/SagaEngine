@@ -5,11 +5,13 @@
 /// Submit() runs these steps in order; each is its own function so a new
 /// pass (bloom, FXAA, cascades) is added as one more step, not by growing
 /// one loop:
-///   1. BuildDrawList       — resolve handles, reject invalid items, order draws.
+///   1. BuildDrawList       — resolve handles, reject invalid items, order draws;
+///                            CullDrawListToView keeps what the camera sees.
 ///   2. BuildFrameConstants — camera, lights, environment (once per Submit).
 ///   3. RenderShadowGraph   — directional shadow map, fitted to the camera,
 ///                            as a render graph of its own.
-///   4. RenderSceneGraph    — opaque, sky, transparent into the view target,
+///   4. RenderSceneGraph    — opaque, sky, transparent into the view target
+///                            (only the draws in view),
 ///                            as the next render graph; with ambient
 ///                            occlusion, the opaque depth and GTAO first.
 ///   5. RenderFrameGraph    — the last render graph: tone mapping from the
@@ -108,6 +110,11 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         impl.shadowSubmitAcceptedThisFrame = true;
 
     DrawList list = BuildDrawList(impl, camera, view.drawItems);
+    // The camera's passes draw only what it can see; the shadow passes take
+    // the whole list, since a caster out of view can shade what is in it.
+    const DrawList sceneList = CullDrawListToView(list,
+                                                  camera.viewProj,
+                                                  impl.currentFrameDiagnostics.viewCulledDrawItems);
 
     // ── Targets ─────────────────────────────────────────────────────
     // The render scale shrinks the offscreen scene; tone mapping upsamples
@@ -255,7 +262,7 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     if (shadowActive)
         shadowActive = RenderShadowGraph(impl, list, setup.cascades);
     (void)RenderSceneGraph(impl,
-                           list,
+                           sceneList,
                            target,
                            frame,
                            shadowActive,
