@@ -228,14 +228,18 @@ rewrite `SagaPackage.lock`. The selected immutable package generation,
 RuntimeBridge, reference/API metadata, SagaScript generation, and content
 artifacts are byte-hash pinned and rechecked at publication handoffs.
 
-The Packages panel writes the lock again on its own only when the
-dependencies stay the same: the engine moved or rehashed what the lock pins
-(`Package.Lock.ArtifactHashMismatch`, `Package.Lock.GraphMismatch`,
-`Package.Lock.SchemaOrEngineMismatch`), or the project file changed elsewhere,
-such as a new scene (`Package.Lock.ProjectChanged`). A project without a lock
-(`Package.Lock.Missing`) gets one for the dependencies its project file lists,
-written whole while the project lease is held. A changed dependency
-(`Package.Lock.StaleIntent`) waits for the creator in the Packages panel.
+On open, the editor first asks SagaPackager to refresh the generation.
+A compatible RuntimeBridge rebuild changes the selected generation while
+keeping the v2 lock intact. For a v1 lock, the editor stages a v2 candidate
+only when verification confirms the old graph, dependency intent, local data
+and projected package records. It publishes through the existing project
+lease and transaction journal. Changed package records during migration
+need review in Packages.
+
+The editor can also create a missing lock, update the project hash after a
+scene change, or refresh trusted engine artifacts for an existing v2 lock.
+Unknown schemas, incompatible contracts, invalid graph hashes, changed
+dependency intent and changed local sources block automatic replacement.
 
 A project can list several scenes. Play starts in the scene open in the
 editor; an exported game starts in the first scene the project file lists,

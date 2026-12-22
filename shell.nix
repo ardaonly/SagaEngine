@@ -4,10 +4,9 @@
 { pkgs ? import <nixpkgs> {} }:
 
 let
-  # The repository pins its .NET SDK in global.json (rollForward disabled):
-  # sample SagaPackage.lock files record the hash of the locally built
-  # SagaScript.RuntimeBridge.dll, which is only byte-identical across machines
-  # when every host compiles it with the same SDK. Use the 10.0.4xx band.
+  # Match the SDK pinned by global.json with rollForward disabled.
+  # Each generated C# reference manifest records its own RuntimeBridge hash.
+  # Compatible rebuilds leave the sample package locks unchanged.
   dotnetSdk = pkgs.dotnetCorePackages.sdk_10_0_4xx or pkgs.dotnet-sdk_10;
 
   conan = pkgs.conan.overrideAttrs (old: { doCheck = false; doInstallCheck = false; });

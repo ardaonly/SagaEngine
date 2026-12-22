@@ -389,6 +389,9 @@ internal static class PackageResolutionService
         {
             foreach (var intent in project.Manifest.Dependencies.OrderBy(item => item.PackageId, StringComparer.Ordinal))
             {
+                // ProjectLoader already diagnosed the missing field. Do not
+                // pass a null identity to the package lookup or path builder.
+                if (string.IsNullOrWhiteSpace(intent.PackageId)) continue;
                 if (!visited.Add(intent.PackageId))
                 {
                     diagnostics.Add(Error("Package.Resolve.DuplicatePackage", intent.PackageId,
@@ -409,7 +412,7 @@ internal static class PackageResolutionService
                 catch (Exception exception) when (exception is IOException or InvalidDataException or
                     JsonException or UnauthorizedAccessException or InvalidOperationException)
                 {
-                    diagnostics.Add(Error("Package.Local.Invalid", intent.PackageId ?? "",
+                    diagnostics.Add(Error("Package.Local.Invalid", intent.PackageId,
                         exception.Message));
                 }
             }

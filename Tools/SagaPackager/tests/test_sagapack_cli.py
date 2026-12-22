@@ -886,6 +886,24 @@ def test_lock_verify_rejects_stale_intent_and_corrupt_artifact_hash() -> None:
         assert "Package.Resolve.VersionMismatch" in stale_codes
 
 
+def test_refresh_reports_a_missing_package_id_without_replacing_current() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = copy_starter(root)
+        output = root / "resolved"
+        assert run_resolve(project, REPO_ROOT, output).returncode == 0
+        current = output / "generated/manifests/current.json"
+        selected = current.read_bytes()
+        path = project / "StarterArena.sagaproj"
+        manifest = load(path)
+        manifest["dependencies"][0]["packageId"] = None
+        write_json(path, manifest)
+        assert refresh_packages(project, output, RUNTIME_BRIDGE_ASSEMBLY).returncode == 1
+        assert any(d["code"] == "Project.Manifest.MissingField" and d["path"] == "dependencies.packageId"
+                   for d in load(output / "refresh.json")["diagnostics"])
+        assert current.read_bytes() == selected
+
+
 def test_lock_verify_names_a_project_change_that_keeps_its_dependencies() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1587,6 +1605,7 @@ def test_material_surface_values_are_optional_and_range_checked() -> None:
 LOCK_TESTS = (
     test_package_resolution_is_offline_and_deterministic_across_roots,
     test_lock_verify_rejects_stale_intent_and_corrupt_artifact_hash,
+    test_refresh_reports_a_missing_package_id_without_replacing_current,
     test_lock_verify_names_a_project_change_that_keeps_its_dependencies,
     test_lock_upgrade_requires_a_verified_v1_graph,
     test_lock_verify_rejects_mismatched_selected_generation,
