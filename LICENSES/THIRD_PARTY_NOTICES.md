@@ -99,7 +99,10 @@ distributions.
 <https://github.com/GameTechDev/XeGTAO> (`Source/Rendering/Shaders/`), with
 the upstream `LICENSE` beside them and the commit they came from in
 `UPSTREAM_COMMIT.txt`. Only the shader code is used; the rest of the upstream
-repository is not part of SagaEngine.
+repository is not part of SagaEngine. Because that code is embedded in the
+renderer, the license is installed with the development SDK under
+`Licenses/ThirdParty/Vendor/XeGTAO/` and with distributions under
+`licenses/ThirdParty/XeGTAO/`.
 
 `Vendor/meshoptimizer/src/` holds five unmodified files from
 <https://github.com/zeux/meshoptimizer> (`src/`): `meshoptimizer.h`,

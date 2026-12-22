@@ -22,6 +22,11 @@ function(saga_setup_install)
         DESTINATION "Licenses/ThirdParty/Vendor/meshoptimizer"
         COMPONENT SagaDevelopment
     )
+    # So is XeGTAO's shader code, embedded in the renderer.
+    install(FILES "${SAGA_ROOT}/Vendor/XeGTAO/LICENSE"
+        DESTINATION "Licenses/ThirdParty/Vendor/XeGTAO"
+        COMPONENT SagaDevelopment
+    )
     install(TARGETS
         SagaCoreLog
         SagaDiagnostics

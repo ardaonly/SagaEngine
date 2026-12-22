@@ -425,6 +425,11 @@ function(saga_setup_distribution)
         DESTINATION licenses/ThirdParty/meshoptimizer
         COMPONENT SagaDistribution
     )
+    # So does the renderer's embedded XeGTAO shader code.
+    install(FILES "${SAGA_ROOT}/Vendor/XeGTAO/LICENSE"
+        DESTINATION licenses/ThirdParty/XeGTAO
+        COMPONENT SagaDistribution
+    )
 
     add_custom_target(SagaDistribution
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${SAGA_DISTRIBUTION_DIR}"
