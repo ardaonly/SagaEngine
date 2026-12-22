@@ -346,7 +346,7 @@ method "When Jump happens", and each of the behavior's own methods as
   score, the touch blocks: if touching an object, if the touched object
   is, and remove the touched object, make a copy of an object, here or
   at a place, and walk, with the move keys or at a speed.
-- Control: `if` and `if`/`else` (the else is a second arm of the same block),
+- Control: `if` and `if`/`else` (the else is the block's second arm, shown as otherwise),
   `repeat N times` (`for (var i = 0; i < N; i++)`), other `for` loops, `while`,
   `do`, `foreach`, `break` ("stop repeating") and `continue` ("next round").
 - Variables: `var name = value;`, set (`x = v;`), change (`x += v;`), reduce
@@ -371,13 +371,16 @@ method "When Jump happens", and each of the behavior's own methods as
   my side / height / depth position, pause / resume the replay, go to the
   point / the object, remove this object / the touched object / the object,
   a copy in its place / at a point, move forward / back / up / down / right
-  / left, and set active, show and set color of me / the object (another
-  object by its scene id). The palette shows each of these
+  / left, set active, show and set color of me / the object (another
+  object by its scene id), set size evenly / by axis, grow / multiply size,
+  face / set rotation to, and if ... then / then, otherwise. The palette
+  shows each of these
   once; searching for any of its ways finds it. Each way still writes its own
   C# (`Input.IsHeld`, `MathF.Floor`, `-=`), and that C# reads back as the
   block with that word picked. Picking another word is one undoable edit:
   the values stay in their boxes, and an if keeps the blocks inside it and
-  its else.
+  its otherwise part. Picking "then, otherwise" adds an empty otherwise
+  part (`else { }`); picking "then" takes it away only while it is empty.
 - Blocks read as sentences: their first word starts with a capital, as in
   "When Jump is pressed" or "Move up 2 meters"; the C# is not changed.
 - Anything else still shows its C# in a block, so nothing is hidden.

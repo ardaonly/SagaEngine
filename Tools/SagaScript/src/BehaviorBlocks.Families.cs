@@ -8,6 +8,7 @@
 
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 
 namespace SagaScript;
 
@@ -44,6 +45,10 @@ internal static partial class BehaviorBlocks
         [("game.destroy", "this object"), ("game.destroy-touched", "the touched object"),
          ("game.object-remove", "the object")],
         [("game.copy", "in its place"), ("game.copy-at", "at")],
+        [("control.if", "then"), ("control.if-else", "then, otherwise")],
+        [("looks.size-percent", "evenly"), ("motion.scale", "by axis")],
+        [("looks.grow", "grow"), ("looks.multiply-size", "multiply")],
+        [("motion.face-direction", "face"), ("motion.rotation", "set rotation to")],
     ];
 
     private static readonly Dictionary<string, (string Family, string Choice)> FamilyIndex =
@@ -95,6 +100,11 @@ internal static partial class BehaviorBlocks
         var (parent, _) = Position(blockId);
         RequireOwner(template, parent);
 
+        // An otherwise part is added empty, and taken away only when it is empty.
+        if (statement is IfStatementSyntax plain && template.Id is "control.if" or "control.if-else" &&
+            description.TemplateId is "control.if" or "control.if-else")
+            return template.Id == "control.if-else" ? AddOtherwise(source, plain) : RemoveOtherwise(source, plain);
+
         // Adding and taking away are the same statement with another operator.
         if (statement is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax assignment } &&
             template.Id is "variable.change" or "variable.reduce")
@@ -126,6 +136,23 @@ internal static partial class BehaviorBlocks
         if (description.Bodies.Count > 0 || replacement is IfStatementSyntax)
             throw new BlockEditException("Blocks.NotAChoice", "This block cannot be switched to that one.");
         return source.Remove(statement.SpanStart, statement.Span.Length).Insert(statement.SpanStart, code);
+    }
+
+    private static string AddOtherwise(string source, IfStatementSyntax branch)
+    {
+        if (branch.Else is not null) return source;
+        var text = SourceText.From(source);
+        var indent = Indentation(source, text.Lines.GetLineFromPosition(branch.SpanStart).Start);
+        return source.Insert(branch.Statement.Span.End, "\n" + indent + "else\n" + indent + "{\n" + indent + "}");
+    }
+
+    private static string RemoveOtherwise(string source, IfStatementSyntax branch)
+    {
+        if (branch.Else is not { } otherwise) return source;
+        if (BodyStatements(otherwise.Statement).Count > 0)
+            throw new BlockEditException("Blocks.Unsupported", "Empty the otherwise part first, or move its blocks out.");
+        var start = branch.Statement.Span.End;
+        return source.Remove(start, otherwise.Span.End - start);
     }
 
     /// <summary>

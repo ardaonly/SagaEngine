@@ -55,6 +55,16 @@ FAMILY_SOURCE = (
     "        Self.Visible = false;\n"
     "        World.Find(\"Door\").Color = Color.Green;\n"
     "        Context.State.TrySetBool(\"door\", true);\n"
+    "        if (Self.Active)\n"
+    "        {\n"
+    "        }\n"
+    "        if (Self.Active)\n"
+    "        {\n"
+    "            Log.Info(\"on\");\n"
+    "        }\n"
+    "        else\n"
+    "        {\n"
+    "        }\n"
     "    }\n"
     "}\n"
 )
@@ -76,6 +86,10 @@ FAMILY_WORDS = {
     "replay.pause": ["pause", "resume"],
     "game.destroy": ["this object", "the touched object", "the object"],
     "game.copy": ["in its place", "at"],
+    "control.if": ["then", "then, otherwise"],
+    "looks.size-percent": ["evenly", "by axis"],
+    "looks.grow": ["grow", "multiply"],
+    "motion.face-direction": ["face", "set rotation to"],
     "motion.step": ["forward", "back", "up", "down", "right", "left"],
     "game.active": ["me", "the object"],
     "looks.visible": ["me", "the object"],
@@ -130,10 +144,16 @@ def test_one_block_for_one_job() -> None:
             40: {"kind": "swap", "blockId": "Lab/OnUpdate/0", "templateId": "motion.glide"},
             41: {"kind": "swap", "blockId": "Lab/OnUpdate/11", "templateId": "game.broadcast"},
             42: {"kind": "swap", "blockId": "Lab/OnUpdate/6", "templateId": "control.if-less"},
+            # An otherwise part with blocks in it is not thrown away.
+            43: {"kind": "swap", "blockId": "Lab/OnUpdate/6", "templateId": "control.if"},
         }
+        otherwise = {"kind": "swap", "blockId": "Lab/OnUpdate/16", "templateId": "control.if-else"}
         for request_id, operation in refused.items():
             messages.append(_request(request_id, "blocks/plan", root, **identity,
                                      payload={**exact, "operation": operation}))
+        messages.append(_request(44, "blocks/plan", root, **identity, payload={**exact, "operation": otherwise}))
+        messages.append(_request(45, "blocks/plan", root, **identity, payload={**exact, "operation": {
+            "kind": "swap", "blockId": "Lab/OnUpdate/17", "templateId": "control.if"}}))
         messages.append(_request(50, "shutdown", root))
         responses, stderr, code = _run(messages)
         assert code == 0, stderr
@@ -163,8 +183,11 @@ def test_one_block_for_one_job() -> None:
         ]
         assert [item["x"] for item in blocks[2]["words"]] == ["turn", "0", "90", "0", "degrees", "each second"]
         assert [item["x"] for item in blocks[3]["words"]] == ["set my", "height", "position to", "2", "meters"]
-        # An if with an else is not a comparison block, so it has nothing to pick.
-        assert blocks[6]["templateId"] == "control.if-else" and blocks[6]["choices"] == []
+        # An if with an otherwise part is the if block with that word picked.
+        assert blocks[6]["templateId"] == "control.if-else"
+        assert [item["x"] for item in blocks[6]["words"]] == ["if", "score > 3", "then, otherwise"]
+        assert [item["choice"] for item in blocks[6]["choices"]] == ["then", "then, otherwise"]
+        assert blocks[6]["bodies"][1]["label"] == "otherwise"
         assert [item["x"] for item in blocks[7]["words"]] == ["if", "score", "is more than", "3"]
         assert [item["x"] for item in blocks[8]["words"]] == ["change", "score", "by", "2"]
         assert blocks[11]["choices"] == []
@@ -183,7 +206,14 @@ def test_one_block_for_one_job() -> None:
         for request_id in refused:
             item = by_id[request_id]
             assert item["messageType"] == "error", item["payload"]
-            assert item["payload"]["code"] == "Blocks.NotAChoice", item
+            assert item["payload"]["code"] == ("Blocks.Unsupported" if request_id == 43 else "Blocks.NotAChoice"), item
+        added = by_id[44]["payload"]
+        assert added.get("accepted") is True, added
+        assert ("        if (Self.Active)\n        {\n        }\n        else\n        {\n        }\n        if (Self.Active)\n"
+                in added["candidateText"]), added["candidateText"]
+        removed = by_id[45]["payload"]
+        assert removed.get("accepted") is True, removed
+        assert ("            Log.Info(\"on\");\n        }\n    }\n" in removed["candidateText"]), removed["candidateText"]
 
 
 TESTS = (test_one_block_for_one_job,)

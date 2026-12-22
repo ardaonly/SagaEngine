@@ -1047,7 +1047,7 @@ def test_blocks_cover_variables_conditions_and_loops() -> None:
         assert branch["templateId"] == "control.if-else" and branch["category"] == "Control"
         assert branch["slots"][0] == {"name": "condition", "kind": "Expression", "value": "score > 10", "editable": True}
         assert [body["id"] for body in branch["bodies"]] == ["Coin/OnUpdate/0", "Coin/OnUpdate/0/e"]
-        assert branch["bodies"][1]["label"] == "else"
+        assert branch["bodies"][1]["label"] == "otherwise"
         assert branch["bodies"][0]["blocks"][0]["templateId"] == "variable.set"
         assert branch["bodies"][1]["blocks"][0]["id"] == "Coin/OnUpdate/0/e/0"
         assert branch["bodies"][1]["blocks"][0]["templateId"] == "variable.change"

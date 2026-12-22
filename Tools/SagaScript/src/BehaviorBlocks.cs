@@ -109,9 +109,9 @@ internal static partial class BehaviorBlocks
 
     public static readonly BlockTemplate[] Palette =
     [
-        new("control.if", Control, "if {condition}", "", BlockTemplateShape.Generic,
+        new("control.if", Control, "if {condition} {~}", "", BlockTemplateShape.Generic,
             "if ({0})\n{{\n}}", [Condition("true")]),
-        new("control.if-else", Control, "if {condition} else", "", BlockTemplateShape.Generic,
+        new("control.if-else", Control, "if {condition} {~}", "", BlockTemplateShape.Generic,
             "if ({0})\n{{\n}}\nelse\n{{\n}}", [Condition("true")]),
         new("control.repeat", Control, "repeat {times} times", "", BlockTemplateShape.Generic,
             "for (var i = 0; i < {0}; i++)\n{{\n}}", [Number("times", "10")]),
@@ -152,7 +152,7 @@ internal static partial class BehaviorBlocks
             "Self.Rotate({0}, {1}, {2});", [Number("x", "0"), Number("y", "90"), Number("z", "0")]),
         new("motion.position", Motion, "go to {~} {x} {y} {z}", "Self.Position", BlockTemplateShape.AssignVector,
             "Self.Position = new Vector3({0}, {1}, {2});", [Number("x", "0"), Number("y", "0"), Number("z", "0")]),
-        new("motion.scale", Motion, "set size to {x} {y} {z}", "Self.Scale", BlockTemplateShape.AssignVector,
+        new("motion.scale", Motion, "set size {~} to {x} {y} {z}", "Self.Scale", BlockTemplateShape.AssignVector,
             "Self.Scale = new Vector3({0}, {1}, {2});", [Number("x", "1"), Number("y", "1"), Number("z", "1")]),
         new("motion.chase", Motion, "chase {target} at {speed} meters each second", "Chase", BlockTemplateShape.Call,
             "Chase({0}, {1});", [Text("target", "Player"), Number("speed", "3")]),
@@ -258,20 +258,20 @@ internal static partial class BehaviorBlocks
             [Number("y", "0")]),
         Pattern("motion.set-z", Motion, "set my {~} position to {z} meters", "Self.Position = Self.Position with {{ Z = {0} }};",
             [Number("z", "0")]),
-        Pattern("motion.face-direction", Motion, "face direction {degrees} degrees",
+        Pattern("motion.face-direction", Motion, "{~} {degrees} degrees",
             "Self.Rotation = Self.Rotation with {{ Y = {0} }};", [Number("degrees", "90")],
             description: "0 faces forward; the turn is around the up axis."),
-        new("motion.rotation", Motion, "set rotation to {x} {y} {z} degrees", "Self.Rotation",
+        new("motion.rotation", Motion, "{~} {x} {y} {z} degrees", "Self.Rotation",
             BlockTemplateShape.AssignVector, "Self.Rotation = new Vector3({0}, {1}, {2});",
             [Number("x", "0"), Number("y", "0"), Number("z", "0")]),
 
         // Looks
         Pattern("looks.toggle", Looks, "switch between shown and hidden", "Self.Visible = !Self.Visible;", []),
-        Pattern("looks.grow", Looks, "grow by {amount}", "Self.Scale += Vector3.One * {0};",
+        Pattern("looks.grow", Looks, "{~} size by {amount}", "Self.Scale += Vector3.One * {0};",
             [Number("amount", "0.1")], description: "A negative number shrinks the object."),
-        Pattern("looks.size-percent", Looks, "set size to {percent} percent", "Self.Scale = Vector3.One * ({0} / 100f);",
+        Pattern("looks.size-percent", Looks, "set size {~} to {percent} percent", "Self.Scale = Vector3.One * ({0} / 100f);",
             [Number("percent", "100")]),
-        Pattern("looks.multiply-size", Looks, "multiply size by {times}", "Self.Scale *= {0};", [Number("times", "2")]),
+        Pattern("looks.multiply-size", Looks, "{~} size by {times}", "Self.Scale *= {0};", [Number("times", "2")]),
         Pattern("looks.opacity", Looks, "set opacity to {amount}", "Self.Color = Self.Color with {{ A = {0} }};",
             [Number("amount", "0.5")], description: "1 is solid, 0 is invisible."),
         Pattern("looks.blend", Looks, "blend color toward {color} by {amount}",
@@ -465,8 +465,10 @@ internal static partial class BehaviorBlocks
             var description = new Description { TemplateId = branch.Else is null ? "control.if" : "control.if-else", Category = Control };
             description.Words.Add(new Token("kw", "if"));
             AddSlot(description, "condition", BlockSlotKind.Expression, branch.Condition);
+            // One block: its word says whether it has an otherwise part.
+            description.Words.Add(new Token("choice", branch.Else is null ? "then" : "then, otherwise"));
             description.Bodies.Add(new Body("", "", branch.Statement));
-            if (branch.Else is { } otherwise) description.Bodies.Add(new Body(ElseSegment, "else", otherwise.Statement));
+            if (branch.Else is { } otherwise) description.Bodies.Add(new Body(ElseSegment, "otherwise", otherwise.Statement));
             return description;
         }
         case WhileStatementSyntax loop:

@@ -2804,7 +2804,7 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
             auto* middleRow = new QHBoxLayout(middle);
             middleRow->setContentsMargins(middleLook.padLeft, 0, middleLook.padRight, middleLook.notch ? 6 : 0);
             middleRow->setSpacing(0);
-            AddTokens(middleRow, middle, {{"kw", body.label.empty() ? std::string("else") : body.label, -1}}, body.id, {},
+            AddTokens(middleRow, middle, {{"kw", body.label.empty() ? std::string("otherwise") : body.label, -1}}, body.id, {},
                 category, false, false);
             middle->clicked = [this, id = body.id] { Select(id); };
             holderLayout->addWidget(middle, 0, Qt::AlignLeft);
