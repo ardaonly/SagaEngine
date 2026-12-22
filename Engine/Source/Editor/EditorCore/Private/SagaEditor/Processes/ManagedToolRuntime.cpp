@@ -2,13 +2,14 @@
 
 #include "SagaEditor/Processes/ManagedToolRuntime.h"
 #include "SagaEngine/Core/Platform/ProcessPaths.h"
+#include "SagaEditor/Processes/ToolEnvironment.h"
 
 #include "SagaEditor/Documents/Document.h"
 #include "SagaManagedToolRuntimeConfig.h"
 
 #include <nlohmann/json.hpp>
 
-#include <cstdlib>
+#include <charconv>
 #include <fstream>
 #include <tuple>
 #include <string_view>
@@ -18,12 +19,6 @@ namespace SagaEditor
 namespace
 {
 using Json = nlohmann::json;
-
-std::filesystem::path EnvironmentPath(const char* name)
-{
-    const auto* value = std::getenv(name);
-    return value && *value ? std::filesystem::path(value) : std::filesystem::path{};
-}
 
 std::filesystem::path CurrentExecutable()
 {
@@ -42,28 +37,42 @@ std::filesystem::path HostPath(std::filesystem::path root)
 std::filesystem::path Canonical(const std::filesystem::path& path)
 {
     std::error_code error;
-    const auto value = std::filesystem::weakly_canonical(path, error);
+    if (path.empty()) return {};
+    const auto absolute = std::filesystem::absolute(path, error);
+    if (error) return {};
+    const auto value = std::filesystem::weakly_canonical(absolute, error);
     return error ? std::filesystem::path{} : value;
 }
 
 bool Contained(const std::filesystem::path& root, const std::filesystem::path& path)
 {
-    const auto canonicalRoot = Canonical(root);
-    const auto canonicalPath = Canonical(path);
-    if (canonicalRoot.empty() || canonicalPath.empty()) return false;
-    const auto relative = canonicalPath.lexically_relative(canonicalRoot);
-    return relative.empty() || (!relative.is_absolute() &&
-        *relative.begin() != std::filesystem::path(".."));
+    return ContainsCanonicalToolPath(Canonical(root), Canonical(path));
 }
 
-bool IsStage(const std::filesystem::path& root)
+bool IsStage(const std::filesystem::path& root, ManagedToolResolutionMode mode,
+             ManagedToolDescriptor& descriptor)
 {
     std::error_code error;
-    return std::filesystem::is_regular_file(root / "managed-tool-runtime.json", error) &&
-        std::filesystem::is_regular_file(HostPath(root / "runtime/dotnet"), error);
+    const auto manifest = root / "managed-tool-runtime.json";
+    const auto host = HostPath(root / "runtime/dotnet");
+    const bool hasManifest = std::filesystem::is_regular_file(manifest, error);
+    const bool hasHost = std::filesystem::is_regular_file(host, error);
+    if (hasManifest && hasHost) return true;
+    if (hasManifest || hasHost)
+    {
+        const bool installed = mode == ManagedToolResolutionMode::Installed;
+        descriptor.resolutionNotes.push_back({
+            installed ? "Product.Toolchain.IncompleteInstallation" :
+                        "Product.Toolchain.IncompleteBuildStage",
+            hasHost ? "Skipped a runtime candidate with no readable manifest." :
+                      "Skipped a runtime candidate with no private host.",
+            hasHost ? manifest : host, {}});
+    }
+    return false;
 }
 
-std::filesystem::path FindInstalledRoot(std::filesystem::path anchor)
+std::filesystem::path FindInstalledRoot(std::filesystem::path anchor,
+                                        ManagedToolDescriptor& descriptor)
 {
     std::error_code error;
     anchor = std::filesystem::absolute(anchor, error);
@@ -72,7 +81,8 @@ std::filesystem::path FindInstalledRoot(std::filesystem::path anchor)
         anchor.parent_path() : anchor;
     while (!cursor.empty())
     {
-        if (IsStage(cursor) && std::filesystem::is_directory(cursor / "bin", error))
+        if (std::filesystem::is_directory(cursor / "bin", error) &&
+            IsStage(cursor, ManagedToolResolutionMode::Installed, descriptor))
             return cursor;
         const auto parent = cursor.parent_path();
         if (parent == cursor) break;
@@ -103,6 +113,7 @@ std::filesystem::path FindRepositoryRoot(std::filesystem::path anchor)
 
 struct ToolIdentity
 {
+    const char* id;
     const char* directory;
     const char* assembly;
 };
@@ -112,11 +123,11 @@ ToolIdentity Identity(ManagedToolId id)
     switch (id)
     {
     case ManagedToolId::ProjectKit:
-        return {SAGA_MANAGED_PROJECTKIT_DIRECTORY, SAGA_MANAGED_PROJECTKIT_ASSEMBLY};
+        return {"ProjectKit", SAGA_MANAGED_PROJECTKIT_DIRECTORY, SAGA_MANAGED_PROJECTKIT_ASSEMBLY};
     case ManagedToolId::Script:
-        return {SAGA_MANAGED_SCRIPT_DIRECTORY, SAGA_MANAGED_SCRIPT_ASSEMBLY};
+        return {"Script", SAGA_MANAGED_SCRIPT_DIRECTORY, SAGA_MANAGED_SCRIPT_ASSEMBLY};
     case ManagedToolId::Packager:
-        return {SAGA_MANAGED_PACKAGER_DIRECTORY, SAGA_MANAGED_PACKAGER_ASSEMBLY};
+        return {"Packager", SAGA_MANAGED_PACKAGER_DIRECTORY, SAGA_MANAGED_PACKAGER_ASSEMBLY};
     }
     return {};
 }
@@ -145,24 +156,53 @@ bool ExecutableFile(const std::filesystem::path& path)
 std::tuple<int, int, int> VersionTuple(std::string_view version)
 {
     int values[3]{};
-    std::size_t begin = 0;
-    for (int& value : values)
+    for (int i = 0; i < 3; ++i)
     {
-        const auto end = version.find('.', begin);
-        const auto token = version.substr(begin, end == std::string_view::npos
-            ? version.size() - begin : end - begin);
-        if (token.empty()) throw std::invalid_argument("empty version component");
-        std::size_t consumed = 0;
-        value = std::stoi(std::string(token), &consumed);
-        if (consumed != token.size()) throw std::invalid_argument("invalid version component");
-        if (end == std::string_view::npos)
-        {
-            begin = version.size();
-            break;
-        }
-        begin = end + 1;
+        const auto end = version.find('.');
+        const auto part = version.substr(0, end);
+        if ((end == std::string_view::npos) != (i == 2) || part.empty() ||
+            part.front() < '0' || part.front() > '9' ||
+            (part.size() > 1 && part.front() == '0'))
+            throw std::invalid_argument("expected major.minor.patch");
+        const auto last = part.data() + part.size();
+        const auto parsed = std::from_chars(part.data(), last, values[i]);
+        if (parsed.ec != std::errc{} || parsed.ptr != last)
+            throw std::invalid_argument("invalid version component");
+        if (i != 2) version.remove_prefix(end + 1);
     }
     return {values[0], values[1], values[2]};
+}
+
+bool MatchesPlatform(const Json& manifest, const ManagedToolDescriptor& descriptor)
+{
+    const auto rid = manifest.value("rid", std::string{});
+    if (rid == descriptor.rid) return true;
+    // Only a repository manifest may describe the selected target in a map.
+    // Never accept a different RID in a published or captured runtime.
+    if (descriptor.resolutionMode != ManagedToolResolutionMode::DeveloperHost ||
+        rid != SAGA_MANAGED_SOURCE_RID || !manifest.contains("platformAssets"))
+        return false;
+    const auto& assets = manifest.at("platformAssets");
+    return assets.contains(descriptor.rid) &&
+        assets.at(descriptor.rid).value("sha512", std::string{}) ==
+            SAGA_MANAGED_RUNTIME_ARCHIVE_SHA512;
+}
+
+bool MatchesTool(const Json& tools, ManagedToolId id)
+{
+    if (!tools.is_array()) return false;
+    const auto expected = Identity(id);
+    bool found = false;
+    for (const auto& tool : tools)
+    {
+        const bool sameId = tool.value("id", std::string{}) == expected.id;
+        const bool directory = tool.value("directory", std::string{}) == expected.directory;
+        const bool assembly = tool.value("assembly", std::string{}) == expected.assembly;
+        if (!sameId && !directory && !assembly) continue;
+        if (found || !sameId || !directory || !assembly) return false;
+        found = true;
+    }
+    return found;
 }
 
 std::vector<ManagedToolDiagnostic> Preflight(const ManagedToolDescriptor& descriptor)
@@ -248,30 +288,26 @@ std::vector<ManagedToolDiagnostic> Preflight(const ManagedToolDescriptor& descri
             "The managed tool assembly is missing.", descriptor.dll));
         return diagnostics;
     }
-    if (!std::filesystem::is_regular_file(descriptor.runtimeConfig, error) ||
-        !std::filesystem::is_regular_file(descriptor.deps, error) ||
-        !std::filesystem::is_regular_file(descriptor.manifest, error))
+    for (const auto& file : {descriptor.manifest, descriptor.runtimeConfig, descriptor.deps})
     {
-        diagnostics.push_back(Diagnostic(
-            "Product.Toolchain.ToolMetadataMissing",
-            "The managed tool runtimeconfig or deps metadata is missing.",
-            descriptor.toolRoot));
-        return diagnostics;
+        if (!std::filesystem::is_regular_file(file, error))
+            return {Diagnostic("Product.Toolchain.ToolMetadataMissing",
+                "A managed tool metadata file is missing.", file)};
     }
     bool readingManifest = true;
     try
     {
         std::ifstream manifestInput(descriptor.manifest, std::ios::binary);
         const auto manifest = Json::parse(manifestInput);
-        if (manifest.value("schemaVersion", 0) != 1 ||
+        if (!manifest.contains("schemaVersion") || !manifest.at("schemaVersion").is_number_integer() ||
+            manifest.at("schemaVersion") != 1 ||
             manifest.value("framework", std::string{}) != descriptor.framework ||
             manifest.value("targetFramework", std::string{}) !=
                 SAGA_MANAGED_TARGET_FRAMEWORK ||
             manifest.value("minimumRuntimeVersion", std::string{}) !=
                 descriptor.minimumVersion ||
             manifest.value("runtimeVersion", std::string{}) !=
-                descriptor.runtimeVersion ||
-            manifest.value("rid", std::string{}) != descriptor.rid)
+                descriptor.runtimeVersion)
         {
             diagnostics.push_back(Diagnostic(
                 "Product.Toolchain.RuntimeIncompatible",
@@ -279,23 +315,15 @@ std::vector<ManagedToolDiagnostic> Preflight(const ManagedToolDescriptor& descri
                 descriptor.manifest));
             return diagnostics;
         }
-        const auto identity = Identity(descriptor.id);
-        bool identityFound = false;
-        for (const auto& tool : manifest.at("tools"))
-        {
-            if (tool.value("id", std::string{}) == ManagedToolName(descriptor.id) ||
-                (tool.value("directory", std::string{}) == identity.directory &&
-                 tool.value("assembly", std::string{}) == identity.assembly))
-            {
-                identityFound = true;
-                break;
-            }
-        }
-        if (!identityFound)
+        if (!MatchesPlatform(manifest, descriptor))
+            return {Diagnostic("Product.Toolchain.RuntimeIncompatible",
+                "The manifest does not select Saga's pinned runtime for this platform.",
+                descriptor.manifest)};
+        if (!MatchesTool(manifest.at("tools"), descriptor.id))
         {
             diagnostics.push_back(Diagnostic(
                 "Product.Toolchain.ToolMetadataMissing",
-                "The managed runtime manifest omits the requested tool identity.",
+                "Expected one matching tool id, directory and assembly in the manifest.",
                 descriptor.manifest));
             return diagnostics;
         }
@@ -420,7 +448,7 @@ ManagedToolDescriptor ManagedToolRuntime::Resolve(ManagedToolId id) const
         stage = options_.testStage;
         descriptor.resolutionMode = ManagedToolResolutionMode::TestStage;
     }
-    else if (const auto installed = FindInstalledRoot(anchor); !installed.empty())
+    else if (const auto installed = FindInstalledRoot(anchor, descriptor); !installed.empty())
     {
         stage = installed;
         descriptor.resolutionMode = ManagedToolResolutionMode::Installed;
@@ -433,9 +461,11 @@ ManagedToolDescriptor ManagedToolRuntime::Resolve(ManagedToolId id) const
     }
     else if (!anchor.empty())
     {
-        const auto candidate = Canonical(anchor).parent_path().parent_path() /
+        const auto executable = Canonical(anchor);
+        const auto candidate = executable.parent_path().parent_path() /
             SAGA_MANAGED_BUILD_STAGE_DIRECTORY;
-        if (IsStage(candidate))
+        if (!executable.empty() &&
+            IsStage(candidate, ManagedToolResolutionMode::BuildStage, descriptor))
         {
             stage = candidate;
             descriptor.resolutionMode = ManagedToolResolutionMode::BuildStage;
@@ -464,7 +494,7 @@ ManagedToolDescriptor ManagedToolRuntime::Resolve(ManagedToolId id) const
             descriptor.host = Canonical(host);
             descriptor.runtimeRoot = descriptor.host.parent_path();
             descriptor.toolRoot = descriptor.trustedRoot / "Tools" /
-                identity.directory / "bin/Release/net10.0";
+                identity.directory / "bin/Release" / SAGA_MANAGED_TARGET_FRAMEWORK;
         }
     }
     if (!stage.empty())
@@ -477,17 +507,23 @@ ManagedToolDescriptor ManagedToolRuntime::Resolve(ManagedToolId id) const
     return descriptor;
 }
 
+ManagedToolInspection ManagedToolRuntime::Inspect(ManagedToolId id) const
+{
+    ManagedToolInspection result;
+    result.descriptor = Resolve(id);
+    result.diagnostics = Preflight(result.descriptor);
+    if (result.diagnostics.empty())
+        if (const auto inventory = VerifyExpectedInventory(
+                result.descriptor, options_.expectedInventory))
+            result.diagnostics.push_back(*inventory);
+    return result;
+}
+
 ManagedToolInvocation ManagedToolRuntime::PrepareInvocation(
     ManagedToolId id, std::vector<std::string> arguments,
     ToolProcessRequest processOptions) const
 {
-    ManagedToolInvocation invocation;
-    invocation.descriptor = Resolve(id);
-    invocation.diagnostics = Preflight(invocation.descriptor);
-    if (invocation.diagnostics.empty())
-        if (const auto inventory = VerifyExpectedInventory(
-                invocation.descriptor, options_.expectedInventory))
-            invocation.diagnostics.push_back(*inventory);
+    ManagedToolInvocation invocation{Inspect(id), std::nullopt};
     if (!invocation.diagnostics.empty()) return invocation;
     processOptions.executable = invocation.descriptor.host;
     processOptions.arguments.insert(processOptions.arguments.end(),

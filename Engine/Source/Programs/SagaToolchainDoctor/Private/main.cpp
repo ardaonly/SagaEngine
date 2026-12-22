@@ -2,16 +2,19 @@
 #include "SagaEditor/Diagnostics/ToolchainDoctor.h"
 
 #include <iostream>
-#include <string_view>
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv)
+#else
 int main(int argc, char** argv)
+#endif
 {
     constexpr auto usage = "Usage: SagaToolchainDoctor [--json] [--product-executable <path>]\n";
     bool json = false;
     std::filesystem::path anchor;
     for (int i = 1; i < argc; ++i)
     {
-        const std::string_view option(argv[i]);
+        const std::filesystem::path option(argv[i]);
         if (option == "--help")
         {
             std::cout << usage;
@@ -20,7 +23,7 @@ int main(int argc, char** argv)
         if (option == "--json" && !json)
             json = true;
         else if (option == "--product-executable" && anchor.empty() && i + 1 < argc &&
-                 *argv[i + 1] && !std::string_view(argv[i + 1]).starts_with("--"))
+                 *argv[i + 1] && !(argv[i + 1][0] == '-' && argv[i + 1][1] == '-'))
             anchor = argv[++i];
         else
         {

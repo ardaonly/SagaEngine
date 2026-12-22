@@ -2,11 +2,12 @@
 
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEngine/Core/Platform/ProcessPaths.h"
+#include "SagaEditor/Processes/ToolEnvironment.h"
+#include "SagaManagedToolRuntimeConfig.h"
 
 #include <nlohmann/json.hpp>
 
 #include <chrono>
-#include <cstdlib>
 #include <fstream>
 #include <string_view>
 
@@ -14,12 +15,6 @@ namespace SagaEditor
 {
 namespace
 {
-std::filesystem::path EnvironmentPath(const char* name)
-{
-    const auto* value = std::getenv(name);
-    return value && *value ? std::filesystem::path(value) : std::filesystem::path{};
-}
-
 std::filesystem::path FindEngineRoot(std::filesystem::path cursor)
 {
     std::error_code error;
@@ -290,8 +285,8 @@ EditorToolchainPaths ResolveEditorToolchain(
             result.runtimeBridge = std::filesystem::is_regular_file(
                 buildBridge, error) ? buildBridge :
                 developerRoot /
-                    "Engine/Managed/SagaScript.RuntimeBridge/bin/Release/net10.0/"
-                    "SagaScript.RuntimeBridge.dll";
+                    "Engine/Managed/SagaScript.RuntimeBridge/bin/Release" /
+                    SAGA_MANAGED_TARGET_FRAMEWORK / "SagaScript.RuntimeBridge.dll";
         }
         else
         {

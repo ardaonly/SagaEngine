@@ -183,14 +183,25 @@ void CheckTools(EnvironmentHealth& health, const EditorToolchainPaths& paths)
     {
         try
         {
-            const auto invocation = runtime.PrepareInvocation(id, {});
-            const auto& tool = invocation.descriptor;
+            const auto inspection = runtime.Inspect(id);
+            const auto& tool = inspection.descriptor;
             health.resolution = tool.resolutionMode;
             health.rid = tool.rid;
             health.runtimeVersion = tool.runtimeVersion;
-            if (!invocation.Ready())
+            if (id == ManagedToolId::ProjectKit)
             {
-                for (const auto& diagnostic : invocation.diagnostics)
+                for (const auto& note : tool.resolutionNotes)
+                    health.checks.push_back({"source", Level::Warning, note.path,
+                        note.code, note.message, stageHelp});
+                if (tool.resolutionMode == Mode::DeveloperHost)
+                    health.checks.push_back({"source", Level::Warning, tool.host,
+                        "Product.Toolchain.DeveloperHost",
+                        "An explicit developer host is active.",
+                        "Use a staged runtime to check the product installation."});
+            }
+            if (!inspection.diagnostics.empty())
+            {
+                for (const auto& diagnostic : inspection.diagnostics)
                     health.checks.push_back({ManagedToolName(id), Level::Error,
                         diagnostic.path, diagnostic.code, diagnostic.message, stageHelp});
                 continue;
@@ -199,11 +210,6 @@ void CheckTools(EnvironmentHealth& health, const EditorToolchainPaths& paths)
             {
                 inspectedRuntime = true;
                 health.checks.push_back(RuntimeFiles(tool));
-                if (tool.resolutionMode == Mode::DeveloperHost)
-                    health.checks.push_back({"source", Level::Warning, tool.host,
-                        "Product.Toolchain.DeveloperHost",
-                        "An explicit developer host is active.",
-                        "Use a staged runtime to check the product installation."});
                 std::error_code ec;
                 if (!paths.productRoot.empty() &&
                     !fs::equivalent(paths.productRoot, tool.trustedRoot, ec))

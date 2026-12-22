@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Diagnostics/ToolchainDoctor.h"
+#include "SagaEditor/Processes/ToolEnvironment.h"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -45,6 +46,27 @@ bool Has(const EnvironmentHealth& health, std::string_view component, std::strin
         return check.component == component && check.code == code;
     });
 }
+
+class StageOverride
+{
+    fs::path previous_ = EnvironmentPath("SAGA_MANAGED_TOOL_STAGE");
+
+    static void Set(const fs::path& stage)
+    {
+#ifdef _WIN32
+        EXPECT_EQ(_wputenv_s(L"SAGA_MANAGED_TOOL_STAGE", stage.c_str()), 0);
+#else
+        if (stage.empty())
+            EXPECT_EQ(unsetenv("SAGA_MANAGED_TOOL_STAGE"), 0);
+        else
+            EXPECT_EQ(setenv("SAGA_MANAGED_TOOL_STAGE", stage.c_str(), 1), 0);
+#endif
+    }
+
+public:
+    explicit StageOverride(const fs::path& stage) { Set(stage); }
+    ~StageOverride() { Set(previous_); }
+};
 
 class ToolchainDoctorTests : public ::testing::Test
 {
@@ -254,5 +276,198 @@ TEST_F(ToolchainDoctorTests, SeparatesTemplateAndMixedRootWarningsFromErrors)
     EXPECT_TRUE(Has(health, "source", "Product.Toolchain.MixedRoots")) << health.ToText();
     EXPECT_EQ(health.Severity(), Level::Warning);
     EXPECT_EQ(Json::parse(health.ToJson()).at("status"), "warning");
+}
+
+TEST_F(ToolchainDoctorTests, MissingDepsReportsItsFileAndDoesNotStartTheHost)
+{
+    const auto script = Tool(Id::Script);
+    fs::remove(script.deps);
+    const auto result = ManagedToolRuntime(paths.managedRuntime).PrepareInvocation(Id::Script, {});
+    ASSERT_FALSE(result.process.has_value());
+    ASSERT_EQ(result.diagnostics.size(), 1U);
+    EXPECT_EQ(result.diagnostics.front().path, script.deps);
+    EXPECT_EQ(result.diagnostics.front().code, "Product.Toolchain.ToolMetadataMissing");
+}
+
+TEST_F(ToolchainDoctorTests, RejectsPartialSignedOverflowAndExtendedRuntimeVersions)
+{
+    const auto tool = Tool(Id::Script);
+    auto config = Json::parse(std::ifstream(tool.runtimeConfig));
+    const ManagedToolRuntime runtime(paths.managedRuntime);
+    for (const auto* invalid : {"10", "10.0", "10.0.0.1", "10.0.0.", "10..0",
+                                "+10.0.0", "10.0.-0", "10.0.00", "10.0.0-preview",
+                                " 10.0.0", "10.0.4294967296"})
+    {
+        SCOPED_TRACE(invalid);
+        config["runtimeOptions"]["framework"]["version"] = invalid;
+        Write(tool.runtimeConfig, config.dump());
+        const auto result = runtime.Inspect(Id::Script);
+        ASSERT_EQ(result.diagnostics.size(), 1U);
+        EXPECT_EQ(result.diagnostics.front().code, "Product.Toolchain.ToolMetadataMissing");
+        EXPECT_EQ(result.diagnostics.front().path, tool.runtimeConfig);
+        EXPECT_FALSE(runtime.PrepareInvocation(Id::Script, {}).Ready());
+    }
+    config["runtimeOptions"]["framework"]["version"] = tool.runtimeVersion;
+    Write(tool.runtimeConfig, config.dump());
+    EXPECT_TRUE(runtime.PrepareInvocation(Id::Script, {}).Ready());
+}
+
+TEST_F(ToolchainDoctorTests, RequiresExactlyOneCompleteToolIdentityRegardlessOfOrder)
+{
+    const auto tool = Tool(Id::Script);
+    auto original = Json::parse(std::ifstream(tool.manifest));
+    auto& entries = original["tools"];
+    std::reverse(entries.begin(), entries.end());
+    Write(tool.manifest, original.dump());
+    const ManagedToolRuntime runtime(paths.managedRuntime);
+    EXPECT_TRUE(runtime.Inspect(Id::Script).diagnostics.empty());
+    for (const auto* field : {"id", "directory", "assembly", "duplicate"})
+    {
+        SCOPED_TRACE(field);
+        auto changed = original;
+        auto& tools = changed["tools"];
+        const auto script = std::find_if(tools.begin(), tools.end(),
+            [](const Json& item) { return item.at("id") == "Script"; });
+        ASSERT_NE(script, tools.end());
+        if (std::string_view(field) == "duplicate")
+            tools.push_back(Json(*script));
+        else
+            (*script)[field] = std::string_view(field) == "id" ? "sagascript" : "wrong";
+        Write(tool.manifest, changed.dump());
+        const auto result = runtime.Inspect(Id::Script);
+        ASSERT_EQ(result.diagnostics.size(), 1U);
+        EXPECT_EQ(result.diagnostics.front().path, tool.manifest);
+        EXPECT_FALSE(runtime.PrepareInvocation(Id::Script, {}).Ready());
+        EXPECT_TRUE(runtime.Inspect(Id::Packager).diagnostics.empty());
+    }
+}
+
+TEST_F(ToolchainDoctorTests, NeverAcceptsAlternateAssetAsTheInstalledPlatform)
+{
+    const auto tool = Tool(Id::Script);
+    auto manifest = Json::parse(std::ifstream(tool.manifest));
+    manifest["platformAssets"][tool.rid] = manifest.at("asset");
+    manifest["rid"] = tool.rid == "win-x64" ? "linux-x64" : "win-x64";
+    Write(tool.manifest, manifest.dump());
+    const auto health = InspectToolchain(paths);
+    EXPECT_TRUE(Has(health, "sagascript", "Product.Toolchain.RuntimeIncompatible"));
+    EXPECT_EQ(health.rid, tool.rid);
+}
+
+TEST_F(ToolchainDoctorTests, DeveloperHostUsesOnlyThePinnedRepositoryPlatform)
+{
+    const StageOverride noOverride({});
+    const auto stage = Tool(Id::Script);
+    fs::rename(root / "bin", root / "unused");
+    const auto repo = root / "checkout";
+    const auto manifest = repo / "Config/managed-tool-runtime.json";
+    auto source = Json::parse(std::ifstream(fs::path(SAGA_SOURCE_ROOT) /
+                                           "Config/managed-tool-runtime.json"));
+    Write(manifest, source.dump());
+    const auto output = repo / "Tools/SagaScript/bin/Release" /
+        source.at("targetFramework").get<std::string>();
+    fs::create_directories(output);
+    fs::copy(stage.toolRoot, output, fs::copy_options::recursive);
+    const auto anchor = repo / "build/bin/Saga";
+    Write(anchor);
+    ManagedToolRuntimeOptions options;
+    options.productExecutable = anchor;
+    options.developerDotnetHost = stage.host;
+    const ManagedToolRuntime runtime(options);
+    const auto result = runtime.Inspect(Id::Script);
+    ASSERT_EQ(result.descriptor.resolutionMode, ManagedToolResolutionMode::DeveloperHost);
+    EXPECT_TRUE(result.diagnostics.empty());
+    EXPECT_TRUE(runtime.PrepareInvocation(Id::Script, {}).Ready());
+
+    if (source.at("rid") != stage.rid)
+    {
+        source["platformAssets"][stage.rid]["sha512"] = "wrong";
+        Write(manifest, source.dump());
+        EXPECT_FALSE(runtime.PrepareInvocation(Id::Script, {}).Ready());
+        source.erase("platformAssets");
+    }
+    else
+        source["rid"] = "unrelated";
+    Write(manifest, source.dump());
+    EXPECT_FALSE(runtime.PrepareInvocation(Id::Script, {}).Ready());
+}
+
+TEST_F(ToolchainDoctorTests, DescribesIncompleteInstallationBeforeEnvironmentFallback)
+{
+    const auto product = root / "incomplete";
+    const auto anchor = product / "bin/Saga";
+    Write(anchor);
+    Write(product / "managed-tool-runtime.json");
+    fs::rename(root / "bin", root / "unused");
+    const StageOverride overrideStage(root);
+    paths.managedRuntime.testStage.clear();
+    paths.managedRuntime.productExecutable = anchor;
+    const auto health = InspectToolchain(paths);
+    EXPECT_EQ(health.resolution, ManagedToolResolutionMode::EnvironmentStage);
+    EXPECT_TRUE(Has(health, "source", "Product.Toolchain.IncompleteInstallation"));
+    EXPECT_TRUE(Has(health, "sagascript", "Product.Toolchain.PreflightPassed"));
+    EXPECT_EQ(health.Severity(), Level::Warning);
+    EXPECT_EQ(health.ToJson().find("saga doctor private"), std::string::npos);
+}
+
+TEST_F(ToolchainDoctorTests, FindsBuildStageAndReportsAnIncompleteStageWithoutRunningIt)
+{
+    const StageOverride noOverride({});
+    const auto build = root / "out";
+    const auto stage = build / "ManagedToolRuntime";
+    fs::create_directories(stage);
+    for (const auto* member : {"managed-tool-runtime.json", "runtime", "tools"})
+        fs::rename(root / member, stage / member);
+    paths.managedRuntime.testStage.clear();
+    paths.managedRuntime.productExecutable = build / "bin/Saga";
+    Write(paths.managedRuntime.productExecutable);
+    paths.productRoot.clear();
+    const auto healthy = InspectToolchain(paths);
+    EXPECT_EQ(healthy.resolution, ManagedToolResolutionMode::BuildStage);
+    EXPECT_EQ(healthy.Severity(), Level::Info) << healthy.ToText();
+    fs::remove(stage / "managed-tool-runtime.json");
+    const auto broken = InspectToolchain(paths);
+    EXPECT_TRUE(Has(broken, "source", "Product.Toolchain.IncompleteBuildStage"));
+    EXPECT_EQ(broken.Severity(), Level::Error);
+}
+
+TEST_F(ToolchainDoctorTests, InspectsUnicodePathsWithoutNarrowingProcessArguments)
+{
+    const auto stage = root / fs::path(u8"Çalışma 形");
+    fs::create_directory(stage);
+    for (const auto* member : {"managed-tool-runtime.json", "runtime", "tools"})
+        fs::rename(root / member, stage / member);
+    const StageOverride overrideStage(stage);
+    paths.managedRuntime.testStage.clear();
+    paths.managedRuntime.productExecutable = root / "bin/Saga";
+    paths.productRoot.clear();
+    const auto health = InspectToolchain(paths);
+    EXPECT_EQ(health.resolution, ManagedToolResolutionMode::EnvironmentStage);
+    EXPECT_EQ(health.Severity(), Level::Info) << health.ToText();
+    EXPECT_EQ(health.ToJson().find("saga doctor private"), std::string::npos);
+}
+
+TEST_F(ToolchainDoctorTests, RejectsDanglingAssemblyLinks)
+{
+    const auto tool = Tool(Id::Script);
+    fs::remove(tool.dll);
+    std::error_code error;
+    fs::create_symlink(root / "nonexistent.dll", tool.dll, error);
+    if (error) GTEST_SKIP() << "Cannot create symlinks here: " << error.message();
+    const auto result = ManagedToolRuntime(paths.managedRuntime).Inspect(Id::Script);
+    ASSERT_EQ(result.diagnostics.size(), 1U);
+    EXPECT_EQ(result.diagnostics.front().path, tool.dll);
+    EXPECT_NE(InspectToolchain(paths).Severity(), Level::Info);
+}
+
+TEST_F(ToolchainDoctorTests, ContainmentRequiresTheSameVolumeAndDirectory)
+{
+    EXPECT_TRUE(ContainsCanonicalToolPath(root, root));
+    EXPECT_TRUE(ContainsCanonicalToolPath(root, root / "tools/SagaScript"));
+    EXPECT_FALSE(ContainsCanonicalToolPath(root, root.parent_path() / "other"));
+    EXPECT_FALSE(ContainsCanonicalToolPath(root, {}));
+#ifdef _WIN32
+    EXPECT_FALSE(ContainsCanonicalToolPath(L"C:\\Saga", L"D:\\Saga\\tools\\sagascript.dll"));
+#endif
 }
 } // namespace

@@ -21,6 +21,7 @@ saga_add_editor_module(EditorCore
         Private/SagaEditor/Project/ProjectMutation.cpp
         Private/SagaEditor/Project/SagaProjectKitClient.cpp
         Private/SagaEditor/Processes/ManagedToolRuntime.cpp
+        Private/SagaEditor/Processes/ToolEnvironment.h
         Private/SagaEditor/Processes/ToolProcessRunner.cpp
         Private/SagaEditor/Processes/ToolProcessSession.cpp
         Private/SagaEditor/Performance/BuildProfiles.cpp

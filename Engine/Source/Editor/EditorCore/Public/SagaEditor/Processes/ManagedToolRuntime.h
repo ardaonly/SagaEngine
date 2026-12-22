@@ -27,6 +27,14 @@ enum class ManagedToolResolutionMode
     DeveloperHost,
 };
 
+struct ManagedToolDiagnostic
+{
+    std::string code;
+    std::string message;
+    std::filesystem::path path;
+    std::map<std::string, std::string> metadata;
+};
+
 struct ManagedToolDescriptor
 {
     ManagedToolId id = ManagedToolId::ProjectKit;
@@ -43,20 +51,18 @@ struct ManagedToolDescriptor
     std::string minimumVersion;
     std::string runtimeVersion;
     std::string rid;
+    // Incomplete candidates skipped by normal resolution. Never launch errors.
+    std::vector<ManagedToolDiagnostic> resolutionNotes;
 };
 
-struct ManagedToolDiagnostic
-{
-    std::string code;
-    std::string message;
-    std::filesystem::path path;
-    std::map<std::string, std::string> metadata;
-};
-
-struct ManagedToolInvocation
+struct ManagedToolInspection
 {
     ManagedToolDescriptor descriptor;
     std::vector<ManagedToolDiagnostic> diagnostics;
+};
+
+struct ManagedToolInvocation : ManagedToolInspection
+{
     std::optional<ToolProcessRequest> process;
 
     [[nodiscard]] bool Ready() const noexcept
@@ -93,6 +99,8 @@ public:
     explicit ManagedToolRuntime(ManagedToolRuntimeOptions options = {});
 
     [[nodiscard]] ManagedToolDescriptor Resolve(ManagedToolId id) const;
+    /// Same preflight as launch, without constructing native process arguments.
+    [[nodiscard]] ManagedToolInspection Inspect(ManagedToolId id) const;
     [[nodiscard]] ManagedToolInvocation PrepareInvocation(
         ManagedToolId id, std::vector<std::string> arguments,
         ToolProcessRequest processOptions = {}) const;
