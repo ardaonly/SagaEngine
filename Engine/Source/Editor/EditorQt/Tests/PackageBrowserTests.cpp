@@ -4,12 +4,11 @@
 #include "SagaEditor/Panels/PackagesPanel.h"
 
 #include <QApplication>
-#include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
-#include <QTextEdit>
+#include <QTabBar>
 #include <QWidget>
 #include <gtest/gtest.h>
 
@@ -17,6 +16,17 @@
 
 namespace
 {
+/// Everything the details column says, its tooltips included.
+QString Details(QWidget* preview)
+{
+    QString text;
+    for (auto* label : preview->findChildren<QLabel*>())
+        if (!label->isHidden()) text += label->text() + '\n';
+    for (auto* each : preview->findChildren<QWidget*>())
+        if (!each->toolTip().isEmpty()) text += each->toolTip() + '\n';
+    return text;
+}
+
 TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules)
 {
     int argc = 1;
@@ -52,12 +62,20 @@ TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules
     panel.SetReadiness(&readiness);
     panel.OnInit();
     auto* search = widget->findChild<QLineEdit*>("PackageSearch");
-    auto* scope = widget->findChild<QComboBox*>("PackageScope");
+    auto* tabs = widget->findChild<QTabBar*>("PackageTabs");
+    auto* kinds = widget->findChild<QListWidget*>("PackageKinds");
     auto* browser = widget->findChild<QListWidget*>("PackageBrowser");
-    auto* preview = widget->findChild<QTextEdit*>("PackagePreview");
+    auto* preview = widget->findChild<QWidget*>("PackagePreview");
+    auto* description = widget->findChild<QLabel*>("PackageDescription");
+    auto* access = widget->findChild<QLabel*>("PackageAccess");
+    auto* count = widget->findChild<QLabel*>("PackageCount");
     auto* change = widget->findChild<QPushButton*>("PackageChangeButton");
     ASSERT_NE(search, nullptr);
-    ASSERT_NE(scope, nullptr);
+    ASSERT_NE(tabs, nullptr);
+    ASSERT_NE(kinds, nullptr);
+    ASSERT_NE(description, nullptr);
+    ASSERT_NE(access, nullptr);
+    ASSERT_NE(count, nullptr);
     ASSERT_NE(browser, nullptr);
     ASSERT_NE(preview, nullptr);
     ASSERT_NE(change, nullptr);
@@ -67,31 +85,41 @@ TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules
     ASSERT_NE(warnings, nullptr);
     EXPECT_FALSE(rescan->isEnabled()); // No controller attached.
     ASSERT_EQ(browser->count(), 2);
-    scope->setCurrentIndex(3);
+    EXPECT_EQ(count->text(), "2 packages");
+    kinds->setCurrentRow(2); // Local data
     EXPECT_EQ(browser->count(), 0);
-    EXPECT_TRUE(preview->toPlainText().contains("package.json"));
-    scope->setCurrentIndex(0);
+    EXPECT_TRUE(description->text().contains("package.json"));
+    kinds->setCurrentRow(0);
     search->setText("  jUMP ");
     ASSERT_EQ(browser->count(), 1);
-    EXPECT_TRUE(preview->toPlainText().contains("ScriptPhysics.Jump"));
-    EXPECT_TRUE(preview->toPlainText().contains("World.Physics.ReadWrite"));
+    EXPECT_TRUE(Details(preview).contains("ScriptPhysics.Jump"));
+    const auto blocks = preview->findChildren<QLabel*>("PackageBlock");
+    ASSERT_EQ(blocks.size(), 1);
+    EXPECT_EQ(blocks.front()->text(), "Jump") << "a block reads as words";
+    EXPECT_EQ(access->text(), "Pushes objects and reads what they touch.");
+    EXPECT_TRUE(Details(preview).contains("World.Physics.ReadWrite"));
+    EXPECT_TRUE(Details(preview).contains("No network or file access requested."));
     EXPECT_EQ(change->text(), "Add to project");
     EXPECT_FALSE(change->isEnabled()); // No transaction controller attached.
     const auto* item = browser->currentItem();
     ASSERT_NE(item, nullptr);
     panel.Refresh();
     EXPECT_EQ(browser->currentItem(), item);
-    scope->setCurrentIndex(1);
+    tabs->setCurrentIndex(1); // In project
     EXPECT_EQ(browser->count(), 0);
-    EXPECT_TRUE(preview->toPlainText().isEmpty());
+    EXPECT_TRUE(description->text().isEmpty());
+    EXPECT_TRUE(preview->findChildren<QLabel*>("PackageBlock").isEmpty());
     EXPECT_TRUE(change->isHidden());
     search->clear();
     ASSERT_EQ(browser->count(), 1);
-    EXPECT_TRUE(preview->toPlainText().contains("physics.lowlevel"));
+    EXPECT_TRUE(Details(preview).contains("physics.lowlevel"));
     EXPECT_EQ(change->text(), "Review removal");
-    scope->setCurrentIndex(2);
+    tabs->setCurrentIndex(0);
+    kinds->setCurrentRow(1); // Block libraries
     ASSERT_EQ(browser->count(), 1);
-    EXPECT_TRUE(preview->toPlainText().contains("physics.highlevel"));
+    EXPECT_TRUE(Details(preview).contains("physics.highlevel"));
+    EXPECT_EQ(change->text(), "Add to project");
+    EXPECT_EQ(change->property("kind").toString(), "accent") << "adding is the page's main action";
     EXPECT_FALSE(catalog.Modules().front().enabled);
     EXPECT_TRUE(catalog.Modules().front().blocksSurfaces.empty());
     ASSERT_TRUE(catalog.LoadInspection(R"({
@@ -113,24 +141,26 @@ TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules
       ]})", diagnostic)) << diagnostic;
     panel.Refresh();
     EXPECT_EQ(browser->count(), 0); // No block APIs to preview.
-    scope->setCurrentIndex(1);
+    tabs->setCurrentIndex(1);
+    kinds->setCurrentRow(0);
     ASSERT_EQ(browser->count(), 1);
-    EXPECT_TRUE(preview->toPlainText().contains("local:Packages/org.example.movement"));
-    EXPECT_TRUE(preview->toPlainText().contains("MIT"));
+    EXPECT_TRUE(Details(preview).contains("local:Packages/org.example.movement"));
+    EXPECT_TRUE(Details(preview).contains("MIT"));
     EXPECT_EQ(change->text(), "Review removal");
     EXPECT_TRUE(warnings->text().contains("org.example.invalid"));
-    scope->setCurrentIndex(3);
+    tabs->setCurrentIndex(0);
+    kinds->setCurrentRow(2);
     ASSERT_EQ(browser->count(), 2);
     search->setText("vehicle");
     ASSERT_EQ(browser->count(), 1);
     EXPECT_EQ(change->text(), "Add to project");
-    EXPECT_TRUE(preview->toPlainText().contains("package.json"));
+    EXPECT_TRUE(Details(preview).contains("package.json"));
     EXPECT_FALSE(change->isEnabled());
 
     panel.SetCatalog(nullptr);
     panel.Refresh();
     EXPECT_EQ(browser->count(), 0);
-    EXPECT_TRUE(preview->toPlainText().isEmpty());
+    EXPECT_TRUE(description->text().isEmpty());
     panel.OnShutdown();
 }
 }

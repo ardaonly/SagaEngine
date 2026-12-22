@@ -211,6 +211,20 @@ QToolButton#CodeBoxViewRelatedCode { color: {text}; border: 1px solid {line}; pa
 QToolButton#CodeBoxViewRelatedCode:hover, QToolButton#CodeBoxViewRelatedCode:checked { border-color: {text}; }
 QWidget#SagaKit QListWidget#SagaKitCards { background: {surface}; border: 0; }
 QToolButton#SagaKitPackages { color: {text}; }
+QWidget#PackageHeader { border-bottom: 1px solid {line}; }
+QLabel#PackageTitle, QLabel#PackageHeading { font-size: 20px; font-weight: 600; }
+QSplitter#PackageColumns::handle { background: {line}; }
+QWidget#PackageNav { background: {background}; }
+QListWidget#PackageKinds { background: transparent; border: 0; }
+QListWidget#PackageKinds::item { padding: 7px 14px; border-left: 3px solid transparent; color: {text}; }
+QListWidget#PackageKinds::item:selected { background: {accentSoft}; border-left-color: {accent}; color: {text}; }
+QListWidget#PackageBrowser { background: {surface}; border: 0; }
+QLabel#PackageCount { border-top: 1px solid {line}; }
+QScrollArea#PackageDetails, QWidget#PackagePreview { background: {surface}; }
+QFrame#PackageRule { background: {line}; border: 0; }
+QLabel#PackageBlock { border: 1px solid {lineStrong}; border-left: 3px solid {accent};
+    background: {surface}; padding: 6px 12px; font-weight: 600; }
+QLabel#PackageSectionTitle { font-weight: 600; }
 QFrame#SagaKitAssetPreview { border: 0; border-left: 1px solid {line}; }
 QLabel#SagaKitPreviewPicture { background: {background}; border: 1px solid {line}; }
 QLabel#SagaKitPreviewTitle { font-size: 18px; font-weight: 600; }

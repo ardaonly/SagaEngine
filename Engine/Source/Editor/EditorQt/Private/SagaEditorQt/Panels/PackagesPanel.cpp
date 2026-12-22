@@ -7,9 +7,9 @@
 #include "SagaEditor/Packages/PackageWorkflowController.h"
 #include "SagaEditor/Packages/PackagesPanelViewModel.h"
 #include "SagaEditorQt/EditorIcons.h"
+#include "SagaEditorQt/EditorStyle.h"
 
 #include <QtConcurrent/QtConcurrentRun>
-#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFutureWatcher>
@@ -17,8 +17,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPainter>
 #include <QPointer>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QStyledItemDelegate>
+#include <QTabBar>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QTextEdit>
@@ -39,6 +43,7 @@ struct PackageLook final
     QString name;
     QString description;
     EditorIcon icon = EditorIcon::Package;
+    QString kind; ///< What it is about, on the right of its row: "Physics".
 };
 
 PackageLook LookOf(const std::string& packageId)
@@ -46,27 +51,148 @@ PackageLook LookOf(const std::string& packageId)
     if (packageId == "com.saga.physics")
         return {QStringLiteral("Physics"),
             QStringLiteral("Move objects and interact with rigid bodies."),
-            EditorIcon::PackagePhysics};
+            EditorIcon::PackagePhysics, QStringLiteral("Physics")};
     if (packageId == "com.saga.net")
         return {QStringLiteral("Multiplayer"),
             QStringLiteral("Players, owners and messages between the server "
                            "and everyone playing."),
-            EditorIcon::Client};
+            EditorIcon::Client, QStringLiteral("Multiplayer")};
     if (packageId == "com.saga.gameplay.challenge")
         return {QStringLiteral("Challenges"),
             QStringLiteral("Collectibles and goals to finish a level."),
-            EditorIcon::Package};
+            EditorIcon::Package, QStringLiteral("Gameplay")};
     if (packageId == "com.saga.gameplay.foundation")
         return {QStringLiteral("Game basics"),
             QStringLiteral("The blocks every game starts with."),
-            EditorIcon::Package};
+            EditorIcon::Package, QStringLiteral("Gameplay")};
     // com.example.tools → "Tools".
     const auto dot = packageId.find_last_of('.');
     auto name = QString::fromStdString(
         dot == std::string::npos ? packageId : packageId.substr(dot + 1));
     if (!name.isEmpty()) name[0] = name[0].toUpper();
-    return {name, QString::fromStdString(packageId), EditorIcon::Package};
+    return {name, QString::fromStdString(packageId), EditorIcon::Package, {}};
 }
+
+/// The kind a row shows when the package has none of its own.
+QString KindOf(const PackagesPanelRow& row, const PackageLook& look)
+{
+    if (!look.kind.isEmpty()) return look.kind;
+    if (row.trust == "ProjectLocalData") return QStringLiteral("Data");
+    if (!row.previewBlockApiIds.empty()) return QStringLiteral("Blocks");
+    return QStringLiteral("Package");
+}
+
+/// "ScriptPhysics.Jump" reads "Jump"; "Motion.MoveTo" reads "Move to".
+QString BlockName(const std::string& apiId)
+{
+    const auto dot = apiId.find_last_of('.');
+    const auto last = QString::fromStdString(dot == std::string::npos ? apiId : apiId.substr(dot + 1));
+    QString words;
+    for (int i = 0; i < last.size(); ++i)
+    {
+        const QChar c = last[i];
+        if (i > 0 && c.isUpper() && !last[i - 1].isUpper()) words += ' ';
+        words += words.isEmpty() ? c.toUpper() : (i > 0 && c.isUpper() ? c.toLower() : c);
+    }
+    return words;
+}
+
+/// What a declared capability lets the package do, in plain words.
+QString AccessSentence(const std::string& capability)
+{
+    static const std::pair<const char*, const char*> kSentences[] = {
+        {"Gameplay.State.ReadWrite", "Keeps and changes the game's shared values."},
+        {"World.Transform.ReadWrite", "Changes an object's position, rotation or scale."},
+        {"Gameplay.Transform.Write", "Changes an object's position, rotation or scale."},
+        {"Gameplay.Transform.Read", "Reads where objects are."},
+        {"World.Physics.ReadWrite", "Pushes objects and reads what they touch."},
+        {"Physics", "Pushes objects and reads what they touch."},
+        {"World.Appearance.ReadWrite", "Changes how objects look."},
+        {"Gameplay.Input.Read", "Reads the player's keys and buttons."},
+        {"Gameplay.Input.Context", "Switches which controls the player uses."},
+        {"Gameplay.World.FindEntity", "Finds objects in the scene."},
+        {"World.FindEntity", "Finds objects in the scene."},
+        {"Gameplay.World.CreateEntity", "Adds objects to the scene."},
+        {"World.CreateEntity", "Adds objects to the scene."},
+        {"World.Clone", "Adds objects to the scene."},
+        {"Gameplay.World.DestroyEntity", "Removes objects from the scene."},
+        {"Gameplay.World.LoadScene", "Opens other scenes."},
+        {"Gameplay.Entity.Active", "Turns objects on and off."},
+        {"Gameplay.Inventory.Write", "Gives and takes the player's items."},
+        {"Gameplay.Configuration.Read", "Reads the game's settings."},
+        {"Net.Session", "Sends messages between players over the network."},
+    };
+    for (const auto& [id, sentence] : kSentences)
+        if (capability == id) return QString::fromLatin1(sentence);
+    return QString::fromStdString(capability);
+}
+
+/// True when a capability reaches past the game: the network or files.
+bool ReachesOut(const std::string& capability)
+{
+    return capability.rfind("Net", 0) == 0 || capability.find("Network") != std::string::npos ||
+           capability.find("File") != std::string::npos;
+}
+
+constexpr int kDescriptionRole = Qt::UserRole + 1;
+constexpr int kKindRole = Qt::UserRole + 2;
+
+QColor Mix(const QColor& a, const QColor& b, qreal t)
+{
+    return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t, a.greenF() + (b.greenF() - a.greenF()) * t,
+                            a.blueF() + (b.blueF() - a.blueF()) * t);
+}
+
+/// A package row as in the editor design: its icon, its name over one line
+/// of what it does, and its kind on the right.
+class PackageRowDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex&) const override
+    {
+        return {option.rect.width(), 2 * option.fontMetrics.height() + 26};
+    }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        painter->save();
+        const auto& palette = option.palette;
+        const QColor text = palette.color(QPalette::WindowText);
+        const QColor surface = palette.color(QPalette::Base);
+        const QColor accent = palette.color(QPalette::Link);
+        const QColor muted = Mix(text, surface, 0.45);
+        const QRect row = option.rect;
+        const bool selected = option.state & QStyle::State_Selected;
+        painter->fillRect(row, selected ? Mix(accent, surface, 0.88) : surface);
+        if (selected) painter->fillRect(QRect(row.left(), row.top(), 3, row.height()), accent);
+        painter->fillRect(QRect(row.left(), row.bottom(), row.width(), 1), Mix(text, surface, 0.88));
+        const auto icon = index.data(Qt::DecorationRole).value<QIcon>();
+        icon.paint(painter, QRect(row.left() + 16, row.top() + 12, 22, 22), Qt::AlignCenter);
+
+        QFont bold = option.font;
+        bold.setWeight(QFont::DemiBold);
+        const QFontMetrics boldMetrics(bold);
+        const int left = row.left() + 52;
+        const QString kind = index.data(kKindRole).toString();
+        const int kindWidth = option.fontMetrics.horizontalAdvance(kind) + 16;
+        const int width = row.right() - left - kindWidth;
+        painter->setFont(bold);
+        painter->setPen(text);
+        painter->drawText(QRect(left, row.top() + 10, width, boldMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                          boldMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, width));
+        painter->setFont(option.font);
+        painter->setPen(muted);
+        painter->drawText(QRect(left, row.top() + 12 + boldMetrics.height(), width, option.fontMetrics.height()),
+                          Qt::AlignLeft | Qt::AlignVCenter,
+                          option.fontMetrics.elidedText(index.data(kDescriptionRole).toString(), Qt::ElideRight,
+                                                        width));
+        painter->drawText(QRect(row.right() - kindWidth, row.top() + 10, kindWidth - 12, boldMetrics.height()),
+                          Qt::AlignRight | Qt::AlignVCenter, kind);
+        painter->restore();
+    }
+};
 
 QString OperationName(PackageModuleOperation operation)
 {
@@ -225,11 +351,25 @@ struct PackagesPanel::Impl
 {
     QWidget* widget = nullptr;
     QLabel* status = nullptr;
-    QComboBox* scope = nullptr;
+    QTabBar* tabs = nullptr;    ///< Browse, or what is in the project.
+    QListWidget* kinds = nullptr; ///< All packages, block libraries or local data.
     QLineEdit* search = nullptr;
     QListWidget* browser = nullptr;
+    QLabel* count = nullptr;
+    // What the browsed package brings, as in the editor design.
+    QWidget* preview = nullptr;
+    QLabel* detailIcon = nullptr;
     QLabel* heading = nullptr;
-    QTextEdit* preview = nullptr;
+    QLabel* version = nullptr;
+    QLabel* description = nullptr;
+    QLabel* blocksKicker = nullptr;
+    QWidget* blocks = nullptr;
+    QWidget* accessBox = nullptr;
+    QLabel* access = nullptr;
+    QLabel* accessNote = nullptr;
+    QWidget* afterBox = nullptr;
+    QLabel* afterPath = nullptr;
+    QLabel* info = nullptr;
     QPushButton* change = nullptr;
     QPushButton* rescan = nullptr;
     QLabel* localWarnings = nullptr;
@@ -258,24 +398,51 @@ struct PackagesPanel::Impl
     Impl()
     {
         widget = new QWidget();
+        widget->setObjectName(QStringLiteral("SagaPackages"));
         auto* layout = new QVBoxLayout(widget);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(0);
         status = new QLabel(QStringLiteral("Package state unavailable"), widget);
+        status->setObjectName(QStringLiteral("PackageStatus"));
         status->setAccessibleName(QStringLiteral("Package workflow status"));
-        auto* filters = new QHBoxLayout();
-        filters->addWidget(new QLabel(QStringLiteral("Packages"), widget));
-        scope = new QComboBox(widget);
-        scope->setObjectName(QStringLiteral("PackageScope"));
-        scope->setAccessibleName(QStringLiteral("Package filter"));
-        scope->addItems({QStringLiteral("Browse"), QStringLiteral("In project"),
-            QStringLiteral("Block libraries"), QStringLiteral("Local data")});
-        filters->addWidget(scope);
-        search = new QLineEdit(widget);
+        SetStyleRole(status, "muted");
+
+        // One header row: the page's name, Browse or In project, then search.
+        auto* header = new QWidget(widget);
+        header->setObjectName(QStringLiteral("PackageHeader"));
+        auto* top = new QHBoxLayout(header);
+        top->setContentsMargins(16, 10, 16, 10);
+        top->setSpacing(16);
+        auto* pageIcon = new QLabel(header);
+        BindThemedIcon(pageIcon, [pageIcon](const QIcon& icon) { pageIcon->setPixmap(icon.pixmap(24, 24)); },
+                       EditorIcon::Package, EditorIconSurface::Theme, EditorIconColor::Category);
+        top->addWidget(pageIcon);
+        auto* title = new QLabel(QStringLiteral("Packages"), header);
+        title->setObjectName(QStringLiteral("PackageTitle"));
+        top->addWidget(title);
+        top->addSpacing(24);
+        tabs = new QTabBar(header);
+        tabs->setObjectName(QStringLiteral("PackageTabs"));
+        tabs->setAccessibleName(QStringLiteral("Package filter"));
+        tabs->setDocumentMode(true);
+        tabs->setExpanding(false);
+        tabs->setDrawBase(false);
+        tabs->addTab(QStringLiteral("Browse"));
+        tabs->addTab(QStringLiteral("In project"));
+        top->addWidget(tabs, 0, Qt::AlignBottom);
+        top->addStretch(1);
+        search = new QLineEdit(header);
         search->setObjectName(QStringLiteral("PackageSearch"));
         search->setAccessibleName(QStringLiteral("Search packages and blocks"));
         search->setPlaceholderText(QStringLiteral("Search packages and blocks"));
         search->setClearButtonEnabled(true);
-        filters->addWidget(search, 1);
-        rescan = new QPushButton(QStringLiteral("Refresh"), widget);
+        search->setMinimumWidth(220);
+        search->setMaximumWidth(320);
+        auto* lens = search->addAction(QIcon(), QLineEdit::LeadingPosition);
+        BindThemedIcon(search, [lens](const QIcon& icon) { lens->setIcon(icon); }, EditorIcon::Search,
+                       EditorIconSurface::Theme, EditorIconColor::Mono);
+        top->addWidget(search, 1);
+        rescan = new QPushButton(QStringLiteral("Refresh"), header);
         rescan->setObjectName(QStringLiteral("PackageRescan"));
         rescan->setAccessibleName(QStringLiteral("Refresh packages and local data"));
         rescan->setToolTip(QStringLiteral("Scan Packages/<id>/package.json and refresh the catalog"));
@@ -284,50 +451,176 @@ struct PackagesPanel::Impl
         {
             Start([controller = controller] { return controller->OpenOrRefresh(); });
         });
-        filters->addWidget(rescan);
-        layout->addLayout(filters);
+        top->addWidget(rescan);
+        layout->addWidget(header);
         localWarnings = new QLabel(widget);
         localWarnings->setObjectName(QStringLiteral("PackageLocalWarnings"));
         localWarnings->setTextFormat(Qt::PlainText);
         localWarnings->setWordWrap(true);
+        localWarnings->setContentsMargins(16, 6, 16, 6);
         localWarnings->hide();
         layout->addWidget(localWarnings);
 
         auto* split = new QSplitter(Qt::Horizontal, widget);
+        split->setObjectName(QStringLiteral("PackageColumns"));
         split->setChildrenCollapsible(false);
-        browser = new QListWidget();
+        split->setHandleWidth(1);
+
+        // Left: what kind of package to show.
+        auto* nav = new QWidget();
+        nav->setObjectName(QStringLiteral("PackageNav"));
+        auto* navLayout = new QVBoxLayout(nav);
+        navLayout->setContentsMargins(0, 14, 0, 0);
+        navLayout->setSpacing(6);
+        auto* browseKicker = MakeKickerLabel(QStringLiteral("Browse"), nav);
+        browseKicker->setContentsMargins(16, 0, 0, 0);
+        navLayout->addWidget(browseKicker);
+        kinds = new QListWidget(nav);
+        kinds->setObjectName(QStringLiteral("PackageKinds"));
+        kinds->setFrameShape(QFrame::NoFrame);
+        kinds->setIconSize(QSize(16, 16));
+        const auto addKind = [this](const QString& text, EditorIcon icon)
+        {
+            auto* item = new QListWidgetItem(text, kinds);
+            BindThemedIcon(kinds, [item](const QIcon& drawn) { item->setIcon(drawn); }, icon,
+                           EditorIconSurface::Theme, EditorIconColor::Category);
+        };
+        addKind(QStringLiteral("All packages"), EditorIcon::Package);
+        addKind(QStringLiteral("Block libraries"), EditorIcon::BlockBehavior);
+        addKind(QStringLiteral("Local data"), EditorIcon::Folder);
+        kinds->setCurrentRow(0);
+        navLayout->addWidget(kinds, 1);
+        nav->setMinimumWidth(170);
+        split->addWidget(nav);
+
+        // Middle: the packages, one row each.
+        auto* list = new QWidget();
+        auto* listLayout = new QVBoxLayout(list);
+        listLayout->setContentsMargins(0, 0, 0, 0);
+        listLayout->setSpacing(0);
+        browser = new QListWidget(list);
         browser->setObjectName(QStringLiteral("PackageBrowser"));
         browser->setAccessibleName(QStringLiteral("Package modules"));
-        browser->setIconSize(QSize(24, 24));
+        browser->setIconSize(QSize(22, 22));
         browser->setUniformItemSizes(true);
-        auto* details = new QWidget();
-        split->addWidget(browser);
-        split->addWidget(details);
-        auto* right = new QVBoxLayout(details);
-        right->setContentsMargins(6, 0, 0, 0);
-        auto* top = new QHBoxLayout();
-        heading = new QLabel(QStringLiteral("No modules available"), details);
-        heading->setTextFormat(Qt::PlainText);
-        heading->setWordWrap(true);
-        auto font = heading->font();
-        font.setBold(true);
-        heading->setFont(font);
-        top->addWidget(heading, 1);
-        change = new QPushButton(QStringLiteral("Add to project"), details);
-        change->setObjectName(QStringLiteral("PackageChangeButton"));
-        change->setEnabled(false);
-        top->addWidget(change);
-        right->addLayout(top);
-        preview = new QTextEdit(details);
+        browser->setFrameShape(QFrame::NoFrame);
+        browser->setItemDelegate(new PackageRowDelegate(browser));
+        listLayout->addWidget(browser, 1);
+        count = new QLabel(list);
+        count->setObjectName(QStringLiteral("PackageCount"));
+        SetStyleRole(count, "muted");
+        count->setContentsMargins(16, 10, 16, 10);
+        listLayout->addWidget(count);
+        list->setMinimumWidth(260);
+        split->addWidget(list);
+
+        // Right: what the browsed package brings and what it may do.
+        auto* scroll = new QScrollArea();
+        scroll->setObjectName(QStringLiteral("PackageDetails"));
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        preview = new QWidget();
         preview->setObjectName(QStringLiteral("PackagePreview"));
         preview->setAccessibleName(QStringLiteral("Module details and declared capabilities"));
-        preview->setReadOnly(true);
-        right->addWidget(preview, 1);
-        split->setStretchFactor(0, 2);
-        split->setStretchFactor(1, 3);
+        auto* right = new QVBoxLayout(preview);
+        right->setContentsMargins(24, 18, 24, 18);
+        right->setSpacing(10);
+        auto* titleRow = new QHBoxLayout();
+        titleRow->setSpacing(10);
+        detailIcon = new QLabel(preview);
+        titleRow->addWidget(detailIcon);
+        heading = new QLabel(QStringLiteral("No modules available"), preview);
+        heading->setObjectName(QStringLiteral("PackageHeading"));
+        heading->setTextFormat(Qt::PlainText);
+        titleRow->addWidget(heading);
+        version = new QLabel(preview);
+        version->setObjectName(QStringLiteral("PackageVersion"));
+        SetStyleRole(version, "muted");
+        titleRow->addWidget(version, 0, Qt::AlignBottom);
+        titleRow->addStretch(1);
+        change = new QPushButton(QStringLiteral("Add to project"), preview);
+        change->setObjectName(QStringLiteral("PackageChangeButton"));
+        change->setEnabled(false);
+        titleRow->addWidget(change);
+        right->addLayout(titleRow);
+        description = new QLabel(preview);
+        description->setObjectName(QStringLiteral("PackageDescription"));
+        SetStyleRole(description, "muted");
+        description->setWordWrap(true);
+        description->setTextFormat(Qt::PlainText);
+        right->addWidget(description);
+        const auto rule = [this, right]
+        {
+            auto* line = new QFrame(preview);
+            line->setObjectName(QStringLiteral("PackageRule"));
+            line->setFixedHeight(1);
+            right->addWidget(line);
+        };
+        rule();
+        blocksKicker = MakeKickerLabel({}, preview);
+        blocksKicker->setObjectName(QStringLiteral("PackageBlocksKicker"));
+        right->addWidget(blocksKicker);
+        blocks = new QWidget(preview);
+        blocks->setObjectName(QStringLiteral("PackageBlocks"));
+        auto* blockRows = new QVBoxLayout(blocks);
+        blockRows->setContentsMargins(0, 0, 0, 0);
+        blockRows->setSpacing(6);
+        right->addWidget(blocks);
+        accessBox = new QWidget(preview);
+        auto* accessRows = new QVBoxLayout(accessBox);
+        accessRows->setContentsMargins(0, 8, 0, 0);
+        accessRows->setSpacing(4);
+        auto* accessTitleRow = new QHBoxLayout();
+        accessTitleRow->setSpacing(6);
+        auto* lock = new QLabel(accessBox);
+        BindThemedIcon(lock, [lock](const QIcon& icon) { lock->setPixmap(icon.pixmap(14, 14)); }, EditorIcon::Lock,
+                       EditorIconSurface::Theme, EditorIconColor::Mono);
+        accessTitleRow->addWidget(lock);
+        auto* accessTitle = new QLabel(QStringLiteral("Project access"), accessBox);
+        accessTitle->setObjectName(QStringLiteral("PackageSectionTitle"));
+        accessTitleRow->addWidget(accessTitle);
+        accessTitleRow->addStretch(1);
+        accessRows->addLayout(accessTitleRow);
+        access = new QLabel(accessBox);
+        access->setObjectName(QStringLiteral("PackageAccess"));
+        // One short sentence a line; unwrapped, so the label keeps its height.
+        access->setWordWrap(false);
+        access->setTextFormat(Qt::PlainText);
+        accessRows->addWidget(access);
+        accessNote = new QLabel(accessBox);
+        accessNote->setObjectName(QStringLiteral("PackageAccessNote"));
+        SetStyleRole(accessNote, "muted");
+        accessNote->setWordWrap(true);
+        accessRows->addWidget(accessNote);
+        right->addWidget(accessBox);
+        afterBox = new QWidget(preview);
+        auto* afterRow = new QHBoxLayout(afterBox);
+        afterRow->setContentsMargins(0, 8, 0, 0);
+        auto* afterTitle = new QLabel(QStringLiteral("After adding"), afterBox);
+        afterTitle->setObjectName(QStringLiteral("PackageSectionTitle"));
+        afterRow->addWidget(afterTitle);
+        afterRow->addSpacing(24);
+        afterPath = new QLabel(afterBox);
+        afterPath->setObjectName(QStringLiteral("PackageAfterAdding"));
+        afterRow->addWidget(afterPath, 1);
+        right->addWidget(afterBox);
+        rule();
+        info = new QLabel(preview);
+        info->setObjectName(QStringLiteral("PackageInfo"));
+        SetStyleRole(info, "muted");
+        info->setWordWrap(true);
+        info->setTextFormat(Qt::PlainText);
+        info->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        right->addWidget(info);
+        right->addStretch(1);
+        scroll->setWidget(preview);
+        split->addWidget(scroll);
+        split->setStretchFactor(0, 0);
+        split->setStretchFactor(1, 2);
+        split->setStretchFactor(2, 3);
         layout->addWidget(split, 1);
-        QObject::connect(scope, &QComboBox::currentIndexChanged, widget,
-            [this] { RebuildBrowser(); });
+        QObject::connect(tabs, &QTabBar::currentChanged, widget, [this] { RebuildBrowser(); });
+        QObject::connect(kinds, &QListWidget::currentRowChanged, widget, [this] { RebuildBrowser(); });
         QObject::connect(search, &QLineEdit::textChanged, widget,
             [this] { RebuildBrowser(); });
         QObject::connect(browser, &QListWidget::currentRowChanged, widget,
@@ -343,6 +636,7 @@ struct PackagesPanel::Impl
             [this] { ReviewModule(); });
         status->setTextFormat(Qt::PlainText);
         status->setWordWrap(true);
+        status->setContentsMargins(16, 6, 16, 6);
         layout->addWidget(status);
         technical = new QWidget(widget);
         auto* technicalLayout = new QVBoxLayout(technical);
@@ -596,6 +890,10 @@ struct PackagesPanel::Impl
         return &model.Rows()[static_cast<std::size_t>(index)];
     }
 
+    [[nodiscard]] bool InProject() const { return tabs->currentIndex() == 1; }
+    [[nodiscard]] bool BlockLibraries() const { return kinds->currentRow() == 1; }
+    [[nodiscard]] bool LocalData() const { return kinds->currentRow() == 2; }
+
     void RebuildBrowser()
     {
         const QSignalBlocker updating(browser);
@@ -605,9 +903,9 @@ struct PackagesPanel::Impl
         for (std::size_t i = 0; i < model.Rows().size(); ++i)
         {
             const auto& row = model.Rows()[i];
-            if (scope->currentIndex() == 1 && !row.enabled) continue;
-            if (scope->currentIndex() == 2 && row.previewBlockApiIds.empty()) continue;
-            if (scope->currentIndex() == 3 && row.trust != "ProjectLocalData") continue;
+            if (InProject() && !row.enabled) continue;
+            if (BlockLibraries() && row.previewBlockApiIds.empty()) continue;
+            if (LocalData() && row.trust != "ProjectLocalData") continue;
             const auto look = LookOf(row.packageId);
             const auto matches = [&](const std::string& value)
             { return QString::fromStdString(value).contains(query, Qt::CaseInsensitive); };
@@ -617,19 +915,55 @@ struct PackagesPanel::Impl
                 !std::any_of(row.previewBlockApiIds.begin(), row.previewBlockApiIds.end(), matches))
                 continue;
 
-            const auto label = look.name + (row.enabled ? QStringLiteral("   ·   In project")
-                                                        : QString{}) +
-                QStringLiteral("\n") + QString::fromStdString(row.module);
             auto* item = new QListWidgetItem(MakeEditorIcon(look.icon,
-                EditorIconSurface::Theme, EditorIconColor::Category, 24), label, browser);
+                EditorIconSurface::Theme, EditorIconColor::Category, 24), look.name, browser);
             item->setData(Qt::UserRole, static_cast<int>(i));
-            item->setToolTip(QString::fromStdString(row.packageId));
+            item->setData(kDescriptionRole, row.enabled ? QStringLiteral("In project  \u00B7  ") + look.description
+                                                        : look.description);
+            item->setData(kKindRole, KindOf(row, look));
+            item->setToolTip(QString::fromStdString(row.packageId + " / " + row.module));
             if (row.packageId == browsing.packageId && row.module == browsing.module)
                 restore = browser->count() - 1;
         }
         if (browser->count() > 0) browser->setCurrentRow(restore);
+        count->setText(browser->count() == 1 ? QStringLiteral("1 package")
+                                             : QStringLiteral("%1 packages").arg(browser->count()));
         UpdatePreview();
         SyncActions();
+    }
+
+    void ShowBlocks(const std::vector<std::string>& apiIds)
+    {
+        auto* rows = static_cast<QVBoxLayout*>(blocks->layout());
+        while (auto* old = rows->takeAt(0))
+        {
+            delete old->widget();
+            delete old;
+        }
+        for (const auto& apiId : apiIds)
+        {
+            auto* block = new QLabel(BlockName(apiId), blocks);
+            block->setObjectName(QStringLiteral("PackageBlock"));
+            block->setToolTip(QString::fromStdString(apiId));
+            block->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+            rows->addWidget(block);
+        }
+        blocks->setVisible(!apiIds.empty());
+    }
+
+    /// Clears the details for when no package is browsed.
+    void ShowNothing(const QString& title, const QString& note)
+    {
+        heading->setText(title);
+        detailIcon->clear();
+        version->clear();
+        description->setText(note);
+        blocksKicker->hide();
+        ShowBlocks({});
+        accessBox->hide();
+        afterBox->hide();
+        info->clear();
+        change->hide();
     }
 
     void UpdatePreview()
@@ -637,52 +971,81 @@ struct PackagesPanel::Impl
         const auto* row = BrowsedRow();
         if (!row)
         {
-            heading->setText(model.Rows().empty() ? QStringLiteral("No modules available")
-                                                  : QStringLiteral("No matching modules"));
-            if (scope->currentIndex() == 3 && search->text().trimmed().isEmpty())
-                preview->setPlainText(QStringLiteral(
-                    "Place a JSON data library in Packages/<id>/package.json "
-                    "inside the project, then click Refresh."));
-            else
-                preview->clear();
-            change->hide();
+            ShowNothing(model.Rows().empty() ? QStringLiteral("No modules available")
+                                             : QStringLiteral("No matching modules"),
+                        LocalData() && search->text().trimmed().isEmpty()
+                            ? QStringLiteral("Place a JSON data library in Packages/<id>/package.json "
+                                             "inside the project, then click Refresh.")
+                            : QString());
             return;
         }
         browsing = {row->packageId, row->module};
         const auto look = LookOf(row->packageId);
-        heading->setText(look.name + QStringLiteral("  ") + QString::fromStdString(row->version));
+        detailIcon->setPixmap(MakeEditorIcon(look.icon, EditorIconSurface::Theme, EditorIconColor::Category, 28)
+                                  .pixmap(28, 28));
+        heading->setText(look.name);
+        version->setText(QString::fromStdString(row->version));
         change->show();
         const bool localData = row->trust == "ProjectLocalData";
+        const bool adds = !(localData && row->localSourceHash.empty()) && !row->enabled;
         change->setText(localData && row->localSourceHash.empty() ? QStringLiteral("Project data")
             : row->required && row->enabled ? QStringLiteral("Required by project")
             : row->enabled ? QStringLiteral("Review removal") : QStringLiteral("Add to project"));
-        QString text = look.description + QStringLiteral("\n") +
-            QString::fromStdString(row->module) + QStringLiteral("\n\n");
+        // Adding is the page's one main action; removal waits behind a review.
+        SetButtonKind(change, adds ? "accent" : "");
+        description->setText(look.description);
+
+        const auto kind = KindOf(*row, look);
+        const auto& apiIds = row->previewBlockApiIds;
+        blocksKicker->setVisible(!apiIds.empty());
+        blocksKicker->setText((apiIds.size() == 1 ? QStringLiteral("1 new block")
+                                                  : QStringLiteral("%1 new blocks").arg(apiIds.size())) +
+                              QStringLiteral("  /  ") + kind.toUpper());
+        ShowBlocks(apiIds);
+        afterBox->setVisible(!apiIds.empty() && !localData);
+        afterPath->setText(QStringLiteral("Blocks  /  ") + kind + QStringLiteral("  /  ") + look.name);
+
+        QString infoText = QString::fromStdString(row->module) + QStringLiteral("\n") +
+            QString::fromStdString(row->packageId) + QStringLiteral("  \u00B7  ") +
+            QString::fromStdString(row->origin) + QStringLiteral("\n") +
+            QString::fromStdString(row->license) + QStringLiteral("  \u00B7  ") +
+            QString::fromStdString(row->trust);
         if (localData)
         {
-            text += QStringLiteral("Local data library\n%1/package.json\nLicense: %2\n\n"
-                                   "Exports JSON data only. Removing a module keeps its source file.")
+            accessBox->hide();
+            infoText = QStringLiteral("Local data library\n%1/package.json\nLicense: %2\n\n"
+                                      "Exports JSON data only. Removing a module keeps its source file.")
                 .arg(QString::fromStdString(row->origin), QString::fromStdString(row->license));
             if (row->localSourceHash.empty())
-                text += QStringLiteral("\n\nUpdate the package tools and refresh to edit this library.");
+                infoText += QStringLiteral("\n\nUpdate the package tools and refresh to edit this library.");
             else if (technicalDetails)
-                text += QStringLiteral("\n\n") + QString::fromStdString(row->localSourceHash);
-            preview->setPlainText(text);
+                infoText += QStringLiteral("\n\n") + QString::fromStdString(row->localSourceHash);
+            info->setText(infoText);
             return;
         }
+
+        // What it may do in the game, in plain words, once per sentence.
+        accessBox->show();
+        QStringList sentences;
+        bool reachesOut = false;
+        // The row joins the declared capabilities with ", ".
+        for (const auto& part : QString::fromStdString(row->capabilities).split(QStringLiteral(", "),
+                                                                                  Qt::SkipEmptyParts))
+        {
+            const auto capability = part.toStdString();
+            const auto sentence = AccessSentence(capability);
+            if (!sentences.contains(sentence)) sentences << sentence;
+            reachesOut = reachesOut || ReachesOut(capability);
+        }
         if (row->required && row->enabled)
-            text += QStringLiteral("Provides the managed runtime reference.\n\n");
-        text += QStringLiteral("Declared capabilities\n") +
-            (row->capabilities.empty() ? QStringLiteral("None listed")
-                                       : QString::fromStdString(row->capabilities));
-        text += QStringLiteral("\n\nAPIs with block support\n");
-        text += row->previewBlockApiIds.empty() ? QStringLiteral("No preview listed\n")
-                                               : Lines(row->previewBlockApiIds);
-        text += QStringLiteral("\nPackage\n%1\n%2\n%3 · %4\nRuntime: %5")
-            .arg(QString::fromStdString(row->packageId), QString::fromStdString(row->origin),
-                 QString::fromStdString(row->license), QString::fromStdString(row->trust),
-                 QString::fromStdString(row->runtimeReadiness));
-        preview->setPlainText(text);
+            sentences.prepend(QStringLiteral("Provides the managed runtime reference."));
+        access->setText(sentences.isEmpty() ? QStringLiteral("Asks for no access to your game.")
+                                            : sentences.join('\n'));
+        accessNote->setText(reachesOut ? QStringLiteral("Uses the network or files.")
+                                       : QStringLiteral("No network or file access requested."));
+        accessBox->setToolTip(QString::fromStdString(row->capabilities));
+        infoText += QStringLiteral("\nRuntime: ") + QString::fromStdString(row->runtimeReadiness);
+        info->setText(infoText);
     }
 
     void ReviewModule()
