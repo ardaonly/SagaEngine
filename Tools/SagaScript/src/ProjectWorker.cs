@@ -321,7 +321,8 @@ internal static class ProjectWorker
         {
             using var lockDocument = JsonDocument.Parse(File.ReadAllBytes(request.PackageLock.Path));
             var root = lockDocument.RootElement;
-            if (root.GetProperty("schemaVersion").GetInt32() != 1 ||
+            if (root.GetProperty("schemaVersion").GetInt32() != PackageCompatibility.LockSchemaVersion ||
+                root.GetProperty("engineVersion").GetString() != PackageCompatibility.RuntimeVersion ||
                 root.GetProperty("projectId").GetString() != request.Project.ProjectId ||
                 root.GetProperty("projectHash").GetString() != request.Project.Hash)
             {

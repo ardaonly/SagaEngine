@@ -408,17 +408,16 @@ PackageCandidateResolution ManagedPackageWorkflowToolAdapter::RelockForEngine(
     if (report.value("status", std::string{}) == "Passed")
         return CandidateFailure("editor.packages.lock-current",
             "The package lock already matches this engine.");
-    // Only a change that leaves the dependencies alone is repaired: the files
-    // the lock pins moved or changed hash with the engine, or the project
-    // file changed elsewhere (a new scene). A project without a lock gets
-    // one from the dependencies its project file asks for, as a new project
-    // does. A stale or broken dependency intent stays the user's decision in
-    // the Packages panel.
+    // A verified v1 upgrade goes through the existing staged candidate and
+    // journal. Future schemas, broken pins and changed dependency intent
+    // must never be rewritten on open.
     static constexpr std::string_view kEngineSide[] = {
         "Package.Lock.ArtifactHashMismatch", "Package.Lock.GraphMismatch",
-        "Package.Lock.SchemaOrEngineMismatch", "Package.Lock.ProjectChanged",
+        "Package.Lock.UpgradeRequired", "Package.Lock.ProjectChanged",
         "Package.Lock.Missing"};
     bool any = false;
+    bool upgrade = false;
+    bool packagesChanged = false;
     for (const auto& item : report.value("diagnostics", Json::array()))
     {
         if (item.value("severity", std::string{"Error"}) != "Error") continue;
@@ -427,8 +426,16 @@ PackageCandidateResolution ManagedPackageWorkflowToolAdapter::RelockForEngine(
             std::end(kEngineSide))
             return CandidateFailure("editor.packages.relock-not-engine-change",
                 item.value("message", code));
+        if (code == "Package.Lock.UpgradeRequired") upgrade = true;
+        if (code == "Package.Lock.ArtifactHashMismatch" || code == "Package.Lock.GraphMismatch")
+            packagesChanged = true;
         any = true;
     }
+    if (upgrade && packagesChanged)
+        return CandidateFailure("editor.packages.relock-not-engine-change",
+            "The package records also changed. Review them in Packages before upgrading the lock.");
+    if (upgrade && context.progress)
+        context.progress("Upgrading the verified package lock from v1 to v2");
     if (!any) return CandidateFailure("editor.packages.lock-verify-failed",
         "The package lock check failed without saying why.");
     return ResolveCandidate(capture, capture.manifestPath, stagingRoot, context);

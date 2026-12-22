@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>SagaScript.RuntimeBridge</AssemblyName>
+    <!-- PackageCompatibility.RuntimeVersion, independent of the product build. -->
+    <AssemblyVersion>0.0.11.0</AssemblyVersion>
     <RootNamespace>SagaEngine.Scripting</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

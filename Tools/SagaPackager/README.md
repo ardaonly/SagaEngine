@@ -39,21 +39,31 @@ A material source may set `metallic`, `roughness`, `clearCoat` and
 existing material hashes do not change, and a value out of range fails as
 `Asset.Source.MaterialSurfaceInvalid`.
 
-`resolve` runs offline. Built-ins use the exact engine version and obtain
-executable artifacts exclusively from the trusted distribution. Resolution
-publishes a schema-version-1 lock, C# reference, API-surface,
-Visual Blocks surface metadata, and verified RuntimeBridge copy as one immutable
-generation selected by `manifests/current.json`. Lock records use logical
-distribution-relative paths; absolute paths are limited to local reports.
-`lock-verify` rejects stale intent, missing or changed artifacts, unsupported
-modules, version mismatches, trust failures, and provenance gaps. A package
-copied into a project cannot supply an executable analyzer or managed reference.
-When `--generated-out` is supplied, verification also validates the selected
-current/generation manifests, containment and every immutable file hash, the
-copied RuntimeBridge, reference metadata, and canonical equality between the
-tracked and generation lock. Resolution snapshots verified RuntimeBridge bytes,
-revalidates their source immediately before publication, and writes that exact
-snapshot so a concurrent binary change cannot replace current state.
+`resolve` runs offline. A v2 `SagaPackage.lock` pins dependency intent, modules,
+package sources, trust, descriptor hashes, logical assembly paths and the managed
+API contract. A compatible RuntimeBridge rebuild leaves that lock unchanged.
+The bridge assembly version follows `PackageCompatibility.RuntimeVersion`.
+Change both and the package descriptors together for a breaking contract change.
+The packager reads the assembly identity without executing it. Supply the DLL
+from the trusted engine distribution. An assembly identity alone cannot prove
+its origin or API compatibility.
+
+`generation-refresh` verifies the lock and publishes an immutable generation
+selected by `manifests/current.json`. Its identity includes the exact assembly
+bytes and `csharp_references_v1.json` records their SHA-256. Publication rechecks
+the input before selecting the generation. `lock-verify --generated-out` also
+checks the selected manifests, contained files, tracked lock bytes and references
+against the supplied bridge. After a compatible rebuild, refresh the generation
+with the same paths. A failed refresh preserves the selected generation and lock.
+
+Both verification and refresh leave v1 locks untouched. On
+`Package.Lock.UpgradeRequired`, use `resolve-candidate` with `--project-root`
+and separate temporary lock and output paths. Review the candidate before
+running `resolve` against the project paths. The editor stages the upgrade on
+open when the original graph verifies and dependency intent, local sources
+and projected package records still match. Review changed inputs in Packages.
+Unknown schemas and inconsistent graph hashes block automatic migration.
+
 Scene compilation consumes hash-verified SagaScript semantic evidence; it does
 not implement a second regex or Roslyn behavior analyzer.
 

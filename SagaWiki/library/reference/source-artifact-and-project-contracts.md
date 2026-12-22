@@ -136,9 +136,13 @@ Runtime launch schema version 2 binds scene, input map, UI set, verified script 
 
 ## Offline package resolution
 
-SagaPackager owns exact-version, built-in-only dependency resolution for the current project toolchain. Dependency intent comes from `.sagaproj`; package/module/artifact identities, trust, license, and origin come from a schema-version-1 manifest under the engine distribution. Resolution performs no network access and does not search project-local package copies.
+SagaPackager resolves exact versions offline. The project declares its dependencies in `.sagaproj`. Built-in package, module and artifact identities come from schema-version-1 manifests in the engine distribution. Explicitly selected local data packages contribute data only.
 
-`SagaPackage.lock` schema version `1` records the engine and project identity, intent and graph hashes, package/module/source identity, artifact hashes, trust classification, license/origin provenance, and logical distribution-relative paths. Absolute host paths are transport data and are excluded from the lock and its canonical graph hash. Generated C# reference and API/Visual Blocks surface metadata are projections of that same graph, not independent package truth. Their immutable generation also pins the resolved RuntimeBridge assembly bytes; `manifests/current.json` is the sole generation selector. A selected generation is valid only when its manifest/file hashes, reference metadata and copied bridge match and its lock is canonically identical to the tracked lock.
+`SagaPackage.lock` schema version `2` records the package contract, project identity, intent and graph hashes, selected packages and modules, source and descriptor hashes, trust, license, origin and logical distribution-relative paths. The dependency graph excludes host paths and the bytes of the locally built RuntimeBridge.
+
+Generated C# references and API and Visual Blocks metadata describe the selected graph. The immutable generation includes the exact RuntimeBridge assembly and its SHA-256 in `csharp_references_v1.json`. The generation identity covers both. Only `manifests/current.json` selects a generation. Verification checks the manifest, all recorded file hashes, reference metadata, copied bridge and exact tracked lock bytes.
+
+Both `lock-verify` and `generation-refresh` preserve the tracked lock. On `Package.Lock.UpgradeRequired`, use `resolve-candidate` with separate output paths to review the v1 to v2 change before applying it with `resolve`. A compatible rebuild after migration requires only a generation refresh.
 
 Executable managed references and analyzers are accepted only from `TrustedEngineDistribution`. Lock verification re-resolves the graph and rejects stale intent, missing artifacts, corrupt hashes, unsupported modules, version mismatches, unsafe paths, untrusted executable inputs, and provenance gaps with stable sorted diagnostics. This is a local trust boundary for tool selection; it is not code signing, remote package authenticity, arbitrary registry support, or a general dependency solver.
 

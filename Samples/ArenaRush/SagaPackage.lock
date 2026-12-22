@@ -1,6 +1,6 @@
 {
   "engineVersion": "0.0.11",
-  "graphHash": "sha256:0eec23236763e802078d1aa9b9518e60af47f4e1970fa40b7df936a5f0c8c12b",
+  "graphHash": "sha256:3dd3f4091534ca65ae3307f189635bd19b95efd79f71218933bae2b87417e167",
   "intentHash": "sha256:164b47a120936857fb81817529da19ab9cf9494266e7575eed7093dff0d4caca",
   "packages": [
     {
@@ -10,7 +10,6 @@
           "artifactId": "com.saga.gameplay.challenge.analyzer-policy",
           "distributionPath": "Packages/com.saga.gameplay.challenge/0.0.11/analyzers/challenge.highlevel.rules.json",
           "kind": "analyzer",
-          "resolvedAssemblyHash": "",
           "resolvedAssemblyLogicalPath": "",
           "runtimeCompatibility": "",
           "targetFramework": "",
@@ -21,7 +20,6 @@
           "artifactId": "com.saga.gameplay.challenge.challenge-core-api-surface",
           "distributionPath": "Packages/com.saga.gameplay.challenge/0.0.11/api/challenge.core.highlevel.surface.json",
           "kind": "apiSurface",
-          "resolvedAssemblyHash": "",
           "resolvedAssemblyLogicalPath": "",
           "runtimeCompatibility": "",
           "targetFramework": "",
@@ -32,7 +30,6 @@
           "artifactId": "com.saga.gameplay.challenge.collectibles-api-surface",
           "distributionPath": "Packages/com.saga.gameplay.challenge/0.0.11/api/collectibles.highlevel.surface.json",
           "kind": "apiSurface",
-          "resolvedAssemblyHash": "",
           "resolvedAssemblyLogicalPath": "",
           "runtimeCompatibility": "",
           "targetFramework": "",
@@ -58,7 +55,6 @@
           "artifactId": "com.saga.gameplay.foundation.analyzer-policy",
           "distributionPath": "Packages/com.saga.gameplay.foundation/0.0.11/analyzers/gameplay.highlevel.rules.json",
           "kind": "analyzer",
-          "resolvedAssemblyHash": "",
           "resolvedAssemblyLogicalPath": "",
           "runtimeCompatibility": "",
           "targetFramework": "",
@@ -69,7 +65,6 @@
           "artifactId": "com.saga.gameplay.foundation.api-surface",
           "distributionPath": "Packages/com.saga.gameplay.foundation/0.0.11/api/gameplay.highlevel.surface.json",
           "kind": "apiSurface",
-          "resolvedAssemblyHash": "",
           "resolvedAssemblyLogicalPath": "",
           "runtimeCompatibility": "",
           "targetFramework": "",
@@ -80,7 +75,6 @@
           "artifactId": "com.saga.gameplay.foundation.managed-reference",
           "distributionPath": "Packages/com.saga.gameplay.foundation/0.0.11/managed/gameplay.highlevel.reference.json",
           "kind": "managedReference",
-          "resolvedAssemblyHash": "sha256:fa8c34b6082a847a2baf5b95b1623e6b91dc682d711b95a420e615bf03e014e3",
           "resolvedAssemblyLogicalPath": "references/com.saga.gameplay.foundation.managed-reference/SagaScript.RuntimeBridge.dll",
           "runtimeCompatibility": "0.0.11",
           "targetFramework": "net10.0",
@@ -101,5 +95,5 @@
   ],
   "projectHash": "sha256:0b288327ab4a278228bc4a660dc81812a866fbca14013f66dc7cfb2ad8a093e4",
   "projectId": "80d7cf5e-69c2-4f89-a9b7-f27ea16da079",
-  "schemaVersion": 1
+  "schemaVersion": 2
 }
