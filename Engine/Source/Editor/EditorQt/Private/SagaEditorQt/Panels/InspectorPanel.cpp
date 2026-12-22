@@ -1057,7 +1057,146 @@ struct InspectorPanel::Impl
             sceneForm->addRow(QStringLiteral("Apply changes to"), scope);
         }
         for (const auto& setting : settings) AddSettingRow(setting, moduleId, attachment, scope);
+        if (users > 1) AddSettingsByObject(moduleId, settings, scope);
         if (!Quick()) AddSourceLink(moduleId, *script, settings);
+    }
+
+    /// When several objects run the behavior: for each setting that one of
+    /// them changed, every object's value, its own (Custom) or the script's
+    /// (Default), as the editor design shows "Opening distance by object".
+    /// A note says what a change reaches. A name selects that object.
+    void AddSettingsByObject(const std::string& moduleId, const std::vector<BehaviorSetting>& settings,
+                             QComboBox* scope)
+    {
+        auto* table = new QWidget(sceneGroup);
+        table->setObjectName(QStringLiteral("SagaInspectorSettingsByObject"));
+        auto* rows = new QVBoxLayout(table);
+        rows->setContentsMargins(0, 10, 0, 0);
+        rows->setSpacing(0);
+        sceneForm->addRow(table);
+        const auto fill = [this, table, rows, moduleId, settings]
+        {
+            while (auto* item = rows->takeAt(0))
+            {
+                delete item->widget();
+                delete item;
+            }
+            const auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+            if (!scene) return;
+            struct User
+            {
+                std::string entityId;
+                QString name;
+                QJsonObject own;
+            };
+            std::vector<User> users;
+            for (const auto& entity : scene->Entities())
+                for (const auto& component : entity.components)
+                    if (component.type == "BehaviorAttachment" &&
+                        ParseComponent(component).value(QStringLiteral("behaviorModuleId")).toString().toStdString() ==
+                            moduleId)
+                    {
+                        users.push_back({entity.entityId,
+                                         QString::fromStdString(entity.name.empty() ? entity.entityId : entity.name),
+                                         ParseComponent(component).value(QStringLiteral("instanceConfiguration")).toObject()});
+                        break;
+                    }
+            for (const auto& declared : settings)
+            {
+                const auto current = CurrentSetting(moduleId, declared.name);
+                if (!current) continue;
+                const auto key = QString::fromStdString(declared.name);
+                const bool anyCustom = std::any_of(users.begin(), users.end(),
+                                                   [&key](const User& user) { return user.own.contains(key); });
+                if (!anyCustom) continue;
+                auto* kicker = MakeKickerLabel(QString::fromStdString(declared.label) + QStringLiteral(" by object"), table);
+                kicker->setObjectName(QStringLiteral("SagaInspectorByObjectTitle.") + key);
+                kicker->setContentsMargins(0, 8, 0, 6);
+                rows->addWidget(kicker);
+                for (const auto& user : users)
+                {
+                    const bool custom = user.own.contains(key);
+                    QString value;
+                    if (current->Numeric())
+                    {
+                        const double number = custom ? user.own.value(key).toDouble()
+                                                     : current->DefaultNumber().value_or(0.0);
+                        value = WithUnit(number, declared.unit);
+                    }
+                    else
+                        value = custom ? user.own.value(key).toString()
+                                       : QString::fromStdString(current->DefaultString());
+                    auto* line = new QFrame(table);
+                    line->setObjectName(QStringLiteral("SagaInspectorByObjectRow"));
+                    line->setProperty("sagaEntity", QString::fromStdString(user.entityId));
+                    auto* layout = new QHBoxLayout(line);
+                    layout->setContentsMargins(0, 8, 0, 8);
+                    layout->setSpacing(8);
+                    line->setMinimumHeight(40);
+                    auto* name = new QToolButton(line);
+                    name->setObjectName(QStringLiteral("SagaInspectorByObjectName"));
+                    name->setText(user.name);
+                    name->setAutoRaise(true);
+                    name->setCursor(Qt::PointingHandCursor);
+                    name->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+                    name->setToolTip(QStringLiteral("Select %1").arg(user.name));
+                    auto font = name->font();
+                    font.setWeight(user.entityId == selectedEntityId ? QFont::DemiBold : QFont::Normal);
+                    name->setFont(font);
+                    layout->addWidget(name, 2, Qt::AlignLeft);
+                    auto* where = new QLabel(custom ? QStringLiteral("Custom") : QStringLiteral("Default"), line);
+                    where->setObjectName(QStringLiteral("SagaInspectorByObjectSource"));
+                    if (custom)
+                        where->setStyleSheet(QStringLiteral("color: palette(link);"));
+                    else
+                        SetStyleRole(where, "muted");
+                    layout->addWidget(where, 2);
+                    auto* shown = new QLabel(value, line);
+                    shown->setObjectName(QStringLiteral("SagaInspectorByObjectValue"));
+                    shown->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                    layout->addWidget(shown, 1);
+                    rows->addWidget(line);
+                    const auto entityId = user.entityId;
+                    QObject::connect(name, &QToolButton::clicked, table, [this, entityId]
+                    {
+                        // After the click: selecting another object rebuilds
+                        // the Inspector, this button included.
+                        QTimer::singleShot(0, widget, [this, entityId]
+                        {
+                            if (!selectionMgr || !workspace || !workspace->ActiveScene()) return;
+                            selectionMgr->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), entityId));
+                        });
+                    });
+                }
+            }
+            table->setVisible(rows->count() > 0);
+        };
+        fill();
+        settingRefreshers.push_back(fill);
+        // What a change reaches, said once under the settings.
+        auto* note = new QWidget(sceneGroup);
+        note->setObjectName(QStringLiteral("SagaInspectorSettingScopeNote"));
+        auto* noteRow = new QHBoxLayout(note);
+        noteRow->setContentsMargins(0, 10, 0, 0);
+        noteRow->setSpacing(8);
+        auto* lock = new QLabel(note);
+        lock->setPixmap(MakeEditorIcon(EditorIcon::Lock, EditorIconSurface::Theme, EditorIconColor::Mono).pixmap(16, 16));
+        noteRow->addWidget(lock, 0, Qt::AlignTop);
+        auto* words = new QLabel(note);
+        words->setObjectName(QStringLiteral("SagaInspectorSettingScopeText"));
+        words->setWordWrap(true);
+        SetStyleRole(words, "muted");
+        noteRow->addWidget(words, 1);
+        sceneForm->addRow(note);
+        const auto say = [lock, words, scope]
+        {
+            const bool everyObject = scope && scope->currentIndex() == 1;
+            lock->setVisible(!everyObject);
+            words->setText(everyObject ? QStringLiteral("Changes go into the script, for every object that keeps the default.")
+                                       : QStringLiteral("The shared behavior stays unchanged."));
+        };
+        say();
+        if (scope) QObject::connect(scope, &QComboBox::currentIndexChanged, note, [say](int) { say(); });
     }
 
     /// Full Control's Source block under a behavior: its language and where

@@ -942,6 +942,83 @@ public sealed class DoorOpener : SagaBehavior
     inspector.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, TwoObjectsWithOneBehaviorShowEachTheirOwnValue)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    ASSERT_EQ(inspector.AddBehavior("door opener"), "");
+    SagaEditor::CSharpSourceDocument* script = nullptr;
+    for (const auto& candidate : fixture.workspace.Scripts())
+        if (candidate->Snapshot().canonicalSourcePath.stem() == "DoorOpener") script = candidate.get();
+    ASSERT_NE(script, nullptr);
+    ASSERT_TRUE(script->ReplaceText(R"cs(using SagaEngine.Scripting;
+
+public sealed class DoorOpener : SagaBehavior
+{
+    [SagaSetting("m", Min = 0, Max = 10)]
+    public float OpeningDistance = 3;
+}
+)cs"));
+    std::optional<std::string> second;
+    {
+        SagaEditor::SceneDocumentTransaction edit(*fixture.workspace.ActiveScene(), journal);
+        ASSERT_TRUE(edit.RenameEntity("door", "Door A"));
+        second = edit.DuplicateEntity("door");
+        ASSERT_TRUE(second.has_value());
+        ASSERT_TRUE(edit.RenameEntity(*second, "Door B"));
+    }
+    inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    QApplication::processEvents();
+    auto* widget = inspector.Widget();
+    ASSERT_NE(widget->findChild<QLabel*>("SagaInspectorSettingUsers"), nullptr);
+    auto* table = widget->findChild<QWidget*>("SagaInspectorSettingsByObject");
+    auto* note = widget->findChild<QLabel*>("SagaInspectorSettingScopeText");
+    ASSERT_TRUE(table && note);
+    EXPECT_FALSE(table->isVisibleTo(widget)) << "nothing to compare while both keep the default";
+    EXPECT_EQ(note->text(), QStringLiteral("The shared behavior stays unchanged."));
+
+    auto* distance = widget->findChild<QDoubleSpinBox*>("SagaInspectorSetting.OpeningDistance");
+    ASSERT_NE(distance, nullptr);
+    distance->setValue(2.0);
+    QApplication::processEvents();
+    table = widget->findChild<QWidget*>("SagaInspectorSettingsByObject");
+    ASSERT_NE(table, nullptr);
+    EXPECT_TRUE(table->isVisibleTo(widget));
+    auto* title = table->findChild<QLabel*>("SagaInspectorByObjectTitle.OpeningDistance");
+    ASSERT_NE(title, nullptr);
+    EXPECT_EQ(title->text(), QStringLiteral("OPENING DISTANCE BY OBJECT"));
+    QStringList rows;
+    for (auto* row : table->findChildren<QFrame*>("SagaInspectorByObjectRow"))
+        rows << row->findChild<QToolButton*>("SagaInspectorByObjectName")->text() + QLatin1Char(' ') +
+                    row->findChild<QLabel*>("SagaInspectorByObjectSource")->text() + QLatin1Char(' ') +
+                    row->findChild<QLabel*>("SagaInspectorByObjectValue")->text();
+    EXPECT_EQ(rows, (QStringList{"Door A Custom 2 m", "Door B Default 3 m"}));
+
+    auto* scope = widget->findChild<QComboBox*>("SagaInspectorSettingScope");
+    ASSERT_NE(scope, nullptr);
+    scope->setCurrentIndex(1);
+    note = widget->findChild<QLabel*>("SagaInspectorSettingScopeText");
+    EXPECT_TRUE(note->text().startsWith("Changes go into the script"));
+
+    // A name selects that object.
+    for (auto* row : table->findChildren<QFrame*>("SagaInspectorByObjectRow"))
+        if (row->property("sagaEntity").toString().toStdString() == *second)
+            row->findChild<QToolButton*>("SagaInspectorByObjectName")->click();
+    QApplication::processEvents();
+    ASSERT_EQ(selection.GetAll().size(), 1u);
+    EXPECT_EQ(selection.GetAll().front(), SagaEditor::SceneSelectionId("main", *second));
+    inspector.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, BalancedLinksABehaviorsSettingsToTheirLineOfCSharp)
 {
     (void)Application();

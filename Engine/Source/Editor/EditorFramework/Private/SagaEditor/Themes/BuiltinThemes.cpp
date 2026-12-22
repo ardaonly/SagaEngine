@@ -166,6 +166,10 @@ QToolButton#SagaProblemsOpenLog:hover { border-color: {lineStrong}; }
 QToolButton#SagaInspectorFindReferences { color: {text}; border: 1px solid {line}; padding: 6px 10px; }
 QToolButton#SagaInspectorFindReferences:hover { border-color: {lineStrong}; }
 QToolButton#SagaInspectorFindReferences:disabled { color: {faint}; }
+QFrame#SagaInspectorByObjectRow { border: 0; border-top: 1px solid {line}; }
+QToolButton#SagaInspectorByObjectName { color: {text}; border: 0; padding: 0; background: transparent; }
+QToolButton#SagaInspectorByObjectName:hover { color: {accent}; }
+QLabel#SagaInspectorByObjectValue { font-family: "JetBrains Mono"; }
 
 QToolBar#SagaEditorWorkspaceToolbar { padding: 0 8px 0 4px; spacing: 0px; min-height: 48px; }
 QToolBar#SagaEditorWorkspaceToolbar::separator { margin: 14px 6px; }
