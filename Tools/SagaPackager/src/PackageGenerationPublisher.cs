@@ -1,12 +1,29 @@
 // SPDX-License-Identifier: MPL-2.0
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using SagaProjectKit.Core;
 
 namespace SagaPackager;
 
 internal static class PackageGenerationPublisher
 {
+    // Resolution pins the logical contract. Only a generation pins bytes.
+    internal static byte[] ReferenceManifest(VerifiedPackageGraph graph) =>
+        CanonicalJson.Serialize(new
+        {
+            schemaVersion = 1, graph.Lock.ProjectId, graph.Lock.ProjectHash, graph.Lock.GraphHash,
+            references = graph.Lock.Packages.SelectMany(package => package.Artifacts)
+                .Where(item => item.Kind == "managedReference")
+                .OrderBy(item => item.ArtifactId, StringComparer.Ordinal)
+                .Select(item => new
+                {
+                    item.ArtifactId, item.Kind, item.DistributionPath, item.ArtifactHash,
+                    item.ResolvedAssemblyLogicalPath, resolvedAssemblyHash = graph.RuntimeBridge.Hash,
+                    item.TargetFramework, item.RuntimeCompatibility, item.Trust,
+                }).ToArray(),
+        });
+
     public static void Publish(VerifiedPackageGraph graph, string lockPath,
         string outputRoot, string runtimeBridgePath, bool publishLock)
     {
@@ -24,16 +41,17 @@ internal static class PackageGenerationPublisher
         var artifacts = graph.Lock.Packages.SelectMany(package => package.Artifacts).ToArray();
         var common = new { schemaVersion = 1, projectId = graph.Lock.ProjectId,
             projectHash = graph.Lock.ProjectHash, graphHash = graph.Lock.GraphHash };
+        // Runtime checks the two locks byte-for-byte. Preserve the project's
+        // actual encoding on refresh, including a Windows checkout's line ends.
+        var lockBytes = publishLock ? CanonicalJson.Serialize(graph.Lock) : File.ReadAllBytes(lockPath);
+        if (!publishLock && !JsonNode.DeepEquals(JsonNode.Parse(lockBytes),
+                JsonSerializer.SerializeToNode(graph.Lock, CanonicalJson.SerializerOptions)))
+            throw new PackageResolutionException("Package.Generation.InputsChanged", lockPath,
+                "The project lock changed after verification.");
         var files = new Dictionary<string, byte[]>(StringComparer.Ordinal)
         {
-            ["SagaPackage.lock"] = CanonicalJson.Serialize(graph.Lock),
-            ["csharp_references_v1.json"] = CanonicalJson.Serialize(new
-            {
-                common.schemaVersion, common.projectId, common.projectHash,
-                common.graphHash,
-                references = artifacts.Where(item => item.Kind == "managedReference")
-                    .OrderBy(item => item.ArtifactId, StringComparer.Ordinal).ToArray(),
-            }),
+            ["SagaPackage.lock"] = lockBytes,
+            ["csharp_references_v1.json"] = ReferenceManifest(graph),
         };
         var surfaces = artifacts.Where(item => item.Kind == "apiSurface")
             .OrderBy(item => item.ArtifactId, StringComparer.Ordinal).ToArray();
@@ -83,13 +101,17 @@ internal static class PackageGenerationPublisher
                         "Staged package generation hash verification failed.");
                 InjectFailure($"after-write-{++writeIndex}");
             }
-            VerifyRuntimeBridgePublicationInput(graph, runtimeBridgePath);
             LocalDataPackage.CheckSources(graph);
             InjectFailure("before-generation-publish");
             var finalGeneration = Path.Combine(root, "generations", GenerationPaths.DirectoryName(generationId));
             Directory.CreateDirectory(Path.GetDirectoryName(finalGeneration)!);
             if (!Directory.Exists(finalGeneration)) Directory.Move(staging, finalGeneration);
             else VerifyExistingGeneration(finalGeneration, files);
+            VerifyRuntimeBridgePublicationInput(graph, runtimeBridgePath);
+            if (!publishLock && (!File.Exists(lockPath) ||
+                !File.ReadAllBytes(lockPath).AsSpan().SequenceEqual(files["SagaPackage.lock"])))
+                throw new PackageResolutionException("Package.Generation.InputsChanged", lockPath,
+                    "The project lock changed before publication. Verify it and retry.");
             if (publishLock)
             {
                 AtomicWrite(lockPath, files["SagaPackage.lock"]);
@@ -223,13 +245,11 @@ internal static class PackageGenerationPublisher
     private static void VerifyRuntimeBridgePublicationInput(
         VerifiedPackageGraph graph, string runtimeBridgePath)
     {
-        var locked = graph.Lock.Packages.SelectMany(item => item.Artifacts)
-            .Single(item => item.Kind == "managedReference");
         if (graph.RuntimeBridge.Bytes.Length == 0 ||
-            CanonicalJson.Hash(graph.RuntimeBridge.Bytes) != locked.ResolvedAssemblyHash)
+            CanonicalJson.Hash(graph.RuntimeBridge.Bytes) != graph.RuntimeBridge.Hash)
             throw new PackageResolutionException(
                 "Package.Resolve.RuntimeBridgeDependencyMismatch", runtimeBridgePath,
-                "Verified RuntimeBridge bytes do not match the resolved graph.");
+                "RuntimeBridge bytes changed after the toolchain snapshot was taken.");
         string currentHash;
         try { currentHash = CanonicalJson.HashFile(runtimeBridgePath); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

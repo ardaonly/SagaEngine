@@ -1,6 +1,6 @@
 {
   "engineVersion": "0.0.11",
-  "graphHash": "sha256:b36f7eb8f280c9a63ce6f17c7a0c689ea8f6eb3f340d3f9b7b0a311d2e8b29bd",
+  "graphHash": "sha256:fba28b3976e2553fe6a6f98149e1c5ae30c364ea6eec740dcabce9601596d3e4",
   "intentHash": "sha256:19147503682f4812c00f4f4a7701604bbc49717a7820a49668624a4b77c2214c",
   "packages": [
     {
@@ -10,7 +10,6 @@
           "artifactId": "com.saga.gameplay.foundation.analyzer-policy",
           "distributionPath": "Packages/com.saga.gameplay.foundation/0.0.11/analyzers/gameplay.highlevel.rules.json",
           "kind": "analyzer",
-          "resolvedAssemblyHash": "",
           "resolvedAssemblyLogicalPath": "",
           "runtimeCompatibility": "",
           "targetFramework": "",
@@ -21,7 +20,6 @@
           "artifactId": "com.saga.gameplay.foundation.api-surface",
           "distributionPath": "Packages/com.saga.gameplay.foundation/0.0.11/api/gameplay.highlevel.surface.json",
           "kind": "apiSurface",
-          "resolvedAssemblyHash": "",
           "resolvedAssemblyLogicalPath": "",
           "runtimeCompatibility": "",
           "targetFramework": "",
@@ -32,7 +30,6 @@
           "artifactId": "com.saga.gameplay.foundation.managed-reference",
           "distributionPath": "Packages/com.saga.gameplay.foundation/0.0.11/managed/gameplay.highlevel.reference.json",
           "kind": "managedReference",
-          "resolvedAssemblyHash": "sha256:fa8c34b6082a847a2baf5b95b1623e6b91dc682d711b95a420e615bf03e014e3",
           "resolvedAssemblyLogicalPath": "references/com.saga.gameplay.foundation.managed-reference/SagaScript.RuntimeBridge.dll",
           "runtimeCompatibility": "0.0.11",
           "targetFramework": "net10.0",
@@ -57,7 +54,6 @@
           "artifactId": "com.saga.net.highlevel-api-surface",
           "distributionPath": "Packages/com.saga.net/0.0.11/api/net.highlevel.surface.json",
           "kind": "apiSurface",
-          "resolvedAssemblyHash": "",
           "resolvedAssemblyLogicalPath": "",
           "runtimeCompatibility": "",
           "targetFramework": "",
@@ -78,5 +74,5 @@
   ],
   "projectHash": "sha256:b33c9f686c6294689c8c6690415fd3caa91b49e8c921af2f47b26e43b3d70e6f",
   "projectId": "c01e2a5b-7d3f-4a6e-9b81-5f2d0c4e8a17",
-  "schemaVersion": 1
+  "schemaVersion": 2
 }

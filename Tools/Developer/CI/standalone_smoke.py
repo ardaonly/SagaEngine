@@ -24,6 +24,7 @@ because a busy machine is enough to cause one. Standard library only; works on W
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -132,7 +133,23 @@ def select_packages(report: Report, args: argparse.Namespace, project_file: Path
         return report.check("packages", False, f"Cannot read SagaPackage.lock after refresh: {error}")
     if before != after:
         return report.check("packages", False, "generation-refresh changed the tracked SagaPackage.lock")
-    return report.check("packages", True, "package generation selected from the tracked lock")
+    try:
+        packages = json.loads(after)
+        if packages["schemaVersion"] != 2 or any(
+                "resolvedAssemblyHash" in artifact
+                for package in packages["packages"] for artifact in package["artifacts"]):
+            return report.check("packages", False, "Expected a v2 lock without per-build assembly hashes")
+        output = project / "Build/Packages"
+        current = json.loads((output / "manifests/current.json").read_bytes())
+        generation = (output / current["generationManifestPath"]).parent
+        reference, = json.loads((generation / "csharp_references_v1.json").read_bytes())["references"]
+        expected = args.runtime_bridge.read_bytes()
+        if (reference["resolvedAssemblyHash"] != "sha256:" + hashlib.sha256(expected).hexdigest() or
+                (generation / reference["resolvedAssemblyLogicalPath"]).read_bytes() != expected):
+            return report.check("packages", False, "Selected RuntimeBridge differs from the shipped assembly")
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        return report.check("packages", False, f"Invalid package generation: {error}")
+    return report.check("packages", True, "v2 lock unchanged and shipped RuntimeBridge verified")
 
 
 def load_launch(output: Path) -> tuple[list[str], dict, Path]:

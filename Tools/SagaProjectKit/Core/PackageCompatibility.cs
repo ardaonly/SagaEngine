@@ -4,6 +4,8 @@ namespace SagaProjectKit.Core;
 
 public static class PackageCompatibility
 {
-    // Change this with the package lock and managed bridge contract, independently of VERSION.
+    // Only a breaking change in the package/managed API requires a new contract.
+    // Keep the bridge assembly version and package descriptors in sync with it.
     public const string RuntimeVersion = "0.0.11";
+    public const int LockSchemaVersion = 2;
 }

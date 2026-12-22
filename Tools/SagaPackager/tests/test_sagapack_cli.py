@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import json
 import os
 import shutil
@@ -872,6 +873,7 @@ def test_lock_verify_rejects_stale_intent_and_corrupt_artifact_hash() -> None:
         assert corrupt.returncode == 1
         codes = [item["code"] for item in load(root / "corrupt.json")["diagnostics"]]
         assert "Package.Lock.ArtifactHashMismatch" in codes
+        assert "Package.Lock.InvalidGraphHash" in codes
 
         manifest = load(project / "StarterArena.sagaproj")
         manifest["dependencies"][0]["version"] = "0.0.10"
@@ -903,6 +905,54 @@ def test_lock_verify_names_a_project_change_that_keeps_its_dependencies() -> Non
         assert "Package.Lock.StaleIntent" not in codes
 
 
+def refresh_packages(project: Path, output: Path, bridge: Path) -> subprocess.CompletedProcess[str]:
+    return run_cli("generation-refresh", "--project", str(project / "StarterArena.sagaproj"),
+                   "--engine-root", str(REPO_ROOT), "--lock", str(output / "SagaPackage.lock"),
+                   "--generated-out", str(output / "generated"), "--runtime-bridge", str(bridge),
+                   "--out", str(output / "refresh.json"))
+
+
+def test_lock_upgrade_requires_a_verified_v1_graph() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = copy_starter(root)
+        output = root / "resolved"
+        assert run_resolve(project, REPO_ROOT, output).returncode == 0
+        lock = output / "SagaPackage.lock"
+        current = output / "generated/manifests/current.json"
+        selected = current.read_bytes()
+        expected = lock.read_bytes()
+        legacy = load(lock)
+        legacy["schemaVersion"] = 1
+        for package in legacy["packages"]:
+            for artifact in package["artifacts"]:
+                artifact["resolvedAssemblyHash"] = (
+                    "sha256:" + "1" * 64 if artifact["kind"] == "managedReference" else "")
+        graph = {key: legacy[key] for key in ("engineVersion", "intentHash", "packages")}
+        canonical = json.dumps(graph, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+        legacy["graphHash"] = "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
+        write_json(lock, legacy)
+        original = lock.read_bytes()
+        report = output / "verify.json"
+        assert run_lock_verify(project, REPO_ROOT, lock, report).returncode == 1
+        assert [d["code"] for d in load(report)["diagnostics"]] == ["Package.Lock.UpgradeRequired"]
+        assert refresh_packages(project, output, RUNTIME_BRIDGE_ASSEMBLY).returncode == 1
+        assert lock.read_bytes() == original and current.read_bytes() == selected
+
+        legacy["graphHash"] = "sha256:" + "0" * 64
+        write_json(lock, legacy)
+        assert run_lock_verify(project, REPO_ROOT, lock, report).returncode == 1
+        assert "Package.Lock.InvalidGraphHash" in {d["code"] for d in load(report)["diagnostics"]}
+        legacy["schemaVersion"] = 3
+        write_json(lock, legacy)
+        assert run_lock_verify(project, REPO_ROOT, lock, report).returncode == 1
+        assert "Package.Lock.SchemaOrEngineMismatch" in {d["code"] for d in load(report)["diagnostics"]}
+
+        lock.write_bytes(original)
+        assert run_resolve(project, REPO_ROOT, output).returncode == 0
+        assert lock.read_bytes() == expected and current.read_bytes() == selected
+
+
 def test_lock_verify_rejects_mismatched_selected_generation() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -915,22 +965,47 @@ def test_lock_verify_rejects_mismatched_selected_generation() -> None:
         second = root / "second"
         assert run_resolve(project, REPO_ROOT, first, first_bridge).returncode == 0
         assert run_resolve(project, REPO_ROOT, second, second_bridge).returncode == 0
+        lock = first / "SagaPackage.lock"
+        original = lock.read_bytes()
+        assert original == (second / "SagaPackage.lock").read_bytes()
+        assert load(lock)["schemaVersion"] == 2 and b"resolvedAssemblyHash" not in original
+        current_path = first / "generated/manifests/current.json"
+        previous = current_path.read_bytes()
+        alternate = load(second / "generated/manifests/current.json")
+        assert alternate["generationId"] != load(current_path)["generationId"]
+        assert alternate["graphHash"] == load(current_path)["graphHash"]
 
         mismatch_report = root / "mismatch.json"
         mismatch = run_lock_verify(project, REPO_ROOT, first / "SagaPackage.lock", mismatch_report,
                                    second / "generated", first_bridge)
         assert mismatch.returncode == 1
         codes = [item["code"] for item in load(mismatch_report)["diagnostics"]]
-        assert "Package.Generation.TrackedLockMismatch" in codes
+        assert "Package.Generation.TrackedLockMismatch" not in codes
         assert "Package.Generation.RuntimeBridgeMismatch" in codes
 
-        current_path = first / "generated/manifests/current.json"
+        broken = root / "broken.dll"
+        broken.write_bytes(b"invalid image")
+        for bridge, code in [(broken, "Package.Resolve.RuntimeBridgeInvalid"),
+                             (CLI_ASSEMBLY, "Package.Resolve.RuntimeBridgeIncompatible")]:
+            assert refresh_packages(project, first, bridge).returncode == 1
+            assert code in {d["code"] for d in load(first / "refresh.json")["diagnostics"]}
+            assert current_path.read_bytes() == previous and lock.read_bytes() == original
+
+        assert refresh_packages(project, first, second_bridge).returncode == 0
+        assert lock.read_bytes() == original and load(current_path) == alternate
+        assert run_lock_verify(project, REPO_ROOT, lock, root / "refreshed.json",
+                               first / "generated", second_bridge).returncode == 0
+        generation = (first / "generated" / alternate["generationManifestPath"]).parent
+        reference, = load(generation / "csharp_references_v1.json")["references"]
+        assert reference["resolvedAssemblyHash"] == "sha256:" + hashlib.sha256(second_bridge.read_bytes()).hexdigest()
+        assert (generation / reference["resolvedAssemblyLogicalPath"]).read_bytes() == second_bridge.read_bytes()
+
         current = load(current_path)
         current["generationManifestHash"] = "sha256:" + "0" * 64
         write_json(current_path, current)
         tampered_report = root / "tampered.json"
         tampered = run_lock_verify(project, REPO_ROOT, first / "SagaPackage.lock", tampered_report,
-                                   first / "generated", first_bridge)
+                                   first / "generated", second_bridge)
         assert tampered.returncode == 1
         tampered_codes = [item["code"] for item in load(tampered_report)["diagnostics"]]
         assert "Package.Generation.ManifestHashMismatch" in tampered_codes
@@ -1515,6 +1590,7 @@ def run_all() -> None:
         test_package_resolution_is_offline_and_deterministic_across_roots,
         test_lock_verify_rejects_stale_intent_and_corrupt_artifact_hash,
         test_lock_verify_names_a_project_change_that_keeps_its_dependencies,
+        test_lock_upgrade_requires_a_verified_v1_graph,
         test_lock_verify_rejects_mismatched_selected_generation,
         test_runtime_bridge_mutation_before_generation_publish_preserves_current,
         test_resolution_rejects_missing_artifacts_modules_and_provenance_gaps,

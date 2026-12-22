@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -34,7 +36,6 @@ internal sealed record LockedArtifact
     public string DistributionPath { get; init; } = "";
     public string ArtifactHash { get; init; } = "";
     public string ResolvedAssemblyLogicalPath { get; init; } = "";
-    public string ResolvedAssemblyHash { get; init; } = "";
     public string TargetFramework { get; init; } = "";
     public string RuntimeCompatibility { get; init; } = "";
     public string Trust { get; init; } = "";
@@ -55,7 +56,7 @@ internal sealed record LockedPackage
 
 internal sealed record SagaPackageLock
 {
-    public int SchemaVersion { get; init; } = 1;
+    public int SchemaVersion { get; init; } = PackageCompatibility.LockSchemaVersion;
     public string EngineVersion { get; init; } = PackageCompatibility.RuntimeVersion;
     public string ProjectId { get; init; } = "";
     public string ProjectHash { get; init; } = "";
@@ -74,6 +75,7 @@ internal sealed record PackageResolutionReport
     public string ProjectHash { get; init; } = "";
     public string IntentHash { get; init; } = "";
     public string GraphHash { get; init; } = "";
+    public string RuntimeBridgeHash { get; init; } = "";
     public string LockPath { get; init; } = "";
     public string GeneratedOutputRoot { get; init; } = "";
     public IReadOnlyList<SagaProjectKit.Core.ProjectDiagnostic> Diagnostics { get; init; } = [];
@@ -204,7 +206,8 @@ internal static class PackageResolutionService
             return verified with { Command = "generation-refresh" };
         var graph = BuildGraph(projectInput, engineRoot, runtimeBridgePath);
         if (!graph.Passed || graph.Lock.GraphHash != verified.GraphHash ||
-            graph.Lock.ProjectHash != verified.ProjectHash)
+            graph.Lock.ProjectHash != verified.ProjectHash ||
+            graph.RuntimeBridge.Hash != verified.RuntimeBridgeHash)
             return Report("generation-refresh", graph, lockPath, generatedOutputRoot,
                 [.. graph.Diagnostics, Error("Package.Generation.InputsChanged", projectInput,
                     "The project or its packages changed after verification.")]);
@@ -246,20 +249,16 @@ internal static class PackageResolutionService
         {
             try
             {
-                existing = JsonSerializer.Deserialize<SagaPackageLock>(File.ReadAllBytes(lockPath), Options);
+                existing = ReadLock(lockPath, graph, diagnostics);
             }
-            catch (JsonException exception)
+            catch (Exception exception) when (exception is JsonException or IOException or
+                InvalidOperationException or UnauthorizedAccessException or FormatException or ArgumentException)
             {
                 diagnostics.Add(Error("Package.Lock.ParseFailed", lockPath, exception.Message));
             }
         }
         if (existing is not null)
         {
-            if (existing.SchemaVersion != 1 || existing.EngineVersion != EngineVersion)
-            {
-                diagnostics.Add(Error("Package.Lock.SchemaOrEngineMismatch", lockPath,
-                    "Lock schemaVersion must be 1 and engineVersion must be exactly 0.0.11."));
-            }
             if (existing.ProjectId != graph.Lock.ProjectId || existing.IntentHash != graph.Lock.IntentHash)
             {
                 diagnostics.Add(Error("Package.Lock.StaleIntent", lockPath,
@@ -308,9 +307,71 @@ internal static class PackageResolutionService
                     "Locked package graph does not match the verified dependency graph."));
             }
         }
-        if (!string.IsNullOrWhiteSpace(generatedOutputRoot))
+        if (!string.IsNullOrWhiteSpace(generatedOutputRoot) && graph.Passed)
             ValidateSelectedGeneration(generatedOutputRoot, lockPath, existing, graph, diagnostics);
         return Report("lock-verify", graph, lockPath, generatedOutputRoot, Sort(diagnostics));
+    }
+
+    private static string DependencyHash(string intentHash, object packages) =>
+        CanonicalJson.Hash(CanonicalJson.Serialize(new { engineVersion = EngineVersion, intentHash, packages }));
+
+    // Migration is a reviewed change of the lock file. Verification and
+    // generation-refresh never write it. Project local data must still match.
+    private static SagaPackageLock? ReadLock(string path, VerifiedPackageGraph graph,
+        List<ProjectDiagnostic> diagnostics)
+    {
+        var bytes = File.ReadAllBytes(path);
+        var root = JsonNode.Parse(bytes)?.AsObject() ?? throw new JsonException("Empty package lock.");
+        var schema = root["schemaVersion"]?.GetValue<int>();
+        if (schema is not (1 or PackageCompatibility.LockSchemaVersion) ||
+            root["engineVersion"]?.GetValue<string>() != EngineVersion)
+        {
+            diagnostics.Add(Error("Package.Lock.SchemaOrEngineMismatch", path,
+                $"Unsupported lock schema or package contract. Expected v{PackageCompatibility.LockSchemaVersion} for {EngineVersion}."));
+            return null;
+        }
+
+        var packages = root["packages"]?.AsArray() ?? throw new JsonException("Missing packages.");
+        var intent = root["intentHash"]?.GetValue<string>() ?? throw new JsonException("Missing intent.");
+        var storedHash = root["graphHash"]?.GetValue<string>();
+        if (storedHash != DependencyHash(intent, packages))
+        {
+            diagnostics.Add(Error("Package.Lock.InvalidGraphHash", path,
+                "The stored graph hash does not match the lock's own package records."));
+            if (schema == 1) return null;
+        }
+
+        if (schema == 1)
+        {
+            // Verify the old graph above before projecting it into v2. Only
+            // the per-build assembly hashes are retired from package records.
+            foreach (var package in packages)
+            {
+                var artifacts = package?["artifacts"]?.AsArray() ?? throw new JsonException("Missing artifacts.");
+                foreach (var item in artifacts)
+                {
+                    var artifact = item?.AsObject() ?? throw new JsonException("Missing artifact.");
+                    var pin = artifact["resolvedAssemblyHash"]?.GetValue<string>();
+                    if (artifact["kind"]?.GetValue<string>() == "managedReference"
+                        ? pin is null || !IsHash(pin) : pin != "")
+                        throw new JsonException("Invalid v1 assembly pin.");
+                    artifact.Remove("resolvedAssemblyHash");
+                }
+            }
+            root["schemaVersion"] = PackageCompatibility.LockSchemaVersion;
+            root["graphHash"] = DependencyHash(intent, packages);
+            diagnostics.Add(Error("Package.Lock.UpgradeRequired", path,
+                $"Lock v1 needs v2. Graph {storedHash} -> {graph.Lock.GraphHash}. " +
+                "Review the candidate with resolve-candidate, then resolve to upgrade. " +
+                "RuntimeBridge bytes are pinned by the generated C# references."));
+        }
+
+        var result = root.Deserialize<SagaPackageLock>(Options) ?? throw new JsonException("Empty lock.");
+        if (!JsonNode.DeepEquals(root, JsonSerializer.SerializeToNode(result, Options)) ||
+            result.Packages.Any(p => p is null || p.Artifacts is null ||
+                p.Artifacts.Any(a => a is null || string.IsNullOrWhiteSpace(a.ArtifactId))))
+            throw new JsonException("The package lock has unknown, missing or invalid fields.");
+        return result;
     }
 
     public static VerifiedPackageGraph BuildGraph(string projectInput, string engineRoot,
@@ -367,12 +428,7 @@ internal static class PackageResolutionService
                 Modules = item.Modules.OrderBy(module => module, StringComparer.Ordinal).ToArray(),
             }).ToArray() ?? [];
         var intentHash = CanonicalJson.Hash(CanonicalJson.Serialize(intentPayload));
-        var graphHash = CanonicalJson.Hash(CanonicalJson.Serialize(new
-        {
-            engineVersion = EngineVersion,
-            intentHash,
-            packages = orderedPackages,
-        }));
+        var graphHash = DependencyHash(intentHash, orderedPackages);
         return new VerifiedPackageGraph
         {
             Project = project,
@@ -399,8 +455,20 @@ internal static class PackageResolutionService
         {
             var fullPath = Path.GetFullPath(runtimeBridgePath);
             var bytes = File.ReadAllBytes(fullPath);
-            if (bytes.Length == 0)
-                throw new InvalidOperationException("The resolved RuntimeBridge assembly is empty.");
+            // Inspect metadata without loading or executing the supplied assembly.
+            using var stream = new MemoryStream(bytes, writable: false);
+            using var image = new PEReader(stream);
+            if (!image.HasMetadata)
+                throw new BadImageFormatException("RuntimeBridge has no managed metadata.");
+            var metadata = image.GetMetadataReader();
+            var assembly = metadata.GetAssemblyDefinition();
+            if (metadata.GetString(assembly.Name) != "SagaScript.RuntimeBridge" ||
+                assembly.Version != new Version(EngineVersion + ".0"))
+            {
+                diagnostics.Add(Error("Package.Resolve.RuntimeBridgeIncompatible", runtimeBridgePath,
+                    $"Expected SagaScript.RuntimeBridge for package contract {EngineVersion}."));
+                return new();
+            }
             return new VerifiedRuntimeBridge
             {
                 SourcePath = fullPath,
@@ -408,7 +476,8 @@ internal static class PackageResolutionService
                 Hash = CanonicalJson.Hash(bytes),
             };
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+            BadImageFormatException or InvalidOperationException or ArgumentException)
         {
             diagnostics.Add(Error("Package.Resolve.RuntimeBridgeInvalid", runtimeBridgePath, exception.Message));
             return new();
@@ -544,72 +613,22 @@ internal static class PackageResolutionService
         if (!File.Exists(generationLockPath)) return;
         var trackedBytes = File.ReadAllBytes(trackedLockPath);
         var generationLockBytes = File.ReadAllBytes(generationLockPath);
-        if (!CanonicalJsonEquivalent(trackedBytes, generationLockBytes))
+        if (!trackedBytes.AsSpan().SequenceEqual(generationLockBytes))
             diagnostics.Add(Error("Package.Generation.TrackedLockMismatch", generationLockPath,
-                "Tracked and selected-generation SagaPackage.lock bytes are not canonically identical."));
+                "Tracked lock differs from the selected generation."));
 
-        SagaPackageLock? generationLock = null;
-        try
-        {
-            generationLock = JsonSerializer.Deserialize<SagaPackageLock>(generationLockBytes, Options);
-        }
-        catch (JsonException exception)
-        {
-            diagnostics.Add(Error("Package.Generation.LockInvalid", generationLockPath, exception.Message));
-        }
-        if (generationLock is null) return;
-        if (generationLock.GraphHash != trackedLock.GraphHash || generationLock.ProjectId != trackedLock.ProjectId ||
-            generationLock.ProjectHash != trackedLock.ProjectHash)
-            diagnostics.Add(Error("Package.Generation.TrackedLockMismatch", generationLockPath,
-                "Tracked and generation lock graph/project identities differ."));
-
-        var trackedBridge = trackedLock.Packages.SelectMany(item => item.Artifacts)
+        // The trusted toolchain supplies the binary. Check both its immutable
+        // copy and the exact reference metadata used by the script compiler.
+        var bridge = graph.Lock.Packages.SelectMany(package => package.Artifacts)
             .SingleOrDefault(item => item.Kind == "managedReference");
-        var generationBridge = generationLock.Packages.SelectMany(item => item.Artifacts)
-            .SingleOrDefault(item => item.Kind == "managedReference");
-        if (trackedBridge is null || generationBridge is null ||
-            trackedBridge.ResolvedAssemblyHash != generationBridge.ResolvedAssemblyHash ||
-            trackedBridge.ResolvedAssemblyLogicalPath != generationBridge.ResolvedAssemblyLogicalPath)
-        {
-            diagnostics.Add(Error("Package.Generation.RuntimeBridgeMismatch", generationLockPath,
-                "Tracked and generation lock RuntimeBridge identities differ."));
-            return;
-        }
-        if (!entries.TryGetValue(trackedBridge.ResolvedAssemblyLogicalPath, out var bridgeEntry) ||
-            bridgeEntry.Hash != trackedBridge.ResolvedAssemblyHash)
-            diagnostics.Add(Error("Package.Generation.RuntimeBridgeMismatch", trackedBridge.ResolvedAssemblyLogicalPath,
-                "Selected generation RuntimeBridge hash does not match the tracked lock."));
-
-        var referencePath = Path.Combine(generationRoot, "csharp_references_v1.json");
-        try
-        {
-            using var references = JsonDocument.Parse(File.ReadAllBytes(referencePath));
-            var reference = references.RootElement.GetProperty("references").EnumerateArray()
-                .Single(item => item.GetProperty("artifactId").GetString() == trackedBridge.ArtifactId);
-            if (reference.GetProperty("resolvedAssemblyHash").GetString() != trackedBridge.ResolvedAssemblyHash ||
-                reference.GetProperty("resolvedAssemblyLogicalPath").GetString() != trackedBridge.ResolvedAssemblyLogicalPath)
-                diagnostics.Add(Error("Package.Generation.RuntimeBridgeMismatch", referencePath,
-                    "C# reference manifest RuntimeBridge identity differs from the tracked lock."));
-        }
-        catch (Exception exception) when (exception is IOException or JsonException or InvalidOperationException or KeyNotFoundException)
-        {
-            diagnostics.Add(Error("Package.Generation.ReferenceManifestInvalid", referencePath, exception.Message));
-        }
-    }
-
-    private static bool CanonicalJsonEquivalent(byte[] left, byte[] right)
-    {
-        try
-        {
-            var leftNode = JsonNode.Parse(left);
-            var rightNode = JsonNode.Parse(right);
-            return leftNode is not null && rightNode is not null &&
-                   CanonicalJson.Serialize(leftNode).SequenceEqual(CanonicalJson.Serialize(rightNode));
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
+        if (bridge is null || !entries.TryGetValue(bridge.ResolvedAssemblyLogicalPath, out var binary) ||
+            binary.Hash != graph.RuntimeBridge.Hash)
+            diagnostics.Add(Error("Package.Generation.RuntimeBridgeMismatch", manifestPath,
+                "The selected generation uses a different RuntimeBridge. Refresh the generation."));
+        if (!entries.TryGetValue("csharp_references_v1.json", out var reference) ||
+            reference.Hash != CanonicalJson.Hash(PackageGenerationPublisher.ReferenceManifest(graph)))
+            diagnostics.Add(Error("Package.Generation.RuntimeBridgeMismatch", manifestPath,
+                "The C# reference manifest does not describe this engine's RuntimeBridge."));
     }
 
     private static bool TryResolveContained(string root, string relative, out string fullPath)
@@ -637,7 +656,7 @@ internal static class PackageResolutionService
         if (intent.Version != EngineVersion)
         {
             diagnostics.Add(Error("Package.Resolve.VersionMismatch", intent.PackageId,
-                "Built-in packages require exact engine version 0.0.11."));
+                $"Built-in packages require contract version {EngineVersion}."));
             return;
         }
         var manifestPath = Path.Combine(distributionRoot, "Packages", intent.PackageId, intent.Version, "package.json");
@@ -803,7 +822,6 @@ internal static class PackageResolutionService
                 }
             }
             var resolvedAssemblyPath = "";
-            var resolvedAssemblyHash = "";
             var targetFramework = "";
             var runtimeCompatibility = "";
             if (artifact.Kind == "managedReference")
@@ -821,7 +839,6 @@ internal static class PackageResolutionService
                     if (runtimeBridge.Bytes.Length == 0 || string.IsNullOrWhiteSpace(runtimeBridge.Hash))
                         throw new InvalidOperationException("The resolved runtime bridge assembly is missing.");
                     resolvedAssemblyPath = $"references/{artifact.ArtifactId}/{assemblyName}.dll";
-                    resolvedAssemblyHash = runtimeBridge.Hash;
                 }
                 catch (Exception exception) when (exception is JsonException or InvalidOperationException or KeyNotFoundException)
                 {
@@ -836,7 +853,6 @@ internal static class PackageResolutionService
                 DistributionPath = Normalize(artifact.Path),
                 ArtifactHash = CanonicalJson.HashFile(fullPath),
                 ResolvedAssemblyLogicalPath = resolvedAssemblyPath,
-                ResolvedAssemblyHash = resolvedAssemblyHash,
                 TargetFramework = targetFramework,
                 RuntimeCompatibility = runtimeCompatibility,
                 Trust = manifest.Trust,
@@ -889,107 +905,6 @@ internal static class PackageResolutionService
         }
     }
 
-    private static byte[] BuildApiOwnershipCatalog(VerifiedPackageGraph graph)
-    {
-        var entries = new List<object>();
-        foreach (var package in graph.Lock.Packages
-                     .OrderBy(item => item.PackageId, StringComparer.Ordinal))
-        {
-            if (package.Trust == LocalDataPackage.Trust) continue;
-            var packageManifestPath = Path.Combine(graph.DistributionRoot,
-                "Packages", package.PackageId, package.Version, "package.json");
-            var manifest = JsonSerializer.Deserialize<BuiltinPackageManifest>(
-                File.ReadAllBytes(packageManifestPath), Options)
-                ?? throw new PackageResolutionException(
-                    "Package.Ownership.ManifestInvalid", packageManifestPath,
-                    "Package manifest could not be loaded for API ownership.");
-            foreach (var artifact in manifest.Artifacts
-                         .Where(item => item.Kind == "apiSurface")
-                         .OrderBy(item => item.ArtifactId, StringComparer.Ordinal))
-            {
-                var descriptorPath = Path.Combine(
-                    graph.DistributionRoot, artifact.Path);
-                using var descriptor = JsonDocument.Parse(
-                    File.ReadAllBytes(descriptorPath));
-                var root = descriptor.RootElement;
-                var module = root.GetProperty("module").GetString() ?? "";
-                var surface = root.GetProperty("surfaceId").GetString() ?? "";
-                var enabled = package.Modules.Contains(module,
-                    StringComparer.Ordinal);
-                foreach (var api in root.GetProperty("apis").EnumerateArray())
-                {
-                    var documentationId = api.TryGetProperty(
-                        "documentationId", out var documentation)
-                        ? documentation.GetString() ?? "" : "";
-                    if (string.IsNullOrWhiteSpace(documentationId))
-                        throw new PackageResolutionException(
-                            "Package.Ownership.DocumentationIdMissing",
-                            descriptorPath,
-                            "Every package-owned API requires an explicit Roslyn documentation ID.");
-                    entries.Add(new
-                    {
-                        documentationId,
-                        apiId = api.GetProperty("apiId").GetString() ?? "",
-                        surface,
-                        module,
-                        packageId = package.PackageId,
-                        packageVersion = package.Version,
-                        capability = api.GetProperty("capability").GetString() ?? "",
-                        projection = api.GetProperty("blockProjection").GetString() ?? "",
-                        enabled,
-                    });
-                }
-            }
-        }
-        return CanonicalJson.Serialize(new
-        {
-            schemaVersion = 1,
-            projectId = graph.Lock.ProjectId,
-            projectHash = graph.Lock.ProjectHash,
-            graphHash = graph.Lock.GraphHash,
-            generationIdentity = graph.Lock.GraphHash,
-            symbols = entries,
-        });
-    }
-
-    private static void VerifyRuntimeBridgePublicationInput(VerifiedPackageGraph graph, string runtimeBridgePath)
-    {
-        var lockedBridge = graph.Lock.Packages.SelectMany(item => item.Artifacts)
-            .Single(item => item.Kind == "managedReference");
-        if (graph.RuntimeBridge.Bytes.Length == 0 ||
-            CanonicalJson.Hash(graph.RuntimeBridge.Bytes) != lockedBridge.ResolvedAssemblyHash)
-            throw new PackageResolutionException("Package.Resolve.RuntimeBridgeDependencyMismatch",
-                runtimeBridgePath, "Verified RuntimeBridge bytes do not match the resolved graph.");
-        string currentHash;
-        try
-        {
-            currentHash = CanonicalJson.HashFile(runtimeBridgePath);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            throw new PackageResolutionException("Package.Resolve.RuntimeBridgeStale",
-                runtimeBridgePath, exception.Message);
-        }
-        if (currentHash != graph.RuntimeBridge.Hash)
-            throw new PackageResolutionException("Package.Resolve.RuntimeBridgeStale", runtimeBridgePath,
-                "RuntimeBridge source changed after graph verification; no generation was published.");
-    }
-
-    private static void WaitForRuntimeBridgePublicationBarrier()
-    {
-        var barrier = Environment.GetEnvironmentVariable("SAGAPACK_RUNTIME_BRIDGE_BARRIER");
-        if (string.IsNullOrWhiteSpace(barrier)) return;
-        File.WriteAllText(barrier + ".reached", "reached\n");
-        var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (!File.Exists(barrier + ".release"))
-        {
-            if (DateTime.UtcNow >= deadline)
-                throw new PackageResolutionException("Package.Resolve.PublicationBarrierTimeout", barrier,
-                    "RuntimeBridge publication test barrier timed out.");
-            Thread.Sleep(10);
-        }
-    }
-
     private static PackageResolutionReport Report(string command, VerifiedPackageGraph graph,
         string lockPath, string generatedRoot, IEnumerable<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
     {
@@ -1002,6 +917,7 @@ internal static class PackageResolutionService
             ProjectHash = graph.Lock.ProjectHash,
             IntentHash = graph.Lock.IntentHash,
             GraphHash = graph.Lock.GraphHash,
+            RuntimeBridgeHash = graph.RuntimeBridge.Hash,
             LockPath = Normalize(lockPath),
             GeneratedOutputRoot = Normalize(generatedRoot),
             Diagnostics = sorted,

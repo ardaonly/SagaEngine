@@ -60,7 +60,8 @@ internal static class PackageInspectionService
         var modules = new List<PackageModuleCatalogEntry>();
         if (verification.Status == "Passed" && (!graph.Passed ||
             graph.Lock.GraphHash != verification.GraphHash ||
-            graph.Lock.ProjectHash != verification.ProjectHash))
+            graph.Lock.ProjectHash != verification.ProjectHash ||
+            graph.RuntimeBridge.Hash != verification.RuntimeBridgeHash))
             diagnostics.Add(new ProjectDiagnostic
             {
                 Code = "Package.Inspect.InputsChanged", Path = projectInput,
