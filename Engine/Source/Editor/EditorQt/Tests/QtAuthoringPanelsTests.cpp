@@ -2546,7 +2546,7 @@ TEST(QtAuthoringPanelsTests, PackagesPanelRendersVerifiedPermanentCatalogState)
     panel.SetWorkflow(&workflow);
     panel.OnInit();
     EXPECT_EQ(panel.GetPanelId(), "saga.panel.packages");
-    auto* tree = panel.Widget()->findChild<QTreeWidget*>();
+    auto* tree = panel.Widget()->findChild<QTreeWidget*>(QStringLiteral("PackageModuleTable"));
     ASSERT_NE(tree, nullptr);
     ASSERT_EQ(tree->topLevelItemCount(), 2);
     EXPECT_EQ(tree->topLevelItem(0)->text(3), "Enabled");

@@ -690,6 +690,7 @@ PackageWorkflowResult PackageModuleWorkflow::Prepare(
                 stale ? "Module usage inputs changed." : usage.message, {}};
         }
         active->review.usageImpact = usage.usages;
+        active->review.usageLocations = usage.locations;
         for (const auto& location : usage.locations)
         {
             active->review.usageImpact.push_back(

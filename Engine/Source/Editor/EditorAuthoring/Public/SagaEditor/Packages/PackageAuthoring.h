@@ -96,6 +96,26 @@ private:
     std::string generationId_;
 };
 
+struct PackageUsageLocation final
+{
+    std::filesystem::path sourcePath;
+    std::uint64_t startByte = 0;
+    std::uint64_t endByte = 0;
+    int startLine = 0;
+    int startColumn = 0;
+    int endLine = 0;
+    int endColumn = 0;
+    std::string containingType;
+    std::string containingBehavior;
+    std::string documentationId;
+    std::string apiId;
+    std::string surface;
+    std::string module;
+    std::string packageId;
+
+    bool operator==(const PackageUsageLocation&) const = default;
+};
+
 struct PackageTransactionReview final
 {
     std::string transactionId;
@@ -115,6 +135,8 @@ struct PackageTransactionReview final
     std::string trust;
     bool offline = false;
     std::vector<std::string> usageImpact;
+    /// Where saved scripts still use the module, for a blocked removal.
+    std::vector<PackageUsageLocation> usageLocations;
     std::vector<std::string> refreshPlan;
     bool stale = false;
     bool blocked = false;
@@ -188,26 +210,6 @@ struct PackageWorkflowCapture final
     std::vector<std::pair<std::filesystem::path, std::string>> savedSources;
     std::vector<std::pair<std::filesystem::path, std::string>> references;
     bool derivedStateCurrent = true;
-};
-
-struct PackageUsageLocation final
-{
-    std::filesystem::path sourcePath;
-    std::uint64_t startByte = 0;
-    std::uint64_t endByte = 0;
-    int startLine = 0;
-    int startColumn = 0;
-    int endLine = 0;
-    int endColumn = 0;
-    std::string containingType;
-    std::string containingBehavior;
-    std::string documentationId;
-    std::string apiId;
-    std::string surface;
-    std::string module;
-    std::string packageId;
-
-    bool operator==(const PackageUsageLocation&) const = default;
 };
 
 struct PackageUsageAnalysis final

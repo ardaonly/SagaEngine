@@ -4,7 +4,9 @@
 
 #include "SagaEditor/Panels/IPanel.h"
 
+#include <functional>
 #include <memory>
+#include <string>
 
 namespace SagaEditor
 {
@@ -13,6 +15,7 @@ class PackageStateCatalog;
 class ProjectReadinessSession;
 class PackageModuleWorkflow;
 class PackageWorkflowController;
+struct PackageTransactionReview;
 
 class PackagesPanel final : public IPanel
 {
@@ -37,6 +40,12 @@ public:
     void Undo();
     void Redo();
     void Refresh();
+    /// Opens a project script at a one-based line, for a removal's references.
+    void SetOpenSourceHandler(std::function<void(const std::string& path, int line)> open);
+    /// Shows why a removal was blocked beside the package: each script that
+    /// still uses it, where, and Keep package. A blocked review from the
+    /// workflow lands here too.
+    void ShowRemovalReview(const PackageTransactionReview& review);
     /// Full Control adds the technical table and transaction history actions
     /// below the searchable catalog shared by all modes.
     void SetTechnicalDetails(bool technicalDetails);

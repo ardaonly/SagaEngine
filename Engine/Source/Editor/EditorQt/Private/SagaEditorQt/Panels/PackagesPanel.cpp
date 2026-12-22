@@ -26,7 +26,9 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QTextEdit>
+#include <QToolButton>
 #include <QTreeWidget>
+#include <QHeaderView>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -370,6 +372,13 @@ struct PackagesPanel::Impl
     QWidget* afterBox = nullptr;
     QLabel* afterPath = nullptr;
     QLabel* info = nullptr;
+    // A blocked removal, shown beside the package it is about.
+    QFrame* removal = nullptr;
+    QLabel* removalTitle = nullptr;
+    QTreeWidget* usageTable = nullptr;
+    QPushButton* reviewReferences = nullptr;
+    PackageWorkflowSelection removalFor;
+    std::function<void(const std::string&, int)> openSource;
     QPushButton* change = nullptr;
     QPushButton* rescan = nullptr;
     QLabel* localWarnings = nullptr;
@@ -609,6 +618,7 @@ struct PackagesPanel::Impl
         afterPath->setObjectName(QStringLiteral("PackageAfterAdding"));
         afterRow->addWidget(afterPath, 1);
         right->addWidget(afterBox);
+        BuildRemovalReview(right);
         rule();
         info = new QLabel(preview);
         info->setObjectName(QStringLiteral("PackageInfo"));
@@ -649,6 +659,7 @@ struct PackagesPanel::Impl
         layout->addWidget(technical, 1);
         technical->setVisible(technicalDetails);
         rows = new QTreeWidget(technical);
+        rows->setObjectName(QStringLiteral("PackageModuleTable"));
         rows->setAccessibleName(QStringLiteral("Packages"));
         rows->setHeaderLabels({"Package", "Version", "Module", "State",
             "Runtime", "Capabilities", "License", "Trust"});
@@ -725,8 +736,125 @@ struct PackagesPanel::Impl
         SyncActions();
     }
 
+    void BuildRemovalReview(QVBoxLayout* right)
+    {
+        auto* kicker = MakeKickerLabel(QStringLiteral("Removal review"), preview);
+        kicker->setObjectName(QStringLiteral("PackageRemovalKicker"));
+        removal = new QFrame(preview);
+        removal->setObjectName(QStringLiteral("PackageRemovalReview"));
+        auto* rows = new QVBoxLayout(removal);
+        rows->setContentsMargins(16, 14, 16, 14);
+        rows->setSpacing(8);
+        rows->addWidget(kicker);
+        auto* titleRow = new QHBoxLayout();
+        titleRow->setSpacing(8);
+        auto* warning = new QLabel(removal);
+        BindThemedIcon(warning, [warning](const QIcon& icon) { warning->setPixmap(icon.pixmap(16, 16)); },
+                       EditorIcon::Warning, EditorIconSurface::Theme, EditorIconColor::Category);
+        titleRow->addWidget(warning);
+        removalTitle = new QLabel(removal);
+        removalTitle->setObjectName(QStringLiteral("PackageRemovalTitle"));
+        titleRow->addWidget(removalTitle, 1);
+        rows->addLayout(titleRow);
+        auto* note = new QLabel(QStringLiteral("Replace these calls or keep the package. "
+                                               "Your project and lockfile are unchanged."), removal);
+        SetStyleRole(note, "muted");
+        note->setWordWrap(true);
+        rows->addWidget(note);
+        usageTable = new QTreeWidget(removal);
+        usageTable->setObjectName(QStringLiteral("PackageUsageTable"));
+        usageTable->setAccessibleName(QStringLiteral("Scripts that still use this package"));
+        usageTable->setHeaderLabels({QStringLiteral("Source"), QStringLiteral("Module"), QStringLiteral("Uses"),
+                                     QStringLiteral("Action")});
+        usageTable->setRootIsDecorated(false);
+        usageTable->setUniformRowHeights(true);
+        usageTable->setSelectionMode(QAbstractItemView::NoSelection);
+        usageTable->setFrameShape(QFrame::NoFrame);
+        rows->addWidget(usageTable);
+        auto* actions = new QHBoxLayout();
+        reviewReferences = new QPushButton(QStringLiteral("Review references"), removal);
+        reviewReferences->setObjectName(QStringLiteral("PackageReviewReferences"));
+        BindThemedIcon(reviewReferences, [this](const QIcon& icon) { reviewReferences->setIcon(icon); },
+                       EditorIcon::Search, EditorIconSurface::Theme, EditorIconColor::Mono);
+        actions->addWidget(reviewReferences);
+        actions->addStretch(1);
+        auto* keep = new QPushButton(QStringLiteral("Keep package"), removal);
+        keep->setObjectName(QStringLiteral("PackageKeep"));
+        actions->addWidget(keep);
+        auto* remove = new QPushButton(QStringLiteral("Remove"), removal);
+        remove->setObjectName(QStringLiteral("PackageRemoveBlocked"));
+        remove->setEnabled(false);
+        remove->setToolTip(QStringLiteral("Remove works once no script uses this package."));
+        actions->addWidget(remove);
+        rows->addLayout(actions);
+        right->addWidget(removal);
+        removal->hide();
+        QObject::connect(keep, &QPushButton::clicked, removal, [this]
+        {
+            removalFor = {};
+            removal->hide();
+        });
+        QObject::connect(reviewReferences, &QPushButton::clicked, removal, [this]
+        {
+            if (usageTable->topLevelItemCount() > 0) OpenReference(usageTable->topLevelItem(0));
+        });
+    }
+
+    void OpenReference(QTreeWidgetItem* row)
+    {
+        const auto path = row->data(0, Qt::UserRole).toString().toStdString();
+        if (openSource && !path.empty()) openSource(path, row->data(0, Qt::UserRole + 1).toInt());
+    }
+
+    void ShowRemoval(const PackageTransactionReview& review)
+    {
+        removalFor = {review.packageId, review.module};
+        usageTable->clear();
+        std::vector<std::string> scripts;
+        for (const auto& location : review.usageLocations)
+        {
+            const auto file = location.sourcePath.filename().string();
+            if (std::find(scripts.begin(), scripts.end(), location.sourcePath.generic_string()) == scripts.end())
+                scripts.push_back(location.sourcePath.generic_string());
+            auto* row = new QTreeWidgetItem(usageTable, {
+                QString::fromStdString(file) + QStringLiteral("  /  ") + QString::number(location.startLine),
+                QString::fromStdString(location.module.empty() ? review.module : location.module),
+                BlockName(location.apiId.empty() ? location.documentationId : location.apiId)});
+            row->setData(0, Qt::UserRole, QString::fromStdString(location.sourcePath.generic_string()));
+            row->setData(0, Qt::UserRole + 1, location.startLine);
+            row->setToolTip(2, QString::fromStdString(location.documentationId));
+            auto* open = new QToolButton(usageTable);
+            open->setObjectName(QStringLiteral("PackageUsageOpen"));
+            open->setText(QStringLiteral("Open"));
+            SetButtonKind(open, "link");
+            open->setEnabled(static_cast<bool>(openSource));
+            QObject::connect(open, &QToolButton::clicked, usageTable, [this, row] { OpenReference(row); });
+            usageTable->setItemWidget(row, 3, open);
+        }
+        // Usages the analysis could not place in a file stay listed as they were.
+        if (review.usageLocations.empty())
+            for (const auto& usage : review.usageImpact)
+                new QTreeWidgetItem(usageTable, {QString::fromStdString(usage), QString::fromStdString(review.module)});
+        const auto count = scripts.empty() ? review.usageImpact.size() : scripts.size();
+        const auto name = LookOf(review.packageId).name;
+        removalTitle->setText(count == 1 ? QStringLiteral("1 script still uses ") + name
+                                         : QStringLiteral("%1 scripts still use ").arg(count) + name);
+        reviewReferences->setEnabled(openSource && !review.usageLocations.empty());
+        for (int column = 0; column < 3; ++column) usageTable->resizeColumnToContents(column);
+        const int rowsHeight = usageTable->topLevelItemCount() * (usageTable->fontMetrics().height() + 14);
+        usageTable->setFixedHeight(usageTable->header()->sizeHint().height() + rowsHeight + 4);
+        UpdatePreview();
+    }
+
     void ShowReview(const PackageTransactionReview& review)
     {
+        if (review.blocked)
+        {
+            // A rejected removal already released its lease; its references
+            // show beside the package instead of in a window.
+            ShowRemoval(review);
+            return;
+        }
         if (reviewDialog) reviewDialog->close();
         const auto snapshot = controller->Snapshot();
         auto* dialog = new PackageReviewDialog(review, snapshot.canApply,
@@ -966,6 +1094,7 @@ struct PackagesPanel::Impl
         ShowBlocks({});
         accessBox->hide();
         afterBox->hide();
+        removal->hide();
         info->clear();
         change->hide();
     }
@@ -984,6 +1113,7 @@ struct PackagesPanel::Impl
             return;
         }
         browsing = {row->packageId, row->module};
+        removal->setVisible(!removalFor.packageId.empty() && browsing == removalFor);
         const auto look = LookOf(row->packageId);
         detailIcon->setPixmap(MakeEditorIcon(look.icon, EditorIconSurface::Theme, EditorIconColor::Category, 28)
                                   .pixmap(28, 28));
@@ -1137,6 +1267,10 @@ void PackagesPanel::Redo()
 { impl_->Start([controller = impl_->controller]
     { return controller->PrepareRedo(); }); }
 void PackagesPanel::Refresh() { impl_->Refresh(); }
+void PackagesPanel::SetOpenSourceHandler(std::function<void(const std::string&, int)> open)
+{ impl_->openSource = std::move(open); }
+void PackagesPanel::ShowRemovalReview(const PackageTransactionReview& review)
+{ impl_->ShowRemoval(review); }
 void PackagesPanel::SetTechnicalDetails(bool technicalDetails)
 {
     impl_->technicalDetails = technicalDetails;

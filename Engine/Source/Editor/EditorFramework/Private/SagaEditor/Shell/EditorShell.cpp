@@ -816,6 +816,8 @@ void EditorShell::RegisterDefaultPanels()
     packages->SetWorkflow(&m_host->GetPackageModuleWorkflow());
     packages->SetController(&m_host->GetPackageWorkflowController());
     packages->SetCommandDispatcher(&m_host->GetCommandDispatcher());
+    packages->SetOpenSourceHandler([this](const std::string& path, int line)
+    { (void)ShowSourceLocation({path, line, 0}); });
     RegisterPanel(std::move(packages), UIDockArea::Bottom);
     auto performance = std::make_unique<PerformanceTransitionPanel>();
     performance->SetWorkspace(&m_host->GetDocumentWorkspace());

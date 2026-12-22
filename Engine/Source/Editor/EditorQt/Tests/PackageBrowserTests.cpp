@@ -9,6 +9,8 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QTabBar>
+#include <QToolButton>
+#include <QTreeWidget>
 #include <QWidget>
 #include <gtest/gtest.h>
 
@@ -165,6 +167,102 @@ TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules
     panel.Refresh();
     EXPECT_EQ(browser->count(), 0);
     EXPECT_TRUE(description->text().isEmpty());
+    panel.OnShutdown();
+}
+
+TEST(PackageBrowserTests, ABlockedRemovalListsEachScriptBesideThePackage)
+{
+    int argc = 1;
+    char name[] = "PackageBrowserTests";
+    char* argv[] = {name, nullptr};
+    std::unique_ptr<QApplication> app;
+    if (!QApplication::instance())
+    {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        app = std::make_unique<QApplication>(argc, argv);
+    }
+    SagaEditor::PackageStateCatalog catalog;
+    std::string diagnostic;
+    ASSERT_TRUE(catalog.LoadInspection(R"({
+      "schemaVersion":1,"status":"Passed","offline":true,
+      "graphHash":"sha256:graph","generationId":"test",
+      "modules":[
+        {"packageId":"example.tween","version":"1.0.0","module":"tween.highlevel",
+         "enabled":true,"runtimeReadiness":"RuntimeBacked","artifactKinds":["apiSurface"],
+         "apiSurfaces":["tween"],"blocksSurfaces":[],"previewBlockApiIds":["Tween.MoveTo"],
+         "capabilities":["World.Transform.ReadWrite"],"license":"MIT",
+         "trust":"TrustedEngineDistribution","origin":"built-in","offline":true},
+        {"packageId":"com.saga.physics","version":"1","module":"physics.highlevel",
+         "enabled":false,"runtimeReadiness":"RuntimeBacked","artifactKinds":["apiSurface"],
+         "apiSurfaces":["physics"],"blocksSurfaces":[],"capabilities":[],"license":"MPL-2.0",
+         "trust":"TrustedEngineDistribution","origin":"built-in","offline":true}
+      ]})", diagnostic)) << diagnostic;
+    SagaEditor::ProjectReadinessSession readiness;
+    std::unique_ptr<QWidget> widget;
+    SagaEditor::PackagesPanel panel;
+    widget.reset(panel.Widget());
+    panel.SetCatalog(&catalog);
+    panel.SetReadiness(&readiness);
+    std::vector<std::pair<std::string, int>> opened;
+    panel.SetOpenSourceHandler([&](const std::string& path, int line) { opened.emplace_back(path, line); });
+    panel.OnInit();
+    auto* browser = widget->findChild<QListWidget*>("PackageBrowser");
+    auto* removal = widget->findChild<QWidget*>("PackageRemovalReview");
+    auto* title = widget->findChild<QLabel*>("PackageRemovalTitle");
+    auto* table = widget->findChild<QTreeWidget*>("PackageUsageTable");
+    auto* review = widget->findChild<QPushButton*>("PackageReviewReferences");
+    auto* keep = widget->findChild<QPushButton*>("PackageKeep");
+    auto* remove = widget->findChild<QPushButton*>("PackageRemoveBlocked");
+    ASSERT_TRUE(browser && removal && title && table && review && keep && remove);
+    const auto pick = [&](const char* name)
+    {
+        const auto found = browser->findItems(QString::fromLatin1(name), Qt::MatchExactly);
+        ASSERT_EQ(found.size(), 1);
+        browser->setCurrentItem(found.front());
+    };
+    pick("Tween");
+    EXPECT_TRUE(removal->isHidden()) << "nothing to review before a removal is tried";
+
+    SagaEditor::PackageTransactionReview blocked;
+    blocked.operation = SagaEditor::PackageModuleOperation::Disable;
+    blocked.packageId = "example.tween";
+    blocked.module = "tween.highlevel";
+    blocked.blocked = true;
+    SagaEditor::PackageUsageLocation lift;
+    lift.sourcePath = "Scripts/LiftPlatform.cs";
+    lift.startLine = 24;
+    lift.apiId = "Tween.MoveTo";
+    lift.module = "tween.highlevel";
+    lift.documentationId = "M:Tween.MoveTo(Vector3,float)";
+    auto camera = lift;
+    camera.sourcePath = "Scripts/CameraRig.cs";
+    camera.startLine = 58;
+    camera.apiId = "Tween.RotateBy";
+    blocked.usageLocations = {lift, camera};
+    panel.ShowRemovalReview(blocked);
+    ASSERT_FALSE(removal->isHidden());
+    EXPECT_EQ(title->text(), "2 scripts still use Tween");
+    ASSERT_EQ(table->topLevelItemCount(), 2);
+    EXPECT_EQ(table->topLevelItem(0)->text(0), "LiftPlatform.cs  /  24");
+    EXPECT_EQ(table->topLevelItem(0)->text(1), "tween.highlevel");
+    EXPECT_EQ(table->topLevelItem(0)->text(2), "Move to");
+    EXPECT_EQ(table->topLevelItem(1)->text(2), "Rotate by");
+    EXPECT_FALSE(remove->isEnabled()) << "removal waits until no script uses it";
+
+    auto* open = qobject_cast<QToolButton*>(table->itemWidget(table->topLevelItem(1), 3));
+    ASSERT_NE(open, nullptr);
+    open->click();
+    review->click();
+    ASSERT_EQ(opened.size(), 2u);
+    EXPECT_EQ(opened[0], std::make_pair(std::string("Scripts/CameraRig.cs"), 58));
+    EXPECT_EQ(opened[1], std::make_pair(std::string("Scripts/LiftPlatform.cs"), 24));
+
+    pick("Physics");
+    EXPECT_TRUE(removal->isHidden()) << "the review belongs to the package it is about";
+    pick("Tween");
+    EXPECT_FALSE(removal->isHidden());
+    keep->click();
+    EXPECT_TRUE(removal->isHidden());
     panel.OnShutdown();
 }
 }

@@ -225,6 +225,9 @@ QFrame#PackageRule { background: {line}; border: 0; }
 QLabel#PackageBlock { border: 1px solid {lineStrong}; border-left: 3px solid {accent};
     background: {surface}; padding: 6px 12px; font-weight: 600; }
 QLabel#PackageSectionTitle { font-weight: 600; }
+QFrame#PackageRemovalReview { border: 1px solid {lineStrong}; background: {background}; }
+QLabel#PackageRemovalTitle { font-size: 15px; font-weight: 600; }
+QTreeWidget#PackageUsageTable { border: 0; background: transparent; }
 QFrame#SagaKitAssetPreview { border: 0; border-left: 1px solid {line}; }
 QLabel#SagaKitPreviewPicture { background: {background}; border: 1px solid {line}; }
 QLabel#SagaKitPreviewTitle { font-size: 18px; font-weight: 600; }
