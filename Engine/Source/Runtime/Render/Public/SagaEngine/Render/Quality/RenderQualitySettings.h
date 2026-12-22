@@ -203,10 +203,13 @@ struct VolumetricFogQuality
 
 /// How far each mesh keeps its finer levels of detail. A mesh's own LOD
 /// distances are multiplied by `lodDistanceScale`, so a larger value keeps
-/// detail further out; 0.25 to 4.
+/// detail further out; 0.25 to 4. With `instancing`, draws of the same level
+/// of the same mesh share one draw call where the result stays the same;
+/// turned off, every draw is a call of its own, which is useful to compare.
 struct GeometryQuality
 {
     float lodDistanceScale = 1.0f;
+    bool instancing = true;
 };
 
 struct RenderQualitySettings

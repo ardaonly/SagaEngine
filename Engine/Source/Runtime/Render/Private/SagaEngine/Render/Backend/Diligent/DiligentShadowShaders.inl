@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // HLSL of the directional shadow pass on the graphics adapter. A shader is
-// put together as an optional "#define SAGA_SKINNED 1" + kShadowCommonHLSL +
-// one body. The slots and their CPU mirrors are in DiligentShadowPass.cpp;
+// put together as an optional "#define SAGA_SKINNED 1", or
+// "#define SAGA_INSTANCED 1" with "#define SAGA_INSTANCES n", +
+// kShadowCommonHLSL + one body. The slots and their CPU mirrors are in DiligentShadowPass.cpp;
 // keep both in step. Included only by DiligentShadowPass.cpp.
 
 #pragma once
@@ -9,7 +10,8 @@
 namespace SagaEngine::Render::Backend::ShadowShaders
 {
 
-/// Light matrix (slot 0) and the caster's constants (slot 1).
+/// Light matrix (slot 0) and the caster's constants (slot 1), or the
+/// constants of each instance drawn at once.
 static constexpr char kShadowCommonHLSL[] = R"(
 #define SAGA_MAX_BONES 128
 
@@ -18,11 +20,24 @@ cbuffer SagaConstants0
     float4x4 g_LightViewProj;
 };
 
+#ifdef SAGA_INSTANCED
+struct ShadowInstance
+{
+    float4x4 model;
+    float4   alpha; // x base colour alpha, y alpha cutoff
+};
+
+cbuffer SagaConstants1
+{
+    ShadowInstance g_Instances[SAGA_INSTANCES];
+};
+#else
 cbuffer SagaConstants1
 {
     float4x4 g_Model;
     float4   g_Alpha; // x base colour alpha, y alpha cutoff
 };
+#endif
 
 struct ShadowVSInput
 {
@@ -30,12 +45,18 @@ struct ShadowVSInput
     float2 UV0     : ATTRIB4;
     uint4  BoneIdx : ATTRIB6;
     float4 BoneWgt : ATTRIB7;
+#ifdef SAGA_INSTANCED
+    uint   Instance : SV_InstanceID;
+#endif
 };
 
 struct ShadowPSInput
 {
     float4 Pos : SV_POSITION;
     float2 UV  : TEXCOORD0;
+#ifdef SAGA_INSTANCED
+    nointerpolation float2 Alpha : TEXCOORD1;
+#endif
 };
 )";
 
@@ -64,7 +85,13 @@ void main(in ShadowVSInput VSIn, out ShadowPSInput PSIn)
 #endif
 
     // Column-major matrices: mul(matrix, vector) is the standard M * v.
+#ifdef SAGA_INSTANCED
+    ShadowInstance caster = g_Instances[VSIn.Instance];
+    float4 worldPos = mul(caster.model, localPos);
+    PSIn.Alpha = caster.alpha.xy;
+#else
     float4 worldPos = mul(g_Model, localPos);
+#endif
     PSIn.Pos = mul(g_LightViewProj, worldPos);
     PSIn.UV = VSIn.UV0;
 }
@@ -78,8 +105,13 @@ SamplerState SagaTexture3_sampler;
 
 void main(in ShadowPSInput PSIn)
 {
-    float alpha = SagaTexture3.Sample(SagaTexture3_sampler, PSIn.UV).a * g_Alpha.x;
-    clip(alpha - g_Alpha.y);
+#ifdef SAGA_INSTANCED
+    float2 cutoff = PSIn.Alpha;
+#else
+    float2 cutoff = g_Alpha.xy;
+#endif
+    float alpha = SagaTexture3.Sample(SagaTexture3_sampler, PSIn.UV).a * cutoff.x;
+    clip(alpha - cutoff.y);
 }
 )";
 

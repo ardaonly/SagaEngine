@@ -135,9 +135,10 @@ struct SceneMaterialSet
 
 struct MaterialGPU
 {
-    /// Binding sets for static draws, skinned draws and skinned draws that
-    /// also write motion vectors, made on first use.
-    std::array<SceneMaterialSet, 3> sceneSets{};
+    /// Binding sets for static draws, skinned draws, skinned draws that
+    /// also write motion vectors and batches of static draws, made on first
+    /// use.
+    std::array<SceneMaterialSet, 4> sceneSets{};
     MaterialRenderQueue renderQueue = MaterialRenderQueue::Opaque;
     MaterialCullMode    cullMode   = MaterialCullMode::Back;
     OpaqueShadingModel  shadingModel = OpaqueShadingModel::Unlit;
@@ -193,10 +194,11 @@ struct ShadowResources
     std::uint32_t recreationCount = 0;
 };
 
-/// Graphics adapter objects of the shadow pass. There are four variants:
-/// static or skinned casters, each opaque or alpha tested. Everything is
-/// made the first time the pass runs.
-inline constexpr std::size_t kShadowVariantCount = 4u;
+/// Graphics adapter objects of the shadow pass. There are six variants:
+/// static or skinned casters, each opaque or alpha tested, and static
+/// casters drawn many at once, opaque or alpha tested. Everything is made
+/// the first time the pass runs.
+inline constexpr std::size_t kShadowVariantCount = 6u;
 
 struct ShadowPassResources
 {
@@ -218,6 +220,10 @@ struct ShadowPassResources
     Gfx::ShaderHandle staticVS{};
     Gfx::ShaderHandle skinnedVS{};
     Gfx::ShaderHandle alphaPS{};
+    /// The vertex and alpha shaders that read each caster's constants by
+    /// its instance.
+    Gfx::ShaderHandle instancedVS{};
+    Gfx::ShaderHandle instancedAlphaPS{};
     Gfx::SamplerHandle albedoSampler{};
     std::array<Gfx::BindingLayoutHandle, kShadowVariantCount> layouts{};
     /// One set per variant with no albedo; alpha tested casters without an
@@ -230,9 +236,10 @@ struct ShadowPassResources
 };
 
 /// Graphics adapter objects of the depth prepass. Its draws use the scene's
-/// vertex shaders; the four variants are static or skinned, each opaque or
-/// alpha tested, as in the shadow pass. Made the first time it runs.
-inline constexpr std::size_t kDepthPrepassVariantCount = 4u;
+/// vertex shaders; the six variants are static or skinned, each opaque or
+/// alpha tested, as in the shadow pass, and the opaque pass's batches of
+/// static draws, opaque or alpha tested. Made the first time it runs.
+inline constexpr std::size_t kDepthPrepassVariantCount = 6u;
 
 struct DepthPrepassResources
 {
@@ -967,6 +974,8 @@ struct SceneDrawResources
         bool reflectionInputs = false;
         /// Also writes the motion vectors, after any reflection inputs.
         bool motionVectors = false;
+        /// Draws a batch of static draws at once.
+        bool instanced = false;
         Gfx::CullMode cullMode = Gfx::CullMode::Back;
         Gfx::ResourceFormat colorFormat = Gfx::ResourceFormat::Unknown;
         Gfx::ResourceFormat depthFormat = Gfx::ResourceFormat::Unknown;
@@ -982,6 +991,9 @@ struct SceneDrawResources
 
     Gfx::ShaderHandle staticVS{};
     Gfx::ShaderHandle skinnedVS{};
+    /// The static vertex shaders that draw a batch at once, without and
+    /// with motion vectors; made the first time a pipeline needs them.
+    std::array<Gfx::ShaderHandle, 2> instancedVS{};
     Gfx::ShaderHandle scenePS{};
     /// The scene pixel shader that also writes the reflection inputs; made
     /// the first time an opaque pipeline needs it.
@@ -996,8 +1008,9 @@ struct SceneDrawResources
     Gfx::ShaderHandle skyPS{};
     /// Static and skinned scene layouts; only the skinned ones have bones.
     /// The third is the skinned one with last frame's bones as well, for
-    /// motion vectors.
-    std::array<Gfx::BindingLayoutHandle, 3> layouts{};
+    /// motion vectors; the fourth is the static one with a batch's
+    /// instances.
+    std::array<Gfx::BindingLayoutHandle, 4> layouts{};
     Gfx::BindingLayoutHandle skyLayout{};
     Gfx::BindingSetHandle skySet{};
     Gfx::SamplerHandle materialSampler{};
@@ -1110,6 +1123,11 @@ struct DiligentRenderBackend::Impl : DiligentBackendState
 [[nodiscard]] Gfx::ShaderHandle CreateSceneMotionShader(DiligentBackendState& impl,
                                                         Gfx::ShaderStage stage,
                                                         bool variant);
+
+/// The static scene vertex shader that draws a batch at once, with or
+/// without motion vectors (DiligentSceneConstants.h has the batch).
+[[nodiscard]] Gfx::ShaderHandle CreateSceneInstancedShader(DiligentBackendState& impl,
+                                                           bool motionVectors);
 
 /// HLSL of the fullscreen triangle and of the tone map, for the shaders the
 /// graphics adapter compiles.

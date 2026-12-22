@@ -66,11 +66,19 @@ constexpr std::uint32_t kSkyFogSamplerSlot = 2u;
 constexpr std::uint32_t kPrevBonesSlot = TextureSlot(kSceneTextureCount);
 static_assert(kPrevBonesSlot == 39u);
 
+// A batch's instances come next; the instanced vertex shaders read them as
+// SagaConstants40.
+constexpr std::uint32_t kInstancesSlot = kPrevBonesSlot + 1u;
+static_assert(kInstancesSlot == 40u);
+static_assert(sizeof(GpuInstanceBatch) <= Gfx::kMaxGraphicsInlineConstantBytes);
+
 /// Which of SceneDrawResources::layouts, and of a material's sets, a draw
-/// uses.
-[[nodiscard]] constexpr std::size_t LayoutVariant(bool skinned, bool motionVectors) noexcept
+/// uses. Only static draws are batched.
+[[nodiscard]] constexpr std::size_t LayoutVariant(bool skinned,
+                                                  bool motionVectors,
+                                                  bool instanced = false) noexcept
 {
-    return skinned ? (motionVectors ? 2u : 1u) : 0u;
+    return instanced ? 3u : skinned ? (motionVectors ? 2u : 1u) : 0u;
 }
 
 [[nodiscard]] constexpr std::uint32_t SamplerSlot(std::size_t input) noexcept
@@ -122,17 +130,31 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
 /// texture with its sampler.
 [[nodiscard]] Gfx::GraphicsBindingLayoutDesc MakeSceneLayout(std::size_t variant)
 {
-    const bool skinned = variant != 0u;
+    const bool skinned = variant == 1u || variant == 2u;
+    const bool instanced = variant == 3u;
     constexpr auto kBothStages = Gfx::kGraphicsShaderStageVertex |
                                  Gfx::kGraphicsShaderStageFragment;
     Gfx::GraphicsBindingLayoutDesc layout{};
     layout.debugName = variant == 2u ? "SceneSkinnedMotionLayout"
                        : skinned     ? "SceneSkinnedLayout"
+                       : instanced   ? "SceneInstancedLayout"
                                      : "SceneLayout";
     layout.slots.push_back(ConstantsSlot(
         kFrameSlot, kBothStages, Gfx::GraphicsBindingFrequency::Pass, sizeof(GpuFrameConstants)));
-    layout.slots.push_back(ConstantsSlot(
-        kObjectSlot, kBothStages, Gfx::GraphicsBindingFrequency::Draw, sizeof(GpuObjectConstants)));
+    // A batch's vertex shader reads where each draw is from its instances;
+    // the object constants it shares are for the pixel shader alone.
+    layout.slots.push_back(
+        ConstantsSlot(kObjectSlot,
+                      instanced ? Gfx::kGraphicsShaderStageFragment : kBothStages,
+                      Gfx::GraphicsBindingFrequency::Draw,
+                      sizeof(GpuObjectConstants)));
+    if (instanced)
+    {
+        layout.slots.push_back(ConstantsSlot(kInstancesSlot,
+                                             Gfx::kGraphicsShaderStageVertex,
+                                             Gfx::GraphicsBindingFrequency::Draw,
+                                             sizeof(GpuInstanceBatch)));
+    }
     if (skinned)
     {
         layout.slots.push_back(ConstantsSlot(kBonesSlot,
@@ -291,6 +313,7 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     name += key.depthPrepassed ? "_prepassed" : "";
     name += key.reflectionInputs ? "_reflectionInputs" : "";
     name += key.motionVectors ? "_motion" : "";
+    name += key.instanced ? "_instanced" : "";
     name += "_c" + std::to_string(static_cast<int>(key.cullMode));
     return name;
 }
@@ -325,11 +348,14 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     }
     else
     {
+        auto& instancedVS = draws.instancedVS[key.motionVectors ? 1u : 0u];
+        if (key.instanced && !instancedVS.IsValid())
+            instancedVS = CreateSceneInstancedShader(impl, key.motionVectors);
         if (key.motionVectors)
         {
-            auto& vs = draws.motionVS[key.skinned ? 1u : 0u];
+            auto& vs = key.instanced ? instancedVS : draws.motionVS[key.skinned ? 1u : 0u];
             auto& ps = draws.motionPS[key.reflectionInputs ? 1u : 0u];
-            if (!vs.IsValid())
+            if (!vs.IsValid() && !key.instanced)
                 vs = CreateSceneMotionShader(impl, Gfx::ShaderStage::Vertex, key.skinned);
             if (!ps.IsValid())
                 ps = CreateSceneMotionShader(impl,
@@ -342,7 +368,9 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
         {
             if (key.reflectionInputs && !draws.sceneReflectionInputsPS.IsValid())
                 draws.sceneReflectionInputsPS = CreateSceneReflectionInputsShader(impl);
-            desc.vertexShader = key.skinned ? draws.skinnedVS : draws.staticVS;
+            desc.vertexShader = key.instanced ? instancedVS
+                                : key.skinned ? draws.skinnedVS
+                                              : draws.staticVS;
             desc.fragmentShader = key.reflectionInputs ? draws.sceneReflectionInputsPS
                                                        : draws.scenePS;
         }
@@ -356,7 +384,8 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
         if (key.depthPrepassed)
             desc.depthCompare = Gfx::DepthCompare::LessEqual;
         desc.alphaBlend = key.transparent;
-        desc.bindingLayout = draws.layouts[LayoutVariant(key.skinned, key.motionVectors)];
+        desc.bindingLayout =
+            draws.layouts[LayoutVariant(key.skinned, key.motionVectors, key.instanced)];
     }
     const auto pipeline = impl.graphics->CreatePipeline(desc);
     // A failed state is remembered too, so it is not retried each frame.
@@ -480,6 +509,36 @@ GpuObjectConstants SceneObjectConstants(const DrawRecord& record, bool sampleSha
     return object;
 }
 
+std::size_t SceneBatchLength(const std::vector<DrawRecord>& records,
+                             std::size_t first,
+                             bool instancing) noexcept
+{
+    const DrawRecord& lead = records[first];
+    if (!instancing || lead.skinned)
+        return 1u;
+    const auto& tint = lead.item->tint;
+    std::size_t next = first + 1u;
+    for (; next < records.size() && next - first < kSceneInstancesPerDraw; ++next)
+    {
+        const DrawRecord& record = records[next];
+        if (record.skinned || &record.Geometry() != &lead.Geometry() ||
+            record.material != lead.material || !std::equal(tint, tint + 4, record.item->tint))
+            break;
+    }
+    return next - first;
+}
+
+GpuInstanceConstants SceneInstanceConstants(const DrawRecord& record) noexcept
+{
+    GpuInstanceConstants instance{};
+    Store(instance.model, record.item->model);
+    Store(instance.prevModel, record.item->model);
+    instance.normalRow0 = record.normalRows.rows[0];
+    instance.normalRow1 = record.normalRows.rows[1];
+    instance.normalRow2 = record.normalRows.rows[2];
+    return instance;
+}
+
 void FillSceneBones(GpuBoneConstants& bones, const Scene::DrawItem& item) noexcept
 {
     // boneCount is a uint8 (up to 255); the palette holds kSceneMaxBones.
@@ -572,10 +631,10 @@ bool CreateSceneDrawResources(Impl& impl)
     draws.volumetricFogFallback = gfx.CreateTexture(noFog);
 
     const bool ok = draws.layouts[0].IsValid() && draws.layouts[1].IsValid() &&
-                    draws.layouts[2].IsValid() && draws.skyLayout.IsValid() &&
-                    draws.materialSampler.IsValid() && draws.shadowSampler.IsValid() &&
-                    draws.environmentSampler.IsValid() && draws.shadowFallback.IsValid() &&
-                    draws.ambientOcclusionFallback.IsValid() &&
+                    draws.layouts[2].IsValid() && draws.layouts[3].IsValid() &&
+                    draws.skyLayout.IsValid() && draws.materialSampler.IsValid() &&
+                    draws.shadowSampler.IsValid() && draws.environmentSampler.IsValid() &&
+                    draws.shadowFallback.IsValid() && draws.ambientOcclusionFallback.IsValid() &&
                     draws.contactShadowFallback.IsValid() && draws.volumetricFogFallback.IsValid();
     if (!ok)
     {
@@ -613,8 +672,11 @@ void DestroySceneDrawResources(Impl& impl) noexcept
         }
         if (draws.skySet.IsValid())
             gfx.DestroyBindingSet(draws.skySet);
-        for (const auto layout :
-             {draws.layouts[0], draws.layouts[1], draws.layouts[2], draws.skyLayout})
+        for (const auto layout : {draws.layouts[0],
+                                  draws.layouts[1],
+                                  draws.layouts[2],
+                                  draws.layouts[3],
+                                  draws.skyLayout})
         {
             if (layout.IsValid())
                 gfx.DestroyBindingLayout(layout);
@@ -641,6 +703,8 @@ void DestroySceneDrawResources(Impl& impl) noexcept
                                   draws.staticVS,
                                   draws.motionVS[0],
                                   draws.motionVS[1],
+                                  draws.instancedVS[0],
+                                  draws.instancedVS[1],
                                   draws.motionPS[0],
                                   draws.motionPS[1]})
         {
@@ -660,13 +724,18 @@ void RecordSceneDraws(Impl& impl,
 {
     auto& diag = impl.currentFrameDiagnostics;
     auto bones = std::make_unique<GpuBoneConstants>();
+    auto batch = std::make_unique<GpuInstanceBatch>();
+    const bool instancing = impl.quality.applied.geometry.instancing;
     Gfx::PipelineHandle lastPipeline{};
     Gfx::BindingSetHandle lastSet{};
 
-    for (const auto& record : records)
+    for (std::size_t first = 0; first < records.size();)
     {
+        const auto& record = records[first];
+        const auto count = static_cast<std::uint32_t>(SceneBatchLength(records, first, instancing));
+        first += count;
         MaterialGPU& mat = *record.material;
-        ++diag.submittedDrawItems;
+        diag.submittedDrawItems += count;
 
         SceneDrawResources::PipelineKey key{};
         key.skinned = record.skinned;
@@ -675,25 +744,27 @@ void RecordSceneDraws(Impl& impl,
         key.depthPrepassed = target.depthPrepassed && !key.transparent;
         key.reflectionInputs = target.reflectionInputs && !key.transparent;
         key.motionVectors = target.motionVectors && !key.transparent;
+        key.instanced = count > 1u;
         key.cullMode = SceneCullMode(mat.cullMode, target.mirrored);
         key.colorFormat = target.colorFormat;
         key.depthFormat = target.depthFormat;
         const auto pipeline = FindOrCreatePipeline(impl, key);
-        const auto set = pipeline.IsValid()
-                             ? MaterialSetFor(impl,
-                                              mat,
-                                              LayoutVariant(record.skinned, key.motionVectors))
-                             : Gfx::BindingSetHandle{};
+        const auto set = pipeline.IsValid() ? MaterialSetFor(impl,
+                                                             mat,
+                                                             LayoutVariant(record.skinned,
+                                                                           key.motionVectors,
+                                                                           key.instanced))
+                                            : Gfx::BindingSetHandle{};
         if (!set.IsValid())
         {
-            ++diag.rejectedDrawItems;
+            diag.rejectedDrawItems += count;
             continue;
         }
 
         const bool sampleShadows = shadowActive && IsLit(mat.shadingModel) && mat.receivesShadows &&
                                    impl.shadow.texture.IsValid();
         if (sampleShadows)
-            ++diag.shadowSamplingEnabled;
+            diag.shadowSamplingEnabled += count;
 
         const bool newPipeline = !Same(pipeline, lastPipeline);
         const bool newSet = newPipeline || !Same(set, lastSet);
@@ -701,13 +772,27 @@ void RecordSceneDraws(Impl& impl,
         // A new binding set starts its constants afresh.
         if (ok && newSet)
             ok = commands.SetBindingSet(set) && commands.SetConstants(kFrameSlot, frame);
-        auto object = SceneObjectConstants(record, sampleShadows);
         // Where the entity was last frame; a draw that was not there, or
         // has no entity, moves only with the camera.
-        const EntityMotionHistory* previous =
-            key.motionVectors
-                ? PreviousMotion(impl, static_cast<std::uint64_t>(record.item->entity))
-                : nullptr;
+        const auto previousOf = [&](const DrawRecord& draw) -> const EntityMotionHistory* {
+            return key.motionVectors
+                       ? PreviousMotion(impl, static_cast<std::uint64_t>(draw.item->entity))
+                       : nullptr;
+        };
+        auto object = SceneObjectConstants(record, sampleShadows);
+        if (key.instanced)
+        {
+            const auto* batchRecords = &records[first - count];
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                auto& instance = batch->instances[i];
+                instance = SceneInstanceConstants(batchRecords[i]);
+                if (const auto* previous = previousOf(batchRecords[i]))
+                    Store(instance.prevModel, previous->model);
+            }
+            ok = ok && commands.SetConstants(kInstancesSlot, *batch);
+        }
+        const EntityMotionHistory* previous = key.instanced ? nullptr : previousOf(record);
         if (previous)
             Store(object.prevModel, previous->model);
         ok = ok && commands.SetConstants(kObjectSlot, object);
@@ -719,16 +804,18 @@ void RecordSceneDraws(Impl& impl,
             {
                 if (previous && !previous->bones.empty())
                 {
-                    const std::size_t count = std::min<std::size_t>(previous->bones.size() / 16u,
-                                                                    kSceneMaxBones);
-                    std::memcpy(bones->bones, previous->bones.data(), count * sizeof(GpuFloat4x4));
+                    const std::size_t boneCount = std::min<std::size_t>(
+                        previous->bones.size() / 16u, kSceneMaxBones);
+                    std::memcpy(bones->bones,
+                                previous->bones.data(),
+                                boneCount * sizeof(GpuFloat4x4));
                 }
                 ok = commands.SetConstants(kPrevBonesSlot, *bones);
             }
         }
         if (!ok)
         {
-            ++diag.rejectedDrawItems;
+            diag.rejectedDrawItems += count;
             break;
         }
         lastPipeline = pipeline;
@@ -738,14 +825,19 @@ void RecordSceneDraws(Impl& impl,
         const bool indexed = mesh.indexBuffer.IsValid() && mesh.indexCount > 0;
         ok = commands.SetVertexBuffer(mesh.vertexBuffer) &&
              (indexed ? commands.SetIndexBuffer(mesh.indexBuffer) &&
-                            commands.DrawIndexed({mesh.indexCount, 1u, 0u, 0, 0u})
-                      : commands.Draw({mesh.vertexCount, 1u, 0u, 0u}));
+                            commands.DrawIndexed({mesh.indexCount, count, 0u, 0, 0u})
+                      : commands.Draw({mesh.vertexCount, count, 0u, 0u}));
         if (!ok)
         {
-            ++diag.rejectedDrawItems;
+            diag.rejectedDrawItems += count;
             break;
         }
-        ++diag.mainPassDrawsByLod[record.lod];
+        diag.mainPassDrawsByLod[record.lod] += count;
+        if (key.instanced)
+        {
+            ++diag.instancedDrawCalls;
+            diag.instancedDrawItems += count;
+        }
         if (indexed)
         {
             ++diag.indexedDrawCalls;

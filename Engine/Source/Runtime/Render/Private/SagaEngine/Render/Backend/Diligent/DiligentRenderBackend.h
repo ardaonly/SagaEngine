@@ -57,6 +57,11 @@ struct RenderFrameDiagnostics
     std::uint32_t viewCulledDrawItems = 0;
     /// Opaque pass draws at each level of detail, finest first.
     std::uint32_t mainPassDrawsByLod[4] = {};
+    /// Draw calls, in every pass, that drew two or more draws of one mesh
+    /// at once, and the draws they drew. A pass counts each such call once
+    /// in its own draw calls.
+    std::uint32_t instancedDrawCalls = 0;
+    std::uint32_t instancedDrawItems = 0;
     std::uint32_t indexedDrawCalls      = 0;
     std::uint32_t nonIndexedDrawCalls   = 0;
     std::uint32_t lastIndexedIndexCount = 0;

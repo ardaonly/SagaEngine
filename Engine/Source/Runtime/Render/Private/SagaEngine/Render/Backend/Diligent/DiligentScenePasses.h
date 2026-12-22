@@ -250,6 +250,20 @@ void RenderLocalShadowGraph(DiligentBackendState& impl, const DrawList& list);
 /// The skinned draw's palette; bones past its count are zero.
 void FillSceneBones(GpuBoneConstants& bones, const Scene::DrawItem& item) noexcept;
 
+/// How many draws from `first` one scene call draws at once: those next to
+/// it that use the same level of the same static mesh with the same
+/// material and tint, so their object constants differ only in where each
+/// one is and they still draw in the order given. At most
+/// kSceneInstancesPerDraw; 1 when `instancing` is off or the draw goes
+/// alone. The depth prepass and the opaque pass batch alike, so both draw
+/// each draw with the same vertex shader.
+[[nodiscard]] std::size_t SceneBatchLength(const std::vector<DrawRecord>& records,
+                                           std::size_t first,
+                                           bool instancing) noexcept;
+
+/// Where one draw of a batch is, this frame and the last.
+[[nodiscard]] GpuInstanceConstants SceneInstanceConstants(const DrawRecord& record) noexcept;
+
 /// The back buffer as a scene target, in its own formats.
 [[nodiscard]] SceneTarget BackBufferSceneTarget(const DiligentBackendState& impl);
 

@@ -29,6 +29,9 @@ constexpr std::uint32_t kObjectSlot = 1u;
 constexpr std::uint32_t kBonesSlot = 2u;
 constexpr std::uint32_t kAlbedoSlot = 3u;
 constexpr std::uint32_t kAlbedoSamplerSlot = 4u;
+// A batch's instances, read by the scene's instanced vertex shader as
+// SagaConstants40.
+constexpr std::uint32_t kInstancesSlot = 40u;
 
 /// Alpha-tested draws only: drops the texels the scene's pixel shader drops,
 /// with the same albedo, sampler and cutoff.
@@ -43,14 +46,23 @@ void main(in ScenePSInput PSIn)
 }
 )";
 
-[[nodiscard]] constexpr std::size_t VariantIndex(bool skinned, bool alphaTest) noexcept
+/// 0 to 3: static or skinned, each opaque or alpha tested. 4 and 5: a
+/// batch of static draws, opaque or alpha tested.
+[[nodiscard]] constexpr std::size_t VariantIndex(bool skinned,
+                                                 bool alphaTest,
+                                                 bool instanced) noexcept
 {
-    return (skinned ? 2u : 0u) + (alphaTest ? 1u : 0u);
+    return (instanced ? 4u : skinned ? 2u : 0u) + (alphaTest ? 1u : 0u);
 }
 
 [[nodiscard]] constexpr bool IsSkinnedVariant(std::size_t variant) noexcept
 {
-    return variant >= 2u;
+    return variant == 2u || variant == 3u;
+}
+
+[[nodiscard]] constexpr bool IsInstancedVariant(std::size_t variant) noexcept
+{
+    return variant >= 4u;
 }
 
 [[nodiscard]] constexpr bool IsAlphaVariant(std::size_t variant) noexcept
@@ -80,10 +92,13 @@ void AddConstants(Gfx::GraphicsBindingLayoutDesc& layout,
 }
 
 /// The frame and object constants the scene's vertex shader reads, the bones
-/// for skinned draws, and the albedo for alpha-tested ones.
+/// for skinned draws, and the albedo for alpha-tested ones. A batch's vertex
+/// shader reads its instances in place of the object constants, which only
+/// an alpha-tested batch's pixel shader still reads.
 [[nodiscard]] Gfx::GraphicsBindingLayoutDesc MakeLayout(std::size_t variant)
 {
     const bool alphaTest = IsAlphaVariant(variant);
+    const bool instanced = IsInstancedVariant(variant);
     Gfx::GraphicsBindingLayoutDesc layout{};
     layout.debugName = "DepthPrepassLayout" + std::to_string(variant);
     AddConstants(layout,
@@ -91,12 +106,21 @@ void AddConstants(Gfx::GraphicsBindingLayoutDesc& layout,
                  Gfx::kGraphicsShaderStageVertex,
                  Gfx::GraphicsBindingFrequency::Pass,
                  sizeof(GpuFrameConstants));
-    AddConstants(layout,
-                 kObjectSlot,
-                 alphaTest ? Gfx::kGraphicsShaderStageVertex | Gfx::kGraphicsShaderStageFragment
-                           : Gfx::kGraphicsShaderStageVertex,
-                 Gfx::GraphicsBindingFrequency::Draw,
-                 sizeof(GpuObjectConstants));
+    if (!instanced || alphaTest)
+        AddConstants(layout,
+                     kObjectSlot,
+                     instanced ? Gfx::kGraphicsShaderStageFragment
+                     : alphaTest
+                         ? Gfx::kGraphicsShaderStageVertex | Gfx::kGraphicsShaderStageFragment
+                         : Gfx::kGraphicsShaderStageVertex,
+                     Gfx::GraphicsBindingFrequency::Draw,
+                     sizeof(GpuObjectConstants));
+    if (instanced)
+        AddConstants(layout,
+                     kInstancesSlot,
+                     Gfx::kGraphicsShaderStageVertex,
+                     Gfx::GraphicsBindingFrequency::Draw,
+                     sizeof(GpuInstanceBatch));
     if (IsSkinnedVariant(variant))
         AddConstants(layout,
                      kBonesSlot,
@@ -207,10 +231,16 @@ void AddConstants(Gfx::GraphicsBindingLayoutDesc& layout,
             return entry.handle;
     }
 
-    const auto& draws = impl.sceneDraws;
+    auto& draws = impl.sceneDraws;
+    // The opaque pass draws a batch with the same shader.
+    auto& instancedVS = draws.instancedVS[0];
+    if (IsInstancedVariant(variant) && !instancedVS.IsValid())
+        instancedVS = CreateSceneInstancedShader(impl, false);
     Gfx::PipelineDesc desc{};
     desc.debugName = "DepthPrepass" + std::to_string(variant);
-    desc.vertexShader = IsSkinnedVariant(variant) ? draws.skinnedVS : draws.staticVS;
+    desc.vertexShader = IsInstancedVariant(variant) ? instancedVS
+                        : IsSkinnedVariant(variant) ? draws.skinnedVS
+                                                    : draws.staticVS;
     desc.fragmentShader = IsAlphaVariant(variant) ? prepass.alphaPS : Gfx::ShaderHandle{};
     desc.vertexLayout = SceneVertexLayout();
     desc.colorTargetCount = 0u;
@@ -271,17 +301,25 @@ void RecordDepthPrepass(Impl& impl,
 {
     auto& diag = impl.currentFrameDiagnostics;
     auto bones = std::make_unique<GpuBoneConstants>();
+    auto batch = std::make_unique<GpuInstanceBatch>();
+    const bool instancing = impl.quality.applied.geometry.instancing;
     Gfx::PipelineHandle lastPipeline{};
     Gfx::BindingSetHandle lastSet{};
 
-    for (const auto& record : records)
+    // The same batches as the opaque pass, so that each draw lands on
+    // exactly the depth its opaque draw tests.
+    for (std::size_t first = 0; first < records.size();)
     {
+        const auto& record = records[first];
+        const auto count = static_cast<std::uint32_t>(SceneBatchLength(records, first, instancing));
+        first += count;
         const MaterialGPU& mat = *record.material;
         // What does not write depth in the opaque pass is not drawn here.
         if (!mat.writesDepth)
             continue;
         const bool alphaTest = mat.renderQueue == MaterialRenderQueue::AlphaTest;
-        const auto variant = VariantIndex(record.skinned, alphaTest);
+        const bool instanced = count > 1u;
+        const auto variant = VariantIndex(record.skinned, alphaTest, instanced);
         const auto pipeline = FindOrCreatePipeline(impl,
                                                    variant,
                                                    SceneCullMode(mat.cullMode, target.mirrored));
@@ -297,7 +335,15 @@ void RecordDepthPrepass(Impl& impl,
         // A new binding set starts its constants afresh.
         if (ok && newSet)
             ok = commands.SetBindingSet(set) && commands.SetConstants(kFrameSlot, frame);
-        ok = ok && commands.SetConstants(kObjectSlot, SceneObjectConstants(record, false));
+        if (instanced)
+        {
+            const auto* batchRecords = &records[first - count];
+            for (std::uint32_t i = 0; i < count; ++i)
+                batch->instances[i] = SceneInstanceConstants(batchRecords[i]);
+            ok = ok && commands.SetConstants(kInstancesSlot, *batch);
+        }
+        if (!instanced || alphaTest)
+            ok = ok && commands.SetConstants(kObjectSlot, SceneObjectConstants(record, false));
         if (ok && record.skinned)
         {
             FillSceneBones(*bones, *record.item);
@@ -312,11 +358,16 @@ void RecordDepthPrepass(Impl& impl,
         const bool indexed = mesh.indexBuffer.IsValid() && mesh.indexCount > 0;
         ok = commands.SetVertexBuffer(mesh.vertexBuffer) &&
              (indexed ? commands.SetIndexBuffer(mesh.indexBuffer) &&
-                            commands.DrawIndexed({mesh.indexCount, 1u, 0u, 0, 0u})
-                      : commands.Draw({mesh.vertexCount, 1u, 0u, 0u}));
+                            commands.DrawIndexed({mesh.indexCount, count, 0u, 0, 0u})
+                      : commands.Draw({mesh.vertexCount, count, 0u, 0u}));
         if (!ok)
             break;
         ++diag.depthPrepassDrawCalls;
+        if (instanced)
+        {
+            ++diag.instancedDrawCalls;
+            diag.instancedDrawItems += count;
+        }
     }
 }
 

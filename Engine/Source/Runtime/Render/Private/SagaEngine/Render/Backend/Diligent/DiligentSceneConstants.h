@@ -117,7 +117,29 @@ struct GpuBoneConstants
     GpuFloat4x4 bones[kSceneMaxBones];
 };
 
+/// One draw's own part of GpuObjectConstants, for a call that draws many
+/// draws of one mesh at once; the rest of the object constants are the
+/// same for all of them.
+struct GpuInstanceConstants
+{
+    GpuFloat4x4 model;
+    GpuFloat4x4 prevModel;
+    GpuFloat4 normalRow0;
+    GpuFloat4 normalRow1;
+    GpuFloat4 normalRow2;
+};
+
+/// The most draws a scene call draws at once.
+inline constexpr std::uint32_t kSceneInstancesPerDraw = 40u;
+
+/// Mirrors cbuffer SagaConstants40 of the instanced scene vertex shaders.
+struct GpuInstanceBatch
+{
+    GpuInstanceConstants instances[kSceneInstancesPerDraw];
+};
+
 static_assert(sizeof(GpuFrameConstants) == (4 + kSceneMaxShadowCascades) * 64 + 27 * 16);
+static_assert(sizeof(GpuInstanceConstants) == 2 * 64 + 3 * 16);
 static_assert(sizeof(GpuObjectConstants) == 2 * 64 + 8 * 16);
 static_assert(sizeof(GpuBoneConstants) == kSceneMaxBones * 64);
 

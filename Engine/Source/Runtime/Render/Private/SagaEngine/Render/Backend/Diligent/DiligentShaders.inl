@@ -12,6 +12,10 @@
 ///
 /// Variants come from macros instead of copied sources:
 ///   SAGA_SKINNED    — vertex shader applies the bone palette.
+///   SAGA_INSTANCED  — vertex shader reads where each draw is from
+///                     SagaConstants40 by its instance, SAGA_INSTANCES of
+///                     them, and leaves the object constants to the pixel
+///                     shader.
 /// The shadow pass has its own shaders in DiligentShadowShaders.inl.
 ///
 /// MeshVertex layout (76 bytes):
@@ -88,6 +92,7 @@ cbuffer SagaConstants0 // frame
     float4   g_IrradianceGrid;   // xyz probes along each side, w lookup offset (m)
 };
 
+#ifndef SAGA_INSTANCED
 cbuffer SagaConstants1 // object
 {
     float4x4 g_Model;
@@ -101,6 +106,7 @@ cbuffer SagaConstants1 // object
     float4   g_ObjectFlags;      // x shading model, y sample shadows, z render queue, w texture bits
     float4   g_ClearCoat;        // x coat (0 none), y its roughness
 };
+#endif
 
 struct SceneVSInput
 {
@@ -112,6 +118,9 @@ struct SceneVSInput
     float2 UV1        : ATTRIB5;
     uint4  BoneIdx    : ATTRIB6;
     float4 BoneWgt    : ATTRIB7;
+#ifdef SAGA_INSTANCED
+    uint   Instance   : SV_InstanceID;
+#endif
 };
 
 struct ScenePSInput
@@ -189,6 +198,34 @@ cbuffer SagaConstants39 // last frame's bones
 #endif
 #endif
 
+#ifdef SAGA_INSTANCED
+struct SceneInstance
+{
+    float4x4 model;
+    float4x4 prevModel;
+    float4   normalRow0;
+    float4   normalRow1;
+    float4   normalRow2;
+};
+
+cbuffer SagaConstants40 // where each draw is
+{
+    SceneInstance g_Instances[SAGA_INSTANCES];
+};
+
+#define SAGA_MODEL       g_Instances[VSIn.Instance].model
+#define SAGA_PREV_MODEL  g_Instances[VSIn.Instance].prevModel
+#define SAGA_NORMAL_ROW0 g_Instances[VSIn.Instance].normalRow0
+#define SAGA_NORMAL_ROW1 g_Instances[VSIn.Instance].normalRow1
+#define SAGA_NORMAL_ROW2 g_Instances[VSIn.Instance].normalRow2
+#else
+#define SAGA_MODEL       g_Model
+#define SAGA_PREV_MODEL  g_PrevModel
+#define SAGA_NORMAL_ROW0 g_NormalRow0
+#define SAGA_NORMAL_ROW1 g_NormalRow1
+#define SAGA_NORMAL_ROW2 g_NormalRow2
+#endif
+
 void main(in SceneVSInput VSIn, out ScenePSInput PSIn)
 {
     float4 localPos     = float4(VSIn.Pos, 1.0);
@@ -208,14 +245,14 @@ void main(in SceneVSInput VSIn, out ScenePSInput PSIn)
 #endif
 
     // Column-major matrices: mul(matrix, vector) is the standard M * v.
-    float4 worldPos = mul(g_Model, localPos);
+    float4 worldPos = mul(SAGA_MODEL, localPos);
     PSIn.Pos = mul(g_ViewProj, worldPos);
     PSIn.WorldPos = worldPos.xyz;
     PSIn.Normal = float3(
-        dot(g_NormalRow0.xyz, localNormal),
-        dot(g_NormalRow1.xyz, localNormal),
-        dot(g_NormalRow2.xyz, localNormal));
-    float3 worldTangent = mul(g_Model, float4(localTangent, 0.0)).xyz;
+        dot(SAGA_NORMAL_ROW0.xyz, localNormal),
+        dot(SAGA_NORMAL_ROW1.xyz, localNormal),
+        dot(SAGA_NORMAL_ROW2.xyz, localNormal));
+    float3 worldTangent = mul(SAGA_MODEL, float4(localTangent, 0.0)).xyz;
     PSIn.Tangent = float4(worldTangent, VSIn.Handedness < 0.0 ? -1.0 : 1.0);
     PSIn.UV = VSIn.UV0;
 
@@ -229,7 +266,7 @@ void main(in SceneVSInput VSIn, out ScenePSInput PSIn)
     previousLocal = mul(previousSkin, previousLocal);
 #endif
     PSIn.CurrentClip = mul(g_UnjitteredViewProj, worldPos);
-    PSIn.PreviousClip = mul(g_PrevViewProj, mul(g_PrevModel, previousLocal));
+    PSIn.PreviousClip = mul(g_PrevViewProj, mul(SAGA_PREV_MODEL, previousLocal));
 #endif
 }
 )";

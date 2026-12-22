@@ -709,6 +709,23 @@ TEST(RenderQualitySettings, LodDistancesGrowWithThePresetAndAreClamped)
     EXPECT_EQ(adjustments & Quality::kGeometryClamped, 0u);
 }
 
+TEST(RenderQualitySettings, EveryPresetDrawsTheSameMeshInstanced)
+{
+    for (const auto preset : {RenderQualityPreset::Low,
+                              RenderQualityPreset::Medium,
+                              RenderQualityPreset::High,
+                              RenderQualityPreset::Ultra})
+        EXPECT_TRUE(Quality::MakeRenderQualitySettings(preset).geometry.instancing);
+
+    // Turning it off is kept as given and changes nothing else.
+    auto settings = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    settings.geometry.instancing = false;
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    const auto applied = Quality::ClampRenderQualitySettings(settings, {}, adjustments);
+    EXPECT_FALSE(applied.geometry.instancing);
+    EXPECT_EQ(adjustments & Quality::kGeometryClamped, 0u);
+}
+
 TEST(RenderQualitySettings, NullBackendReportsWhatItWasGiven)
 {
     SagaEngine::Render::Backend::NullRenderBackend backend;

@@ -173,8 +173,10 @@ TEST_F(DiligentAmbientOcclusionGPU, EveryPresetButLowRunsItAtItsSize)
             continue;
         }
         EXPECT_EQ(diag.ambientOcclusionPassExecuted, 1u);
-        EXPECT_EQ(diag.depthPrepassDrawCalls, 2u);
-        EXPECT_EQ(diag.mainPassDrawCalls, 2u);
+        // The floor and the wall are one mesh with one material, side by
+        // side, so each pass draws them in one call.
+        EXPECT_EQ(diag.depthPrepassDrawCalls, 1u);
+        EXPECT_EQ(diag.mainPassDrawCalls, 1u);
         // Medium searches at half the scene's size in each direction.
         const std::uint32_t divisor = preset == RenderQualityPreset::Medium ? 2u : 1u;
         EXPECT_EQ(diag.ambientOcclusionWidth, (diag.sceneTargetWidth + divisor - 1u) / divisor);
@@ -230,7 +232,9 @@ TEST_F(DiligentAmbientOcclusionGPU, TheDepthPrepassLeavesNoHoles)
     // nothing on them; only a depth the opaque draws miss could.
     const auto off = RenderWith(HighWithAo(false), MakeCornerView(m_Unlit));
     const auto on = RenderWith(HighWithAo(true), MakeCornerView(m_Unlit));
-    ASSERT_EQ(m_Backend.LastFrameDiagnostics().depthPrepassDrawCalls, 2u);
+    // The floor and the wall go in one instanced call in both passes.
+    ASSERT_EQ(m_Backend.LastFrameDiagnostics().depthPrepassDrawCalls, 1u);
+    ASSERT_GE(m_Backend.LastFrameDiagnostics().instancedDrawCalls, 2u);
     EXPECT_EQ(CountDiffering(off, on, 0), 0u);
 }
 
@@ -254,7 +258,7 @@ TEST_F(DiligentAmbientOcclusionGPU, AlphaTestedHolesStayOpen)
 
     const auto off = RenderWith(HighWithAo(false), view);
     const auto on = RenderWith(HighWithAo(true), view);
-    EXPECT_EQ(m_Backend.LastFrameDiagnostics().depthPrepassDrawCalls, 3u);
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().depthPrepassDrawCalls, 2u);
     EXPECT_EQ(CountDiffering(off, on, 0), 0u);
 
     m_Backend.DestroyMaterial(cutOut);

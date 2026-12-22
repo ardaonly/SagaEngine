@@ -98,6 +98,24 @@ Gfx::ShaderHandle CreateSceneReflectionInputsShader(DiligentBackendState& impl)
                        FogVolumeSource(25u) + kScenePSBody);
 }
 
+Gfx::ShaderHandle CreateSceneInstancedShader(DiligentBackendState& impl, bool motionVectors)
+{
+    if (!impl.graphics)
+        return {};
+    std::string source = "#define SAGA_INSTANCED 1\n#define SAGA_INSTANCES " +
+                         std::to_string(kSceneInstancesPerDraw) + "\n";
+    if (motionVectors)
+        source += "#define SAGA_MOTION_VECTORS 1\n";
+    source += SceneCommonShaderSource() + kSceneVSBody;
+    return Compile(*impl.graphics,
+                   motionVectors ? "Scene Instanced Motion VS" : "Scene Instanced VS",
+                   motionVectors ? "SagaEngine/Render/SceneInstancedMotion.vs"
+                                 : "SagaEngine/Render/SceneInstanced.vs",
+                   Gfx::ShaderStage::Vertex,
+                   false,
+                   std::move(source));
+}
+
 Gfx::ShaderHandle CreateSceneMotionShader(DiligentBackendState& impl,
                                           Gfx::ShaderStage stage,
                                           bool variant)

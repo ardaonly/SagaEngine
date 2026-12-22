@@ -12,6 +12,8 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <string>
+#include <tuple>
 
 #include "DiligentShadowShaders.inl"
 
@@ -52,17 +54,40 @@ struct CasterConstants
 /// Mirrors cbuffer SagaConstants2 of the skinned vertex shader.
 using BoneConstants = GpuBoneConstants;
 
+/// The most casters one instanced draw takes.
+constexpr std::uint32_t kInstancesPerDraw = 96u;
+
+/// Mirrors cbuffer SagaConstants1 of the instanced shaders: each caster's
+/// constants, read by its instance.
+struct CasterInstances
+{
+    CasterConstants casters[kInstancesPerDraw]{};
+};
+
 static_assert(sizeof(CasterConstants) == 80u);
 static_assert(sizeof(BoneConstants) <= Gfx::kMaxGraphicsInlineConstantBytes);
+static_assert(sizeof(CasterInstances) <= Gfx::kMaxGraphicsInlineConstantBytes);
 
+/// 0 to 3: static or skinned, each opaque or alpha tested. 4 and 5: static
+/// drawn many at once, opaque or alpha tested.
 [[nodiscard]] constexpr std::size_t VariantIndex(bool skinned, bool alphaTest) noexcept
 {
     return (skinned ? 2u : 0u) + (alphaTest ? 1u : 0u);
 }
 
+[[nodiscard]] constexpr std::size_t InstancedVariant(bool alphaTest) noexcept
+{
+    return 4u + (alphaTest ? 1u : 0u);
+}
+
 [[nodiscard]] constexpr bool IsSkinnedVariant(std::size_t variant) noexcept
 {
-    return variant >= 2u;
+    return variant == 2u || variant == 3u;
+}
+
+[[nodiscard]] constexpr bool IsInstancedVariant(std::size_t variant) noexcept
+{
+    return variant >= 4u;
 }
 
 [[nodiscard]] constexpr bool IsAlphaVariant(std::size_t variant) noexcept
@@ -103,13 +128,17 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
                                          Gfx::kGraphicsShaderStageVertex,
                                          Gfx::GraphicsBindingFrequency::Pass,
                                          sizeof(LightConstants)));
-    layout.slots.push_back(ConstantsSlot(kCasterSlot,
-                                         2u,
-                                         alphaTest ? Gfx::kGraphicsShaderStageVertex |
-                                                         Gfx::kGraphicsShaderStageFragment
-                                                   : Gfx::kGraphicsShaderStageVertex,
-                                         Gfx::GraphicsBindingFrequency::Draw,
-                                         sizeof(CasterConstants)));
+    // The instanced shaders read the casters in the vertex shader only, and
+    // hand the alpha on to the pixel shader.
+    const bool instanced = IsInstancedVariant(variant);
+    layout.slots.push_back(
+        ConstantsSlot(kCasterSlot,
+                      2u,
+                      alphaTest && !instanced
+                          ? Gfx::kGraphicsShaderStageVertex | Gfx::kGraphicsShaderStageFragment
+                          : Gfx::kGraphicsShaderStageVertex,
+                      Gfx::GraphicsBindingFrequency::Draw,
+                      instanced ? sizeof(CasterInstances) : sizeof(CasterConstants)));
     if (IsSkinnedVariant(variant))
     {
         layout.slots.push_back(ConstantsSlot(kBonesSlot,
@@ -176,14 +205,14 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
                                               const char* name,
                                               const char* identity,
                                               Gfx::ShaderStage stage,
-                                              bool skinned,
+                                              const char* defines,
                                               const char* body)
 {
     Gfx::ShaderDesc desc{};
     desc.debugName = name;
     desc.sourceIdentity = identity;
     desc.stage = stage;
-    desc.source = skinned ? "#define SAGA_SKINNED 1\n" : "";
+    desc.source = defines;
     desc.source += ShadowShaders::kShadowCommonHLSL;
     desc.source += body;
     return gfx.CreateShader(desc);
@@ -199,24 +228,38 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
         return false;
 
     auto& gfx = *impl.graphics;
+    const std::string instanced = "#define SAGA_INSTANCED 1\n#define SAGA_INSTANCES " +
+                                  std::to_string(kInstancesPerDraw) + "\n";
     pass.staticVS = CompileShader(gfx,
                                   "Shadow VS",
                                   "SagaEngine/Render/Shadow.vs",
                                   Gfx::ShaderStage::Vertex,
-                                  false,
+                                  "",
                                   ShadowShaders::kShadowVSBody);
     pass.skinnedVS = CompileShader(gfx,
                                    "Shadow Skinned VS",
                                    "SagaEngine/Render/ShadowSkinned.vs",
                                    Gfx::ShaderStage::Vertex,
-                                   true,
+                                   "#define SAGA_SKINNED 1\n",
                                    ShadowShaders::kShadowVSBody);
     pass.alphaPS = CompileShader(gfx,
                                  "Shadow Alpha PS",
                                  "SagaEngine/Render/ShadowAlpha.ps",
                                  Gfx::ShaderStage::Fragment,
-                                 false,
+                                 "",
                                  ShadowShaders::kShadowAlphaPSBody);
+    pass.instancedVS = CompileShader(gfx,
+                                     "Shadow Instanced VS",
+                                     "SagaEngine/Render/ShadowInstanced.vs",
+                                     Gfx::ShaderStage::Vertex,
+                                     instanced.c_str(),
+                                     ShadowShaders::kShadowVSBody);
+    pass.instancedAlphaPS = CompileShader(gfx,
+                                          "Shadow Instanced Alpha PS",
+                                          "SagaEngine/Render/ShadowInstancedAlpha.ps",
+                                          Gfx::ShaderStage::Fragment,
+                                          instanced.c_str(),
+                                          ShadowShaders::kShadowAlphaPSBody);
 
     // The scene pass samples the albedo the same way.
     Gfx::SamplerDesc sampler{};
@@ -228,6 +271,7 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     pass.albedoSampler = gfx.CreateSampler(sampler);
 
     bool ok = pass.staticVS.IsValid() && pass.skinnedVS.IsValid() && pass.alphaPS.IsValid() &&
+              pass.instancedVS.IsValid() && pass.instancedAlphaPS.IsValid() &&
               pass.albedoSampler.IsValid();
     for (std::size_t variant = 0; ok && variant < kShadowVariantCount; ++variant)
     {
@@ -263,8 +307,13 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
 
     Gfx::PipelineDesc desc{};
     desc.debugName = "ShadowPipeline" + std::to_string(variant);
-    desc.vertexShader = IsSkinnedVariant(variant) ? pass.skinnedVS : pass.staticVS;
-    desc.fragmentShader = IsAlphaVariant(variant) ? pass.alphaPS : Gfx::ShaderHandle{};
+    const bool instanced = IsInstancedVariant(variant);
+    desc.vertexShader = instanced                   ? pass.instancedVS
+                        : IsSkinnedVariant(variant) ? pass.skinnedVS
+                                                    : pass.staticVS;
+    desc.fragmentShader = !IsAlphaVariant(variant) ? Gfx::ShaderHandle{}
+                          : instanced              ? pass.instancedAlphaPS
+                                                   : pass.alphaPS;
     // What the shadow shaders read of the 76-byte mesh vertex. The bone
     // attributes end the vertex, so the stride comes out whole.
     desc.vertexLayout = {
@@ -319,15 +368,49 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     return it != impl.textureCache.end() ? it->second.texture : Gfx::TextureHandle{};
 }
 
-/// One caster, ready to record.
+/// One caster, ready to record. A static caster also has the pipeline
+/// and set that draw it with others of its mesh at once.
 struct ShadowDraw
 {
     const DrawRecord* record = nullptr;
     Gfx::PipelineHandle pipeline{};
     Gfx::BindingSetHandle bindingSet{};
+    Gfx::PipelineHandle instancedPipeline{};
+    Gfx::BindingSetHandle instancedSet{};
     CasterConstants constants{};
     std::uint64_t viewMask = 0u; ///< Bit i: the caster reaches view i.
 };
+
+[[nodiscard]] bool Same(const Gfx::GraphicsHandle& a, const Gfx::GraphicsHandle& b) noexcept
+{
+    return a.index == b.index && a.generation == b.generation;
+}
+
+/// Casters that one instanced draw can take together: the same level of
+/// the same mesh through the same pipeline and set.
+[[nodiscard]] bool SameBatch(const ShadowDraw& a, const ShadowDraw& b) noexcept
+{
+    return a.instancedPipeline.IsValid() && b.instancedPipeline.IsValid() &&
+           Same(a.instancedPipeline, b.instancedPipeline) && Same(a.instancedSet, b.instancedSet) &&
+           &a.record->Geometry() == &b.record->Geometry();
+}
+
+/// Orders casters so that each batch is in one run. The shadow map keeps
+/// the nearest depth whatever order it is drawn in, so the map stays the
+/// same.
+[[nodiscard]] bool BatchBefore(const ShadowDraw& a, const ShadowDraw& b) noexcept
+{
+    const auto key = [](const ShadowDraw& draw) {
+        const auto& mesh = draw.record->Geometry();
+        return std::tuple(!draw.instancedPipeline.IsValid(),
+                          draw.instancedPipeline.index,
+                          draw.instancedPipeline.generation,
+                          draw.instancedSet.index,
+                          draw.instancedSet.generation,
+                          reinterpret_cast<std::uintptr_t>(&mesh));
+    };
+    return key(a) < key(b);
+}
 
 /// The views a caster is drawn into. Skinned casters move away from their
 /// bind pose bounds, so they go into every view.
@@ -364,6 +447,7 @@ bool DrawShadowViews(Impl& impl,
         !EnsureShared(impl))
         return false;
 
+    const bool instancing = impl.quality.applied.geometry.instancing;
     std::vector<ShadowDraw> draws;
     draws.reserve(list.opaque.size());
     for (const auto& record : list.opaque)
@@ -394,8 +478,19 @@ bool DrawShadowViews(Impl& impl,
         Store(draw.constants.model, record.item->model);
         draw.constants.alpha = {
             mat.baseColor.w * record.item->tint[3], mat.alphaCutoff, 0.0f, 0.0f};
+        if (instancing && !record.skinned)
+        {
+            const auto instancedVariant = InstancedVariant(alphaTest);
+            draw.instancedPipeline = FindOrCreatePipeline(impl, instancedVariant, cullMode);
+            draw.instancedSet = BindingSetFor(
+                impl, instancedVariant, alphaTest ? AlbedoOf(impl, mat) : Gfx::TextureHandle{});
+            if (!draw.instancedSet.IsValid())
+                draw.instancedPipeline = {};
+        }
         draws.push_back(draw);
     }
+    if (instancing)
+        std::stable_sort(draws.begin(), draws.end(), BatchBefore);
 
     auto& graph = impl.frameGraph;
     graph.Clear();
@@ -408,6 +503,8 @@ bool DrawShadowViews(Impl& impl,
 
         auto& commands = context.Commands();
         auto bones = std::make_unique<BoneConstants>();
+        auto instances = std::make_unique<CasterInstances>();
+        auto& diag = impl.currentFrameDiagnostics;
         for (std::size_t view = 0; view < views.size(); ++view)
         {
             Gfx::GraphicsRenderPassDesc pass{};
@@ -420,52 +517,80 @@ bool DrawShadowViews(Impl& impl,
 
             LightConstants light{};
             Store(light.lightViewProj, views[view].viewProj);
+            const std::uint64_t bit = std::uint64_t{1} << view;
 
             // Each render pass binds its pipelines and constants afresh.
             Gfx::PipelineHandle lastPipeline{};
             Gfx::BindingSetHandle lastSet{};
             bool ok = true;
-            for (const auto& draw : draws)
+            for (std::size_t first = 0; ok && first < draws.size(); ++first)
             {
-                if ((draw.viewMask & (std::uint64_t{1} << view)) == 0u)
+                const auto& draw = draws[first];
+                if ((draw.viewMask & bit) == 0u)
                     continue;
+                // The casters of this batch that reach the view, in one draw
+                // when there are two or more.
+                std::uint32_t count = 0u;
+                std::size_t next = first;
+                if (draw.instancedPipeline.IsValid())
+                {
+                    for (; next < draws.size() && count < kInstancesPerDraw &&
+                           SameBatch(draw, draws[next]);
+                         ++next)
+                    {
+                        if ((draws[next].viewMask & bit) != 0u)
+                            instances->casters[count++] = draws[next].constants;
+                    }
+                }
+                const bool batched = count >= 2u;
+                const auto pipeline = batched ? draw.instancedPipeline : draw.pipeline;
+                const auto bindingSet = batched ? draw.instancedSet : draw.bindingSet;
+                if (batched)
+                    first = next - 1u;
+                else
+                    count = 1u;
+
                 const auto& record = *draw.record;
                 const auto& mesh = record.Geometry();
-                const bool newPipeline = draw.pipeline.index != lastPipeline.index ||
-                                         draw.pipeline.generation != lastPipeline.generation;
-                const bool newSet = newPipeline || draw.bindingSet.index != lastSet.index ||
-                                    draw.bindingSet.generation != lastSet.generation;
+                const bool newPipeline = !Same(pipeline, lastPipeline);
+                const bool newSet = newPipeline || !Same(bindingSet, lastSet);
                 if (newPipeline)
-                    ok = commands.SetPipeline(draw.pipeline);
+                    ok = commands.SetPipeline(pipeline);
                 // A new binding set starts its constants afresh.
                 if (ok && newSet)
-                    ok = commands.SetBindingSet(draw.bindingSet) &&
+                    ok = commands.SetBindingSet(bindingSet) &&
                          commands.SetConstants(kLightSlot, light);
-                ok = ok && commands.SetConstants(kCasterSlot, draw.constants);
+                ok = ok && (batched ? commands.SetConstants(kCasterSlot, *instances)
+                                    : commands.SetConstants(kCasterSlot, draw.constants));
                 if (ok && record.skinned)
                 {
                     const auto& item = *record.item;
-                    const std::uint32_t count =
-                        std::min<std::uint32_t>(item.boneCount, kSceneMaxBones);
-                    std::memcpy(bones->bones, item.boneMatrices, count * sizeof(GpuFloat4x4));
-                    std::memset(&bones->bones[count],
+                    const std::uint32_t boneCount = std::min<std::uint32_t>(item.boneCount,
+                                                                            kSceneMaxBones);
+                    std::memcpy(bones->bones, item.boneMatrices, boneCount * sizeof(GpuFloat4x4));
+                    std::memset(&bones->bones[boneCount],
                                 0,
-                                (kSceneMaxBones - count) * sizeof(GpuFloat4x4));
+                                (kSceneMaxBones - boneCount) * sizeof(GpuFloat4x4));
                     ok = commands.SetConstants(kBonesSlot, *bones);
                 }
                 if (!ok)
                     break;
-                lastPipeline = draw.pipeline;
-                lastSet = draw.bindingSet;
+                lastPipeline = pipeline;
+                lastSet = bindingSet;
 
                 const bool indexed = mesh.indexBuffer.IsValid() && mesh.indexCount > 0;
                 ok = commands.SetVertexBuffer(mesh.vertexBuffer) &&
                      (indexed ? commands.SetIndexBuffer(mesh.indexBuffer) &&
-                                    commands.DrawIndexed({mesh.indexCount, 1u, 0u, 0, 0u})
-                              : commands.Draw({mesh.vertexCount, 1u, 0u, 0u}));
+                                    commands.DrawIndexed({mesh.indexCount, count, 0u, 0, 0u})
+                              : commands.Draw({mesh.vertexCount, count, 0u, 0u}));
                 if (!ok)
                     break;
                 ++drawCalls;
+                if (batched)
+                {
+                    ++diag.instancedDrawCalls;
+                    diag.instancedDrawItems += count;
+                }
             }
             (void)commands.EndRenderPass();
             if (!ok)
@@ -558,7 +683,8 @@ void DestroyShadowPassResources(Impl& impl) noexcept
         }
         if (pass.albedoSampler.IsValid())
             gfx.DestroySampler(pass.albedoSampler);
-        for (const auto shader : {pass.alphaPS, pass.skinnedVS, pass.staticVS})
+        for (const auto shader :
+             {pass.instancedAlphaPS, pass.instancedVS, pass.alphaPS, pass.skinnedVS, pass.staticVS})
         {
             if (shader.IsValid())
                 gfx.DestroyShader(shader);
