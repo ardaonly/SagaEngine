@@ -15,6 +15,7 @@
 #include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSplitter>
@@ -809,4 +810,76 @@ TEST(BehaviorBlocksCanvasTests, TheValuePanelCanBeTurnedOff)
     canvas.SetValuePanelEnabled(true);
     QApplication::sendEvent(line, &focus);
     EXPECT_TRUE(panel->isVisible());
+}
+
+namespace
+{
+// A "when Jump is pressed" block of the input family, whose other ways are
+// held and released, and the palette's two blocks of that family.
+constexpr const char* kFamilyProjection = R"json({
+  "documentId": "lab", "documentVersion": 1, "sourceHash": "sha256:x",
+  "behaviors": [{"type": "Lab", "missingEvents": [], "variables": [], "events": [{
+    "id": "Lab/OnUpdate", "event": "OnUpdate", "label": "Every frame", "kind": "event", "startLine": 3, "blocks": [
+      {"id": "Lab/OnUpdate/0", "templateId": "control.if-pressed", "category": "Control",
+       "label": "when {action} is {~}", "code": "if (Input.IsPressed(\"Jump\")) ...", "container": true,
+       "startLine": 5, "endLine": 7,
+       "words": [{"t": "kw", "x": "when"}, {"t": "slot", "x": "Jump", "slot": 0}, {"t": "w", "x": "is"},
+                 {"t": "choice", "x": "pressed"}],
+       "tokens": [{"t": "kw", "x": "if"}],
+       "slots": [{"name": "action", "kind": "Text", "value": "Jump", "editable": true}],
+       "bodies": [{"key": "", "label": "", "id": "Lab/OnUpdate/0", "blocks": []}],
+       "choices": [{"templateId": "control.if-pressed", "choice": "pressed"},
+                   {"templateId": "control.if-held", "choice": "held"},
+                   {"templateId": "control.if-released", "choice": "released"}]}]}]}],
+  "palette": [
+    {"templateId": "control.if-pressed", "category": "Control", "label": "when {action} is {~}",
+     "code": "if (Input.IsPressed({0})) {}", "container": true, "bodies": 1,
+     "slots": [{"name": "action", "kind": "Text", "default": "Jump"}],
+     "words": [{"t": "kw", "x": "when"}, {"t": "slot", "x": "Jump", "slot": 0}, {"t": "w", "x": "is"},
+               {"t": "choice", "x": "pressed"}],
+     "tokens": [{"t": "kw", "x": "if"}], "family": "control.if-pressed", "choice": "pressed"},
+    {"templateId": "control.if-held", "category": "Control", "label": "when {action} is {~}",
+     "code": "if (Input.IsHeld({0})) {}", "container": true, "bodies": 1,
+     "slots": [{"name": "action", "kind": "Text", "default": "Jump"}],
+     "words": [{"t": "kw", "x": "when"}, {"t": "slot", "x": "Jump", "slot": 0}, {"t": "w", "x": "is"},
+               {"t": "choice", "x": "held"}],
+     "tokens": [{"t": "kw", "x": "if"}], "family": "control.if-pressed", "choice": "held"}]
+})json";
+} // namespace
+
+TEST(BehaviorBlocksCanvasTests, OneBlockForOneJobPicksHowItWorksByItsWord)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kFamilyProjection));
+
+    // The palette shows the family once; searching the other way finds it.
+    EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.control.if-pressed")), nullptr);
+    EXPECT_EQ(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.control.if-held")), nullptr);
+    canvas.SetPaletteFilter(QStringLiteral("IsHeld"));
+    EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.control.if-pressed")), nullptr);
+    canvas.SetPaletteFilter({});
+
+    // On the block, the word opens the other ways, the chosen one ticked.
+    QToolButton* pick = nullptr;
+    for (auto* button : canvas.findChildren<QToolButton*>(QStringLiteral("saga.blocks.choice")))
+        if (button->menu()) pick = button;
+    ASSERT_NE(pick, nullptr);
+    EXPECT_EQ(pick->text(), QStringLiteral("pressed \u25BE"));
+    const auto actions = pick->menu()->actions();
+    ASSERT_EQ(actions.size(), 3);
+    EXPECT_EQ(actions[1]->text(), QStringLiteral("held"));
+    EXPECT_TRUE(actions[0]->isChecked());
+    EXPECT_FALSE(actions[1]->isChecked());
+
+    actions[1]->trigger();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(applied.size(), 1u);
+    EXPECT_EQ(applied[0].kind, "swap");
+    EXPECT_EQ(applied[0].blockId, "Lab/OnUpdate/0");
+    EXPECT_EQ(applied[0].templateId, "control.if-held");
 }

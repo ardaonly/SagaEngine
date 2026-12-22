@@ -154,6 +154,9 @@ private:
     QWidget* BuildEvent(const BehaviorBlockEvent& event);
     QWidget* BuildBlock(const BehaviorBlock& block);
     QWidget* BuildBody(const BehaviorBlock& block, const BehaviorBlockBody& body, QWidget* parent);
+    /// The word a block of a family is picked by, with the others in a list.
+    QWidget* BuildChoice(const std::string& ownerId, const QString& text, int category, bool hat, bool editable,
+        QWidget* parent);
     QWidget* BuildSlot(const std::string& ownerId, const BehaviorBlockSlot& slot, int index, int category,
         QWidget* parent);
     void AddTokens(QHBoxLayout* row, QWidget* owner, const std::vector<BehaviorBlockToken>& tokens,

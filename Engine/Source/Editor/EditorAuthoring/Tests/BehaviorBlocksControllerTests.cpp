@@ -112,6 +112,10 @@ TEST(BehaviorBlocksControllerTests, ProjectsBlocksAndEachEditIsOneUndoableCSharp
     EXPECT_EQ(branch.bodies[1].id, "Spinner/OnUpdate/1/e");
     ASSERT_EQ(branch.bodies[1].blocks.size(), 1u);
     EXPECT_EQ(branch.bodies[1].blocks[0].templateId, "variable.change");
+    // One block for one job: adding and taking away are one block, picked by its word.
+    ASSERT_EQ(branch.bodies[1].blocks[0].choices.size(), 2u);
+    EXPECT_EQ(branch.bodies[1].blocks[0].choices[1].templateId, "variable.reduce");
+    EXPECT_EQ(branch.bodies[1].blocks[0].choices[1].choice, "reduce");
     EXPECT_EQ(SagaEditor::FindBehaviorBlock(projection, "Spinner/OnUpdate/1/e/0"), &branch.bodies[1].blocks[0]);
     ASSERT_EQ(spinner.variables.size(), 1u);
     EXPECT_EQ(spinner.variables[0].id, "Spinner/@fields/turns");
@@ -139,6 +143,13 @@ TEST(BehaviorBlocksControllerTests, ProjectsBlocksAndEachEditIsOneUndoableCSharp
     ASSERT_NE(amount, std::string::npos);
     expected.replace(amount, 2, "30");
     EXPECT_EQ(document.Text(), expected);
+    journal.Undo();
+    EXPECT_EQ(document.Text(), original);
+
+    SagaEditor::BehaviorBlockOperation reduce{.kind = "swap", .blockId = "Spinner/OnUpdate/1/e/0",
+        .templateId = "variable.reduce"};
+    ASSERT_EQ(controller.Apply(document, reduce), "");
+    EXPECT_NE(document.Text().find("            turns -= 1;\n"), std::string::npos) << document.Text();
     journal.Undo();
     EXPECT_EQ(document.Text(), original);
 

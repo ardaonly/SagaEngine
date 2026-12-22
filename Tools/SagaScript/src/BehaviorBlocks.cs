@@ -109,11 +109,11 @@ internal static partial class BehaviorBlocks
             "if ({0})\n{{\n}}\nelse\n{{\n}}", [Condition("true")]),
         new("control.repeat", Control, "repeat {times} times", "", BlockTemplateShape.Generic,
             "for (var i = 0; i < {0}; i++)\n{{\n}}", [Number("times", "10")]),
-        new("control.if-pressed", Control, "when {action} is pressed", "Input.IsPressed", BlockTemplateShape.IfCall,
+        new("control.if-pressed", Control, "when {action} is {~}", "Input.IsPressed", BlockTemplateShape.IfCall,
             "if (Input.IsPressed({0}))\n{{\n}}", [Text("action", "Jump")]),
-        new("control.if-held", Control, "while {action} is held", "Input.IsHeld", BlockTemplateShape.IfCall,
+        new("control.if-held", Control, "when {action} is {~}", "Input.IsHeld", BlockTemplateShape.IfCall,
             "if (Input.IsHeld({0}))\n{{\n}}", [Text("action", "Jump")]),
-        new("control.if-released", Control, "when {action} is released", "Input.IsReleased", BlockTemplateShape.IfCall,
+        new("control.if-released", Control, "when {action} is {~}", "Input.IsReleased", BlockTemplateShape.IfCall,
             "if (Input.IsReleased({0}))\n{{\n}}", [Text("action", "Jump")]),
         // Clocks and messages: each written place keeps its own clock, and
         // each message reaches every behavior once.
@@ -136,15 +136,15 @@ internal static partial class BehaviorBlocks
         new("control.continue", Control, "next round", "", BlockTemplateShape.Generic, "continue;", []),
         // Every frame wants these two: they move and turn by an amount each
         // second instead of each frame.
-        new("motion.glide", Motion, "move {x} {y} {z} meters each second", "Self.Move", BlockTemplateShape.Call,
+        new("motion.glide", Motion, "move {x} {y} {z} meters {~}", "Self.Move", BlockTemplateShape.Call,
             "Self.Move({0}, {1}, {2});", [Rate("x", "1"), Rate("y", "0"), Rate("z", "0")]),
-        new("motion.spin", Motion, "turn {x} {y} {z} degrees each second", "Self.Rotate", BlockTemplateShape.Call,
+        new("motion.spin", Motion, "turn {x} {y} {z} degrees {~}", "Self.Rotate", BlockTemplateShape.Call,
             "Self.Rotate({0}, {1}, {2});", [Rate("x", "0"), Rate("y", "90"), Rate("z", "0")]),
-        new("motion.move", Motion, "move by {x} {y} {z}", "Self.Move", BlockTemplateShape.Call,
+        new("motion.move", Motion, "move {x} {y} {z} meters {~}", "Self.Move", BlockTemplateShape.Call,
             "Self.Move({0}, {1}, {2});", [Number("x", "0"), Number("y", "1"), Number("z", "0")]),
-        new("motion.rotate", Motion, "turn by {x} {y} {z} degrees", "Self.Rotate", BlockTemplateShape.Call,
+        new("motion.rotate", Motion, "turn {x} {y} {z} degrees {~}", "Self.Rotate", BlockTemplateShape.Call,
             "Self.Rotate({0}, {1}, {2});", [Number("x", "0"), Number("y", "90"), Number("z", "0")]),
-        new("motion.position", Motion, "go to {x} {y} {z}", "Self.Position", BlockTemplateShape.AssignVector,
+        new("motion.position", Motion, "go to {~} {x} {y} {z}", "Self.Position", BlockTemplateShape.AssignVector,
             "Self.Position = new Vector3({0}, {1}, {2});", [Number("x", "0"), Number("y", "0"), Number("z", "0")]),
         new("motion.scale", Motion, "set size to {x} {y} {z}", "Self.Scale", BlockTemplateShape.AssignVector,
             "Self.Scale = new Vector3({0}, {1}, {2});", [Number("x", "1"), Number("y", "1"), Number("z", "1")]),
@@ -165,18 +165,18 @@ internal static partial class BehaviorBlocks
             "Log.Info({0});", [Text("message", "Hello")]),
         new("game.active", Game, "set active {active}", "Self.Active", BlockTemplateShape.Assign,
             "Self.Active = {0};", [Toggle("active")]),
-        new("game.destroy", Game, "remove this object", "Self.Destroy", BlockTemplateShape.Call,
+        new("game.destroy", Game, "remove {~}", "Self.Destroy", BlockTemplateShape.Call,
             "Self.Destroy();", []),
-        new("game.destroy-touched", Game, "remove the touched object", "other.Destroy", BlockTemplateShape.Call,
+        new("game.destroy-touched", Game, "remove {~}", "other.Destroy", BlockTemplateShape.Call,
             "other.Destroy();", []),
         new("game.broadcast", Game, "broadcast {message}", "Broadcast", BlockTemplateShape.Call,
             "Broadcast({0});", [Text("message", "start")]),
         new("game.spawn", Game, "spawn {name}", "World.Spawn", BlockTemplateShape.Call,
             "World.Spawn({0});", [Text("name", "Cube")]),
         // A hidden object in the scene works as a template: its copies are shown.
-        new("game.copy", Game, "make a copy of {target}", "Copy", BlockTemplateShape.Call,
+        new("game.copy", Game, "make a copy of {target} {~}", "Copy", BlockTemplateShape.Call,
             "Copy({0});", [Text("target", "Coin")]),
-        new("game.copy-at", Game, "make a copy of {target} at {x} {y} {z}", "CopyAt", BlockTemplateShape.Call,
+        new("game.copy-at", Game, "make a copy of {target} {~} {x} {y} {z}", "CopyAt", BlockTemplateShape.Call,
             "CopyAt({0}, {1}, {2}, {3});", [Text("target", "Coin"), Number("x", "0"), Number("y", "1"), Number("z", "0")]),
         // A queued request: the rest of this update still runs in the old scene.
         new("game.load-scene", Game, "go to scene {name}", "World.LoadScene", BlockTemplateShape.Call,
@@ -190,9 +190,9 @@ internal static partial class BehaviorBlocks
         new("replay.play", Game, "play motion on {ghost}", "Replay.Play", BlockTemplateShape.Call,
             "Replay.Play({0});", [Text("ghost", "Ghost")])
             { Description = "Use a separate visual object with the same parent, without physics or scripts." },
-        new("replay.pause", Game, "pause replay", "Replay.Pause", BlockTemplateShape.Call,
+        new("replay.pause", Game, "{~} the replay", "Replay.Pause", BlockTemplateShape.Call,
             "Replay.Pause();", []),
-        new("replay.resume", Game, "resume replay", "Replay.Resume", BlockTemplateShape.Call,
+        new("replay.resume", Game, "{~} the replay", "Replay.Resume", BlockTemplateShape.Call,
             "Replay.Resume();", []),
         new("replay.seek", Game, "go to {seconds} seconds in replay", "Replay.Seek", BlockTemplateShape.Call,
             "Replay.Seek({0});", [Number("seconds", "0")]),
@@ -214,9 +214,9 @@ internal static partial class BehaviorBlocks
             "var {0} = {1};", [new("name", BlockSlotKind.Name, "value"), Number("value", "0")]),
         new("variable.set", Variables, "set {variable} to {value}", "", BlockTemplateShape.Generic,
             "{0} = {1};", [new("variable", BlockSlotKind.Variable, ""), Number("value", "0")]),
-        new("variable.change", Variables, "change {variable} by {value}", "", BlockTemplateShape.Generic,
+        new("variable.change", Variables, "{~} {variable} by {value}", "", BlockTemplateShape.Generic,
             "{0} += {1};", [new("variable", BlockSlotKind.Variable, ""), Number("value", "1")]),
-        new("variable.reduce", Variables, "reduce {variable} by {value}", "", BlockTemplateShape.Generic,
+        new("variable.reduce", Variables, "{~} {variable} by {value}", "", BlockTemplateShape.Generic,
             "{0} -= {1};", [new("variable", BlockSlotKind.Variable, ""), Number("value", "1")]),
         // Everything below reads back by its own C#: a statement with the same
         // syntax as a block's code shows as that block. The more exact blocks
@@ -236,13 +236,13 @@ internal static partial class BehaviorBlocks
             "Self.MoveTowards({0}, {1}, {2}, {3} * Time.Delta);",
             [Number("x", "0"), Number("y", "0"), Number("z", "0"), Number("speed", "2")],
             description: "Call it every frame; it stops on arrival."),
-        Pattern("motion.go-to-object", Motion, "go to {target}", "Self.Position = World.Find({0}).Position;",
+        Pattern("motion.go-to-object", Motion, "go to {~} {target}", "Self.Position = World.Find({0}).Position;",
             [Text("target", "Player")], description: "Jumps to the object with this scene id."),
-        Pattern("motion.set-x", Motion, "put x at {x}", "Self.Position = Self.Position with {{ X = {0} }};",
+        Pattern("motion.set-x", Motion, "set my {~} position to {x} meters", "Self.Position = Self.Position with {{ X = {0} }};",
             [Number("x", "0")]),
-        Pattern("motion.set-y", Motion, "put y at {y}", "Self.Position = Self.Position with {{ Y = {0} }};",
+        Pattern("motion.set-y", Motion, "set my {~} position to {y} meters", "Self.Position = Self.Position with {{ Y = {0} }};",
             [Number("y", "0")]),
-        Pattern("motion.set-z", Motion, "put z at {z}", "Self.Position = Self.Position with {{ Z = {0} }};",
+        Pattern("motion.set-z", Motion, "set my {~} position to {z} meters", "Self.Position = Self.Position with {{ Z = {0} }};",
             [Number("z", "0")]),
         Pattern("motion.face-direction", Motion, "face direction {degrees} degrees",
             "Self.Rotation = Self.Rotation with {{ Y = {0} }};", [Number("degrees", "90")],
@@ -285,9 +285,9 @@ internal static partial class BehaviorBlocks
             [Variable(), Text("target", "Player")]),
         Pattern("detect.game-time", Detect, "set {variable} to the game time", "{0} = Time.Elapsed;", [Variable()],
             description: "Seconds since the game started."),
-        Pattern("detect.my-x", Detect, "set {variable} to my x position", "{0} = Self.Position.X;", [Variable()]),
-        Pattern("detect.my-y", Detect, "set {variable} to my y position", "{0} = Self.Position.Y;", [Variable()]),
-        Pattern("detect.my-z", Detect, "set {variable} to my z position", "{0} = Self.Position.Z;", [Variable()]),
+        Pattern("detect.my-x", Detect, "set {variable} to my {~} position", "{0} = Self.Position.X;", [Variable()]),
+        Pattern("detect.my-y", Detect, "set {variable} to my {~} position", "{0} = Self.Position.Y;", [Variable()]),
+        Pattern("detect.my-z", Detect, "set {variable} to my {~} position", "{0} = Self.Position.Z;", [Variable()]),
         Pattern("detect.input-value", Detect, "set {variable} to how far {action} is pushed",
             "{0} = Input.Value({1});", [Variable(), Text("action", "Throttle")],
             description: "0 when the key or stick is let go, 1 when it is all the way."),
@@ -297,27 +297,27 @@ internal static partial class BehaviorBlocks
         Pattern("math.random", MathCategory, "set {variable} to a random number from {min} to {max}",
             "{0} = Random.Range({1}, {2});", [Variable(), Number("min", "1"), Number("max", "10")],
             description: "Whole numbers leave out the last one; numbers with a point can be anything in between. The same each run."),
-        Pattern("math.round", MathCategory, "set {variable} to {value} rounded", "{0} = MathF.Round({1});",
+        Pattern("math.round", MathCategory, "set {variable} to {value} rounded {~}", "{0} = MathF.Round({1});",
             [Variable(), Number("value", "2.5")]),
-        Pattern("math.floor", MathCategory, "set {variable} to {value} rounded down", "{0} = MathF.Floor({1});",
+        Pattern("math.floor", MathCategory, "set {variable} to {value} rounded {~}", "{0} = MathF.Floor({1});",
             [Variable(), Number("value", "2.5")]),
-        Pattern("math.ceiling", MathCategory, "set {variable} to {value} rounded up", "{0} = MathF.Ceiling({1});",
+        Pattern("math.ceiling", MathCategory, "set {variable} to {value} rounded {~}", "{0} = MathF.Ceiling({1});",
             [Variable(), Number("value", "2.5")]),
         Pattern("math.absolute", MathCategory, "set {variable} to {value} without its sign", "{0} = MathF.Abs({1});",
             [Variable(), Number("value", "-3")]),
         Pattern("math.square-root", MathCategory, "set {variable} to the square root of {value}",
             "{0} = MathF.Sqrt({1});", [Variable(), Number("value", "16")]),
-        Pattern("math.sine", MathCategory, "set {variable} to the sine of {degrees} degrees",
+        Pattern("math.sine", MathCategory, "set {variable} to the {~} of {degrees} degrees",
             "{0} = MathF.Sin({1} * MathF.PI / 180f);", [Variable(), Number("degrees", "90")]),
-        Pattern("math.cosine", MathCategory, "set {variable} to the cosine of {degrees} degrees",
+        Pattern("math.cosine", MathCategory, "set {variable} to the {~} of {degrees} degrees",
             "{0} = MathF.Cos({1} * MathF.PI / 180f);", [Variable(), Number("degrees", "0")]),
         Pattern("math.remainder", MathCategory, "set {variable} to the remainder of {a} divided by {b}",
             "{0} = {1} % {2};", [Variable(), Number("a", "7"), Number("b", "3")]),
         Pattern("math.clamp", MathCategory, "set {variable} to {value} kept between {min} and {max}",
             "{0} = Math.Clamp({1}, {2}, {3});", [Variable(), Number("value", "5"), Number("min", "0"), Number("max", "10")]),
-        Pattern("math.smaller", MathCategory, "set {variable} to the smaller of {a} and {b}", "{0} = MathF.Min({1}, {2});",
+        Pattern("math.smaller", MathCategory, "set {variable} to the {~} of {a} and {b}", "{0} = MathF.Min({1}, {2});",
             [Variable(), Number("a", "1"), Number("b", "2")]),
-        Pattern("math.larger", MathCategory, "set {variable} to the larger of {a} and {b}", "{0} = MathF.Max({1}, {2});",
+        Pattern("math.larger", MathCategory, "set {variable} to the {~} of {a} and {b}", "{0} = MathF.Max({1}, {2});",
             [Variable(), Number("a", "1"), Number("b", "2")]),
         Pattern("math.multiply", MathCategory, "multiply {variable} by {value}", "{0} *= {1};",
             [Variable(), Number("value", "2")]),
@@ -368,7 +368,7 @@ internal static partial class BehaviorBlocks
         Pattern("game.object-position", Game, "put {target} at {x} {y} {z}",
             "World.Find({0}).Position = new Vector3({1}, {2}, {3});",
             [Text("target", "Coin"), Number("x", "0"), Number("y", "1"), Number("z", "0")]),
-        Pattern("game.object-remove", Game, "remove {target}", "World.Find({0}).Destroy();", [Text("target", "Coin")]),
+        Pattern("game.object-remove", Game, "remove {~} {target}", "World.Find({0}).Destroy();", [Text("target", "Coin")]),
 
         // Variables
         Pattern("variable.shared-get", Variables, "set {variable} to shared {name}", "{0} = Shared.Get({1});",
@@ -379,15 +379,15 @@ internal static partial class BehaviorBlocks
             "while ({0})\n{{\n}}", [Condition("false")])
             { Level = "Low", Description = "Repeats inside one frame. To repeat over time, use Every frame." },
         Pattern("control.if-not", Control, "if not {condition}", "if (!{0})\n{{\n}}", [Condition("Self.Visible")]),
-        Pattern("control.if-and", Control, "if {first} and {second}", "if ({0} && {1})\n{{\n}}",
+        Pattern("control.if-and", Control, "if {first} {~} {second}", "if ({0} && {1})\n{{\n}}",
             [Value("first", "true"), Value("second", "true")]),
-        Pattern("control.if-or", Control, "if {first} or {second}", "if ({0} || {1})\n{{\n}}",
+        Pattern("control.if-or", Control, "if {first} {~} {second}", "if ({0} || {1})\n{{\n}}",
             [Value("first", "true"), Value("second", "false")]),
-        Pattern("control.if-more", Control, "if {a} is more than {b}", "if ({0} > {1})\n{{\n}}",
+        Pattern("control.if-more", Control, "if {a} {~} {b}", "if ({0} > {1})\n{{\n}}",
             [Value("a", "Time.Elapsed"), Number("b", "10")]),
-        Pattern("control.if-less", Control, "if {a} is less than {b}", "if ({0} < {1})\n{{\n}}",
+        Pattern("control.if-less", Control, "if {a} {~} {b}", "if ({0} < {1})\n{{\n}}",
             [Value("a", "Time.Elapsed"), Number("b", "10")]),
-        Pattern("control.if-equals", Control, "if {a} equals {b}", "if ({0} == {1})\n{{\n}}",
+        Pattern("control.if-equals", Control, "if {a} {~} {b}", "if ({0} == {1})\n{{\n}}",
             [Value("a", "Shared.Get(\"score\")"), Number("b", "10")]),
     ];
 
@@ -547,13 +547,13 @@ internal static partial class BehaviorBlocks
                 break;
             case SyntaxKind.AddAssignmentExpression:
                 description.TemplateId = "variable.change";
-                description.Words.Add(new Token("kw", "change"));
+                description.Words.Add(new Token("choice", "change"));
                 description.Words.Add(new Token("var", target));
                 description.Words.Add(new Token("w", "by"));
                 break;
             case SyntaxKind.SubtractAssignmentExpression:
                 description.TemplateId = "variable.reduce";
-                description.Words.Add(new Token("kw", "reduce"));
+                description.Words.Add(new Token("choice", "reduce"));
                 description.Words.Add(new Token("var", target));
                 description.Words.Add(new Token("w", "by"));
                 break;
@@ -683,7 +683,11 @@ internal static partial class BehaviorBlocks
         var slotIndex = 0;
         foreach (var part in SplitLabel(template.Label))
         {
-            if (part.StartsWith('{'))
+            if (part == ChoiceMark)
+            {
+                description.Words.Add(ChoiceToken(template));
+            }
+            else if (part.StartsWith('{'))
             {
                 var slot = template.Slots[slotIndex];
                 AddSlot(description, slot.Name, slot.Kind, values[slotIndex]);
@@ -743,7 +747,11 @@ internal static partial class BehaviorBlocks
             var slotIndex = 0;
             foreach (var part in SplitLabel(template.Label))
             {
-                if (part.StartsWith('{'))
+                if (part == ChoiceMark)
+                {
+                    description.Words.Add(ChoiceToken(template));
+                }
+                else if (part.StartsWith('{'))
                 {
                     var slot = template.Slots[slotIndex];
                     AddSlot(description, slot.Name, slot.Kind, values[slotIndex]!);
@@ -1164,6 +1172,13 @@ internal static partial class BehaviorBlocks
                 ["ownerType"] = template.OwnerType,
             });
             if (template.Faster.Length > 0) ((JsonObject)palette[^1]!)["faster"] = template.Faster;
+            // One block for one job: the palette shows a family's first block;
+            // the others are words picked on the block.
+            if (FamilyOf(template.Id) is { } family)
+            {
+                ((JsonObject)palette[^1]!)["family"] = family.Family;
+                ((JsonObject)palette[^1]!)["choice"] = family.Choice;
+            }
         }
         return palette;
     }
@@ -1234,7 +1249,17 @@ internal static partial class BehaviorBlocks
             ["scope"] = Scope(statement, statement.Parent!),
             ["startLine"] = span.Start.Line + 1,
             ["endLine"] = span.End.Line + 1,
+            ["choices"] = ChoicesJson(description.TemplateId),
         };
+    }
+
+    /// <summary>The words a block can be switched to with a swap edit, its own among them.</summary>
+    private static JsonArray ChoicesJson(string templateId)
+    {
+        var choices = new JsonArray();
+        foreach (var (id, choice) in Choices(templateId))
+            choices.Add(new JsonObject { ["templateId"] = id, ["choice"] = choice });
+        return choices;
     }
 
     private static JsonArray TokensJson(IEnumerable<Token> tokens)
@@ -1346,9 +1371,10 @@ internal static partial class BehaviorBlocks
     /// container such as control.if, optional values), <c>unwrap</c>
     /// (blockId of a container), <c>rename</c> (blockId of a field or a
     /// let block, name), <c>extract</c> (blockId, name), <c>setNote</c>
-    /// (blockId, value: the // lines above the block; empty removes them)
-    /// and <c>paste</c> (parentId, index, value: whole C# statements, such
-    /// as a block's copied text). A parent is an event id such as <c>Door/OnUpdate</c>,
+    /// (blockId, value: the // lines above the block; empty removes them),
+    /// <c>paste</c> (parentId, index, value: whole C# statements, such
+    /// as a block's copied text) and <c>swap</c> (blockId, templateId of
+    /// another block of its family, such as held for pressed). A parent is an event id such as <c>Door/OnUpdate</c>,
     /// a container block id (its first body) or a container id followed by
     /// <c>/e</c> (an if's else). A field is <c>Door/@fields/Speed</c>.
     /// With a semantic model of <paramref name="source"/>, library and
@@ -1383,6 +1409,7 @@ internal static partial class BehaviorBlocks
             "extract" => Extract(source, Required(operation, "blockId"), Required(operation, "name")),
             "setNote" => SetNote(source, Required(operation, "blockId"), operation["value"]?.GetValue<string>() ?? ""),
             "paste" => Paste(source, Required(operation, "parentId"), TargetIndex(operation), Required(operation, "value")),
+            "swap" => Swap(source, Required(operation, "blockId"), Template(Required(operation, "templateId"))),
             _ => throw new BlockEditException("Blocks.UnknownOperation", $"Unknown block operation '{kind}'."),
         };
     }

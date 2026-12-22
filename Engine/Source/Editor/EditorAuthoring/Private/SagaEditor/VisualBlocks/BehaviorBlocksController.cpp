@@ -64,6 +64,8 @@ BehaviorBlock ParseBlock(const Json& block)
     result.note = block.value("note", std::string{});
     result.text = block.value("text", std::string{});
     result.scope = ParseScope(block.value("scope", Json::array()));
+    for (const auto& choice : block.value("choices", Json::array()))
+        result.choices.push_back({choice.value("templateId", std::string{}), choice.value("choice", std::string{})});
     return result;
 }
 
@@ -133,7 +135,8 @@ BehaviorBlocksProjection ParseBehaviorBlocksProjection(const std::string& payloa
                 ParseTokens(entry.value("words", Json::array())), ParseTokens(entry.value("tokens", Json::array())),
                 entry.value("bodies", 0), entry.value("library", std::string{}), entry.value("level", std::string{}),
                 entry.value("description", std::string{}), entry.value("ownerType", std::string{}),
-                entry.value("faster", std::string{})});
+                entry.value("faster", std::string{}), entry.value("family", std::string{}),
+                entry.value("choice", std::string{})});
         for (const auto& diagnostic : payload.value("libraryDiagnostics", Json::array()))
             result.libraryDiagnostics.push_back(diagnostic.value("message", std::string{}));
     }

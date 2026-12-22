@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: MPL-2.0
+"""One block for one job. Blocks that do the same job in slightly different
+ways are one block whose word is picked from a list: "when Jump is pressed"
+becomes "when Jump is held" by picking held. Each word still writes its own
+C#, compiled against the engine's scripting library, and that C# reads back
+as the same block with that word chosen."""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+from .test_language_service import (
+    _package_snapshot,
+    _request,
+    _run,
+    _sha256_text,
+)
+
+
+FAMILY_SOURCE = (
+    "using SagaEngine.Scripting;\n"
+    "public sealed class Lab : SagaBehavior\n"
+    "{\n"
+    "    private float score = 0;\n"
+    "\n"
+    "    public override void OnUpdate(float deltaTime)\n"
+    "    {\n"
+    "        if (Input.IsPressed(\"Jump\"))\n"
+    "        {\n"
+    "            Log.Info(\"up\");\n"
+    "        }\n"
+    "        Self.Move(0, 1.5f, 0);\n"
+    "        Self.Rotate(0, 90 * Time.Delta, 0);\n"
+    "        Self.Position = Self.Position with { Y = 2 };\n"
+    "        score = Self.Position.X;\n"
+    "        score = MathF.Floor(score);\n"
+    "        if (score > 3)\n"
+    "        {\n"
+    "            Log.Info(\"high\");\n"
+    "        }\n"
+    "        else\n"
+    "        {\n"
+    "            Log.Info(\"low\");\n"
+    "        }\n"
+    "        if (score > 3)\n"
+    "        {\n"
+    "            Log.Info(\"over\");\n"
+    "        }\n"
+    "        score += 2;\n"
+    "        Copy(\"Coin\");\n"
+    "        Self.Destroy();\n"
+    "        Log.Info(\"done\");\n"
+    "    }\n"
+    "}\n"
+)
+
+# Each block of a family is picked by a word on the block.
+FAMILY_WORDS = {
+    "control.if-pressed": ["pressed", "held", "released"],
+    "motion.move": ["once", "each second"],
+    "motion.rotate": ["once", "each second"],
+    "motion.set-y": ["height", "side", "depth"],
+    "motion.position": ["the point", "the object"],
+    "detect.my-y": ["height", "side", "depth"],
+    "math.round": ["off", "down", "up"],
+    "math.sine": ["sine", "cosine"],
+    "math.smaller": ["smaller", "larger"],
+    "control.if-more": ["is more than", "is less than", "equals"],
+    "control.if-and": ["and", "or"],
+    "variable.change": ["change", "reduce"],
+    "replay.pause": ["pause", "resume"],
+    "game.destroy": ["this object", "the touched object", "the object"],
+    "game.copy": ["in its place", "at"],
+}
+
+# blockId, the block it becomes, and the C# it then has.
+SWAPS = [
+    ("Lab/OnUpdate/0", "control.if-held",
+     "        if (Input.IsHeld(\"Jump\"))\n        {\n            Log.Info(\"up\");\n        }\n"),
+    ("Lab/OnUpdate/1", "motion.glide", "        Self.Move(0, 1.5f * Time.Delta, 0);\n"),
+    ("Lab/OnUpdate/2", "motion.rotate", "        Self.Rotate(0, 90, 0);\n"),
+    ("Lab/OnUpdate/3", "motion.set-x", "        Self.Position = Self.Position with { X = 2 };\n"),
+    ("Lab/OnUpdate/4", "detect.my-z", "        score = Self.Position.Z;\n"),
+    ("Lab/OnUpdate/5", "math.ceiling", "        score = MathF.Ceiling(score);\n"),
+    ("Lab/OnUpdate/7", "control.if-equals",
+     "        if (score == 3)\n        {\n            Log.Info(\"over\");\n        }\n"),
+    ("Lab/OnUpdate/8", "variable.reduce", "        score -= 2;\n"),
+    ("Lab/OnUpdate/9", "game.copy-at", "        CopyAt(\"Coin\", 0, 1, 0);\n"),
+    ("Lab/OnUpdate/10", "game.object-remove", "        World.Find(\"Coin\").Destroy();\n"),
+]
+
+
+def test_one_block_for_one_job() -> None:
+    with tempfile.TemporaryDirectory(prefix="sagascript-families-") as temporary:
+        root = Path(temporary).resolve()
+        payload, _ = _package_snapshot(root)
+        identity = {"documentId": "lab", "documentVersion": 1}
+        exact = {"sourceText": FAMILY_SOURCE, "sourceHash": _sha256_text(FAMILY_SOURCE)}
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root, payload=payload),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(root / "Lab.cs"), "text": FAMILY_SOURCE}),
+            _request(4, "blocks/projection", root, **identity, payload=exact),
+        ]
+        for offset, (block, template, _) in enumerate(SWAPS):
+            messages.append(_request(10 + offset, "blocks/plan", root, **identity, payload={
+                **exact, "operation": {"kind": "swap", "blockId": block, "templateId": template}}))
+        # Only a block of the same family, and an if keeps its else.
+        refused = {
+            40: {"kind": "swap", "blockId": "Lab/OnUpdate/0", "templateId": "motion.glide"},
+            41: {"kind": "swap", "blockId": "Lab/OnUpdate/11", "templateId": "game.broadcast"},
+            42: {"kind": "swap", "blockId": "Lab/OnUpdate/6", "templateId": "control.if-less"},
+        }
+        for request_id, operation in refused.items():
+            messages.append(_request(request_id, "blocks/plan", root, **identity,
+                                     payload={**exact, "operation": operation}))
+        messages.append(_request(50, "shutdown", root))
+        responses, stderr, code = _run(messages)
+        assert code == 0, stderr
+        by_id = {item["requestId"]: item for item in responses if item["messageType"] != "notification"}
+
+        projection = by_id[4]["payload"]
+        palette = {item["templateId"]: item for item in projection["palette"]}
+        for head, words in FAMILY_WORDS.items():
+            members = [item for item in palette.values() if item.get("family") == head]
+            assert sorted(item["choice"] for item in members) == sorted(words), (head, members)
+            # The palette's own block of the family shows its word on the block.
+            assert {"t": "choice", "x": words[0]} in palette[head]["words"], palette[head]["words"]
+        assert "family" not in palette["game.say"] and "choice" not in palette["game.say"]
+
+        blocks = projection["behaviors"][0]["events"][0]["blocks"]
+        jump = blocks[0]
+        assert [item["x"] for item in jump["words"]] == ["when", "Jump", "is", "pressed"]
+        assert jump["words"][-1]["t"] == "choice"
+        assert jump["choices"] == [
+            {"templateId": "control.if-pressed", "choice": "pressed"},
+            {"templateId": "control.if-held", "choice": "held"},
+            {"templateId": "control.if-released", "choice": "released"},
+        ]
+        assert [item["x"] for item in blocks[2]["words"]] == ["turn", "0", "90", "0", "degrees", "each second"]
+        assert [item["x"] for item in blocks[3]["words"]] == ["set my", "height", "position to", "2", "meters"]
+        # An if with an else is not a comparison block, so it has nothing to pick.
+        assert blocks[6]["templateId"] == "control.if-else" and blocks[6]["choices"] == []
+        assert [item["x"] for item in blocks[7]["words"]] == ["if", "score", "is more than", "3"]
+        assert [item["x"] for item in blocks[8]["words"]] == ["change", "score", "by", "2"]
+        assert blocks[11]["choices"] == []
+
+        for offset, (_, template, code_line) in enumerate(SWAPS):
+            result = by_id[10 + offset]["payload"]
+            assert result.get("accepted") is True, (template, result)
+            assert code_line in result["candidateText"], (template, result["candidateText"])
+            # Only that block changed.
+            assert result["candidateText"].count("\n") == FAMILY_SOURCE.count("\n"), template
+        for request_id in refused:
+            item = by_id[request_id]
+            assert item["messageType"] == "error", item["payload"]
+            assert item["payload"]["code"] == "Blocks.NotAChoice", item
+
+
+TESTS = (test_one_block_for_one_job,)

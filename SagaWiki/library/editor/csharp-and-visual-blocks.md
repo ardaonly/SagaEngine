@@ -289,13 +289,14 @@ block, whoever wrote it:
 | Category | Some of its blocks | C# |
 | --- | --- | --- |
 | Detect | if "Coin" is in the game; set score to the distance to "Player"; set score to the game time | `if (World.Find("Coin").Exists) { }`, `score = DistanceTo("Player");`, `score = Time.Elapsed;` |
-| Math | set score to a random number from 1 to 10; set score to 2.5 rounded; with a 50 percent chance | `score = Random.Range(1, 10);`, `score = MathF.Round(2.5f);`, `if (Random.Chance(50 / 100f)) { }` |
+| Math | set score to a random number from 1 to 10; set score to 2.5 rounded off; with a 50 percent chance | `score = Random.Range(1, 10);`, `score = MathF.Round(2.5f);`, `if (Random.Chance(50 / 100f)) { }` |
 | Lists | add 1 to items; set score to item 1 of items; for each item in items | `items.Add(1);`, `score = items[1 - 1];`, `foreach (var item in items) { }` |
 
 Motion, Looks, Control and Game grew too: step forward, slide to a point at a
-speed, put x at, face a direction, grow, set size to a percent, opacity, light
-brightness and color, if not / and / or, if a is more than b, and blocks that
-change another object by its scene id (show, color, put, remove).
+speed, set my side, height or depth position, face a direction, grow, set
+size to a percent, opacity, light brightness and color, if not / and / or, if
+a is more than b, and blocks that change another object by its scene id
+(show, color, put, remove).
 
 List blocks count from 1 (item 1 is the first), like the letters of a text;
 in C# the same list counts from 0, so the block writes `items[1 - 1]`. Add a
@@ -356,8 +357,21 @@ method "When Jump happens", and each of the behavior's own methods as
   second" write `Self.Move(1 * Time.Delta, 0, 0);` and
   `Self.Rotate(0, 90 * Time.Delta, 0);`, so a behavior moves at the same speed
   at any frame rate. Their boxes show the amount per second; C# written as
-  `N * deltaTime` shows as the same block. The plain "move by" and "turn by"
-  move once each time they run, which in "Every frame" is every frame.
+  `N * deltaTime` shows as the same block. Picking "once" instead moves or
+  turns once each time the block runs, which in "Every frame" is every frame.
+- One block for one job: blocks that do the same job in slightly different
+  ways are one block, and a word on it picks the way. "when Jump is pressed"
+  becomes held or released, "move ... once" becomes each second, "if a is
+  more than b" becomes is less than or equals, and so on for and / or,
+  change / reduce, rounded off / down / up, sine / cosine, smaller / larger,
+  my side / height / depth position, pause / resume the replay, go to the
+  point / the object, remove this object / the touched object / the object,
+  and a copy in its place / at a point. The palette shows each of these
+  once; searching for any of its ways finds it. Each way still writes its own
+  C# (`Input.IsHeld`, `MathF.Floor`, `-=`), and that C# reads back as the
+  block with that word picked. Picking another word is one undoable edit:
+  the values stay in their boxes, and an if keeps the blocks inside it and
+  its else.
 - Anything else still shows its C# in a block, so nothing is hidden.
 
 A value box holds any C# value: `90 * deltaTime` or `score > 10` can be edited

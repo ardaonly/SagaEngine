@@ -185,7 +185,7 @@ def test_game_blocks_read_and_insert() -> None:
         assert won["templateId"] == "control.if-shared"
         copy, copy_at = event("Spawner", "OnStart")
         assert copy["templateId"] == "game.copy"
-        assert _words(copy) == ["make a copy of", "Coin"]
+        assert _words(copy) == ["make a copy of", "Coin", "in its place"]
         assert copy_at["templateId"] == "game.copy-at"
         assert _words(copy_at) == ["make a copy of", "Coin", "at", "1", "2.5", "3"]
         (go_to,) = event("Door", "OnStart")

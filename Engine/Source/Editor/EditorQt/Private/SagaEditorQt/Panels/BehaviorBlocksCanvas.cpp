@@ -1878,6 +1878,11 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
             continue;
         }
         const auto text = QString::fromStdString(piece.text);
+        if (!code && piece.kind == "choice")
+        {
+            row->addWidget(BuildChoice(ownerId, text, category, hat, editable, owner), 0, Qt::AlignVCenter);
+            continue;
+        }
         if (!code && (piece.kind == "var" || piece.kind == "num" || piece.kind == "str"))
         {
             // A name or value the block shows but does not edit, in a value box.
@@ -1914,6 +1919,45 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
         }
         row->addWidget(label, 0, Qt::AlignVCenter);
     }
+}
+
+QWidget* BehaviorBlocksCanvas::BuildChoice(const std::string& ownerId, const QString& text, int category, bool hat,
+    bool editable, QWidget* parent)
+{
+    // One block for one job: the word that picks how it works, such as
+    // "held" in "when Jump is held", opens the other ways in a list.
+    const auto look = LookFor(theme_, category, hat ? Part::Hat : Part::Block);
+    const auto* block = editable ? FindBehaviorBlock(projection_, ownerId) : nullptr;
+    auto* pick = new QToolButton(parent);
+    pick->setObjectName(QStringLiteral("saga.blocks.choice"));
+    pick->setText(text + QStringLiteral(" \u25BE"));
+    pick->setFont(SansFont(13, 700));
+    pick->setStyleSheet(QStringLiteral("QToolButton { color: %1; background: transparent; border: none; padding: 0; }"
+        " QToolButton::menu-indicator { image: none; }").arg(look.text.name()));
+    if (!block || block->choices.size() < 2)
+    {
+        pick->setAttribute(Qt::WA_TransparentForMouseEvents);
+        return pick;
+    }
+    pick->setPopupMode(QToolButton::InstantPopup);
+    pick->setCursor(Qt::PointingHandCursor);
+    pick->setToolTip(QStringLiteral("Pick another way for this block to work"));
+    auto* menu = new QMenu(pick);
+    for (const auto& choice : block->choices)
+    {
+        auto* action = menu->addAction(QString::fromStdString(choice.choice));
+        action->setCheckable(true);
+        action->setChecked(choice.templateId == block->templateId);
+        if (choice.templateId == block->templateId) continue;
+        // The canvas is rebuilt by the edit, so it runs after the menu closes.
+        QObject::connect(action, &QAction::triggered, this, [this, id = block->id, templateId = choice.templateId]
+        {
+            QTimer::singleShot(0, this, [this, id, templateId]
+            { (void)Apply({.kind = "swap", .blockId = id, .templateId = templateId}); });
+        });
+    }
+    pick->setMenu(menu);
+    return pick;
 }
 
 namespace
@@ -2137,12 +2181,23 @@ void BehaviorBlocksCanvas::BuildPalette()
     };
     const auto found = [&](const QString& text)
     { return paletteFilter_.isEmpty() || text.contains(paletteFilter_, Qt::CaseInsensitive); };
-    const auto matches = [&](const BehaviorBlockTemplate& entry)
+    const auto matchesOne = [&](const BehaviorBlockTemplate& entry)
     {
         QString words;
         for (const auto& token : entry.words) words += QString::fromStdString(token.text) + QLatin1Char(' ');
         return found(QString::fromStdString(entry.label)) || found(words) ||
             found(QString::fromStdString(entry.description)) || found(QString::fromStdString(entry.code));
+    };
+    // One block for one job: a family shows as its first block, found by
+    // the words and C# of any of its blocks.
+    const auto matches = [&](const BehaviorBlockTemplate& entry)
+    {
+        if (!entry.family.empty() && entry.family != entry.templateId) return false;
+        if (matchesOne(entry)) return true;
+        if (entry.family.empty()) return false;
+        for (const auto& member : projection_.palette)
+            if (member.family == entry.templateId && matchesOne(member)) return true;
+        return false;
     };
     bool anyShown = false;
 
@@ -3251,7 +3306,8 @@ void BehaviorBlocksCanvas::ShowValuePanel(const std::string& ownerId, int slot)
         for (const auto& token : block->words)
         {
             if (token.kind == "slot" && token.slot == slot) break;
-            if (token.kind == "w" || token.kind == "kw") before << QString::fromStdString(token.text).trimmed();
+            if (token.kind == "w" || token.kind == "kw" || token.kind == "choice")
+                before << QString::fromStdString(token.text).trimmed();
         }
         title = before.join(QLatin1Char(' ')).trimmed();
         if (!title.isEmpty()) title[0] = title[0].toUpper();

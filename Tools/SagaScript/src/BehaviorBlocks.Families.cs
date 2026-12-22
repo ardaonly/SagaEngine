@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MPL-2.0
+// BehaviorBlocks.Families.cs
+// One block for one job. Blocks that do the same job in slightly different
+// ways, such as "when Jump is pressed" and "when Jump is held", are one block
+// whose word is picked from a list. Each choice still writes its own C#, and
+// that C# reads back as the block with the same word chosen, so nothing about
+// the script changes: only the palette shows one block instead of several.
+
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace SagaScript;
+
+internal static partial class BehaviorBlocks
+{
+    /// <summary>Where a label shows its chosen word.</summary>
+    private const string ChoiceMark = "{~}";
+
+    /// <summary>
+    /// The blocks that are one block, each with the word it is picked by.
+    /// The first one stands for the family in the palette.
+    /// </summary>
+    private static readonly (string Id, string Choice)[][] Families =
+    [
+        [("control.if-pressed", "pressed"), ("control.if-held", "held"), ("control.if-released", "released")],
+        [("motion.move", "once"), ("motion.glide", "each second")],
+        [("motion.rotate", "once"), ("motion.spin", "each second")],
+        [("motion.set-y", "height"), ("motion.set-x", "side"), ("motion.set-z", "depth")],
+        [("motion.position", "the point"), ("motion.go-to-object", "the object")],
+        [("detect.my-y", "height"), ("detect.my-x", "side"), ("detect.my-z", "depth")],
+        [("math.round", "off"), ("math.floor", "down"), ("math.ceiling", "up")],
+        [("math.sine", "sine"), ("math.cosine", "cosine")],
+        [("math.smaller", "smaller"), ("math.larger", "larger")],
+        [("control.if-more", "is more than"), ("control.if-less", "is less than"), ("control.if-equals", "equals")],
+        [("control.if-and", "and"), ("control.if-or", "or")],
+        [("variable.change", "change"), ("variable.reduce", "reduce")],
+        [("replay.pause", "pause"), ("replay.resume", "resume")],
+        [("game.destroy", "this object"), ("game.destroy-touched", "the touched object"),
+         ("game.object-remove", "the object")],
+        [("game.copy", "in its place"), ("game.copy-at", "at")],
+    ];
+
+    private static readonly Dictionary<string, (string Family, string Choice)> FamilyIndex =
+        Families.SelectMany(family => family.Select(member => (member.Id, Family: family[0].Id, member.Choice)))
+            .ToDictionary(member => member.Id, member => (member.Family, member.Choice), StringComparer.Ordinal);
+
+    /// <summary>The family a block belongs to and its word there; null for a block of its own.</summary>
+    private static (string Family, string Choice)? FamilyOf(string templateId) =>
+        FamilyIndex.TryGetValue(templateId, out var member) ? member : null;
+
+    /// <summary>The other words a block can be switched to, its own first; empty for a block of its own.</summary>
+    private static IReadOnlyList<(string Id, string Choice)> Choices(string templateId) =>
+        FamilyOf(templateId) is { } member ? Families.First(family => family[0].Id == member.Family) : [];
+
+    /// <summary>The word a label shows where it has <see cref="ChoiceMark"/>.</summary>
+    private static Token ChoiceToken(BlockTemplate template) => new("choice", FamilyOf(template.Id)?.Choice ?? "");
+
+    /// <summary>
+    /// Changes a block to another one of its family, such as "pressed" to
+    /// "held". Its values go to the boxes of the same name, or in order when
+    /// the two blocks have as many boxes; a container keeps its blocks.
+    /// </summary>
+    private static string Swap(string source, string blockId, BlockTemplate template)
+    {
+        RequireStatementId(blockId, "switched to another block");
+        var root = Parse(source);
+        var statement = FindStatement(root, blockId);
+        var description = Describe(statement);
+        if (description.TemplateId == template.Id) return source;
+        if (FamilyOf(description.TemplateId) is not { } family || FamilyOf(template.Id)?.Family != family.Family)
+            throw new BlockEditException("Blocks.NotAChoice", "This block cannot be switched to that one.");
+        var (parent, _) = Position(blockId);
+        RequireOwner(template, parent);
+
+        // Adding and taking away are the same statement with another operator.
+        if (statement is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax assignment } &&
+            template.Id is "variable.change" or "variable.reduce")
+        {
+            var written = template.Id == "variable.change" ? "+=" : "-=";
+            return source.Remove(assignment.OperatorToken.SpanStart, assignment.OperatorToken.Span.Length)
+                .Insert(assignment.OperatorToken.SpanStart, written);
+        }
+
+        var values = TemplateValues(root, parent, template, []);
+        for (var slot = 0; slot < template.Slots.Length; ++slot)
+        {
+            var wanted = template.Slots[slot];
+            var old = description.Slots.FirstOrDefault(item => item.Name == wanted.Name) ??
+                (description.Slots.Count == template.Slots.Length ? description.Slots[slot] : null);
+            if (old is not null) values[slot] = SwapValue(old, wanted.Kind);
+        }
+        var code = StatementCode(template, values);
+        var replacement = SyntaxFactory.ParseStatement(code);
+
+        // An if keeps its blocks and its else: only the test changes.
+        if (statement is IfStatementSyntax branch)
+        {
+            if (replacement is not IfStatementSyntax { Condition: var condition })
+                throw new BlockEditException("Blocks.NotAChoice", "This block cannot be switched to that one.");
+            return source.Remove(branch.Condition.SpanStart, branch.Condition.Span.Length)
+                .Insert(branch.Condition.SpanStart, condition.ToString());
+        }
+        if (description.Bodies.Count > 0 || replacement is IfStatementSyntax)
+            throw new BlockEditException("Blocks.NotAChoice", "This block cannot be switched to that one.");
+        return source.Remove(statement.SpanStart, statement.Span.Length).Insert(statement.SpanStart, code);
+    }
+
+    /// <summary>A value as C# for a box of <paramref name="kind"/>; C# that is not a plain value stays as it is.</summary>
+    private static string SwapValue(Slot old, BlockSlotKind kind)
+    {
+        if (!old.Editable) return old.Node.ToString();
+        var numeric = old.Kind is BlockSlotKind.Number or BlockSlotKind.Rate;
+        if (old.Kind == kind || numeric && kind is BlockSlotKind.Number or BlockSlotKind.Rate)
+            return FormatSlot(kind, old.Value);
+        if (numeric && kind == BlockSlotKind.Expression) return FormatSlot(BlockSlotKind.Number, old.Value);
+        return old.Node.ToString();
+    }
+}

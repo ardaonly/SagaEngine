@@ -27,8 +27,9 @@ struct BehaviorBlockSlot final
 };
 
 /// One piece of a block's header. kind is w (a word), slot (a value box;
-/// slot is its index in inputs) or, for the C# tokens, kw, num, str, fn,
-/// type, var or p.
+/// slot is its index in inputs), choice (the word a block of a family is
+/// picked by, such as "held" in "when Jump is held") or, for the C# tokens,
+/// kw, num, str, fn, type, var or p.
 struct BehaviorBlockToken final
 {
     std::string kind;
@@ -37,6 +38,14 @@ struct BehaviorBlockToken final
 };
 
 struct BehaviorBlock;
+
+/// One way a block of a family can work, such as held for "when Jump is
+/// pressed". A swap operation with its templateId switches the block to it.
+struct BehaviorBlockChoice final
+{
+    std::string templateId;
+    std::string choice;
+};
 
 /// A variable code at a block can read: a local declared before it, a loop
 /// variable, a parameter of its method or a field of its behavior. kind is
@@ -82,6 +91,8 @@ struct BehaviorBlock final
     /// A paste operation takes it back.
     std::string text;
     std::vector<BehaviorBlockScopeEntry> scope; ///< What the block can read, nearest first.
+    /// The blocks of its family, its own among them; empty for a block of its own.
+    std::vector<BehaviorBlockChoice> choices;
 };
 
 /// One method shown as a hat block: an event such as OnUpdate ("Every
@@ -141,6 +152,11 @@ struct BehaviorBlockTemplate final
     /// For an everyday block, the low-level call that does its work for many
     /// objects at once; the palette names it outside Quick.
     std::string faster;
+    /// One block for one job: the templateId of the family's first block,
+    /// which the palette shows; the others are picked by their word on the
+    /// block. Empty for a block of its own.
+    std::string family;
+    std::string choice; ///< The word that picks this block in its family.
 };
 
 struct BehaviorBlocksProjection final
@@ -166,8 +182,9 @@ struct BehaviorBlocksProjection final
 /// container; its blocks take its place), rename (blockId of a private
 /// field or a let block, name) or extract (blockId, name: the block moves
 /// into a new function and a call takes its place), setNote (blockId, value:
-/// the block's note; empty removes it) or paste (parentId, index, value:
-/// whole C# statements, such as a block's text).
+/// the block's note; empty removes it), paste (parentId, index, value:
+/// whole C# statements, such as a block's text) or swap (blockId,
+/// templateId of another block of its family; its values and blocks stay).
 struct BehaviorBlockOperation final
 {
     std::string kind;
