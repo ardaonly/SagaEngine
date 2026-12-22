@@ -68,6 +68,8 @@ public:
         capture.lockHash = HashDocumentBytes(capture.lockBytes);
         capture.generationManifestHash = "sha256:generation-manifest";
         capture.referenceInventoryHash = "sha256:references";
+        if (!captureError.empty())
+            return {capture, {PackageWorkflowStatus::Rejected, captureError, "Capture failed.", {}}};
         return {capture, {PackageWorkflowStatus::Prepared, {}, {}, {}}};
     }
 
@@ -140,6 +142,7 @@ public:
     mutable fs::path relockStagingRoot;
     PackageCandidateResolution relockResult;
     mutable fs::path usageStagingRoot;
+    std::string captureError;
     bool reportUsage = false;
     PackageInspectionResult refreshResult;
 private:
@@ -157,7 +160,7 @@ protected:
         fs::create_directories(root);
         std::ofstream(root / "Fixture.sagaproj") <<
             R"({"dependencies":[{"packageId":"pkg","version":"1","modules":["core","instrumentation"]}]})";
-        std::ofstream(root / "SagaPackage.lock") << "base-lock\n";
+        std::ofstream(root / "SagaPackage.lock", std::ios::binary) << "base-lock\n";
         client = std::make_shared<ProjectClient>(root);
         workspace = std::make_unique<EditorDocumentWorkspace>(client);
         ASSERT_TRUE(workspace->OpenProject(root));
@@ -201,6 +204,8 @@ TEST_F(PackageWorkflowControllerTests, SelectionPrepareAndCancelAreSerialized)
     EXPECT_EQ(snapshot.state, PackageWorkflowControllerState::AwaitingReview);
     EXPECT_TRUE(snapshot.canApply);
     EXPECT_TRUE(snapshot.canCancel);
+    EXPECT_EQ(controller->RetryRefresh().code, "editor.packages.reentrant");
+    EXPECT_TRUE(controller->Snapshot().canApply);
     EXPECT_EQ(controller->PrepareSelected(PackageModuleOperation::Disable).code,
         "editor.packages.reentrant");
     EXPECT_EQ(controller->Cancel().status, PackageWorkflowStatus::Cancelled);
@@ -209,6 +214,82 @@ TEST_F(PackageWorkflowControllerTests, SelectionPrepareAndCancelAreSerialized)
     EXPECT_FALSE(workflow->Active());
     EXPECT_TRUE(adapter->usageStagingRoot.empty() ||
         adapter->usageStagingRoot.parent_path().filename() == "package");
+}
+
+TEST_F(PackageWorkflowControllerTests, OpeningFailureRetriesTheCurrentProject)
+{
+    const auto manifest = Read(root / "Fixture.sagaproj");
+    const auto lock = Read(root / "SagaPackage.lock");
+    adapter->refreshResult = {false, "editor.packages.refresh-output-failed",
+        "Output directory is unavailable.", {}};
+    ASSERT_EQ(controller->OpenOrRefresh().status, PackageWorkflowStatus::ToolingOutOfDate);
+    ASSERT_TRUE(controller->Snapshot().canRetry);
+    EXPECT_FALSE(readiness.CanPlayOrBuild());
+
+    adapter->refreshResult = {false, "editor.packages.inspection-failed",
+        "Inspection failed on retry.", {}};
+    const auto retry = controller->RetryRefresh();
+    EXPECT_EQ(retry.status, PackageWorkflowStatus::ToolingOutOfDate);
+    EXPECT_EQ(retry.code, adapter->refreshResult.code);
+    EXPECT_EQ(controller->Snapshot().message, adapter->refreshResult.message);
+    ASSERT_EQ(diagnostics.GetAll().size(), 1U);
+    EXPECT_EQ(diagnostics.GetAll().front().code, retry.code);
+    EXPECT_TRUE(controller->Snapshot().canRetry);
+    EXPECT_FALSE(controller->Snapshot().active);
+    EXPECT_EQ(adapter->refreshCalls, 2);
+    EXPECT_EQ(adapter->relockCalls, 0);
+    EXPECT_EQ(Read(root / "Fixture.sagaproj"), manifest);
+    EXPECT_EQ(Read(root / "SagaPackage.lock"), lock);
+    EXPECT_TRUE(workflow->History().empty());
+}
+
+TEST_F(PackageWorkflowControllerTests, RetryDistinguishesSourceAndGeneratedCaptureFailures)
+{
+    adapter->captureError = "editor.packages.manifest-read-failed";
+    const auto failed = controller->OpenOrRefresh();
+    EXPECT_EQ(failed.code, adapter->captureError);
+    EXPECT_EQ(adapter->refreshCalls, 0);
+    ASSERT_TRUE(controller->Snapshot().canRetry);
+    adapter->captureError = "editor.packages.generation-invalid";
+    adapter->refreshResult = {true, {}, {}, "{}"};
+    const auto retried = controller->RetryRefresh();
+    EXPECT_EQ(retried.code, adapter->captureError);
+    EXPECT_EQ(adapter->refreshCalls, 1);
+    EXPECT_EQ(adapter->relockCalls, 0);
+    EXPECT_TRUE(controller->Snapshot().canRetry);
+    EXPECT_FALSE(readiness.CanPlayOrBuild());
+}
+
+TEST_F(PackageWorkflowControllerTests, OpeningRetryCanRepairAMissingLock)
+{
+    ASSERT_TRUE(fs::remove(root / "SagaPackage.lock"));
+    adapter->refreshResult = {false,
+        "editor.packages.generation-refresh-failed", "Missing lock.", {}};
+    ASSERT_EQ(controller->OpenOrRefresh().status, PackageWorkflowStatus::ToolingOutOfDate);
+    ASSERT_FALSE(fs::exists(root / "SagaPackage.lock"));
+    adapter->relockResult = {true, {}, {}, "engine-lock\n", {}, "sha256:engine"};
+    // The fake still fails generation after creating the lock.
+    const auto retry = controller->RetryRefresh();
+    EXPECT_EQ(retry.code, adapter->refreshResult.code);
+    EXPECT_EQ(adapter->relockCalls, 2);
+    EXPECT_EQ(adapter->refreshCalls, 3);
+    EXPECT_EQ(Read(root / "SagaPackage.lock"), "engine-lock\n");
+    EXPECT_TRUE(controller->Snapshot().canRetry);
+    EXPECT_TRUE(ProjectMutationRecovery::Scan(root).empty());
+}
+
+TEST_F(PackageWorkflowControllerTests, RetryRejectsIdleAndRecoveryWithoutRunningTools)
+{
+    EXPECT_EQ(controller->RetryRefresh().code, "Project.PackageTransaction.NoRefreshPending");
+    EXPECT_TRUE(diagnostics.GetAll().empty());
+    adapter->refreshResult = {false, "editor.packages.refresh-output-failed", "Busy.", {}};
+    ASSERT_EQ(controller->OpenOrRefresh().status, PackageWorkflowStatus::ToolingOutOfDate);
+    readiness.SetRecoveryRequired(true);
+    EXPECT_EQ(controller->RetryRefresh().code, "editor.packages.recovery-required");
+    EXPECT_EQ(controller->Snapshot().state, PackageWorkflowControllerState::RecoveryRequired);
+    EXPECT_FALSE(controller->Snapshot().canRetry);
+    EXPECT_EQ(adapter->refreshCalls, 1);
+    EXPECT_EQ(adapter->relockCalls, 0);
 }
 
 TEST_F(PackageWorkflowControllerTests,
@@ -231,11 +312,25 @@ TEST_F(PackageWorkflowControllerTests,
     const auto manifest = Read(root / "Fixture.sagaproj");
     const auto lock = Read(root / "SagaPackage.lock");
 
+    adapter->relockResult = {true, {}, {}, "wrong-lock\n", {}, "sha256:wrong"};
     const auto retried = controller->RetryRefresh();
+    EXPECT_EQ(adapter->relockCalls, 0);
+    EXPECT_EQ(adapter->resolveCalls, 1);
+    EXPECT_EQ(workflow->History().size(), 1U);
+    EXPECT_TRUE(controller->Snapshot().canRetry);
     EXPECT_EQ(retried.status, PackageWorkflowStatus::ToolingOutOfDate);
     EXPECT_EQ(Read(root / "Fixture.sagaproj"), manifest);
     EXPECT_EQ(Read(root / "SagaPackage.lock"), lock);
     EXPECT_EQ(adapter->refreshCalls, 2);
+    adapter->captureError = "editor.packages.lock-read-failed";
+    EXPECT_EQ(controller->RetryRefresh().code, adapter->captureError);
+    EXPECT_EQ(adapter->refreshCalls, 2);
+    adapter->captureError = "editor.packages.generation-invalid";
+    EXPECT_EQ(controller->RetryRefresh().code, adapter->refreshResult.code);
+    EXPECT_EQ(adapter->refreshCalls, 3);
+    EXPECT_EQ(adapter->relockCalls, 0);
+    EXPECT_EQ(Read(root / "Fixture.sagaproj"), manifest);
+    EXPECT_EQ(Read(root / "SagaPackage.lock"), lock);
     EXPECT_TRUE(ProjectMutationRecovery::Scan(root).empty());
 }
 

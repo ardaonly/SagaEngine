@@ -40,9 +40,17 @@ class ProductPackageWorkflowFixture : public testing::Test
 protected:
     void SetUp() override
     {
-        root = MakeTempDir("saga_product_package_workflow") / "ArenaRush";
-        fs::copy(SourceRoot() / "Samples/ArenaRush", root,
-            fs::copy_options::recursive);
+        // Keep generated package reference paths within the Windows path limit.
+        root = MakeTempDir("pkg") / "ArenaRush";
+        fs::create_directories(root);
+        for (const auto& entry : fs::directory_iterator(SourceRoot() / "Samples/ArenaRush"))
+        {
+            // Prior Play outputs can exceed Windows path limits in the temporary project.
+            const auto name = entry.path().filename();
+            if (name == "Build")
+                continue;
+            fs::copy(entry.path(), root / name, fs::copy_options::recursive);
+        }
         ASSERT_TRUE(host.Init(std::make_unique<MemoryEditorSettingsStore>()));
         ASSERT_TRUE(host.GetDocumentWorkspace().OpenProject(
             root / "ArenaRush.sagaproj"));
@@ -127,6 +135,33 @@ private:
     fs::path workingDirectory_;
     std::optional<std::string> path_;
 };
+}
+
+TEST_F(ProductPackageWorkflowFixture, RetryRestoresPlayAfterOpeningRefreshFails)
+{
+    auto& controller = host.GetPackageWorkflowController();
+    const auto blocked = root / "Build/Editor/PackageWorkflow";
+    fs::create_directories(blocked.parent_path());
+    if (fs::exists(blocked))
+        fs::rename(blocked, root.parent_path() / "prior-workflow");
+    // A regular file blocks directory creation even when running with elevated privileges.
+    std::ofstream(blocked) << "busy";
+    ASSERT_TRUE(fs::is_regular_file(blocked));
+    const auto opened = controller.OpenOrRefresh();
+    ASSERT_EQ(opened.code, "editor.packages.refresh-output-failed") << opened.message;
+    ASSERT_TRUE(controller.Snapshot().canRetry);
+    EXPECT_FALSE(host.GetProjectReadinessSession().CanPlayOrBuild());
+
+    ASSERT_TRUE(fs::remove(blocked));
+    const auto retried = controller.RetryRefresh();
+    ASSERT_EQ(retried.status, PackageWorkflowStatus::Applied)
+        << retried.code << ": " << retried.message;
+    ASSERT_NO_FATAL_FAILURE(ExpectReady(false));
+    EXPECT_FALSE(controller.Snapshot().canRetry);
+    EXPECT_TRUE(controller.Snapshot().message.empty());
+    const auto diagnostics = host.GetEditorDiagnosticsService().GetAll();
+    EXPECT_TRUE(std::ranges::none_of(diagnostics, [](const auto& diagnostic)
+    { return diagnostic.source == "editor.packages"; }));
 }
 
 TEST_F(ProductPackageWorkflowFixture, AddFirstPhysicsModuleCancelApplyUndoAndRedo)

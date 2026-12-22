@@ -42,6 +42,12 @@ PackageWorkflowResult Rejected(std::string code, std::string message)
         std::move(message), {}};
 }
 
+bool MissingDerivedInputs(const PackageWorkflowResult& captured)
+{
+    return captured.code == "editor.packages.generation-invalid" ||
+        captured.code == "editor.packages.reference-stale";
+}
+
 std::string HashFile(const std::filesystem::path& path)
 {
     std::error_code error;
@@ -107,24 +113,73 @@ PackageWorkflowController::Capture() const
 
 PackageWorkflowResult PackageWorkflowController::OpenOrRefresh()
 {
-    if (!BeginOperation(PackageWorkflowControllerState::Preparing))
-        return Rejected("editor.packages.reentrant",
-            "Another package operation is active.");
-    if (workspace_.HasRecoveryRequired())
+    return RefreshProject(RefreshRequest::Open);
+}
+
+PackageWorkflowResult PackageWorkflowController::RetryRefresh()
+{
+    return RefreshProject(RefreshRequest::Retry);
+}
+
+PackageWorkflowResult PackageWorkflowController::RefreshProject(RefreshRequest request)
+{
+    const bool retry = request == RefreshRequest::Retry;
+    {
+        const std::lock_guard lock(stateMutex_);
+        if (retry && !snapshot_.canRetry && !snapshot_.active && !snapshot_.review)
+            return Rejected("Project.PackageTransaction.NoRefreshPending",
+                "No package refresh is waiting for a retry.");
+        if (!BeginOperation(retry ? PackageWorkflowControllerState::Refreshing
+                                  : PackageWorkflowControllerState::Preparing))
+            return Rejected("editor.packages.reentrant",
+                "Another package operation is active.");
+    }
+    if (workspace_.HasRecoveryRequired() ||
+        readiness_.State() == ProjectReadinessState::RecoveryRequired)
     {
         readiness_.SetRecoveryRequired(true);
-        snapshot_.recovery = InspectRecovery();
+        (void)InspectRecovery();
         auto result = Rejected("editor.packages.recovery-required",
             "Package transaction recovery must complete before refresh.");
         Finish(result);
         return result;
     }
+    if (!workspace_.Project())
+    {
+        auto result = Rejected("editor.packages.project-not-open",
+            "Open a project before refreshing packages.");
+        Finish(result);
+        return result;
+    }
+    if (retry && !committedRefreshManifest_.empty())
+        return RetryCommittedRefresh();
+
+    // Opening a project starts a fresh attempt, even after switching projects.
+    committedRefreshManifest_.clear();
     auto [capture, captured] = Capture();
+    // Missing generated files or a missing lock are normal on first open.
+    // A failed read of an existing source must not start package tools.
+    if (captured.status == PackageWorkflowStatus::Rejected &&
+        !MissingDerivedInputs(captured))
+    {
+        std::error_code error;
+        const bool missingLock = captured.code == "editor.packages.capture-failed" &&
+            !capture.lockPath.empty() && !std::filesystem::exists(capture.lockPath, error) &&
+            !error && workspace_.DirtyDocumentIds().empty();
+        if (!missingLock)
+        {
+            readiness_.SetToolingOutOfDate(true);
+            captured.status = PackageWorkflowStatus::ToolingOutOfDate;
+            Finish(captured);
+            return captured;
+        }
+    }
     auto refreshed = RefreshDerived(capture);
     // A project made with an earlier engine build pins that build's package
     // files. Opening it relocks the same dependencies for this engine instead
     // of leaving Play unavailable until someone runs the packager by hand.
-    if (!refreshed.passed && !cancellation_->load() && RelockForEngine(capture))
+    if (!refreshed.passed && refreshed.code == "editor.packages.generation-refresh-failed" &&
+        !cancellation_->load() && RelockForEngine(capture))
         refreshed = RefreshDerived(Capture().first);
     PackageWorkflowResult result;
     result.status = refreshed.passed ? PackageWorkflowStatus::Applied
@@ -256,10 +311,10 @@ PackageWorkflowResult PackageWorkflowController::Apply()
         [this]
         {
             auto [capture, captured] = Capture();
+            committedRefreshManifest_ = capture.manifestPath;
             if (captured.status == PackageWorkflowStatus::Rejected)
                 return PackageRefreshResult{false, captured.code,
                     captured.message, {}};
-            committedCapture_ = capture;
             return RefreshDerived(capture);
         },
         [this](const PackageWorkflowCapture& base)
@@ -296,20 +351,20 @@ PackageWorkflowResult PackageWorkflowController::Cancel()
     return result;
 }
 
-PackageWorkflowResult PackageWorkflowController::RetryRefresh()
+PackageWorkflowResult PackageWorkflowController::RetryCommittedRefresh()
 {
-    if (!BeginOperation(PackageWorkflowControllerState::Refreshing))
-        return Rejected("editor.packages.reentrant",
-            "Another package operation is active.");
+    // Capture can fail on stale generated metadata. Rebuild only from the
+    // current project's readable canonical inputs, never a previous capture.
     auto [before, captured] = Capture();
-    if (captured.status == PackageWorkflowStatus::Rejected)
+    if ((captured.status == PackageWorkflowStatus::Rejected && !MissingDerivedInputs(captured)) ||
+        before.manifestPath != committedRefreshManifest_ ||
+        before.manifestHash.empty() || before.lockHash.empty())
     {
-        if (!committedCapture_)
-        {
-            Finish(captured);
-            return captured;
-        }
-        before = *committedCapture_;
+        auto result = captured.status == PackageWorkflowStatus::Rejected
+            ? captured : Rejected("editor.packages.retry-inputs-unavailable",
+                "Reopen the project to refresh its current package inputs.");
+        Finish(result);
+        return result;
     }
     const auto manifestHash = before.manifestHash;
     const auto lockHash = before.lockHash;
@@ -400,7 +455,10 @@ PackageRefreshResult PackageWorkflowController::RefreshDerived(
     }
     auto [current, captured] = Capture();
     if (captured.status == PackageWorkflowStatus::Rejected)
+    {
+        readiness_.SetToolingOutOfDate(true);
         return {false, captured.code, captured.message, {}};
+    }
     SetState(PackageWorkflowControllerState::Analyzing, "Analyzing saved source");
     ScriptProjectionRequestIdentity identity;
     identity.workspaceGeneration = workspace_.Generation();
@@ -433,7 +491,6 @@ PackageRefreshResult PackageWorkflowController::RefreshDerived(
             catalogDiagnostic, {}};
     }
     readiness_.SetToolingOutOfDate(false);
-    committedCapture_ = current;
     return {true, {}, {}, refreshed.inspectionBytes};
 }
 
@@ -613,6 +670,8 @@ void PackageWorkflowController::Finish(PackageWorkflowResult result)
     const std::lock_guard lock(stateMutex_);
     snapshot_.active = false;
     readiness_.SetMutating(false);
+    if (result.status == PackageWorkflowStatus::Applied)
+        committedRefreshManifest_.clear();
     snapshot_.code = result.code;
     snapshot_.message = result.message;
     if (readiness_.State() == ProjectReadinessState::RecoveryRequired)

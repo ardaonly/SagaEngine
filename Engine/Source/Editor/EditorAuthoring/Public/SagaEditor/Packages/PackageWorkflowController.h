@@ -115,6 +115,9 @@ public:
     bool Unsubscribe(ChangeSubscription subscription);
 
 private:
+    enum class RefreshRequest { Open, Retry };
+    [[nodiscard]] PackageWorkflowResult RefreshProject(RefreshRequest request);
+    [[nodiscard]] PackageWorkflowResult RetryCommittedRefresh();
     [[nodiscard]] PackageWorkflowResult Prepare(
         PackageModuleOperation operation, PackageHistoryIntent historyIntent,
         PackageWorkflowSelection selection);
@@ -144,7 +147,8 @@ private:
     std::unique_ptr<IPackageWorkflowToolAdapter> adapter_;
     PackageWorkflowControllerSnapshot snapshot_;
     std::shared_ptr<std::atomic_bool> cancellation_;
-    std::optional<PackageWorkflowCapture> committedCapture_;
+    // Only a failed post-commit refresh must bypass the open-time relock path.
+    std::filesystem::path committedRefreshManifest_;
     std::vector<PackageUsageLocation> pendingUsageLocations_;
     std::map<ChangeSubscription, ChangeCallback> callbacks_;
     ChangeSubscription nextSubscription_ = 1;
