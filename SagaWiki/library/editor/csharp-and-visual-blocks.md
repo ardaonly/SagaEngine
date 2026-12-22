@@ -394,7 +394,10 @@ method "When Jump happens", and each of the behavior's own methods as
   that differ by one word are one value block too, with that word picked
   from the list beside it: my side / height / depth position, rounded off /
   down / up, the smaller / larger of two values, and an action is pressed /
-  held / released. Picking another word keeps the values inside it.
+  held / released. Picking another word keeps the values inside it. A text
+  or a number inside a value block is typed in place, as "Player" in
+  "distance to Player", and only that value changes in the C#; other C#
+  inside it shows in brackets and is edited with the whole box.
 - Blocks read as sentences: their first word starts with a capital, as in
   "When Jump is pressed" or "Move up 2 meters"; the C# is not changed.
 - Anything else still shows its C# in a block, so nothing is hidden.

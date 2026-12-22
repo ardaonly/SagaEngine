@@ -2167,23 +2167,112 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
         // for a value and square for a condition; choosing it opens its C#.
         if (!slot.valueWords.empty() && theme_ != BlockTheme::CodeLine)
         {
-            QStringList words;
-            for (const auto& [kind, text] : slot.valueWords)
-                words << (kind == "value" ? QStringLiteral("[%1]").arg(QString::fromStdString(text))
-                                          : QString::fromStdString(text));
-            auto* value = new QToolButton(box);
-            value->setObjectName(QStringLiteral("saga.blocks.value"));
-            value->setProperty("sagaValueBlock", QString::fromStdString(slot.valueBlock));
-            value->setText(words.join(QLatin1Char(' ')));
-            value->setFont(SansFont(12, slot.valueCondition ? 700 : 500));
-            value->setCursor(Qt::IBeamCursor);
-            value->setToolTip(QStringLiteral("In C#: %1\nClick to edit it").arg(QString::fromStdString(slot.value)));
-            value->setStyleSheet(colorStyle);
             boxStyle.replace(QRegularExpression(QStringLiteral("border-radius: \\d+px")),
                 slot.valueCondition ? QStringLiteral("border-radius: 2px") : QStringLiteral("border-radius: 9px"));
             box->setStyleSheet(boxStyle);
             line->hide();
-            layout->addWidget(value);
+            const auto font = SansFont(12, slot.valueCondition ? 700 : 500);
+            const auto csharp = QStringLiteral("In C#: %1\nClick to edit it").arg(QString::fromStdString(slot.value));
+            std::size_t valueCount = 0;
+            for (const auto& word : slot.valueWords) valueCount += word.first == "value" ? 1 : 0;
+            // A value inside that is text or a number is typed in place; the
+            // rest of the value block opens its C#.
+            const bool inPlace = valueCount > 0 && slot.valueParts.size() == valueCount;
+            QWidget* shownWidget = nullptr;
+            std::vector<QToolButton*> openers;
+            if (inPlace)
+            {
+                auto* parts = new QWidget(box);
+                parts->setObjectName(QStringLiteral("saga.blocks.value"));
+                parts->setProperty("sagaValueBlock", QString::fromStdString(slot.valueBlock));
+                auto* row = new QHBoxLayout(parts);
+                row->setContentsMargins(0, 0, 0, 0);
+                row->setSpacing(4);
+                std::size_t part = 0;
+                for (const auto& [kind, text] : slot.valueWords)
+                {
+                    if (kind != "value")
+                    {
+                        auto* word = new QToolButton(parts);
+                        word->setText(QString::fromStdString(text));
+                        word->setFont(font);
+                        word->setStyleSheet(colorStyle);
+                        word->setCursor(Qt::IBeamCursor);
+                        word->setToolTip(csharp);
+                        openers.push_back(word);
+                        row->addWidget(word);
+                        continue;
+                    }
+                    const auto where = slot.valueParts[part++];
+                    if (where.kind == "Expression")
+                    {
+                        auto* code = new QLabel(QStringLiteral("[%1]").arg(QString::fromStdString(text)), parts);
+                        code->setFont(MonoFont(12));
+                        code->setStyleSheet(colorStyle);
+                        row->addWidget(code);
+                        continue;
+                    }
+                    auto* inner = new QLineEdit(QString::fromStdString(text), parts);
+                    inner->setObjectName(QStringLiteral("saga.blocks.value.part"));
+                    inner->setFont(MonoFont(12));
+                    inner->setFrame(false);
+                    inner->setStyleSheet(QStringLiteral("QLineEdit { %1 border-bottom: 1px solid %2; }")
+                        .arg(colorStyle, color.name()));
+                    inner->setToolTip(where.kind == "Text" ? QStringLiteral("Text inside this value")
+                                                           : QStringLiteral("A number inside this value"));
+                    const auto fitInner = [inner]
+                    {
+                        const auto width = inner->fontMetrics().horizontalAdvance(
+                            inner->text().isEmpty() ? QStringLiteral("00") : inner->text());
+                        inner->setFixedWidth(std::clamp(width + 6, 18, 240));
+                    };
+                    fitInner();
+                    QObject::connect(inner, &QLineEdit::textChanged, inner, fitInner);
+                    QPointer<QLineEdit> innerGuard(inner);
+                    QObject::connect(inner, &QLineEdit::editingFinished, this,
+                        [innerGuard, guard, commit, previous, where, kind = where.kind, before = text]
+                    {
+                        if (!innerGuard || innerGuard->text().toStdString() == before) return;
+                        auto typed = innerGuard->text();
+                        if (kind == "Number" && typed.trimmed().isEmpty()) return;
+                        if (kind == "Text")
+                        {
+                            typed.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+                            typed.replace(QLatin1Char('"'), QStringLiteral("\\\""));
+                            typed.replace(QLatin1Char('\n'), QStringLiteral("\\n"));
+                            typed = QLatin1Char('"') + typed + QLatin1Char('"');
+                        }
+                        // The box's C# with only this value changed; offsets count UTF-16 units, as QString does.
+                        auto code = QString::fromStdString(*previous);
+                        if (where.start < 0 || where.start + where.length > code.size()) return;
+                        code.replace(where.start, where.length, typed);
+                        if (guard) guard->setText(code);
+                        commit(code.toStdString(), [guard, previous]
+                        { if (guard) guard->setText(QString::fromStdString(*previous)); });
+                    });
+                    row->addWidget(inner);
+                }
+                layout->addWidget(parts);
+                shownWidget = parts;
+            }
+            else
+            {
+                QStringList words;
+                for (const auto& [kind, text] : slot.valueWords)
+                    words << (kind == "value" ? QStringLiteral("[%1]").arg(QString::fromStdString(text))
+                                              : QString::fromStdString(text));
+                auto* value = new QToolButton(box);
+                value->setObjectName(QStringLiteral("saga.blocks.value"));
+                value->setProperty("sagaValueBlock", QString::fromStdString(slot.valueBlock));
+                value->setText(words.join(QLatin1Char(' ')));
+                value->setFont(font);
+                value->setCursor(Qt::IBeamCursor);
+                value->setToolTip(csharp);
+                value->setStyleSheet(colorStyle);
+                openers.push_back(value);
+                layout->addWidget(value);
+                shownWidget = value;
+            }
             // One value block for one job: its other words, such as down or up, in a list.
             QPointer<QToolButton> pick;
             if (slot.valueChoices.size() > 1)
@@ -2213,16 +2302,17 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
                 pick->setMenu(menu);
                 layout->addWidget(pick);
             }
-            QPointer<QToolButton> shown(value);
-            QObject::connect(value, &QToolButton::clicked, this, [guard, shown, pick]
-            {
-                if (!guard || !shown) return;
-                if (pick) pick->hide();
-                shown->hide();
-                guard->show();
-                guard->setFocus();
-                guard->selectAll();
-            });
+            QPointer<QWidget> shown(shownWidget);
+            for (auto* opener : openers)
+                QObject::connect(opener, &QToolButton::clicked, this, [guard, shown, pick]
+                {
+                    if (!guard || !shown) return;
+                    if (pick) pick->hide();
+                    shown->hide();
+                    guard->show();
+                    guard->setFocus();
+                    guard->selectAll();
+                });
             QObject::connect(line, &QLineEdit::editingFinished, this, [guard, shown, pick, previous]
             {
                 // Left as it was: the box reads as its value block again.

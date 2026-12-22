@@ -1321,6 +1321,10 @@ internal static partial class BehaviorBlocks
                     {
                         ["templateId"] = choice.Id, ["choice"] = choice.Choice, ["code"] = choice.Code,
                     }).ToArray()),
+                    ["values"] = new JsonArray(block.Values.Select(value => (JsonNode)new JsonObject
+                    {
+                        ["start"] = value.Start, ["length"] = value.Length, ["kind"] = value.Kind,
+                    }).ToArray()),
                 };
             slots.Add(json);
         }

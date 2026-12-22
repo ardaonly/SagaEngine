@@ -29,6 +29,9 @@ std::vector<BehaviorBlockSlot> ParseSlots(const Json& slots, const char* valueKe
             for (const auto& choice : block->value("choices", Json::array()))
                 result.back().valueChoices.push_back({choice.value("templateId", std::string{}),
                     choice.value("choice", std::string{}), choice.value("code", std::string{})});
+            for (const auto& part : block->value("values", Json::array()))
+                result.back().valueParts.push_back({part.value("start", 0), part.value("length", 0),
+                    part.value("kind", std::string{})});
         }
     }
     return result;

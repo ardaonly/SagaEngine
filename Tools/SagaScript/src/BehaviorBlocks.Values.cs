@@ -114,6 +114,7 @@ internal static partial class BehaviorBlocks
             var values = new ExpressionSyntax?[HoleCount(template.Label)];
             if (!SameShape(ValueTree(template), bare, values, []) || values.Any(value => value is null)) continue;
             var words = new List<Token>();
+            var inner = new List<(int Start, int Length, string Kind)>();
             var index = 0;
             var family = ValueFamilies.FirstOrDefault(members => members.Any(member => member.Id == template.Id));
             foreach (var part in SplitLabel(template.Label))
@@ -126,9 +127,12 @@ internal static partial class BehaviorBlocks
                 if (!part.StartsWith('{')) { words.Add(new Token("w", part)); continue; }
                 var value = values[index++]!;
                 // A value inside shows plainly: a number or text as it reads, anything else as its C#.
-                var shown = PlainValue(BlockSlotKind.Text, value).Value ?? PlainValue(BlockSlotKind.Number, value).Value ??
-                    value.ToString();
-                words.Add(new Token("value", shown));
+                var text = PlainValue(BlockSlotKind.Text, value).Value;
+                var number = text is null ? PlainValue(BlockSlotKind.Number, value).Value : null;
+                words.Add(new Token("value", text ?? number ?? value.ToString()));
+                // Where it is in the box's C#, so the editor can change it alone.
+                inner.Add((value.SpanStart - node.SpanStart, value.Span.Length,
+                    text is not null ? "Text" : number is not null ? "Number" : "Expression"));
             }
             // Each other word of its family, with the C# it writes: the same values in the other call.
             var choices = new List<(string Id, string Choice, string Code)>();
@@ -138,12 +142,16 @@ internal static partial class BehaviorBlocks
                 choices.Add((id, choice, string.Format(CultureInfo.InvariantCulture, member.Code,
                     values.Select(value => (object)value!.ToString()).ToArray())));
             }
-            return new ValueBlock(template.Id, template.Condition, words, choices);
+            return new ValueBlock(template.Id, template.Condition, words, choices) { Values = inner };
         }
         return null;
     }
 
     /// <summary>A value box's value block: its words, and the words of its family with the C# each writes.</summary>
     private sealed record ValueBlock(string Id, bool Condition, List<Token> Words,
-        List<(string Id, string Choice, string Code)> Choices);
+        List<(string Id, string Choice, string Code)> Choices)
+    {
+        /// <summary>Each value inside, in order: where it is in the box's C# and whether it is text, a number or other C#.</summary>
+        public List<(int Start, int Length, string Kind)> Values { get; init; } = [];
+    }
 }

@@ -974,3 +974,35 @@ TEST(BehaviorBlocksCanvasTests, AValueBoxOffersValueBlocksInItsMenu)
     EXPECT_EQ(applied[0].value, "Input.IsPressed(\"Jump\")");
     values->parentWidget()->close();
 }
+
+TEST(BehaviorBlocksCanvasTests, ATextInsideAValueBlockIsTypedInPlace)
+{
+    (void)Application();
+    std::string projection(kFamilyProjection);
+    // The action box holds DistanceTo("Player"), which reads as "distance to [Player]".
+    const std::string plain = R"({"name": "action", "kind": "Text", "value": "Jump", "editable": true})";
+    const auto at = projection.find(plain);
+    ASSERT_NE(at, std::string::npos);
+    projection.replace(at, plain.size(),
+        R"json({"name": "action", "kind": "Expression", "value": "DistanceTo(\"Player\")", "editable": true,
+          "block": {"templateId": "value.distance", "condition": false,
+            "words": [{"t": "w", "x": "distance to"}, {"t": "value", "x": "Player"}], "choices": [],
+            "values": [{"start": 11, "length": 8, "kind": "Text"}]}})json");
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(projection));
+    canvas.show();
+
+    auto* inner = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.value.part"));
+    ASSERT_NE(inner, nullptr);
+    EXPECT_EQ(inner->text(), QStringLiteral("Player"));
+    inner->setText(QStringLiteral("Big \"Coin\""));
+    emit inner->editingFinished();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(applied.size(), 1u);
+    EXPECT_EQ(applied[0].kind, "setSlot");
+    EXPECT_EQ(applied[0].value, "DistanceTo(\"Big \\\"Coin\\\"\")") << "only the text changed, written as C# text";
+}

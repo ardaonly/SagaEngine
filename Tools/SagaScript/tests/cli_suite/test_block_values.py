@@ -80,6 +80,10 @@ def test_value_boxes_read_as_value_blocks() -> None:
         assert _block(both["slots"][1]) == ("value.shown", True, ["I am shown"])
         assert near["templateId"] == "control.if-less"
         assert _block(near["slots"][0]) == ("value.distance", False, ["distance to", "Player"])
+        # Each value inside says where it is in the box's C#, so it can be changed alone.
+        assert near["slots"][0]["value"] == "DistanceTo(\"Player\")"
+        assert near["slots"][0]["block"]["values"] == [{"start": 11, "length": 8, "kind": "Text"}]
+        assert both["slots"][0]["block"]["values"] == [{"start": 16, "length": 6, "kind": "Text"}]
         # A sum is not one value: it keeps its C#.
         assert all(_block(slot) is None for slot in score["slots"])
         # Brackets around a value do not hide it.

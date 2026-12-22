@@ -40,6 +40,16 @@ struct BehaviorBlockSlot final
         std::string code;
     };
     std::vector<Choice> valueChoices;
+    /// Each value inside the value block, in the order of its value words:
+    /// where it is in value (UTF-16 units, as a QString counts them) and
+    /// whether it is Text, a Number or other C# (Expression).
+    struct Part
+    {
+        int start = 0;
+        int length = 0;
+        std::string kind;
+    };
+    std::vector<Part> valueParts;
 };
 
 /// One piece of a block's header. kind is w (a word), slot (a value box;
