@@ -27,6 +27,12 @@ internal static partial class BehaviorBlocks
         [("motion.rotate", "once"), ("motion.spin", "each second")],
         [("motion.set-y", "height"), ("motion.set-x", "side"), ("motion.set-z", "depth")],
         [("motion.position", "the point"), ("motion.go-to-object", "the object")],
+        [("motion.step", "forward"), ("motion.step-back", "back"), ("motion.rise", "up"), ("motion.lower", "down"),
+         ("motion.shift", "right"), ("motion.shift-left", "left")],
+        // What a block changes: this object, or another one by its scene id.
+        [("game.active", "me"), ("game.object-active", "the object")],
+        [("looks.visible", "me"), ("game.object-shown", "the object")],
+        [("looks.color", "me"), ("game.object-color", "the object")],
         [("detect.my-y", "height"), ("detect.my-x", "side"), ("detect.my-z", "depth")],
         [("math.round", "off"), ("math.floor", "down"), ("math.ceiling", "up")],
         [("math.sine", "sine"), ("math.cosine", "cosine")],

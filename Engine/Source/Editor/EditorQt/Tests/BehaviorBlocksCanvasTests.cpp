@@ -140,9 +140,9 @@ TEST(BehaviorBlocksCanvasTests, ShowsBlocksAndTurnsGesturesIntoCSharpOperations)
     ASSERT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate")), nullptr);
     ASSERT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.event.Door.OnStart")), nullptr)
         << "a missing event is a palette block";
-    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("turn by")));
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Turn by"))) << "a block reads as a sentence";
     EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Console.Beep();"))) << "C# with no block still shows";
-    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("else")));
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Else")));
     EXPECT_EQ(Find<QLabel>(canvas, QStringLiteral("SagaBlocksFooterTitle"))->text(),
         QStringLiteral("The C# your blocks write \u00B7 Door.cs"));
     EXPECT_EQ(Find<QPlainTextEdit>(canvas, QStringLiteral("SagaBlocksCode"))->toPlainText(),
@@ -864,12 +864,14 @@ TEST(BehaviorBlocksCanvasTests, OneBlockForOneJobPicksHowItWorksByItsWord)
     EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.control.if-pressed")), nullptr);
     canvas.SetPaletteFilter({});
 
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("When"))) << "the block reads as a sentence";
+
     // On the block, the word opens the other ways, the chosen one ticked.
     QToolButton* pick = nullptr;
     for (auto* button : canvas.findChildren<QToolButton*>(QStringLiteral("saga.blocks.choice")))
         if (button->menu()) pick = button;
     ASSERT_NE(pick, nullptr);
-    EXPECT_EQ(pick->text(), QStringLiteral("pressed \u25BE"));
+    EXPECT_EQ(pick->text(), QStringLiteral("pressed \u25BE")) << "only the first word has a capital";
     const auto actions = pick->menu()->actions();
     ASSERT_EQ(actions.size(), 3);
     EXPECT_EQ(actions[1]->text(), QStringLiteral("held"));

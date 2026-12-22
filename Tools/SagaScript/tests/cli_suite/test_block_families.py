@@ -51,6 +51,9 @@ FAMILY_SOURCE = (
     "        Copy(\"Coin\");\n"
     "        Self.Destroy();\n"
     "        Log.Info(\"done\");\n"
+    "        Self.Position += Vector3.Up * 2;\n"
+    "        Self.Visible = false;\n"
+    "        World.Find(\"Door\").Color = Color.Green;\n"
     "    }\n"
     "}\n"
 )
@@ -72,6 +75,10 @@ FAMILY_WORDS = {
     "replay.pause": ["pause", "resume"],
     "game.destroy": ["this object", "the touched object", "the object"],
     "game.copy": ["in its place", "at"],
+    "motion.step": ["forward", "back", "up", "down", "right", "left"],
+    "game.active": ["me", "the object"],
+    "looks.visible": ["me", "the object"],
+    "looks.color": ["me", "the object"],
 }
 
 # blockId, the block it becomes, and the C# it then has.
@@ -88,6 +95,9 @@ SWAPS = [
     ("Lab/OnUpdate/8", "variable.reduce", "        score -= 2;\n"),
     ("Lab/OnUpdate/9", "game.copy-at", "        CopyAt(\"Coin\", 0, 1, 0);\n"),
     ("Lab/OnUpdate/10", "game.object-remove", "        World.Find(\"Coin\").Destroy();\n"),
+    ("Lab/OnUpdate/12", "motion.step-back", "        Self.Position -= Self.Forward * 2;\n"),
+    ("Lab/OnUpdate/13", "game.object-shown", "        World.Find(\"Door\").Visible = false;\n"),
+    ("Lab/OnUpdate/14", "looks.color", "        Self.Color = Color.Green;\n"),
 ]
 
 
@@ -146,6 +156,9 @@ def test_one_block_for_one_job() -> None:
         assert [item["x"] for item in blocks[7]["words"]] == ["if", "score", "is more than", "3"]
         assert [item["x"] for item in blocks[8]["words"]] == ["change", "score", "by", "2"]
         assert blocks[11]["choices"] == []
+        assert [item["x"] for item in blocks[12]["words"]] == ["move", "up", "2", "meters"]
+        assert [item["x"] for item in blocks[13]["words"]] == ["show", "me", "false"]
+        assert [item["x"] for item in blocks[14]["words"]] == ["set color of", "the object", "Door", "to", "Green"]
 
         for offset, (_, template, code_line) in enumerate(SWAPS):
             result = by_id[10 + offset]["payload"]

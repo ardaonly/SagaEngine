@@ -366,12 +366,16 @@ method "When Jump happens", and each of the behavior's own methods as
   change / reduce, rounded off / down / up, sine / cosine, smaller / larger,
   my side / height / depth position, pause / resume the replay, go to the
   point / the object, remove this object / the touched object / the object,
-  and a copy in its place / at a point. The palette shows each of these
+  a copy in its place / at a point, move forward / back / up / down / right
+  / left, and set active, show and set color of me / the object (another
+  object by its scene id). The palette shows each of these
   once; searching for any of its ways finds it. Each way still writes its own
   C# (`Input.IsHeld`, `MathF.Floor`, `-=`), and that C# reads back as the
   block with that word picked. Picking another word is one undoable edit:
   the values stay in their boxes, and an if keeps the blocks inside it and
   its else.
+- Blocks read as sentences: their first word starts with a capital, as in
+  "When Jump is pressed" or "Move up 2 meters"; the C# is not changed.
 - Anything else still shows its C# in a block, so nothing is hidden.
 
 A value box holds any C# value: `90 * deltaTime` or `score > 10` can be edited

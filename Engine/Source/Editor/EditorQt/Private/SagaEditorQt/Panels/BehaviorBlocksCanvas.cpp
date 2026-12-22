@@ -1863,7 +1863,16 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
             if (piece.text.empty() && piece.kind != "slot") continue;
         }
         if (!first && !code) row->addSpacing(7);
+        // A block reads as a sentence: its first word starts with a capital.
+        const bool opening = first && !code && piece.kind != "slot" && piece.kind != "code" &&
+            piece.kind != "var" && piece.kind != "num" && piece.kind != "str";
         first = false;
+        if (opening && !piece.text.empty())
+        {
+            auto sentence = QString::fromStdString(piece.text);
+            sentence[0] = sentence[0].toUpper();
+            piece.text = sentence.toStdString();
+        }
         if (piece.kind == "slot")
         {
             if (piece.slot < 0 || piece.slot >= static_cast<int>(inputs.size())) continue;

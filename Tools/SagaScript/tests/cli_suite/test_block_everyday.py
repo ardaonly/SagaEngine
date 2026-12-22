@@ -37,6 +37,9 @@ EXPECTED = {
     "motion.step-each-second": "Self.Position += 2 * Time.Delta * Self.Forward;",
     "motion.rise": "Self.Position += Vector3.Up * 1;",
     "motion.shift": "Self.Position += Vector3.Right * 1;",
+    "motion.step-back": "Self.Position -= Self.Forward * 1;",
+    "motion.lower": "Self.Position += Vector3.Down * 1;",
+    "motion.shift-left": "Self.Position += Vector3.Left * 1;",
     "motion.slide-to": "Self.MoveTowards(0, 0, 0, 2 * Time.Delta);",
     "motion.go-to-object": "Self.Position = World.Find(\"Player\").Position;",
     "motion.set-x": "Self.Position = Self.Position with { X = 0 };",
@@ -210,7 +213,7 @@ def test_everyday_blocks_compile_and_read_back() -> None:
         slide = _last_block(projections["motion-slide-to"])
         assert [slot["value"] for slot in slide["slots"]] == ["0", "0", "0", "2"]
         step = _last_block(projections["motion-step-each-second"])
-        assert [item["x"] for item in step["words"]] == ["go forward", "2", "meters each second"]
+        assert [item["x"] for item in step["words"]] == ["move forward", "2", "meters each second"]
         blend = _last_block(projections["looks-blend"])
         assert [(slot["kind"], slot["value"]) for slot in blend["slots"]] == [("Color", "Red"), ("Number", "0.1")]
         added = _last_block(projections["list-add"])
