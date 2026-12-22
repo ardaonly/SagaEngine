@@ -176,12 +176,29 @@ std::vector<ManagedToolDiagnostic> Preflight(const ManagedToolDescriptor& descri
             descriptor.trustedRoot));
         return diagnostics;
     }
+    // Some Windows filesystems cannot weakly canonicalize a missing leaf.
+    // Refine only the failure diagnostic, never permit a failed containment check.
+    const auto missingLeaf = [&](const std::filesystem::path& path)
+    {
+        std::error_code error;
+        return Contained(descriptor.trustedRoot, path.parent_path()) &&
+            std::filesystem::symlink_status(path, error).type() ==
+                std::filesystem::file_type::not_found;
+    };
     const auto requiredPaths = {
         descriptor.manifest, descriptor.dll, descriptor.runtimeConfig, descriptor.deps};
     for (const auto& path : requiredPaths)
     {
         if (!Contained(descriptor.trustedRoot, path))
         {
+            if (missingLeaf(path))
+            {
+                const bool assembly = path == descriptor.dll;
+                return {Diagnostic(assembly ? "Product.Toolchain.ToolMissing" :
+                    "Product.Toolchain.ToolMetadataMissing",
+                    assembly ? "The managed tool assembly is missing." :
+                    "A managed tool metadata file is missing.", path)};
+            }
             diagnostics.push_back(Diagnostic(
                 "Product.Toolchain.RuntimeCorrupt",
                 "A managed-tool path escapes the trusted Saga runtime root.", path));
@@ -192,6 +209,9 @@ std::vector<ManagedToolDiagnostic> Preflight(const ManagedToolDescriptor& descri
         (!Contained(descriptor.trustedRoot, descriptor.host) ||
          !Contained(descriptor.trustedRoot, descriptor.runtimeRoot)))
     {
+        if (missingLeaf(descriptor.host))
+            return {Diagnostic("Product.Toolchain.RuntimeMissing",
+                "Saga's private dotnet host is missing.", descriptor.host)};
         diagnostics.push_back(Diagnostic(
             "Product.Toolchain.RuntimeCorrupt",
             "Saga's managed runtime escapes the trusted product root.",
@@ -238,6 +258,7 @@ std::vector<ManagedToolDiagnostic> Preflight(const ManagedToolDescriptor& descri
             descriptor.toolRoot));
         return diagnostics;
     }
+    bool readingManifest = true;
     try
     {
         std::ifstream manifestInput(descriptor.manifest, std::ios::binary);
@@ -279,6 +300,7 @@ std::vector<ManagedToolDiagnostic> Preflight(const ManagedToolDescriptor& descri
             return diagnostics;
         }
 
+        readingManifest = false;
         std::ifstream input(descriptor.runtimeConfig, std::ios::binary);
         const auto config = Json::parse(input);
         const auto& runtime = config.at("runtimeOptions");
@@ -312,8 +334,9 @@ std::vector<ManagedToolDiagnostic> Preflight(const ManagedToolDescriptor& descri
     {
         auto diagnostic = Diagnostic(
             "Product.Toolchain.ToolMetadataMissing",
-            "The managed tool runtimeconfig is malformed.",
-            descriptor.runtimeConfig);
+            readingManifest ? "The managed runtime manifest is malformed." :
+                "The managed tool runtimeconfig is malformed.",
+            readingManifest ? descriptor.manifest : descriptor.runtimeConfig);
         diagnostic.metadata.emplace("detail",
             std::string(error.what()).substr(0, 256));
         diagnostics.push_back(std::move(diagnostic));

@@ -558,6 +558,14 @@ function(saga_create_engine_targets)
         FOLDER "Editor"
     )
 
+    # The doctor must be buildable even when the private tool stage is missing.
+    saga_get_registered_sources(SagaToolchainDoctor SAGA_DOCTOR_SOURCES)
+    add_executable(SagaToolchainDoctor EXCLUDE_FROM_ALL ${SAGA_DOCTOR_SOURCES})
+    saga_apply_compiler_flags(SagaToolchainDoctor)
+    target_link_libraries(SagaToolchainDoctor PRIVATE SagaEditorLib)
+    set_target_properties(SagaToolchainDoctor PROPERTIES
+        FOLDER "Programs/SagaToolchainDoctor")
+
     # Snapshot-only standalone build entry. The source and coordinator use no
     # Qt APIs; editor linkage supplies the existing project/build authorities.
     saga_get_registered_sources(SagaStandaloneBuild SAGA_STANDALONE_BUILD_SOURCES)

@@ -11,6 +11,7 @@ saga_add_editor_module(EditorCore
         Private/SagaEditor/Commands/ShortcutManager.cpp
         Private/SagaEditor/Commands/UndoRedoStack.cpp
         Private/SagaEditor/Diagnostics/EditorDiagnosticsService.cpp
+        Private/SagaEditor/Diagnostics/ToolchainDoctor.cpp
         Private/SagaEditor/Documents/Document.cpp
         Private/SagaEditor/Documents/DocumentPersistence.cpp
         Private/SagaEditor/Documents/SourceDocuments.cpp
@@ -39,6 +40,7 @@ saga_add_editor_module(EditorCore
         Public/SagaEditor/Diagnostics/EditorDiagnostic.h
         Public/SagaEditor/Diagnostics/EditorDiagnosticsService.h
         Public/SagaEditor/Diagnostics/IEditorDiagnosticsService.h
+        Public/SagaEditor/Diagnostics/ToolchainDoctor.h
         Public/SagaEditor/Documents/Document.h
         Public/SagaEditor/Documents/DocumentPersistence.h
         Public/SagaEditor/Documents/SourceDocuments.h
@@ -74,6 +76,7 @@ saga_add_editor_module(EditorCore
 saga_register_module_tests(EditorCore
     MODULE_DIR Engine/Source/Editor/EditorCore
     LINK_TARGET SagaEditorLib
+    PRIVATE_DEPS nlohmann_json::nlohmann_json
     LABELS "unit;editor;core"
     SOURCES
         Tests/CommandDispatcherTests.cpp
@@ -85,6 +88,7 @@ saga_register_module_tests(EditorCore
         Tests/ProjectMutationTests.cpp
         Tests/SagaProjectKitClientTests.cpp
         Tests/ManagedToolRuntimeTests.cpp
+        Tests/ToolchainDoctorTests.cpp
         Tests/ToolProcessRunnerTests.cpp
         Tests/ToolProcessSessionTests.cpp
         Tests/BuildProfilesTests.cpp
