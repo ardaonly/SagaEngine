@@ -209,13 +209,15 @@ internal static partial class BehaviorBlocks
         new("replay.at-end", Control, "if replay has ended", "Replay.AtEnd", BlockTemplateShape.IfCall,
             "if (Replay.AtEnd())\n{{\n}}", []),
         // Shared values belong to the whole game, such as the score.
-        new("variable.shared-set", Variables, "set shared {name} to {value}", "Shared.Set", BlockTemplateShape.Call,
-            "Shared.Set({0}, {1});", [Text("name", "score"), Number("value", "0")]),
-        new("control.if-shared", Control, "if shared {name} is at least {value}", "Shared.AtLeast",
+        new("variable.shared-set", Variables, "set game number {name} to {value}", "Shared.Set", BlockTemplateShape.Call,
+            "Shared.Set({0}, {1});", [Text("name", "score"), Number("value", "0")])
+            { Description = "A number for the whole game while it runs. Every behavior can read and change it. It is not saved or sent to other players." },
+        new("control.if-shared", Control, "if game number {name} is at least {value}", "Shared.AtLeast",
             BlockTemplateShape.IfCall, "if (Shared.AtLeast({0}, {1}))\n{{\n}}",
             [Text("name", "score"), Number("value", "10")]),
-        new("variable.shared-change", Variables, "change shared {name} by {amount}", "Shared.Change",
-            BlockTemplateShape.Call, "Shared.Change({0}, {1});", [Text("name", "score"), Number("amount", "1")]),
+        new("variable.shared-change", Variables, "change game number {name} by {amount}", "Shared.Change",
+            BlockTemplateShape.Call, "Shared.Change({0}, {1});", [Text("name", "score"), Number("amount", "1")])
+            { Description = "Adds to a game number. A negative amount takes away." },
         new("variable.let", Variables, "let {name} = {value}", "", BlockTemplateShape.Generic,
             "var {0} = {1};", [new("name", BlockSlotKind.Name, "value"), Number("value", "0")]),
         new("variable.set", Variables, "set {variable} to {value}", "", BlockTemplateShape.Generic,
@@ -385,7 +387,7 @@ internal static partial class BehaviorBlocks
         Pattern("game.object-remove", Game, "remove {~} {target}", "World.Find({0}).Destroy();", [Text("target", "Coin")]),
 
         // Variables
-        Pattern("variable.shared-get", Variables, "set {variable} to shared {name}", "{0} = Shared.Get({1});",
+        Pattern("variable.shared-get", Variables, "set {variable} to game number {name}", "{0} = Shared.Get({1});",
             [Variable(), Text("name", "score")]),
 
         // Control. The comparisons come last: any if of that shape reads as them.

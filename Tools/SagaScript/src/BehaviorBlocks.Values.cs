@@ -40,7 +40,7 @@ internal static partial class BehaviorBlocks
         new("value.square-root", MathCategory, "the square root of {value}", "MathF.Sqrt({0})") { Defaults = ["16"] },
         new("value.smaller", MathCategory, "the {~} of {a} and {b}", "MathF.Min({0}, {1})") { Defaults = ["1", "2"] },
         new("value.larger", MathCategory, "the {~} of {a} and {b}", "MathF.Max({0}, {1})") { Defaults = ["1", "2"] },
-        new("value.shared", Variables, "shared {name}", "Shared.Get({0})") { Defaults = ["\"score\""] },
+        new("value.shared", Variables, "game number {name}", "Shared.Get({0})") { Defaults = ["\"score\""] },
         new("value.pressed", Control, "{action} is {~}", "Input.IsPressed({0})", Condition: true) { Defaults = ["\"Jump\""] },
         new("value.held", Control, "{action} is {~}", "Input.IsHeld({0})", Condition: true) { Defaults = ["\"Jump\""] },
         new("value.released", Control, "{action} is {~}", "Input.IsReleased({0})", Condition: true) { Defaults = ["\"Jump\""] },

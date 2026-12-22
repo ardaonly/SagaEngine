@@ -166,7 +166,7 @@ def test_game_blocks_read_and_insert() -> None:
 
         (reset,) = event("Coin", "OnStart")
         assert reset["templateId"] == "variable.shared-set"
-        assert _words(reset) == ["set shared", "score", "to", "0"]
+        assert _words(reset) == ["set game number", "score", "to", "0"]
         spin, near, every = event("Coin", "OnUpdate")
         assert near["templateId"] == "control.if-near"
         assert _words(near) == ["if near", "Player", "within", "1.5", "meters"]

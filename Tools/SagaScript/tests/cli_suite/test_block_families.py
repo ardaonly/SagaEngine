@@ -194,7 +194,7 @@ def test_one_block_for_one_job() -> None:
         assert [item["x"] for item in blocks[12]["words"]] == ["move", "up", "2", "meters"]
         assert [item["x"] for item in blocks[13]["words"]] == ["show", "me", "false"]
         assert [item["x"] for item in blocks[14]["words"]] == ["set color of", "the object", "Door", "to", "Green"]
-        assert [item["x"] for item in blocks[15]["words"]] == ["save", "yes or no", "true", "as", "door"]
+        assert [item["x"] for item in blocks[15]["words"]] == ["show", "yes or no", "true", "on the screen as", "door"]
         assert [item["choice"] for item in blocks[15]["choices"]] == ["yes or no", "number", "text"]
 
         for offset, (_, template, code_line) in enumerate(SWAPS):

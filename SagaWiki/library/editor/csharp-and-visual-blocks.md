@@ -87,8 +87,8 @@ built-in blocks already show keep their built-in block.
 `[SagaBlock]` is optional, for when the defaults are not enough:
 
 ```csharp
-[SagaBlock("save {~} {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
-    Family = "save", Choice = "number", Code = "Context.State.TrySetInt32({key}, {value});")]
+[SagaBlock("show {~} {value} on the screen as {key}", Category = "Variables", Level = BlockLevel.Low,
+    Family = "screen", Choice = "number", Code = "Context.State.TrySetInt32({key}, {value});")]
 public bool TrySetInt32(string key, int value) { ... }
 ```
 
@@ -107,7 +107,7 @@ the label, a `ref` parameter, no way to reach the method) is reported with its
 reason in the Blocks tab, never dropped silently.
 
 From the runtime package, `Log.Warn`, `Log.Error`, `LookAt` and `MoveTowards`
-are found this way; end the game, saving to the shared game state and the
+are found this way; end the game, giving the screen a value and the
 low-level `TrySetPosition` return a value, so they are offered with
 `[SagaBlock]`. A behavior that derives from a project base class
 (`Player : GameBehavior`) is recognized as a behavior, and the base class's
@@ -129,9 +129,9 @@ each block is one line of ordinary C# on the behavior:
 | if near "Player" within 1 meters | `if (IsNear("Player", 1)) { }` | Asks whether this object is within that distance of the object with that scene id. |
 | chase "Player" at 3 meters each second | `Chase("Player", 3);` | Moves toward the object and stops on arrival; put it in Every frame. |
 | face "Player" | `Face("Player");` | Turns to look at the object, keeping upright. |
-| set shared "score" to 0 | `Shared.Set("score", 0);` | Sets a number every behavior can read. A number never set reads 0. |
-| change shared "score" by 1 | `Shared.Change("score", 1);` | Adds to it; a negative amount takes away. |
-| if shared "score" is at least 10 | `if (Shared.AtLeast("score", 10)) { }` | Tests it. `Shared.Get("score")` gives the number for any other test. |
+| set game number "score" to 0 | `Shared.Set("score", 0);` | Sets a number every behavior can read. A number never set reads 0. |
+| change game number "score" by 1 | `Shared.Change("score", 1);` | Adds to it; a negative amount takes away. |
+| if game number "score" is at least 10 | `if (Shared.AtLeast("score", 10)) { }` | Tests it. `Shared.Get("score")` gives the number for any other test. |
 
 A coin that spins, counts itself when the player reaches it, and a ghost that
 chases the player and gets faster after each coin:
@@ -173,6 +173,12 @@ saved and not sent to other players. The objects these blocks name are found
 by their scene id, which must be written as text in the code, so the script
 tool can list the objects a behavior reaches and grant it the right to move
 toward them.
+
+A game number and a screen value are kept apart. A game number (`Shared`) is
+one number for the whole game, which every behavior can read and change. A
+screen value (`show … on the screen as …`, `Context.State` in C#) is a yes or
+no, a number or a text that belongs to one object; the fields of its screen
+that use that name show it, and it goes when the object is removed.
 
 ### Touching
 

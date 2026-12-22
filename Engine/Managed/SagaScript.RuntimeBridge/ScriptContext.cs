@@ -200,24 +200,24 @@ public sealed class ScriptStatePort
         return Host is not null && Host.TryAddInt32(key, delta, out value);
     }
 
-    [SagaBlock("save {~} {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
-        Family = "save", Choice = "yes or no", Code = "Context.State.TrySetBool({key}, {value});",
-        Description = "Stores a yes or no value in the shared game state.")]
+    [SagaBlock("show {~} {value} on the screen as {key}", Category = "Variables", Level = BlockLevel.Low,
+        Family = "screen", Choice = "yes or no", Code = "Context.State.TrySetBool({key}, {value});",
+        Description = "Gives this object's screen a yes or no value under that name. It goes when the object is removed.")]
     public bool TrySetBool(string key, bool value) =>
         Host is not null && Host.TrySetBool(key, value);
 
-    [SagaBlock("save {~} {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
-        Family = "save", Choice = "number", Code = "Context.State.TrySetInt32({key}, {value});",
-        Description = "Stores a whole number in the shared game state.")]
+    [SagaBlock("show {~} {value} on the screen as {key}", Category = "Variables", Level = BlockLevel.Low,
+        Family = "screen", Choice = "number", Code = "Context.State.TrySetInt32({key}, {value});",
+        Description = "Gives this object's screen a whole number under that name. It goes when the object is removed.")]
     public bool TrySetInt32(string key, int value) =>
         Host is not null && Host.TrySetInt32(key, value);
 
     public bool TrySetDouble(string key, double value) =>
         Host is not null && Host.TrySetDouble(key, value);
 
-    [SagaBlock("save {~} {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
-        Family = "save", Choice = "text", Code = "Context.State.TrySetString({key}, {value});",
-        Description = "Stores a piece of text in the shared game state.")]
+    [SagaBlock("show {~} {value} on the screen as {key}", Category = "Variables", Level = BlockLevel.Low,
+        Family = "screen", Choice = "text", Code = "Context.State.TrySetString({key}, {value});",
+        Description = "Gives this object's screen a piece of text under that name. It goes when the object is removed.")]
     public bool TrySetString(string key, string value) =>
         Host is not null && Host.TrySetString(key, value);
 

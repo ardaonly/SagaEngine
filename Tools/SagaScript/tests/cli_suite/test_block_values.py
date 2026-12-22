@@ -91,7 +91,7 @@ def test_value_boxes_read_as_value_blocks() -> None:
         assert [item["code"] for item in move["slots"][1]["block"]["choices"]] == [
             "Self.Position.Y", "Self.Position.X", "Self.Position.Z"]
         assert _block(move["slots"][0]) is None
-        assert _block(say["slots"][0]) == ("value.shared", False, ["shared", "score"])
+        assert _block(say["slots"][0]) == ("value.shared", False, ["game number", "score"])
 
         offered = {item["templateId"]: item for item in by_id[4]["payload"]["values"]}
         assert len(offered) == 23
