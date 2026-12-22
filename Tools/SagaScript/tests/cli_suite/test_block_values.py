@@ -71,21 +71,28 @@ def test_value_boxes_read_as_value_blocks() -> None:
         both, near, score, move, say = blocks
 
         assert both["templateId"] == "control.if-and"
-        assert _block(both["slots"][0]) == ("value.pressed", True, ["Jump", "is pressed"])
+        assert _block(both["slots"][0]) == ("value.pressed", True, ["Jump", "is", "pressed"])
+        # A value block of a family picks its word, and each word keeps the values inside.
+        assert [(item["choice"], item["code"]) for item in both["slots"][0]["block"]["choices"]] == [
+            ("pressed", "Input.IsPressed(\"Jump\")"), ("held", "Input.IsHeld(\"Jump\")"),
+            ("released", "Input.IsReleased(\"Jump\")")]
+        assert both["slots"][1]["block"]["choices"] == []
         assert _block(both["slots"][1]) == ("value.shown", True, ["I am shown"])
         assert near["templateId"] == "control.if-less"
         assert _block(near["slots"][0]) == ("value.distance", False, ["distance to", "Player"])
         # A sum is not one value: it keeps its C#.
         assert all(_block(slot) is None for slot in score["slots"])
         # Brackets around a value do not hide it.
-        assert _block(move["slots"][1]) == ("value.my-y", False, ["my height position"])
+        assert _block(move["slots"][1]) == ("value.my-y", False, ["my", "height", "position"])
+        assert [item["code"] for item in move["slots"][1]["block"]["choices"]] == [
+            "Self.Position.Y", "Self.Position.X", "Self.Position.Z"]
         assert _block(move["slots"][0]) is None
         assert _block(say["slots"][0]) == ("value.shared", False, ["shared", "score"])
 
         offered = {item["templateId"]: item for item in by_id[4]["payload"]["values"]}
         assert len(offered) == 23
         assert offered["value.floor"]["code"] == "MathF.Floor(2.5f)" and offered["value.floor"]["condition"] is False
-        assert [w["x"] for w in offered["value.floor"]["words"]] == ["2.5", "rounded down"]
+        assert [w["x"] for w in offered["value.floor"]["words"]] == ["2.5", "rounded", "down"]
         assert offered["value.pressed"]["condition"] is True
         assert offered["value.near"]["code"] == "IsNear(\"Player\", 3)"
         chosen = by_id[6]["payload"]

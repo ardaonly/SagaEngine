@@ -2184,21 +2184,52 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
             box->setStyleSheet(boxStyle);
             line->hide();
             layout->addWidget(value);
+            // One value block for one job: its other words, such as down or up, in a list.
+            QPointer<QToolButton> pick;
+            if (slot.valueChoices.size() > 1)
+            {
+                pick = new QToolButton(box);
+                pick->setObjectName(QStringLiteral("saga.blocks.value.choice"));
+                pick->setText(QStringLiteral("\u25BE"));
+                pick->setFont(SansFont(12, 700));
+                pick->setStyleSheet(colorStyle + QStringLiteral(" QToolButton::menu-indicator { image: none; }"));
+                pick->setPopupMode(QToolButton::InstantPopup);
+                pick->setCursor(Qt::PointingHandCursor);
+                pick->setToolTip(QStringLiteral("Pick another way for this value"));
+                auto* menu = new QMenu(pick);
+                for (const auto& choice : slot.valueChoices)
+                {
+                    auto* action = menu->addAction(QString::fromStdString(choice.choice));
+                    action->setCheckable(true);
+                    action->setChecked(choice.templateId == slot.valueBlock);
+                    if (choice.templateId == slot.valueBlock) continue;
+                    QObject::connect(action, &QAction::triggered, this, [guard, commit, previous, code = choice.code]
+                    {
+                        if (guard) guard->setText(QString::fromStdString(code));
+                        commit(code, [guard, previous]
+                        { if (guard) guard->setText(QString::fromStdString(*previous)); });
+                    });
+                }
+                pick->setMenu(menu);
+                layout->addWidget(pick);
+            }
             QPointer<QToolButton> shown(value);
-            QObject::connect(value, &QToolButton::clicked, this, [guard, shown]
+            QObject::connect(value, &QToolButton::clicked, this, [guard, shown, pick]
             {
                 if (!guard || !shown) return;
+                if (pick) pick->hide();
                 shown->hide();
                 guard->show();
                 guard->setFocus();
                 guard->selectAll();
             });
-            QObject::connect(line, &QLineEdit::editingFinished, this, [guard, shown, previous]
+            QObject::connect(line, &QLineEdit::editingFinished, this, [guard, shown, pick, previous]
             {
                 // Left as it was: the box reads as its value block again.
                 if (!guard || !shown || guard->text().toStdString() != *previous) return;
                 guard->hide();
                 shown->show();
+                if (pick) pick->show();
             });
         }
     }

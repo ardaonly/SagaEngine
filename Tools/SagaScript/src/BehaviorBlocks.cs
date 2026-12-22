@@ -429,7 +429,7 @@ internal static partial class BehaviorBlocks
         string Value, bool Editable)
     {
         /// <summary>The value block this box's C# reads as, if any: its id, whether it is a condition, its words.</summary>
-        public (string Id, bool Condition, List<Token> Words)? Block { get; init; }
+        public ValueBlock? Block { get; init; }
     }
 
     /// <summary>A body a block holds: an if's then and else, a loop's body.</summary>
@@ -1317,6 +1317,10 @@ internal static partial class BehaviorBlocks
                     ["templateId"] = block.Id,
                     ["condition"] = block.Condition,
                     ["words"] = TokensJson(block.Words),
+                    ["choices"] = new JsonArray(block.Choices.Select(choice => (JsonNode)new JsonObject
+                    {
+                        ["templateId"] = choice.Id, ["choice"] = choice.Choice, ["code"] = choice.Code,
+                    }).ToArray()),
                 };
             slots.Add(json);
         }

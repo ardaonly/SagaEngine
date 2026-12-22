@@ -897,10 +897,29 @@ TEST(BehaviorBlocksCanvasTests, AValueBoxReadsAsItsValueBlockUntilItIsEdited)
     projection.replace(at, plain.size(),
         R"({"name": "action", "kind": "Expression", "value": "Self.Position.Y", "editable": true,)"
         R"( "block": {"templateId": "value.my-y", "condition": false,)"
-        R"( "words": [{"t": "w", "x": "my height position"}]}})");
+        R"( "words": [{"t": "w", "x": "my"}, {"t": "choice", "x": "height"}, {"t": "w", "x": "position"}],)"
+        R"( "choices": [{"templateId": "value.my-y", "choice": "height", "code": "Self.Position.Y"},)"
+        R"( {"templateId": "value.my-x", "choice": "side", "code": "Self.Position.X"}]}})");
     SagaEditor::BehaviorBlocksCanvas canvas;
-    canvas.SetOperationHandler([](const SagaEditor::BehaviorBlockOperation&) { return std::string{}; });
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
     canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(projection));
+    canvas.show();
+
+    // Its family's other words are in a list beside it, the picked one ticked.
+    auto* pick = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.value.choice"));
+    ASSERT_NE(pick, nullptr);
+    ASSERT_NE(pick->menu(), nullptr);
+    ASSERT_EQ(pick->menu()->actions().size(), 2);
+    EXPECT_TRUE(pick->menu()->actions()[0]->isChecked());
+    EXPECT_EQ(pick->menu()->actions()[1]->text(), QStringLiteral("side"));
+    pick->menu()->actions()[1]->trigger();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(applied.size(), 1u);
+    EXPECT_EQ(applied[0].value, "Self.Position.X");
+    canvas.hide();
     canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(projection));
     canvas.show();
 

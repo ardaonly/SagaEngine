@@ -30,7 +30,16 @@ struct BehaviorBlockSlot final
     /// Its words are w (a word) or value (a value inside it, as text).
     std::string valueBlock;
     bool valueCondition = false; ///< The value block is a condition, such as "Jump is pressed".
-    std::vector<std::pair<std::string, std::string>> valueWords; ///< (kind, text) pairs.
+    std::vector<std::pair<std::string, std::string>> valueWords; ///< (kind, text) pairs; choice is its picked word.
+    /// The words of the value block's family, such as down and up for
+    /// "score rounded off", each with the C# it writes in the box.
+    struct Choice
+    {
+        std::string templateId;
+        std::string choice;
+        std::string code;
+    };
+    std::vector<Choice> valueChoices;
 };
 
 /// One piece of a block's header. kind is w (a word), slot (a value box;

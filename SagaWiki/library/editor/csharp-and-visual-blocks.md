@@ -390,7 +390,11 @@ method "When Jump happens", and each of the behavior's own methods as
   box, and editing it edits that C#; a sum or anything else that is not one
   known value keeps showing its C#. A value box's right-click menu has "Use a value
   block", which writes the chosen value block's C# in the box with its
-  starting values; a condition box lists the conditions first.
+  starting values; a condition box lists the conditions first. Value blocks
+  that differ by one word are one value block too, with that word picked
+  from the list beside it: my side / height / depth position, rounded off /
+  down / up, the smaller / larger of two values, and an action is pressed /
+  held / released. Picking another word keeps the values inside it.
 - Blocks read as sentences: their first word starts with a capital, as in
   "When Jump is pressed" or "Move up 2 meters"; the C# is not changed.
 - Anything else still shows its C# in a block, so nothing is hidden.

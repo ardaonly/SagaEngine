@@ -2,7 +2,7 @@
 // BehaviorBlocks.Values.cs
 // Value blocks: a value box whose C# is a known value, such as
 // Self.Position.Y or MathF.Floor(score), shows that value as a small block
-// ("my height position", "round score down") instead of its C#. A condition,
+// ("my height position", "score rounded down") instead of its C#. A condition,
 // such as Input.IsPressed("Jump"), shows as a condition block. The C# in the
 // box is still the source of truth: the block is how it reads, and editing
 // the box edits that C#.
@@ -25,29 +25,38 @@ internal static partial class BehaviorBlocks
 
     private static readonly ValueTemplate[] ValueTemplates =
     [
-        new("value.my-y", Detect, "my height position", "Self.Position.Y"),
-        new("value.my-x", Detect, "my side position", "Self.Position.X"),
-        new("value.my-z", Detect, "my depth position", "Self.Position.Z"),
+        new("value.my-y", Detect, "my {~} position", "Self.Position.Y"),
+        new("value.my-x", Detect, "my {~} position", "Self.Position.X"),
+        new("value.my-z", Detect, "my {~} position", "Self.Position.Z"),
         new("value.distance", Detect, "distance to {target}", "DistanceTo({0})") { Defaults = ["\"Player\""] },
         new("value.game-time", Detect, "the game time", "Time.Elapsed"),
         new("value.frame", Detect, "the frame number", "Time.Frame"),
         new("value.input", Detect, "how far {action} is pushed", "Input.Value({0})") { Defaults = ["\"Throttle\""] },
         new("value.random", MathCategory, "a random number from {min} to {max}", "Random.Range({0}, {1})") { Defaults = ["1", "10"] },
-        new("value.round", MathCategory, "{value} rounded off", "MathF.Round({0})") { Defaults = ["2.5f"] },
-        new("value.floor", MathCategory, "{value} rounded down", "MathF.Floor({0})") { Defaults = ["2.5f"] },
-        new("value.ceiling", MathCategory, "{value} rounded up", "MathF.Ceiling({0})") { Defaults = ["2.5f"] },
+        new("value.round", MathCategory, "{value} rounded {~}", "MathF.Round({0})") { Defaults = ["2.5f"] },
+        new("value.floor", MathCategory, "{value} rounded {~}", "MathF.Floor({0})") { Defaults = ["2.5f"] },
+        new("value.ceiling", MathCategory, "{value} rounded {~}", "MathF.Ceiling({0})") { Defaults = ["2.5f"] },
         new("value.absolute", MathCategory, "{value} without its sign", "MathF.Abs({0})") { Defaults = ["-3"] },
         new("value.square-root", MathCategory, "the square root of {value}", "MathF.Sqrt({0})") { Defaults = ["16"] },
-        new("value.smaller", MathCategory, "the smaller of {a} and {b}", "MathF.Min({0}, {1})") { Defaults = ["1", "2"] },
-        new("value.larger", MathCategory, "the larger of {a} and {b}", "MathF.Max({0}, {1})") { Defaults = ["1", "2"] },
+        new("value.smaller", MathCategory, "the {~} of {a} and {b}", "MathF.Min({0}, {1})") { Defaults = ["1", "2"] },
+        new("value.larger", MathCategory, "the {~} of {a} and {b}", "MathF.Max({0}, {1})") { Defaults = ["1", "2"] },
         new("value.shared", Variables, "shared {name}", "Shared.Get({0})") { Defaults = ["\"score\""] },
-        new("value.pressed", Control, "{action} is pressed", "Input.IsPressed({0})", Condition: true) { Defaults = ["\"Jump\""] },
-        new("value.held", Control, "{action} is held", "Input.IsHeld({0})", Condition: true) { Defaults = ["\"Jump\""] },
-        new("value.released", Control, "{action} is released", "Input.IsReleased({0})", Condition: true) { Defaults = ["\"Jump\""] },
+        new("value.pressed", Control, "{action} is {~}", "Input.IsPressed({0})", Condition: true) { Defaults = ["\"Jump\""] },
+        new("value.held", Control, "{action} is {~}", "Input.IsHeld({0})", Condition: true) { Defaults = ["\"Jump\""] },
+        new("value.released", Control, "{action} is {~}", "Input.IsReleased({0})", Condition: true) { Defaults = ["\"Jump\""] },
         new("value.near", Control, "near {target} within {meters} meters", "IsNear({0}, {1})", Condition: true) { Defaults = ["\"Player\"", "3"] },
         new("value.touching", Control, "touching {target}", "IsTouching({0})", Condition: true) { Defaults = ["\"Coin\""] },
         new("value.shown", Detect, "I am shown", "Self.Visible", Condition: true),
         new("value.exists", Detect, "{target} is in the game", "World.Find({0}).Exists", Condition: true) { Defaults = ["\"Coin\""] },
+    ];
+
+    /// <summary>One value block for one job: the words that pick between value blocks that differ by one word.</summary>
+    private static readonly (string Id, string Choice)[][] ValueFamilies =
+    [
+        [("value.my-y", "height"), ("value.my-x", "side"), ("value.my-z", "depth")],
+        [("value.round", "off"), ("value.floor", "down"), ("value.ceiling", "up")],
+        [("value.smaller", "smaller"), ("value.larger", "larger")],
+        [("value.pressed", "pressed"), ("value.held", "held"), ("value.released", "released")],
     ];
 
     /// <summary>Each value block's C# parsed once, with its values as named holes.</summary>
@@ -68,7 +77,8 @@ internal static partial class BehaviorBlocks
         }
     }
 
-    private static int HoleCount(string label) => SplitLabel(label).Count(part => part.StartsWith('{'));
+    private static int HoleCount(string label) =>
+        SplitLabel(label).Count(part => part.StartsWith('{') && part != ChoiceMark);
 
     /// <summary>
     /// The value blocks a box can take, each with the C# it writes when it is
@@ -95,7 +105,7 @@ internal static partial class BehaviorBlocks
     }
 
     /// <summary>A value box's C# as a value block, or null when it is not one of them.</summary>
-    private static (string Id, bool Condition, List<Token> Words)? DescribeValue(ExpressionSyntax node)
+    private static ValueBlock? DescribeValue(ExpressionSyntax node)
     {
         var bare = node;
         while (bare is ParenthesizedExpressionSyntax inner) bare = inner.Expression;
@@ -105,8 +115,14 @@ internal static partial class BehaviorBlocks
             if (!SameShape(ValueTree(template), bare, values, []) || values.Any(value => value is null)) continue;
             var words = new List<Token>();
             var index = 0;
+            var family = ValueFamilies.FirstOrDefault(members => members.Any(member => member.Id == template.Id));
             foreach (var part in SplitLabel(template.Label))
             {
+                if (part == ChoiceMark)
+                {
+                    words.Add(new Token("choice", family?.First(member => member.Id == template.Id).Choice ?? ""));
+                    continue;
+                }
                 if (!part.StartsWith('{')) { words.Add(new Token("w", part)); continue; }
                 var value = values[index++]!;
                 // A value inside shows plainly: a number or text as it reads, anything else as its C#.
@@ -114,8 +130,20 @@ internal static partial class BehaviorBlocks
                     value.ToString();
                 words.Add(new Token("value", shown));
             }
-            return (template.Id, template.Condition, words);
+            // Each other word of its family, with the C# it writes: the same values in the other call.
+            var choices = new List<(string Id, string Choice, string Code)>();
+            foreach (var (id, choice) in family ?? [])
+            {
+                var member = ValueTemplates.First(item => item.Id == id);
+                choices.Add((id, choice, string.Format(CultureInfo.InvariantCulture, member.Code,
+                    values.Select(value => (object)value!.ToString()).ToArray())));
+            }
+            return new ValueBlock(template.Id, template.Condition, words, choices);
         }
         return null;
     }
+
+    /// <summary>A value box's value block: its words, and the words of its family with the C# each writes.</summary>
+    private sealed record ValueBlock(string Id, bool Condition, List<Token> Words,
+        List<(string Id, string Choice, string Code)> Choices);
 }
