@@ -50,34 +50,8 @@ function(saga_setup_thirdparty)
     get_filename_component(SAGA_DOTNET_ROOT
         "${SAGA_DOTNET_EXECUTABLE_REAL}" DIRECTORY)
 
-    if(WIN32)
-        if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-            set(SAGA_DOTNET_HOST_RID "win-x64")
-        else()
-            set(SAGA_DOTNET_HOST_RID "win-x86")
-        endif()
-    elseif(APPLE)
-        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
-            set(SAGA_DOTNET_HOST_RID "osx-arm64")
-        elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-            set(SAGA_DOTNET_HOST_RID "osx-x64")
-        else()
-            message(FATAL_ERROR
-                "Unsupported macOS architecture for .NET hosting: ${CMAKE_SYSTEM_PROCESSOR}")
-        endif()
-    elseif(UNIX)
-        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
-            set(SAGA_DOTNET_HOST_RID "linux-arm64")
-        elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-            set(SAGA_DOTNET_HOST_RID "linux-x64")
-        else()
-            message(FATAL_ERROR
-                "Unsupported Linux architecture for .NET hosting: ${CMAKE_SYSTEM_PROCESSOR}")
-        endif()
-    else()
-        message(FATAL_ERROR
-            "Unsupported platform for .NET hosting: ${CMAKE_SYSTEM_NAME}")
-    endif()
+    # Native host pack and private runtime must target the same ABI.
+    set(SAGA_DOTNET_HOST_RID "${SAGA_MANAGED_RUNTIME_RID}")
 
     file(GLOB SAGA_DOTNET_HOST_NATIVE_DIR_CANDIDATES
         LIST_DIRECTORIES true

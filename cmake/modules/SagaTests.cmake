@@ -23,6 +23,10 @@ function(saga_setup_tests)
 
     enable_testing()
 
+    add_test(NAME ManagedRuntimePlatformTests COMMAND "${CMAKE_COMMAND}" -P
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tests/ManagedRuntimePlatformTests.cmake")
+    set_tests_properties(ManagedRuntimePlatformTests PROPERTIES LABELS "unit;editor;core")
+
     # Module-owned suites are registered by each module CMake file and created
     # only after all production targets exist.  This keeps private test access
     # scoped to the owning module instead of granting one global test target

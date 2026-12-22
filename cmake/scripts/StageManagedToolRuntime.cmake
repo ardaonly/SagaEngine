@@ -7,6 +7,7 @@ foreach(_required IN ITEMS SAGA_RUNTIME_ARCHIVE SAGA_RUNTIME_URL
     endif()
 endforeach()
 
+string(TOLOWER "${SAGA_RUNTIME_SHA512}" SAGA_RUNTIME_SHA512)
 get_filename_component(_archive_parent "${SAGA_RUNTIME_ARCHIVE}" DIRECTORY)
 file(MAKE_DIRECTORY "${_archive_parent}")
 if(EXISTS "${SAGA_RUNTIME_ARCHIVE}")
@@ -122,4 +123,6 @@ file(CHMOD "${_runtime_host}" PERMISSIONS
     GROUP_READ GROUP_EXECUTE
     WORLD_READ WORLD_EXECUTE)
 
-file(WRITE "${SAGA_STAGE_ROOT}/.stage-complete" "managed-runtime=10.0.10\n")
+file(READ "${SAGA_MANIFEST}" _manifest)
+string(JSON _runtime_version GET "${_manifest}" runtimeVersion)
+file(WRITE "${SAGA_STAGE_ROOT}/.stage-complete" "managed-runtime=${_runtime_version}\n")
