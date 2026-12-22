@@ -55,6 +55,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/SceneEditing/SceneObjectPresets.cpp
         Private/SagaEditor/SceneEditing/SceneSelectionIdentity.cpp
         Private/SagaEditor/Scripting/BehaviorSettings.cpp
+        Private/SagaEditor/Scripting/CSharpOutline.cpp
         Private/SagaEditor/Scripting/NewBehavior.cpp
         Private/SagaEditor/Scripting/ScriptAnalysisCoordinator.cpp
         Private/SagaEditor/Scripting/ScriptProjectionSession.cpp
@@ -124,6 +125,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/SceneEditing/SceneLayoutSelection.h
         Public/SagaEditor/SceneEditing/SceneTransformSelection.h
         Public/SagaEditor/Scripting/BehaviorSettings.h
+        Public/SagaEditor/Scripting/CSharpOutline.h
         Public/SagaEditor/Scripting/NewBehavior.h
         Public/SagaEditor/Scripting/ScriptAnalysisCoordinator.h
         Public/SagaEditor/Scripting/ScriptProjectionSession.h
@@ -172,6 +174,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/PathPlacementTests.cpp
         Tests/SceneSelectionIdentityTests.cpp
         Tests/BehaviorSettingsTests.cpp
+        Tests/CSharpOutlineTests.cpp
         Tests/NewBehaviorTests.cpp
         Tests/SagaAssetsTests.cpp
         Tests/ScriptAnalysisCoordinatorTests.cpp

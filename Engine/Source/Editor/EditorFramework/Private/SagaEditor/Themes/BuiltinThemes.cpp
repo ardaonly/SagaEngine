@@ -181,6 +181,10 @@ QToolButton[kind="primaryArrow"]:disabled { background: {line}; }
 QToolButton[kind="primaryArrow"]::menu-indicator { image: none; width: 0; }
 QFrame[role="kitDivider"] { background: {line}; border: 0; }
 QWidget#CodeBoxPageHeader { background: {surface}; }
+QWidget#CodeBoxSymbols { background: {surface}; border-right: 1px solid {line}; }
+QListWidget#CodeBoxSymbolList { border: 0; background: {surface}; outline: 0; }
+QListWidget#CodeBoxSymbolList::item { border: 0; }
+QListWidget#CodeBoxSymbolList::item:hover, QListWidget#CodeBoxSymbolList::item:selected { background: transparent; color: {text}; }
 QLabel[role="pageTitle"] { color: {text}; font-size: 16px; font-weight: 600; }
 QToolButton#CodeBoxBackToScene { color: {text}; border: 1px solid {line}; padding: 4px 8px; }
 QToolButton#CodeBoxBackToScene:hover { border-color: {lineStrong}; }

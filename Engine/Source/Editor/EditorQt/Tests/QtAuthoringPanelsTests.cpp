@@ -1008,6 +1008,111 @@ public sealed class DoorOpener : SagaBehavior
     inspector.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, FullControlListsTheScriptsSymbolsBesideItsCode)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetOpenScriptHandler([](SagaEditor::CSharpSourceDocument&) {});
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    ASSERT_EQ(inspector.AddBehavior("door opener"), "");
+    SagaEditor::CSharpSourceDocument* script = nullptr;
+    for (const auto& candidate : fixture.workspace.Scripts())
+        if (candidate->Snapshot().canonicalSourcePath.stem() == "DoorOpener") script = candidate.get();
+    ASSERT_NE(script, nullptr);
+    ASSERT_TRUE(script->ReplaceText(R"cs(using SagaEngine.Scripting;
+
+public sealed class DoorOpener : SagaBehavior
+{
+    private bool closed = true;
+
+    public void OnStart()
+    {
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        Self.Rotate(0, 90 * deltaTime, 0);
+    }
+}
+)cs"));
+    SagaEditor::CodeBoxPanel codeBox;
+    codeBox.SetUndoRedoStack(&journal);
+    codeBox.SetDocumentWorkspace(&fixture.workspace);
+    codeBox.OnInit();
+    codeBox.OpenScript(*script);
+    auto* widget = codeBox.Widget();
+    widget->resize(900, 420);
+    widget->show();
+    widget->activateWindow();
+    auto* symbols = widget->findChild<QWidget*>("CodeBoxSymbols");
+    auto* list = widget->findChild<QListWidget*>("CodeBoxSymbolList");
+    auto* filter = widget->findChild<QLineEdit*>("CodeBoxSymbolFilter");
+    auto* editor = widget->findChild<QPlainTextEdit*>("CodeBoxCSharpEditor");
+    ASSERT_NE(symbols, nullptr);
+    ASSERT_NE(list, nullptr);
+    ASSERT_NE(filter, nullptr);
+    ASSERT_NE(editor, nullptr);
+
+    codeBox.SetWorkModePresentation("code", "low", false);
+    QApplication::processEvents();
+    EXPECT_TRUE(symbols->isHidden()) << "the simpler modes keep the code alone";
+
+    codeBox.SetWorkModePresentation("code", "low", true);
+    QApplication::processEvents();
+    ASSERT_FALSE(symbols->isHidden()) << "Full Control lists the symbols";
+    QStringList rows;
+    for (int row = 0; row < list->count(); ++row)
+        rows << QStringLiteral("%1 %2").arg(list->item(row)->text()).arg(list->item(row)->data(Qt::UserRole + 1).toInt());
+    EXPECT_EQ(rows, (QStringList{"DoorOpener 3", "closed 5", "OnStart() 7", "OnUpdate(float) 11"}));
+
+    // A row takes the code to its line.
+    list->setFocus();
+    list->setCurrentRow(3);
+    Q_EMIT list->itemActivated(list->item(3));
+    QApplication::processEvents();
+    EXPECT_EQ(editor->textCursor().blockNumber() + 1, 11);
+    EXPECT_TRUE(editor->hasFocus());
+    // The list follows the caret.
+    editor->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(6)));
+    QApplication::processEvents();
+    ASSERT_NE(list->currentItem(), nullptr);
+    EXPECT_EQ(list->currentItem()->text(), QStringLiteral("OnStart()"));
+
+    // Ctrl+T (and Go to Symbol in File) puts the keyboard in the filter.
+    codeBox.RequestSymbols();
+    EXPECT_TRUE(filter->hasFocus());
+    filter->setText(QStringLiteral("upd"));
+    int shown = 0;
+    for (int row = 0; row < list->count(); ++row) shown += list->item(row)->isHidden() ? 0 : 1;
+    EXPECT_EQ(shown, 1);
+    Q_EMIT filter->returnPressed();
+    EXPECT_EQ(editor->textCursor().blockNumber() + 1, 11) << "Enter goes to the first match";
+
+    // Typing reads the list again.
+    editor->moveCursor(QTextCursor::End);
+    editor->insertPlainText("// end\n");
+    auto text = editor->toPlainText();
+    text.replace(QStringLiteral("public void OnStart()"), QStringLiteral("public void OnBegin()"));
+    editor->setPlainText(text);
+    for (int wait = 0; wait < 40; ++wait)
+    {
+        QApplication::processEvents(QEventLoop::AllEvents, 10);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    bool renamed = false;
+    for (int row = 0; row < list->count(); ++row) renamed = renamed || list->item(row)->text() == QStringLiteral("OnBegin()");
+    EXPECT_TRUE(renamed);
+    codeBox.OnShutdown();
+    inspector.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, ADistanceSettingShowsItsRangeInTheScene)
 {
     (void)Application();

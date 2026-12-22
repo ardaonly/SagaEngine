@@ -6,6 +6,7 @@
 #include "SagaEditor/Commands/CommandDispatcher.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Documents/SourceDocumentTransaction.h"
+#include "SagaEditor/Scripting/CSharpOutline.h"
 #include "SagaEditor/Scripting/ScriptAnalysisCoordinator.h"
 #include "SagaEditor/Scripting/ScriptProjectionSession.h"
 #include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
@@ -34,7 +35,11 @@
 #include <QMainWindow>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
+#include <QPainter>
+#include <QPaintEvent>
+#include <QStyledItemDelegate>
 #include <QPlainTextEdit>
 #include <QKeyEvent>
 #include <QPointer>
@@ -68,8 +73,24 @@ namespace
 class LanguageCodeEditor final : public QPlainTextEdit
 {
 public:
-    explicit LanguageCodeEditor(QWidget* parent = nullptr) : QPlainTextEdit(parent)
+    explicit LanguageCodeEditor(QWidget* parent = nullptr) : QPlainTextEdit(parent), gutter_(new Gutter(this))
     {
+        // Line numbers down the left and the caret's line marked, as the
+        // C# beside the blocks and Full Control's code page show them.
+        gutter_->setObjectName(QStringLiteral("CodeBoxLineNumbers"));
+        QObject::connect(this, &QPlainTextEdit::blockCountChanged, this, [this](int) { FitGutter(); });
+        QObject::connect(this, &QPlainTextEdit::updateRequest, this, [this](const QRect& rect, int dy)
+        {
+            if (dy) gutter_->scroll(0, dy);
+            else gutter_->update(0, rect.y(), gutter_->width(), rect.height());
+            if (rect.contains(viewport()->rect())) FitGutter();
+        });
+        QObject::connect(this, &QPlainTextEdit::cursorPositionChanged, this, [this]
+        {
+            ShowMarks();
+            gutter_->update();
+        });
+        FitGutter();
         completionModel_ = new QStringListModel(this);
         completer_ = new QCompleter(completionModel_, this);
         completer_->setWidget(this);
@@ -87,6 +108,18 @@ public:
     }
     std::function<void()> completionRequested;
     std::function<void()> paletteChanged;
+    /// Underlines and other marks on the text; the caret's line is kept under them.
+    void SetMarks(QList<QTextEdit::ExtraSelection> marks)
+    {
+        marks_ = std::move(marks);
+        ShowMarks();
+    }
+    [[nodiscard]] int GutterWidth() const
+    {
+        int digits = 2;
+        for (int count = std::max(1, blockCount()); count >= 100; count /= 10) ++digits;
+        return 18 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits;
+    }
     void ShowCompletions(const QStringList& values)
     {
         completionModel_->setStringList(values);
@@ -108,7 +141,18 @@ protected:
     void changeEvent(QEvent* event) override
     {
         QPlainTextEdit::changeEvent(event);
-        if (event->type() == QEvent::PaletteChange && paletteChanged) paletteChanged();
+        if (event->type() == QEvent::PaletteChange)
+        {
+            if (paletteChanged) paletteChanged();
+            ShowMarks();
+        }
+        if (event->type() == QEvent::FontChange) FitGutter();
+    }
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QPlainTextEdit::resizeEvent(event);
+        const auto area = contentsRect();
+        gutter_->setGeometry(area.left(), area.top(), GutterWidth(), area.height());
     }
     void keyPressEvent(QKeyEvent* event) override
     {
@@ -119,8 +163,122 @@ protected:
             completionRequested();
     }
 private:
+    struct Gutter final : QWidget
+    {
+        explicit Gutter(LanguageCodeEditor* code) : QWidget(code), code(code) {}
+        void paintEvent(QPaintEvent* event) override { code->PaintGutter(event->rect()); }
+        LanguageCodeEditor* code;
+    };
+
+    void FitGutter()
+    {
+        setViewportMargins(GutterWidth(), 0, 0, 0);
+        const auto area = contentsRect();
+        gutter_->setGeometry(area.left(), area.top(), GutterWidth(), area.height());
+    }
+
+    /// The caret's line in the theme's soft accent, under every other mark.
+    void ShowMarks()
+    {
+        QList<QTextEdit::ExtraSelection> selections;
+        if (isEnabled() && !document()->isEmpty())
+        {
+            QTextEdit::ExtraSelection line;
+            line.format.setBackground(palette().color(QPalette::Highlight));
+            line.format.setProperty(QTextFormat::FullWidthSelection, true);
+            line.cursor = textCursor();
+            line.cursor.clearSelection();
+            selections.push_back(line);
+        }
+        selections.append(marks_);
+        setExtraSelections(selections);
+    }
+
+    void PaintGutter(const QRect& area)
+    {
+        QPainter painter(gutter_);
+        auto number = palette().color(QPalette::Text);
+        auto faint = number;
+        faint.setAlpha(110);
+        auto strong = font();
+        strong.setWeight(QFont::DemiBold);
+        const int right = gutter_->width() - 10;
+        const int current = textCursor().blockNumber();
+        auto block = firstVisibleBlock();
+        int top = qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
+        while (block.isValid() && top <= area.bottom())
+        {
+            const int height = qRound(blockBoundingRect(block).height());
+            if (block.isVisible() && top + height >= area.top())
+            {
+                const bool here = block.blockNumber() == current && isEnabled() && !document()->isEmpty();
+                painter.setPen(here ? number : faint);
+                painter.setFont(here ? strong : font());
+                painter.drawText(0, top, right, height, Qt::AlignRight | Qt::AlignVCenter,
+                                 QString::number(block.blockNumber() + 1));
+            }
+            block = block.next();
+            top += height;
+        }
+    }
+
     QStringListModel* completionModel_ = nullptr;
     QCompleter* completer_ = nullptr;
+    Gutter* gutter_ = nullptr;
+    QList<QTextEdit::ExtraSelection> marks_;
+};
+
+/// A row of the Symbols list: the name, indented under its type, with its
+/// line at the right in the muted color. A type's name is bold.
+class SymbolRowDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    static constexpr int kLineRole = Qt::UserRole + 1;
+    static constexpr int kDepthRole = Qt::UserRole + 2;
+    static constexpr int kTypeRole = Qt::UserRole + 3;
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        painter->save();
+        const auto& colors = option.palette;
+        const bool chosen = option.state.testFlag(QStyle::State_Selected);
+        if (chosen)
+        {
+            painter->fillRect(option.rect, colors.color(QPalette::Highlight));
+            painter->fillRect(QRect(option.rect.left(), option.rect.top(), 3, option.rect.height()),
+                              colors.color(QPalette::Link));
+        }
+        else if (option.state.testFlag(QStyle::State_MouseOver))
+            painter->fillRect(option.rect, colors.color(QPalette::Window));
+        const int depth = index.data(kDepthRole).toInt();
+        auto text = colors.color(QPalette::Text);
+        auto muted = text;
+        muted.setAlpha(150);
+        auto name = option.font;
+        if (index.data(kTypeRole).toBool() || chosen) name.setWeight(QFont::DemiBold);
+        const auto line = QString::number(index.data(kLineRole).toInt());
+        const QFontMetrics lineMetrics(option.font);
+        const int lineWidth = lineMetrics.horizontalAdvance(line);
+        const auto area = option.rect.adjusted(12 + 12 * depth, 0, -12, 0);
+        painter->setFont(option.font);
+        painter->setPen(muted);
+        painter->drawText(area, Qt::AlignRight | Qt::AlignVCenter, line);
+        painter->setFont(name);
+        painter->setPen(text);
+        const QFontMetrics nameMetrics(name);
+        painter->drawText(area.adjusted(0, 0, -lineWidth - 10, 0), Qt::AlignLeft | Qt::AlignVCenter,
+            nameMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight,
+                                   area.width() - lineWidth - 10));
+        painter->restore();
+    }
+
+    [[nodiscard]] QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        auto size = QStyledItemDelegate::sizeHint(option, index);
+        size.setHeight(std::max(26, option.fontMetrics.height() + 10));
+        return size;
+    }
 };
 
 class ScriptSourceMutationPort final : public IScriptSourceMutationPort
@@ -242,6 +400,12 @@ struct CodeBoxPanel::Impl
     QAction* restartAction = nullptr;
     LanguageCodeEditor* editor = nullptr;
     CSharpCodeHighlighter* highlighter = nullptr;
+    /// Full Control's Symbols list beside the C#: the file's types and
+    /// members with their lines, read from the text as it is.
+    QWidget* symbols = nullptr;
+    QLineEdit* symbolFilter = nullptr;
+    QListWidget* symbolList = nullptr;
+    QTimer* symbolTimer = nullptr;
     QListWidget* diagnostics = nullptr;
     QListWidget* languageResults = nullptr;
     QLabel* languageResultTitle = nullptr;
@@ -408,7 +572,45 @@ struct CodeBoxPanel::Impl
         {
             if (highlighter) highlighter->SetDark(editor->palette().color(QPalette::Base).lightness() < 128);
         };
-        scriptingLayout->addWidget(editor, 3);
+        auto* codeRow = new QWidget(scriptingTab);
+        auto* codeRowLayout = new QHBoxLayout(codeRow);
+        codeRowLayout->setContentsMargins(0, 0, 0, 0);
+        codeRowLayout->setSpacing(0);
+        symbols = new QWidget(codeRow);
+        symbols->setObjectName(QStringLiteral("CodeBoxSymbols"));
+        symbols->setAccessibleName(QStringLiteral("Symbols"));
+        symbols->setAttribute(Qt::WA_StyledBackground, true);
+        symbols->setFixedWidth(208);
+        auto* symbolsLayout = new QVBoxLayout(symbols);
+        symbolsLayout->setContentsMargins(0, 10, 0, 0);
+        symbolsLayout->setSpacing(6);
+        auto* symbolsTitle = MakeKickerLabel(QStringLiteral("Symbols"), symbols);
+        symbolsTitle->setObjectName(QStringLiteral("CodeBoxSymbolsTitle"));
+        symbolsTitle->setContentsMargins(12, 0, 12, 0);
+        symbolsLayout->addWidget(symbolsTitle);
+        symbolFilter = new QLineEdit(symbols);
+        symbolFilter->setObjectName(QStringLiteral("CodeBoxSymbolFilter"));
+        symbolFilter->setPlaceholderText(QStringLiteral("Go to symbol"));
+        symbolFilter->setAccessibleName(QStringLiteral("Go to symbol"));
+        symbolFilter->setClearButtonEnabled(true);
+        symbolFilter->addAction(MakeEditorIcon(EditorIcon::Search, EditorIconSurface::Theme, EditorIconColor::Mono),
+                                QLineEdit::LeadingPosition);
+        auto* filterRow = new QHBoxLayout();
+        filterRow->setContentsMargins(10, 0, 10, 0);
+        filterRow->addWidget(symbolFilter);
+        symbolsLayout->addLayout(filterRow);
+        symbolList = new QListWidget(symbols);
+        symbolList->setObjectName(QStringLiteral("CodeBoxSymbolList"));
+        symbolList->setAccessibleName(QStringLiteral("Symbols in this file"));
+        symbolList->setItemDelegate(new SymbolRowDelegate(symbolList));
+        symbolList->setFrameShape(QFrame::NoFrame);
+        symbolList->setMouseTracking(true);
+        symbolList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        symbolsLayout->addWidget(symbolList, 1);
+        symbols->setVisible(false);
+        codeRowLayout->addWidget(symbols);
+        codeRowLayout->addWidget(editor, 1);
+        scriptingLayout->addWidget(codeRow, 3);
         // Problems and results take room only when there is something in them,
         // and never more than about three lines: under a short scene the code
         // was left five lines tall. The full list is in Problems.
@@ -484,6 +686,34 @@ struct CodeBoxPanel::Impl
             if (recoveryTimer) recoveryTimer->start();
         });
         editor->completionRequested = [this] { StartLanguageRequest("completion", true); };
+        // The list is read again a moment after the typing stops.
+        symbolTimer = new QTimer(widget);
+        symbolTimer->setSingleShot(true);
+        symbolTimer->setInterval(150);
+        QObject::connect(symbolTimer, &QTimer::timeout, widget, [this] { ReadSymbols(); });
+        QObject::connect(editor, &QPlainTextEdit::textChanged, widget, [this] { symbolTimer->start(); });
+        QObject::connect(editor, &QPlainTextEdit::cursorPositionChanged, widget, [this] { FollowCaretInSymbols(); });
+        QObject::connect(symbolList, &QListWidget::itemActivated, widget, [this](QListWidgetItem* item) { GoToSymbol(item); });
+        QObject::connect(symbolList, &QListWidget::itemClicked, widget, [this](QListWidgetItem* item) { GoToSymbol(item); });
+        QObject::connect(symbolFilter, &QLineEdit::textChanged, widget, [this] { FilterSymbols(); });
+        QObject::connect(symbolFilter, &QLineEdit::returnPressed, widget, [this]
+        {
+            for (int row = 0; row < symbolList->count(); ++row)
+                if (!symbolList->item(row)->isHidden()) { GoToSymbol(symbolList->item(row)); return; }
+        });
+        auto* goToSymbol = new QAction(QStringLiteral("Go to Symbol"), widget);
+        goToSymbol->setObjectName(QStringLiteral("CodeBoxGoToSymbolAction"));
+        goToSymbol->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
+        goToSymbol->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        QObject::connect(goToSymbol, &QAction::triggered, widget, [this] { (void)FocusSymbols(); });
+        widget->addAction(goToSymbol);
+        auto* leaveFilter = new QShortcut(QKeySequence(Qt::Key_Escape), symbolFilter);
+        leaveFilter->setContext(Qt::WidgetShortcut);
+        QObject::connect(leaveFilter, &QShortcut::activated, widget, [this]
+        {
+            symbolFilter->clear();
+            editor->setFocus();
+        });
         const auto makeAction = [this](const char* objectName, const QString& text,
                                        const QKeySequence& keys, const char* command)
         {
@@ -892,6 +1122,7 @@ struct CodeBoxPanel::Impl
         technicalTools->setVisible(technicalDetails);
         saveAction->setVisible(!technicalDetails);
         if (!stateText.isEmpty()) SetState(stateText);
+        ShowSymbolColumn();
         ShowDepth(blockDepth);
         // The view follows a new work mode only, so a view the creator picked stays.
         if (view != presentedView)
@@ -902,6 +1133,93 @@ struct CodeBoxPanel::Impl
         // The Blocks page stays on its blocks, with its code shown as the creator left it.
         if (asPage) return;
         ShowView(blocksOnly ? std::string("blocks") : chosenView);
+    }
+
+    /// Full Control shows the Symbols list beside an open script's C#.
+    void ShowSymbolColumn()
+    {
+        const bool shown = technical && document != nullptr;
+        const bool appearing = shown && symbols->isHidden();
+        symbols->setHidden(!shown);
+        // Typing reads the list again through the timer.
+        if (appearing || (shown && symbolList->count() == 0)) ReadSymbols();
+    }
+
+    void ReadSymbols()
+    {
+        if (!technical || !document) { symbolList->clear(); return; }
+        const auto outline = ReadCSharpOutline(editor->toPlainText().toStdString());
+        const QSignalBlocker blocker(symbolList);
+        symbolList->clear();
+        for (const auto& symbol : outline)
+        {
+            auto* item = new QListWidgetItem(QString::fromStdString(symbol.label), symbolList);
+            item->setData(SymbolRowDelegate::kLineRole, static_cast<int>(symbol.line));
+            item->setData(SymbolRowDelegate::kDepthRole, static_cast<int>(symbol.depth));
+            item->setData(SymbolRowDelegate::kTypeRole, symbol.kind == CSharpSymbolKind::Type);
+            item->setToolTip(QStringLiteral("%1, line %2").arg(QString::fromStdString(symbol.label)).arg(symbol.line));
+        }
+        FilterSymbols();
+        FollowCaretInSymbols();
+    }
+
+    void FilterSymbols()
+    {
+        const auto words = symbolFilter->text().trimmed();
+        for (int row = 0; row < symbolList->count(); ++row)
+        {
+            auto* item = symbolList->item(row);
+            item->setHidden(!words.isEmpty() && !item->text().contains(words, Qt::CaseInsensitive));
+        }
+    }
+
+    /// The row of the member the caret is in stays chosen.
+    void FollowCaretInSymbols()
+    {
+        if (symbols->isHidden() || symbolList->hasFocus()) return;
+        const int line = editor->textCursor().blockNumber() + 1;
+        QListWidgetItem* here = nullptr;
+        for (int row = 0; row < symbolList->count(); ++row)
+        {
+            auto* item = symbolList->item(row);
+            if (item->data(SymbolRowDelegate::kLineRole).toInt() > line) break;
+            here = item;
+        }
+        const QSignalBlocker blocker(symbolList);
+        if (here) symbolList->setCurrentItem(here);
+        else symbolList->clearSelection();
+    }
+
+    void GoToSymbol(QListWidgetItem* item)
+    {
+        if (!item) return;
+        const int line = item->data(SymbolRowDelegate::kLineRole).toInt();
+        const auto block = editor->document()->findBlockByNumber(line - 1);
+        if (!block.isValid()) return;
+        QTextCursor cursor(block);
+        // At the name, not the start of the line.
+        const auto name = item->text().section(QLatin1Char('('), 0, 0);
+        if (const auto at = block.text().indexOf(QRegularExpression(
+                QStringLiteral("\\b%1\\b").arg(QRegularExpression::escape(name)))); at >= 0)
+            cursor.setPosition(block.position() + at);
+        editor->setTextCursor(cursor);
+        editor->centerCursor();
+        tabs->setCurrentWidget(scriptingTab);
+        CheckViewButton();
+        editor->setFocus();
+    }
+
+    /// Puts the keyboard in the Symbols list's filter. False when the list
+    /// is not shown.
+    bool FocusSymbols()
+    {
+        if (!technical || !document) return false;
+        tabs->setCurrentWidget(scriptingTab);
+        CheckViewButton();
+        ShowSymbolColumn();
+        symbolFilter->setFocus();
+        symbolFilter->selectAll();
+        return true;
     }
 
     /// Blocks: the blocks alone. Split: the blocks with their C# beside them.
@@ -1058,6 +1376,7 @@ struct CodeBoxPanel::Impl
         {
             waitingForBlockPackages = false;
             identity->setText("No C# source open"); SetState(QString()); editor->clear(); editor->setEnabled(false);
+            ShowSymbolColumn();
             highlighter->ClearSemantic();
             recover->setVisible(false); discardRecovery->setVisible(false);
             ScriptProjectionSnapshot snapshot;
@@ -1069,6 +1388,7 @@ struct CodeBoxPanel::Impl
         else
         {
             identity->setText(QString::fromStdString(document->Snapshot().canonicalSourcePath.filename().string()));
+            ShowSymbolColumn();
             SetState(document->Snapshot().dirty ? QStringLiteral("Modified") : QStringLiteral("Saved"));
             MarkUnsavedTabs();
             const auto recovery = document->Recovery().status;
@@ -1115,6 +1435,9 @@ struct CodeBoxPanel::Impl
                 const auto cursor = editor->textCursor();
                 editor->setPlainText(text);
                 editor->setTextCursor(cursor);
+                // A script opened or changed elsewhere is listed at once.
+                symbolTimer->stop();
+                ReadSymbols();
             }
             editor->setEnabled(true);
             ScheduleAnalysis();
@@ -1354,7 +1677,7 @@ struct CodeBoxPanel::Impl
             diagnosticSelections.push_back(selection);
         }
         ShowResultLists();
-        editor->setExtraSelections(diagnosticSelections);
+        editor->SetMarks(diagnosticSelections);
         SetState(QStringLiteral("Language service ready"));
     }
 
@@ -1605,6 +1928,11 @@ void CodeBoxPanel::SetSceneTwoDimensional(bool twoDimensional)
 
 void CodeBoxPanel::RequestDefinition() { impl_->StartLanguageRequest("definition", true); }
 void CodeBoxPanel::RequestReferences() { impl_->StartLanguageRequest("references", true); }
-void CodeBoxPanel::RequestSymbols() { impl_->StartLanguageRequest("symbols", false); }
+void CodeBoxPanel::RequestSymbols()
+{
+    // Full Control's Symbols list answers at once; elsewhere the language
+    // service lists them.
+    if (!impl_->FocusSymbols()) impl_->StartLanguageRequest("symbols", false);
+}
 
 } // namespace SagaEditor
