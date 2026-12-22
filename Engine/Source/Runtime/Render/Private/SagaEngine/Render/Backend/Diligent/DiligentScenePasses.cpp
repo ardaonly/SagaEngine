@@ -111,6 +111,41 @@ namespace
 
 } // namespace
 
+std::uint8_t SelectMeshLod(const MeshGPU& mesh,
+                           const Mat4& model,
+                           const Mat4& projection,
+                           float distance,
+                           float scale,
+                           std::uint8_t minimum) noexcept
+{
+    const std::uint8_t last = mesh.lodCount > 0u ? static_cast<std::uint8_t>(mesh.lodCount - 1u)
+                                                 : 0u;
+    std::uint8_t lod = std::min(minimum, last);
+    // An orthographic view has no distance to judge detail by.
+    const float* p = projection.Data();
+    if (last == 0u || p[11] == 0.0f || !(scale > 0.0f) || !std::isfinite(distance))
+        return lod;
+    const float* m = model.Data();
+    const auto axis = [m](int column) {
+        return std::sqrt(m[column * 4] * m[column * 4] + m[column * 4 + 1] * m[column * 4 + 1] +
+                         m[column * 4 + 2] * m[column * 4 + 2]);
+    };
+    const float size = std::max({axis(0), axis(1), axis(2)});
+    // p[5] is 1 / tan(half the vertical view); a 60 degree view gives sqrt(3).
+    constexpr float kReferenceZoom = 1.7320508f;
+    const float zoom = std::fabs(p[5]) / kReferenceZoom;
+    if (!(size > 0.0f) || !(zoom > 0.0f))
+        return lod;
+    const float judged = distance / (size * zoom * scale);
+    for (std::uint8_t level = static_cast<std::uint8_t>(lod + 1u); level <= last; ++level)
+    {
+        if (judged < mesh.lods[level].distance)
+            break;
+        lod = level;
+    }
+    return lod;
+}
+
 DrawList BuildDrawList(Impl& impl,
                        const Scene::Camera& camera,
                        const std::vector<Scene::DrawItem>& items)
@@ -119,6 +154,8 @@ DrawList BuildDrawList(Impl& impl,
     DrawList list;
     list.opaque.reserve(items.size());
     auto& diag = impl.currentFrameDiagnostics;
+    const float lodScale = impl.quality.applied.geometry.lodDistanceScale *
+                           (camera.lodBias > 0.0f ? camera.lodBias : 1.0f);
 
     for (const auto& item : items)
     {
@@ -141,6 +178,12 @@ DrawList BuildDrawList(Impl& impl,
         record.material = &matIt->second;
         record.skinned = item.boneMatrices != nullptr && item.boneCount > 0;
         record.viewDistanceSq = ViewDistanceSq(item, camera.position);
+        record.lod = SelectMeshLod(*record.mesh,
+                                   item.model,
+                                   camera.projection,
+                                   std::sqrt(record.viewDistanceSq),
+                                   lodScale,
+                                   item.lod);
 
         if (IsLit(record.material->shadingModel) &&
             !ComputeNormalMatrixRows(item.model, record.normalRows))

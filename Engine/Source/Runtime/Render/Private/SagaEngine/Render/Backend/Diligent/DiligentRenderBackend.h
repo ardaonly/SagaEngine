@@ -55,6 +55,8 @@ struct RenderFrameDiagnostics
     /// Draws left out of the camera's passes because their bounds lie
     /// outside its view; the shadow passes still draw them.
     std::uint32_t viewCulledDrawItems = 0;
+    /// Opaque pass draws at each level of detail, finest first.
+    std::uint32_t mainPassDrawsByLod[4] = {};
     std::uint32_t indexedDrawCalls      = 0;
     std::uint32_t nonIndexedDrawCalls   = 0;
     std::uint32_t lastIndexedIndexCount = 0;

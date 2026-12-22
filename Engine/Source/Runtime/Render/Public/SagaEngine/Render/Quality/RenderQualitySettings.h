@@ -201,6 +201,14 @@ struct VolumetricFogQuality
     std::uint32_t slices = 64; ///< Cells into the view; 16 to 256.
 };
 
+/// How far each mesh keeps its finer levels of detail. A mesh's own LOD
+/// distances are multiplied by `lodDistanceScale`, so a larger value keeps
+/// detail further out; 0.25 to 4.
+struct GeometryQuality
+{
+    float lodDistanceScale = 1.0f;
+};
+
 struct RenderQualitySettings
 {
     RenderQualityPreset preset = RenderQualityPreset::High;
@@ -217,6 +225,7 @@ struct RenderQualitySettings
     ScreenSpaceReflectionQuality screenSpaceReflections{};
     ContactShadowQuality contactShadows{};
     VolumetricFogQuality volumetricFog{};
+    GeometryQuality geometry{};
 };
 
 /// Hard ranges. Values outside them are clamped, never rejected.
@@ -268,6 +277,8 @@ inline constexpr std::uint32_t kMinVolumetricFogWidth = 16;
 inline constexpr std::uint32_t kMinVolumetricFogHeight = 9;
 inline constexpr std::uint32_t kMinVolumetricFogSlices = 16;
 inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
+inline constexpr float kMinLodDistanceScale = 0.25f;
+inline constexpr float kMaxLodDistanceScale = 4.0f;
 
 /// Fills every group for one level. High matches the game defaults that
 /// shipped before presets existed.
@@ -312,6 +323,7 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.volumetricFog.width = 80;
         settings.volumetricFog.height = 45;
         settings.volumetricFog.slices = 32;
+        settings.geometry.lodDistanceScale = 0.5f;
         break;
     case RenderQualityPreset::Medium:
         settings.shadows.resolution = 1024;
@@ -336,6 +348,7 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.volumetricFog.width = 80;
         settings.volumetricFog.height = 45;
         settings.volumetricFog.slices = 32;
+        settings.geometry.lodDistanceScale = 0.75f;
         break;
     case RenderQualityPreset::High:
         break;
@@ -356,6 +369,7 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.screenSpaceReflections.steps = 64;
         settings.contactShadows.steps = 24;
         settings.volumetricFog.slices = 128;
+        settings.geometry.lodDistanceScale = 1.5f;
         break;
     }
     return settings;
@@ -414,6 +428,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kIndirectLightClamped = 1u << 15,
     kDepthOfFieldClamped = 1u << 16,
     kMotionBlurClamped = 1u << 17,
+    kGeometryClamped = 1u << 18,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -638,6 +653,16 @@ struct RenderQualityReport
     cells(fog.width, kMinVolumetricFogWidth);
     cells(fog.height, kMinVolumetricFogHeight);
     cells(fog.slices, kMinVolumetricFogSlices);
+
+    // NaN goes to the default, which the comparisons below would keep.
+    auto& lodScale = out.geometry.lodDistanceScale;
+    const float clampedLodScale = lodScale == lodScale ? std::clamp(lodScale,
+                                                                    kMinLodDistanceScale,
+                                                                    kMaxLodDistanceScale)
+                                                       : 1.0f;
+    if (clampedLodScale != lodScale)
+        adjustments |= kGeometryClamped;
+    lodScale = clampedLodScale;
     return out;
 }
 

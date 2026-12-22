@@ -11,24 +11,78 @@
 namespace SagaEngine::Render::Backend
 {
 
+namespace
+{
+
+void DestroyMeshBuffers(GfxDiligent::DiligentGraphicsBackend& graphics, MeshGPU& mesh)
+{
+    for (std::uint8_t level = 0; level < mesh.lodCount; ++level)
+    {
+        auto& lod = mesh.lods[level];
+        if (lod.vertexBuffer.IsValid())
+            graphics.DestroyBuffer(lod.vertexBuffer);
+        if (lod.indexBuffer.IsValid())
+            graphics.DestroyBuffer(lod.indexBuffer);
+        lod = {};
+    }
+    mesh.lodCount = 0;
+}
+
+[[nodiscard]] bool UploadLod(GfxDiligent::DiligentGraphicsBackend& graphics,
+                             const MeshLod& source,
+                             Diligent::Uint32 stride,
+                             MeshLodGPU& lod)
+{
+    lod.vertexCount = static_cast<Diligent::Uint32>(source.vertices.size());
+    Gfx::BufferDesc vbDesc;
+    vbDesc.debugName = "MeshVB";
+    vbDesc.sizeBytes = static_cast<std::uint64_t>(lod.vertexCount) * stride;
+    vbDesc.usage = Gfx::BufferUsage::Vertex;
+    const Gfx::GraphicsDataView vbData{source.vertices.data(), vbDesc.sizeBytes, 0u, 0u};
+    lod.vertexBuffer = graphics.CreateBuffer(vbDesc, vbData);
+    if (!lod.vertexBuffer.IsValid())
+        return false;
+
+    if (!source.indices.empty())
+    {
+        lod.indexCount = static_cast<Diligent::Uint32>(source.indices.size());
+        Gfx::BufferDesc ibDesc;
+        ibDesc.debugName = "MeshIB";
+        ibDesc.sizeBytes = static_cast<std::uint64_t>(lod.indexCount) * sizeof(std::uint32_t);
+        ibDesc.usage = Gfx::BufferUsage::Index;
+        const Gfx::GraphicsDataView ibData{source.indices.data(), ibDesc.sizeBytes, 0u, 0u};
+        lod.indexBuffer = graphics.CreateBuffer(ibDesc, ibData);
+        if (!lod.indexBuffer.IsValid())
+        {
+            graphics.DestroyBuffer(lod.vertexBuffer);
+            lod = {};
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
 World::MeshId DiligentRenderBackend::CreateMesh(const MeshAsset& asset)
 {
     if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Device() || !m_Impl->graphics)
         return World::MeshId::kInvalid;
     if (asset.lodCount == 0) return World::MeshId::kInvalid;
 
-    const auto& lod = asset.lods[0];
-    if (lod.vertices.empty()) return World::MeshId::kInvalid;
+    const auto& first = asset.lods[0];
+    if (first.vertices.empty())
+        return World::MeshId::kInvalid;
 
     MeshGPU gpu{};
     gpu.vertexStride = static_cast<Diligent::Uint32>(sizeof(MeshVertex));
-    gpu.vertexCount  = static_cast<Diligent::Uint32>(lod.vertices.size());
 
-    // Bounds of the first LOD, so shadow casters can be culled per cascade.
+    // Bounds of the first LOD, so draws can be culled per view and casters
+    // per cascade.
     {
-        MeshVec3 lo = lod.vertices.front().position;
+        MeshVec3 lo = first.vertices.front().position;
         MeshVec3 hi = lo;
-        for (const auto& vertex : lod.vertices)
+        for (const auto& vertex : first.vertices)
         {
             lo = {std::min(lo.x, vertex.position.x), std::min(lo.y, vertex.position.y),
                   std::min(lo.z, vertex.position.z)};
@@ -40,54 +94,41 @@ World::MeshId DiligentRenderBackend::CreateMesh(const MeshAsset& asset)
         gpu.hasBounds = std::isfinite(lo.x + lo.y + lo.z + hi.x + hi.y + hi.z);
     }
 
-    // VB
+    // The levels after the first are kept while each has vertices and starts
+    // further out than the one before; the rest are dropped.
+    const auto count = std::min<std::uint32_t>(asset.lodCount, kMeshMaxLods);
+    for (std::uint32_t level = 0; level < count; ++level)
     {
-        Gfx::BufferDesc vbDesc;
-        vbDesc.debugName = "MeshVB";
-        vbDesc.sizeBytes =
-            static_cast<std::uint64_t>(gpu.vertexCount) * gpu.vertexStride;
-        vbDesc.usage = Gfx::BufferUsage::Vertex;
-
-        const Gfx::GraphicsDataView vbData{
-            lod.vertices.data(),
-            vbDesc.sizeBytes,
-            0u,
-            0u,
-        };
-
-        gpu.vertexBuffer = m_Impl->graphics->CreateBuffer(vbDesc, vbData);
-        if (!gpu.vertexBuffer.IsValid())
+        const auto& source = asset.lods[level];
+        if (level > 0u)
         {
-            LOG_CAT_ERROR(Render, "CreateMesh: VB creation failed");
-            return World::MeshId::kInvalid;
+            const float previous = gpu.lods[level - 1u].distance;
+            if (source.vertices.empty() || !std::isfinite(source.screenDistanceThreshold) ||
+                !(source.screenDistanceThreshold > previous))
+            {
+                LOG_CAT_WARN(Render,
+                             "CreateMesh: '%s' keeps %u of %u LODs; LOD %u has no vertices "
+                             "or does not start further out",
+                             asset.debugName.c_str(),
+                             level,
+                             count,
+                             level);
+                break;
+            }
         }
-    }
-
-    // IB
-    if (!lod.indices.empty())
-    {
-        gpu.indexCount = static_cast<Diligent::Uint32>(lod.indices.size());
-
-        Gfx::BufferDesc ibDesc;
-        ibDesc.debugName = "MeshIB";
-        ibDesc.sizeBytes =
-            static_cast<std::uint64_t>(gpu.indexCount) * sizeof(std::uint32_t);
-        ibDesc.usage = Gfx::BufferUsage::Index;
-
-        const Gfx::GraphicsDataView ibData{
-            lod.indices.data(),
-            ibDesc.sizeBytes,
-            0u,
-            0u,
-        };
-
-        gpu.indexBuffer = m_Impl->graphics->CreateBuffer(ibDesc, ibData);
-        if (!gpu.indexBuffer.IsValid())
+        auto& lod = gpu.lods[level];
+        if (!UploadLod(*m_Impl->graphics, source, gpu.vertexStride, lod))
         {
-            LOG_CAT_ERROR(Render, "CreateMesh: IB creation failed");
-            m_Impl->graphics->DestroyBuffer(gpu.vertexBuffer);
-            return World::MeshId::kInvalid;
+            if (level == 0u)
+            {
+                LOG_CAT_ERROR(Render, "CreateMesh: buffer creation failed");
+                return World::MeshId::kInvalid;
+            }
+            LOG_CAT_WARN(Render, "CreateMesh: buffers for LOD %u failed; it is left out", level);
+            break;
         }
+        lod.distance = level == 0u ? 0.0f : source.screenDistanceThreshold;
+        gpu.lodCount = static_cast<std::uint8_t>(level + 1u);
     }
 
     auto id = static_cast<World::MeshId>(m_Impl->nextMeshId++);
@@ -144,11 +185,7 @@ void DiligentRenderBackend::DestroyMesh(World::MeshId id)
     if (it != m_Impl->meshCache.end())
     {
         if (m_Impl->graphics)
-        {
-            m_Impl->graphics->DestroyBuffer(it->second.vertexBuffer);
-            if (it->second.indexBuffer.IsValid())
-                m_Impl->graphics->DestroyBuffer(it->second.indexBuffer);
-        }
+            DestroyMeshBuffers(*m_Impl->graphics, it->second);
         m_Impl->meshCache.erase(it);
     }
 }

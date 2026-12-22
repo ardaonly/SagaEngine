@@ -9,6 +9,7 @@
 
 #include <array>
 #include <limits>
+#include <utility>
 
 namespace Quality = SagaEngine::Render::Quality;
 using Quality::RenderQualityPreset;
@@ -79,6 +80,7 @@ TEST(RenderQualitySettings, HigherPresetsNeverSpendLess)
         EXPECT_GE(higher.depthOfField.samples, lower.depthOfField.samples);
         EXPECT_GE(higher.motionBlur.enabled, lower.motionBlur.enabled);
         EXPECT_GE(higher.motionBlur.samples, lower.motionBlur.samples);
+        EXPECT_GT(higher.geometry.lodDistanceScale, lower.geometry.lodDistanceScale);
     }
 }
 
@@ -673,6 +675,38 @@ TEST(RenderQualitySettings, MotionBlurSamplesAndLengthAreClampedAndNamed)
     adjustments = Quality::kRenderQualityUnchanged;
     (void)Quality::ClampRenderQualitySettings(Quality::RenderQualitySettings{}, {}, adjustments);
     EXPECT_EQ(adjustments & Quality::kMotionBlurClamped, 0u);
+}
+
+TEST(RenderQualitySettings, LodDistancesGrowWithThePresetAndAreClamped)
+{
+    EXPECT_FLOAT_EQ(
+        Quality::MakeRenderQualitySettings(RenderQualityPreset::Low).geometry.lodDistanceScale,
+        0.5f);
+    EXPECT_FLOAT_EQ(
+        Quality::MakeRenderQualitySettings(RenderQualityPreset::Medium).geometry.lodDistanceScale,
+        0.75f);
+    EXPECT_FLOAT_EQ(
+        Quality::MakeRenderQualitySettings(RenderQualityPreset::High).geometry.lodDistanceScale,
+        1.0f);
+    EXPECT_FLOAT_EQ(
+        Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra).geometry.lodDistanceScale,
+        1.5f);
+    EXPECT_FLOAT_EQ(Quality::RenderQualitySettings{}.geometry.lodDistanceScale, 1.0f);
+
+    Quality::RenderQualitySettings settings{};
+    for (const auto [given, kept] : {std::pair{0.0f, Quality::kMinLodDistanceScale},
+                                     std::pair{100.0f, Quality::kMaxLodDistanceScale},
+                                     std::pair{std::numeric_limits<float>::quiet_NaN(), 1.0f}})
+    {
+        settings.geometry.lodDistanceScale = given;
+        std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+        const auto applied = Quality::ClampRenderQualitySettings(settings, {}, adjustments);
+        EXPECT_FLOAT_EQ(applied.geometry.lodDistanceScale, kept);
+        EXPECT_EQ(adjustments, Quality::kGeometryClamped);
+    }
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    (void)Quality::ClampRenderQualitySettings(Quality::RenderQualitySettings{}, {}, adjustments);
+    EXPECT_EQ(adjustments & Quality::kGeometryClamped, 0u);
 }
 
 TEST(RenderQualitySettings, NullBackendReportsWhatItWasGiven)

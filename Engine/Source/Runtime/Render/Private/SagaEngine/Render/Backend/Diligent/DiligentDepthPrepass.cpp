@@ -308,7 +308,7 @@ void RecordDepthPrepass(Impl& impl,
         lastPipeline = pipeline;
         lastSet = set;
 
-        const auto& mesh = *record.mesh;
+        const auto& mesh = record.Geometry();
         const bool indexed = mesh.indexBuffer.IsValid() && mesh.indexCount > 0;
         ok = commands.SetVertexBuffer(mesh.vertexBuffer) &&
              (indexed ? commands.SetIndexBuffer(mesh.indexBuffer) &&

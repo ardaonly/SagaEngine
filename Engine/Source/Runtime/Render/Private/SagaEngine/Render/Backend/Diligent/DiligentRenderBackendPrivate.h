@@ -78,16 +78,31 @@ namespace Gfx = ::SagaEngine::Graphics;
 namespace GfxDiligent = ::SagaEngine::Graphics::Backends::Diligent;
 namespace DiligentRuntime = ::SagaEngine::Graphics::Backends::Diligent::Runtime;
 
-struct MeshGPU
+/// The most levels of detail a mesh keeps, as MeshAsset holds them.
+inline constexpr std::uint32_t kMeshMaxLods = 4;
+static_assert(std::tuple_size_v<decltype(MeshAsset::lods)> == kMeshMaxLods);
+
+/// The buffers of one level of detail.
+struct MeshLodGPU
 {
-    /// The asset's local bounds; a mesh without them is never culled.
-    MeshAabb bounds{};
-    bool hasBounds = false;
     Gfx::BufferHandle vertexBuffer;
     Gfx::BufferHandle indexBuffer;
-    Diligent::Uint32  vertexStride = 0;
     Diligent::Uint32  vertexCount  = 0;
     Diligent::Uint32  indexCount   = 0;
+    /// Camera distance from which this level is drawn, before the
+    /// quality's and the camera's scale; 0 for the first.
+    float distance = 0.0f;
+};
+
+struct MeshGPU
+{
+    /// The first LOD's local bounds; a mesh without them is never culled.
+    MeshAabb bounds{};
+    bool hasBounds = false;
+    Diligent::Uint32 vertexStride = 0;
+    /// The levels the asset gave, finest first; at least one.
+    std::array<MeshLodGPU, kMeshMaxLods> lods{};
+    std::uint8_t lodCount = 0;
 };
 
 struct TextureGPU

@@ -57,6 +57,11 @@ struct DrawRecord
     NormalMatrixRows normalRows{};
     float viewDistanceSq = 0.0f;
     bool skinned = false;
+    /// The level of detail every pass draws, picked once for the frame's
+    /// camera so the shadows match what is seen.
+    std::uint8_t lod = 0;
+
+    [[nodiscard]] const MeshLodGPU& Geometry() const noexcept { return mesh->lods[lod]; }
 };
 
 /// The frame's draws, split by queue and ordered for drawing.
@@ -115,9 +120,24 @@ struct SceneTarget
 /// has no direction. Returns whether a directional light is on.
 [[nodiscard]] bool NormalizeDirectionalLight(Scene::RenderLightingData& lighting) noexcept;
 
+/// The level of detail of `mesh` for a draw `distance` metres from a camera
+/// with `projection`: the coarsest whose distance, times `scale`, has been
+/// reached. The distance is divided by the model's largest scale, so a
+/// bigger copy keeps its detail longer, and by the view's zoom against a
+/// 60 degree view. An orthographic view, or `minimum` past the last level,
+/// keeps to the levels the mesh has; `minimum` is the coarsest the caller
+/// asked for.
+[[nodiscard]] std::uint8_t SelectMeshLod(const MeshGPU& mesh,
+                                         const ::SagaEngine::Math::Mat4& model,
+                                         const ::SagaEngine::Math::Mat4& projection,
+                                         float distance,
+                                         float scale,
+                                         std::uint8_t minimum) noexcept;
+
 /// Resolves draw items seen from `camera`; items with a missing mesh or
 /// material, or a model that cannot transform normals, are counted and left
-/// out. The records point into `items`.
+/// out. Each record takes its level of detail from SelectMeshLod. The
+/// records point into `items`.
 DrawList BuildDrawList(DiligentBackendState& impl,
                        const Scene::Camera& camera,
                        const std::vector<Scene::DrawItem>& items);

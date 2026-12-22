@@ -734,7 +734,7 @@ void RecordSceneDraws(Impl& impl,
         lastPipeline = pipeline;
         lastSet = set;
 
-        const auto& mesh = *record.mesh;
+        const auto& mesh = record.Geometry();
         const bool indexed = mesh.indexBuffer.IsValid() && mesh.indexCount > 0;
         ok = commands.SetVertexBuffer(mesh.vertexBuffer) &&
              (indexed ? commands.SetIndexBuffer(mesh.indexBuffer) &&
@@ -745,6 +745,7 @@ void RecordSceneDraws(Impl& impl,
             ++diag.rejectedDrawItems;
             break;
         }
+        ++diag.mainPassDrawsByLod[record.lod];
         if (indexed)
         {
             ++diag.indexedDrawCalls;

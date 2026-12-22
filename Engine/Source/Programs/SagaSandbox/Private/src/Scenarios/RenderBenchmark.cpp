@@ -92,22 +92,17 @@ void Finish(Render::MeshAsset& asset, Vec3 halfExtents)
     return asset;
 }
 
-/// A sphere of radius 0.5, 24 segments round and 16 from pole to pole.
-[[nodiscard]] Render::MeshAsset Sphere()
+/// One level of a sphere of radius 0.5, `around` segments round and `down`
+/// from pole to pole.
+void SphereLevel(Render::MeshLod& lod, std::uint32_t around, std::uint32_t down)
 {
-    constexpr std::uint32_t kAround = 24;
-    constexpr std::uint32_t kDown = 16;
-    Render::MeshAsset asset{};
-    asset.meshId = 902;
-    asset.debugName = "RenderBenchmarkSphere";
-    auto& lod = asset.lods[0];
-    for (std::uint32_t y = 0; y <= kDown; ++y)
+    for (std::uint32_t y = 0; y <= down; ++y)
     {
-        const float v = static_cast<float>(y) / kDown;
+        const float v = static_cast<float>(y) / down;
         const float theta = v * kPi;
-        for (std::uint32_t x = 0; x <= kAround; ++x)
+        for (std::uint32_t x = 0; x <= around; ++x)
         {
-            const float u = static_cast<float>(x) / kAround;
+            const float u = static_cast<float>(x) / around;
             const float phi = u * 2.0f * kPi;
             const Vec3 n{std::sin(theta) * std::cos(phi),
                          std::cos(theta),
@@ -116,17 +111,36 @@ void Finish(Render::MeshAsset& asset, Vec3 halfExtents)
             lod.vertices.push_back(Vertex({n.x * 0.5f, n.y * 0.5f, n.z * 0.5f}, n, t, u, v));
         }
     }
-    for (std::uint32_t y = 0; y < kDown; ++y)
+    for (std::uint32_t y = 0; y < down; ++y)
     {
-        for (std::uint32_t x = 0; x < kAround; ++x)
+        for (std::uint32_t x = 0; x < around; ++x)
         {
-            const std::uint32_t a = y * (kAround + 1) + x;
-            const std::uint32_t b = a + kAround + 1;
+            const std::uint32_t a = y * (around + 1) + x;
+            const std::uint32_t b = a + around + 1;
             for (const std::uint32_t i : {a, a + 1, b, a + 1, b + 1, b})
                 lod.indices.push_back(i);
         }
     }
-    Finish(asset, {0.5f, 0.5f, 0.5f});
+    lod.vertexCountHint = static_cast<std::uint32_t>(lod.vertices.size());
+    lod.indexCountHint = static_cast<std::uint32_t>(lod.indices.size());
+    lod.approxGpuBytes = lod.vertices.size() * sizeof(Render::MeshVertex) +
+                         lod.indices.size() * sizeof(std::uint32_t);
+}
+
+/// A sphere of radius 0.5: 24 segments round and 16 from pole to pole up
+/// close, 12 by 8 from 15 m and 8 by 6 from 35 m.
+[[nodiscard]] Render::MeshAsset Sphere()
+{
+    Render::MeshAsset asset{};
+    asset.meshId = 902;
+    asset.debugName = "RenderBenchmarkSphere";
+    asset.rootBounds.halfExtents = {0.5f, 0.5f, 0.5f};
+    SphereLevel(asset.lods[0], 24, 16);
+    SphereLevel(asset.lods[1], 12, 8);
+    asset.lods[1].screenDistanceThreshold = 15.0f;
+    SphereLevel(asset.lods[2], 8, 6);
+    asset.lods[2].screenDistanceThreshold = 35.0f;
+    asset.lodCount = 3;
     return asset;
 }
 

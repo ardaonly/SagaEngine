@@ -430,7 +430,7 @@ bool DrawShadowViews(Impl& impl,
                 if ((draw.viewMask & (std::uint64_t{1} << view)) == 0u)
                     continue;
                 const auto& record = *draw.record;
-                const auto& mesh = *record.mesh;
+                const auto& mesh = record.Geometry();
                 const bool newPipeline = draw.pipeline.index != lastPipeline.index ||
                                          draw.pipeline.generation != lastPipeline.generation;
                 const bool newSet = newPipeline || draw.bindingSet.index != lastSet.index ||

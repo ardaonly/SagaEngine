@@ -193,9 +193,12 @@ void DiligentRenderBackend::Shutdown()
         for (auto& [id, mesh] : m_Impl->meshCache)
         {
             (void)id;
-            m_Impl->graphics->DestroyBuffer(mesh.vertexBuffer);
-            if (mesh.indexBuffer.IsValid())
-                m_Impl->graphics->DestroyBuffer(mesh.indexBuffer);
+            for (std::uint8_t level = 0; level < mesh.lodCount; ++level)
+            {
+                m_Impl->graphics->DestroyBuffer(mesh.lods[level].vertexBuffer);
+                if (mesh.lods[level].indexBuffer.IsValid())
+                    m_Impl->graphics->DestroyBuffer(mesh.lods[level].indexBuffer);
+            }
         }
         for (auto& [handle, texture] : m_Impl->textureCache)
         {
