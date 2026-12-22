@@ -8,6 +8,7 @@
 
 #include "SagaEditor/Panels/IPanel.h"
 #include "SagaEditor/Play/NetworkCost.h"
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -28,6 +29,11 @@ struct HierarchyNetworkCostSource
     bool playing = false;
     std::string playSessionId;
     std::vector<std::filesystem::path> reports; ///< net-cost*.json of that Play.
+    /// A server Play's local session: how many player windows it opens and
+    /// how many have joined. 0 players is a single-player Play.
+    bool starting = false;
+    std::uint32_t players = 0;
+    std::uint32_t playersJoined = 0;
 };
 
 // ─── Hierarchy Panel ──────────────────────────────────────────────────────────

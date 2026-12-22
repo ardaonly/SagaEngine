@@ -211,6 +211,7 @@ QToolButton#CodeBoxViewRelatedCode { color: {text}; border: 1px solid {line}; pa
 QToolButton#CodeBoxViewRelatedCode:hover, QToolButton#CodeBoxViewRelatedCode:checked { border-color: {text}; }
 QWidget#SagaKit QListWidget#SagaKitCards { background: {surface}; border: 0; }
 QToolButton#SagaKitPackages { color: {text}; }
+QLabel#SagaHierarchySessionName { font-weight: 600; }
 QWidget#PackageHeader { border-bottom: 1px solid {line}; }
 QLabel#PackageTitle, QLabel#PackageHeading { font-size: 20px; font-weight: 600; }
 QSplitter#PackageColumns::handle { background: {line}; }

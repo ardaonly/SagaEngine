@@ -680,8 +680,14 @@ void EditorShell::RegisterDefaultPanels()
         if (!m_runtimeProcessController) return source;
         const auto snapshot = m_runtimeProcessController->Snapshot();
         source.playing = snapshot.state == RuntimePlayState::Running;
+        source.starting = snapshot.state == RuntimePlayState::Preparing ||
+                          snapshot.state == RuntimePlayState::Starting;
         source.playSessionId = snapshot.playSessionId;
         source.reports = snapshot.networkCostPaths;
+        // A server Play listens on a port; its player windows join it.
+        if (snapshot.networkPort != 0 || (source.starting && m_playWithPlayers))
+            source.players = kLocalTestPlayers;
+        source.playersJoined = snapshot.playersJoined;
         return source;
     });
     RegisterPanel(std::move(hierarchy), UIDockArea::Left);

@@ -304,6 +304,10 @@ struct HierarchyPanel::Impl
     std::optional<NetworkCostView> networkCost;
     bool networkPlaying = false;
     std::string networkSession;
+    // A server Play's processes, as the session list above the scene shows them.
+    QWidget* sessionBox = nullptr;
+    QVBoxLayout* sessionRows = nullptr;
+    QString sessionShown;
 
     Impl()
     {
@@ -312,6 +316,7 @@ struct HierarchyPanel::Impl
         layout->setContentsMargins(4, 4, 4, 4);
         layout->setSpacing(4);
 
+        BuildSessionBox(layout);
         // Which scene is open, and a new one, sit above its objects.
         sceneBox = new QWidget(widget);
         auto* sceneRow = new QHBoxLayout(sceneBox);
@@ -1099,6 +1104,77 @@ struct HierarchyPanel::Impl
         return title;
     }
 
+    // ── Local session ───────────────────────────────────────────────────────
+
+    /// While a server Play runs: the server and each player, and whether it
+    /// runs or has joined, as the editor design's Local session column.
+    void BuildSessionBox(QVBoxLayout* layout)
+    {
+        sessionBox = new QWidget(widget);
+        sessionBox->setObjectName(QStringLiteral("SagaHierarchySession"));
+        auto* column = new QVBoxLayout(sessionBox);
+        column->setContentsMargins(0, 2, 0, 6);
+        column->setSpacing(2);
+        column->addWidget(MakeKickerLabel(QStringLiteral("Local session"), sessionBox));
+        sessionRows = new QVBoxLayout();
+        sessionRows->setSpacing(0);
+        column->addLayout(sessionRows);
+        sessionBox->setVisible(false);
+        layout->addWidget(sessionBox);
+    }
+
+    void AddSessionRow(EditorIcon icon, const QString& name, const QString& state, bool ready)
+    {
+        auto* row = new QWidget(sessionBox);
+        row->setObjectName(QStringLiteral("SagaHierarchySessionRow"));
+        auto* line = new QHBoxLayout(row);
+        line->setContentsMargins(6, 5, 6, 5);
+        line->setSpacing(8);
+        auto* picture = new QLabel(row);
+        picture->setPixmap(MakeEditorIcon(icon, EditorIconSurface::Theme, EditorIconColor::Category, 16).pixmap(16, 16));
+        line->addWidget(picture, 0, Qt::AlignTop);
+        auto* words = new QVBoxLayout();
+        words->setSpacing(0);
+        auto* title = new QLabel(name, row);
+        title->setObjectName(QStringLiteral("SagaHierarchySessionName"));
+        words->addWidget(title);
+        auto* status = new QLabel(state, row);
+        status->setObjectName(QStringLiteral("SagaHierarchySessionState"));
+        SetStyleRole(status, "muted");
+        words->addWidget(status);
+        line->addLayout(words, 1);
+        auto* mark = new QLabel(row);
+        if (ready) mark->setPixmap(MakeEditorIcon(EditorIcon::Success).pixmap(14, 14));
+        line->addWidget(mark, 0, Qt::AlignVCenter);
+        sessionRows->addWidget(row);
+    }
+
+    void ShowSession(const HierarchyNetworkCostSource& source)
+    {
+        const bool shown = source.players > 0 && (source.playing || source.starting) && !cardView;
+        // Rows are made again only when what they say changes.
+        const QString key = shown ? QStringLiteral("%1/%2/%3/%4").arg(QString::fromStdString(source.playSessionId))
+                                        .arg(source.playing).arg(source.players).arg(source.playersJoined)
+                                  : QString();
+        if (key == sessionShown) return;
+        sessionShown = key;
+        while (auto* old = sessionRows->takeAt(0))
+        {
+            delete old->widget();
+            delete old;
+        }
+        sessionBox->setVisible(shown);
+        if (!shown) return;
+        AddSessionRow(EditorIcon::Server, QStringLiteral("Server"),
+                      source.playing ? QStringLiteral("Running") : QStringLiteral("Starting"), source.playing);
+        for (std::uint32_t player = 1; player <= source.players; ++player)
+        {
+            const bool joined = player <= source.playersJoined;
+            AddSessionRow(EditorIcon::Player, QStringLiteral("Player %1").arg(player),
+                          joined ? QStringLiteral("Connected") : QStringLiteral("Joining"), joined);
+        }
+    }
+
     // ── Network cost ────────────────────────────────────────────────────────
 
     /// A line under the tree with the total and the warnings, and behind
@@ -1160,8 +1236,10 @@ struct HierarchyPanel::Impl
 
     void ReadNetworkCostNow()
     {
-        if (!networkSource || networkVisibility == NetworkCostVisibility::Off) return;
+        if (!networkSource) return;
         const HierarchyNetworkCostSource source = networkSource();
+        ShowSession(source);
+        if (networkVisibility == NetworkCostVisibility::Off) return;
         if (source.playSessionId != networkSession)
         {
             // A new Play starts with nothing measured yet.

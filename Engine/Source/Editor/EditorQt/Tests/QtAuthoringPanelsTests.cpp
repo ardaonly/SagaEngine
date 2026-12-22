@@ -3207,6 +3207,66 @@ TEST(QtAuthoringPanelsTests, HierarchyShowsWhatEachObjectReallySendsInPlay)
     hierarchy.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, AServerPlayListsTheServerAndEachPlayerAboveTheScene)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::HierarchyPanel hierarchy;
+    hierarchy.SetDocumentWorkspace(&fixture.workspace);
+    hierarchy.SetSelectionManager(&selection);
+    hierarchy.OnInit();
+    auto* session = hierarchy.Widget()->findChild<QWidget*>("SagaHierarchySession");
+    ASSERT_NE(session, nullptr);
+    EXPECT_TRUE(session->isHidden());
+    SagaEditor::HierarchyNetworkCostSource state;
+    hierarchy.SetNetworkCostSource([&] { return state; });
+    const auto rows = [&]
+    {
+        QStringList shown;
+        for (auto* row : session->findChildren<QWidget*>("SagaHierarchySessionRow"))
+            shown << row->findChild<QLabel*>("SagaHierarchySessionName")->text() + ": " +
+                         row->findChild<QLabel*>("SagaHierarchySessionState")->text();
+        return shown.join(", ");
+    };
+    const auto waitFor = [&](const QString& expected)
+    {
+        QElapsedTimer waited;
+        waited.start();
+        while (rows() != expected && waited.elapsed() < 5000)
+            QApplication::processEvents(QEventLoop::AllEvents, 50);
+        return rows();
+    };
+
+    // A single-player Play has no session to list.
+    state.playing = true;
+    state.playSessionId = "alone";
+    QElapsedTimer waited;
+    waited.start();
+    while (waited.elapsed() < 1300) QApplication::processEvents(QEventLoop::AllEvents, 50);
+    EXPECT_TRUE(session->isHidden());
+
+    state.playing = false;
+    state.starting = true;
+    state.playSessionId = "two";
+    state.players = 2;
+    EXPECT_EQ(waitFor("Server: Starting, Player 1: Joining, Player 2: Joining"),
+              "Server: Starting, Player 1: Joining, Player 2: Joining");
+    EXPECT_FALSE(session->isHidden());
+    state.starting = false;
+    state.playing = true;
+    state.playersJoined = 2;
+    EXPECT_EQ(waitFor("Server: Running, Player 1: Connected, Player 2: Connected"),
+              "Server: Running, Player 1: Connected, Player 2: Connected");
+
+    // Stop: the list goes with the session.
+    state.playing = false;
+    waited.restart();
+    while (!session->isHidden() && waited.elapsed() < 5000) QApplication::processEvents(QEventLoop::AllEvents, 50);
+    EXPECT_TRUE(session->isHidden());
+    hierarchy.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, KitPlacesPearlAsReusableUndoableGeometry)
 {
     (void)Application();
