@@ -54,6 +54,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QToolBar>
 #include <QKeyEvent>
 #include <QListWidget>
 #include <QMouseEvent>
@@ -2683,6 +2684,60 @@ TEST(QtAuthoringPanelsTests, RecoveryButtonsForwardExplicitDocumentGestures)
     }
 }
 
+TEST(QtAuthoringPanelsTests, FullControlHasASecondRowForItsPages)
+{
+    (void)Application();
+    QMainWindow owner;
+    owner.resize(1280, 800);
+    auto* stack = new QStackedWidget(&owner);
+    owner.setCentralWidget(stack);
+    SagaEditor::QtUIMainWindow window(owner, *stack);
+    std::vector<std::string> commands;
+    window.SetOnCommand([&](const std::string& command) { commands.push_back(command); });
+    std::vector<SagaEditor::EditorWorkMode> modes(2);
+    modes[0].id = "balanced";
+    modes[0].displayName = "Balanced";
+    modes[1].id = "full-control";
+    modes[1].displayName = "Full Control";
+    window.SetWorkModes(modes, "balanced");
+    owner.show();
+    QApplication::processEvents();
+    EXPECT_EQ(owner.findChild<QToolBar*>(QStringLiteral("SagaFullControlBar")), nullptr)
+        << "Balanced keeps one row";
+
+    window.SetWorkModes(modes, "full-control");
+    QApplication::processEvents();
+    auto* bar = owner.findChild<QToolBar*>(QStringLiteral("SagaFullControlBar"));
+    ASSERT_NE(bar, nullptr);
+    EXPECT_TRUE(bar->isVisible());
+    EXPECT_EQ(owner.toolBarArea(bar), Qt::TopToolBarArea);
+    QStringList pages;
+    for (auto* tab : bar->findChild<QWidget*>(QStringLiteral("SagaFullControlPages"))->findChildren<QToolButton*>())
+        pages << tab->text();
+    EXPECT_EQ(pages.join(", "), QStringLiteral("Project, Code Box, Scene, Packages, Performance"));
+    auto* scene = bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlPageScene"));
+    auto* code = bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlPageCodeBox"));
+    ASSERT_TRUE(scene && code);
+    EXPECT_TRUE(scene->isChecked()) << "the scene is the window's middle";
+    code->click();
+    EXPECT_TRUE(code->isChecked());
+    EXPECT_FALSE(scene->isChecked());
+    bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlPageProject"))->click();
+    bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlGoToSymbol"))->click();
+    bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlBuild"))->click();
+    scene->click();
+    const std::vector<std::string> expected{"saga.command.view.code_box", "saga.command.view.project_sources",
+                                            "saga.command.script.symbols", "saga.command.file.export_game"};
+    EXPECT_EQ(commands, expected) << "Scene shows the scene without a command";
+
+    window.SetWorkModes(modes, "balanced");
+    QApplication::processEvents();
+    EXPECT_FALSE(bar->isVisible()) << "leaving Full Control hides its row";
+    window.SetWorkModes(modes, "full-control");
+    EXPECT_EQ(owner.findChildren<QToolBar*>(QStringLiteral("SagaFullControlBar")).size(), 1)
+        << "coming back shows the same row";
+}
+
 TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
 {
     (void)Application();
@@ -2759,6 +2814,9 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
     EXPECT_EQ(modes.Active().id, "full-control");
     EXPECT_TRUE(full->isChecked());
     EXPECT_FALSE(quick->isChecked());
+    auto* fullBar = owner.findChild<QToolBar*>(QStringLiteral("SagaFullControlBar"));
+    ASSERT_NE(fullBar, nullptr) << "Full Control has a second row for its pages";
+    EXPECT_TRUE(fullBar->isVisible());
     auto* toast = owner.findChild<QLabel*>(QStringLiteral("SagaToastText"));
     ASSERT_NE(toast, nullptr) << "a switch says what changed";
     EXPECT_TRUE(toast->text().contains(QStringLiteral("Full Control")));

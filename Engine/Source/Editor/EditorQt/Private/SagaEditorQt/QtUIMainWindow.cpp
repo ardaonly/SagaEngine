@@ -288,6 +288,8 @@ struct QtUIMainWindow::Impl
     WorkflowStateCallback                         onWorkflowStatePoll;
     QToolBar*                                     mainToolbar = nullptr;
     QToolBar*                                     modeToolbar = nullptr;
+    /// Full Control's second row: its pages as tabs, Go to symbol and Build.
+    QToolBar*                                     fullControlBar = nullptr;
     QObject*                                      editorContext = nullptr;
     QObject*                                      commandContext = nullptr;
     std::vector<EditorWorkMode>                   workModes;
@@ -744,6 +746,101 @@ struct QtUIMainWindow::Impl
         toolbar->setObjectName({});
         toolbar->deleteLater();
         toolbar = nullptr;
+    }
+
+    /// Full Control's second row, as in the editor design: the pages a
+    /// programmer moves between (Project, Code Box, Scene, Packages and
+    /// Performance), then Go to symbol and Build on the right. Only Full
+    /// Control shows it; each tab opens its panel the way View does.
+    void SyncFullControlBar()
+    {
+        const bool wanted = activeWorkMode == "full-control";
+        if (!wanted)
+        {
+            if (fullControlBar) fullControlBar->hide();
+            return;
+        }
+        if (fullControlBar)
+        {
+            fullControlBar->show();
+            return;
+        }
+        window->addToolBarBreak(Qt::TopToolBarArea);
+        fullControlBar = new QToolBar(QStringLiteral("Full Control"), window);
+        fullControlBar->setObjectName(QStringLiteral("SagaFullControlBar"));
+        fullControlBar->setMovable(false);
+        fullControlBar->setFloatable(false);
+        window->addToolBar(Qt::TopToolBarArea, fullControlBar);
+
+        auto* tabs = new QWidget(fullControlBar);
+        tabs->setObjectName(QStringLiteral("SagaFullControlPages"));
+        auto* row = new QHBoxLayout(tabs);
+        row->setContentsMargins(8, 0, 8, 0);
+        row->setSpacing(20);
+        auto* group = new QButtonGroup(tabs);
+        group->setExclusive(true);
+        struct Page { const char* name; const char* label; const char* command; };
+        static constexpr Page kPages[] = {
+            {"Project", "Project", "saga.command.view.project_sources"},
+            {"CodeBox", "Code Box", "saga.command.view.code_box"},
+            {"Scene", "Scene", ""},
+            {"Packages", "Packages", "saga.command.view.packages"},
+            {"Performance", "Performance", "saga.command.view.performance_transition"},
+        };
+        for (const auto& page : kPages)
+        {
+            auto* tab = new QToolButton(tabs);
+            tab->setObjectName(QStringLiteral("SagaFullControlPage") + QString::fromLatin1(page.name));
+            tab->setText(QString::fromLatin1(page.label));
+            tab->setCheckable(true);
+            tab->setAutoRaise(true);
+            SetButtonKind(tab, "inspectorTab");
+            group->addButton(tab);
+            row->addWidget(tab);
+            const std::string command = page.command;
+            QObject::connect(tab, &QToolButton::clicked, tab, [this, command]
+            {
+                // The scene is the window's middle: showing it closes a page.
+                if (command.empty()) LeavePage();
+                else if (onCommand) onCommand(command);
+            });
+            if (std::string_view(page.name) == "Scene") tab->setChecked(true);
+        }
+        fullControlBar->addWidget(tabs);
+
+        auto* spacer = new QWidget(fullControlBar);
+        spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        fullControlBar->addWidget(spacer);
+
+        auto* symbol = new QToolButton(fullControlBar);
+        symbol->setObjectName(QStringLiteral("SagaFullControlGoToSymbol"));
+        symbol->setText(QStringLiteral("Go to symbol"));
+        symbol->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        symbol->setAutoRaise(true);
+        symbol->setToolTip(QStringLiteral("Find a type, field or method of the open script. "
+                                          "Ctrl+T does the same in the Code Box."));
+        BindThemedIcon(symbol, [symbol](const QIcon& icon) { symbol->setIcon(icon); }, EditorIcon::Search,
+                       EditorIconSurface::Theme, EditorIconColor::Mono);
+        QObject::connect(symbol, &QToolButton::clicked, symbol, [this]
+        { if (onCommand) onCommand("saga.command.script.symbols"); });
+        fullControlBar->addWidget(symbol);
+        auto* keys = new QLabel(QStringLiteral("Ctrl + T"), fullControlBar);
+        keys->setObjectName(QStringLiteral("SagaFullControlKeys"));
+        SetStyleRole(keys, "muted");
+        fullControlBar->addWidget(keys);
+        fullControlBar->addSeparator();
+
+        auto* build = new QToolButton(fullControlBar);
+        build->setObjectName(QStringLiteral("SagaFullControlBuild"));
+        build->setText(QStringLiteral("Build"));
+        build->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        build->setAutoRaise(true);
+        build->setToolTip(QStringLiteral("Export the game to a folder you can share"));
+        BindThemedIcon(build, [build](const QIcon& icon) { build->setIcon(icon); }, EditorIcon::Export,
+                       EditorIconSurface::Theme, EditorIconColor::Mono);
+        QObject::connect(build, &QToolButton::clicked, build, [this]
+        { if (onCommand) onCommand("saga.command.file.export_game"); });
+        fullControlBar->addWidget(build);
     }
 
     /// The mode switcher: one large button per work mode, in the middle of
@@ -1481,6 +1578,7 @@ void QtUIMainWindow::SetWorkModes(const std::vector<EditorWorkMode>& modes,
         std::equal(modes.begin(), modes.end(), m_impl->workModes.begin(),
                    [](const EditorWorkMode& a, const EditorWorkMode& b) { return a.id == b.id; });
     m_impl->activeWorkMode = activeModeId;
+    m_impl->SyncFullControlBar();
     if (!sameModes)
     {
         m_impl->workModes = modes;

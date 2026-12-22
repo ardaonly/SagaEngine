@@ -212,6 +212,9 @@ QToolButton#CodeBoxViewRelatedCode:hover, QToolButton#CodeBoxViewRelatedCode:che
 QWidget#SagaKit QListWidget#SagaKitCards { background: {surface}; border: 0; }
 QToolButton#SagaKitPackages { color: {text}; }
 QLabel#SagaHierarchySessionName { font-weight: 600; }
+QToolBar#SagaFullControlBar { padding: 0 8px 0 4px; spacing: 4px; min-height: 38px; }
+QToolBar#SagaFullControlBar::separator { margin: 10px 8px; }
+QLabel#SagaFullControlKeys { font-family: "JetBrains Mono"; font-size: 12px; padding-right: 6px; }
 QWidget#PackageHeader { border-bottom: 1px solid {line}; }
 QLabel#PackageTitle, QLabel#PackageHeading { font-size: 20px; font-weight: 600; }
 QSplitter#PackageColumns::handle { background: {line}; }
