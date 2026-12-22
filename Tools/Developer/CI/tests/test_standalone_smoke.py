@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shutil
 import subprocess
@@ -96,10 +97,31 @@ class PackageTests(unittest.TestCase):
         self.project = root / "StarterArena.sagaproj"
         self.project.write_bytes(b"{}\n")
         self.lock = root / "SagaPackage.lock"
-        self.lock.write_bytes(b"{}\n")
+        self.lock.write_bytes(b'{"schemaVersion":2,"packages":[{"artifacts":[{"kind":"managedReference"}]}]}\n')
         self.report = smoke.Report("StarterArena")
         self.args = argparse.Namespace(
             dotnet="dotnet", packager="sagapack.dll", engine_root=root, runtime_bridge=root / "bridge.dll")
+
+        bridge = b"shipped assembly"
+        self.args.runtime_bridge.write_bytes(bridge)
+        output = root / "Build/Packages"
+        (output / "manifests").mkdir(parents=True)
+        (output / "manifests/current.json").write_text(
+            '{"generationManifestPath":"generations/one/generation.json"}', encoding="utf-8")
+        generation = output / "generations/one"
+        generation.mkdir(parents=True)
+        self.copy = generation / "bridge.dll"
+        self.copy.write_bytes(bridge)
+        (generation / "csharp_references_v1.json").write_text(json.dumps({"references": [{
+            "resolvedAssemblyHash": "sha256:" + hashlib.sha256(bridge).hexdigest(),
+            "resolvedAssemblyLogicalPath": self.copy.name,
+        }]}), encoding="utf-8")
+
+    def test_refresh_rejects_a_different_bridge_in_the_selected_generation(self) -> None:
+        self.copy.write_bytes(b"other assembly")
+        with patch.object(smoke, "run_tool", return_value=subprocess.CompletedProcess([], 0)):
+            self.assertFalse(smoke.select_packages(self.report, self.args, self.project))
+        self.assertIn("differs from the shipped assembly", self.report.checks[-1].detail)
 
     def test_refresh_accepts_an_unchanged_lock(self) -> None:
         with patch.object(smoke, "run_tool", return_value=subprocess.CompletedProcess([], 0)):
@@ -108,7 +130,7 @@ class PackageTests(unittest.TestCase):
 
     def test_refresh_rejects_line_ending_only_changes(self) -> None:
         def rewrite(*args, **kwargs):
-            self.lock.write_bytes(b"{}\r\n")
+            self.lock.write_bytes(self.lock.read_bytes().replace(b"\n", b"\r\n"))
             return subprocess.CompletedProcess([], 0)
 
         with patch.object(smoke, "run_tool", side_effect=rewrite):
