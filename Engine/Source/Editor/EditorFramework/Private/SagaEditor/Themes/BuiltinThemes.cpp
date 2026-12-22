@@ -189,6 +189,9 @@ QToolButton[kind="primaryArrow"]::menu-indicator { image: none; width: 0; }
 QFrame[role="kitDivider"] { background: {line}; border: 0; }
 QWidget#CodeBoxPageHeader { background: {surface}; }
 QWidget#CodeBoxSymbols { background: {surface}; border-right: 1px solid {line}; }
+QWidget#SagaProjectPanel { background: {surface}; }
+QTreeWidget#SagaProjectTree { border: 0; background: {surface}; outline: 0; }
+QTreeWidget#SagaProjectTree::item { padding: 4px 2px; border: 0; }
 QListWidget#CodeBoxSymbolList { border: 0; background: {surface}; outline: 0; }
 QListWidget#CodeBoxSymbolList::item { border: 0; }
 QListWidget#CodeBoxSymbolList::item:hover, QListWidget#CodeBoxSymbolList::item:selected { background: transparent; color: {text}; }

@@ -13,6 +13,7 @@
 #include "SagaEditor/Panels/PackagesPanel.h"
 #include "SagaEditor/Panels/PerformanceTransitionPanel.h"
 #include "SagaEditor/Panels/ProblemsPanel.h"
+#include "SagaEditor/Panels/AssetBrowserPanel.h"
 #include "SagaEditor/Diagnostics/EditorDiagnosticsService.h"
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 #include "SagaEditor/Gizmos/TransformGizmo.h"
@@ -2963,6 +2964,70 @@ TEST(QtAuthoringPanelsTests, FullControlSplitsProblemsIntoRunAndCodeChecks)
     EXPECT_TRUE(groups->isHidden());
     EXPECT_TRUE(card->isHidden());
     for (int row = 0; row < tree->topLevelItemCount(); ++row) EXPECT_FALSE(tree->topLevelItem(row)->isHidden());
+}
+
+TEST(QtAuthoringPanelsTests, ProjectPanelListsTheProjectsFilesAndOpensThem)
+{
+    (void)Application();
+    Fixture fixture;
+    Write(fixture.root / "Assets/Models/crate.glb", "glb");
+    Write(fixture.root / "Assets/door.png", "png");
+    SagaEditor::AssetBrowserPanel panel;
+    std::string openedScene;
+    SagaEditor::CSharpSourceDocument* openedScript = nullptr;
+    int openedPackages = 0;
+    panel.SetOpenSceneHandler([&](const std::string& scene) { openedScene = scene; });
+    panel.SetOpenScriptHandler([&](SagaEditor::CSharpSourceDocument& script) { openedScript = &script; });
+    panel.SetOpenPackagesHandler([&] { ++openedPackages; });
+    panel.SetDocumentWorkspace(&fixture.workspace);
+    panel.OnInit();
+    EXPECT_EQ(panel.GetTitle(), "Project");
+    auto* tree = panel.Widget()->findChild<QTreeWidget*>("SagaProjectTree");
+    auto* search = panel.Widget()->findChild<QLineEdit*>("SagaProjectSearch");
+    ASSERT_TRUE(tree && search);
+    QStringList top;
+    for (int index = 0; index < tree->topLevelItemCount(); ++index) top << tree->topLevelItem(index)->text(0);
+    EXPECT_EQ(top, (QStringList{"Scenes", "Scripts", "Assets", "Packages", "Project.sagaproj"}));
+    auto* scenes = tree->topLevelItem(0);
+    ASSERT_EQ(scenes->childCount(), 1);
+    EXPECT_EQ(scenes->child(0)->text(0), QStringLiteral("Main"));
+    EXPECT_TRUE(scenes->child(0)->font(0).bold() || scenes->child(0)->font(0).weight() >= QFont::DemiBold)
+        << "the open scene stands out";
+    auto* scripts = tree->topLevelItem(1);
+    ASSERT_EQ(scripts->childCount(), 1);
+    EXPECT_EQ(scripts->child(0)->text(0), QStringLiteral("Door.cs"));
+    auto* assets = tree->topLevelItem(2);
+    EXPECT_FALSE(assets->isExpanded()) << "Assets starts closed, as on Full Control's page";
+    ASSERT_EQ(assets->childCount(), 2);
+    EXPECT_EQ(assets->child(0)->text(0), QStringLiteral("Models"));
+    EXPECT_EQ(assets->child(0)->child(0)->text(0), QStringLiteral("crate.glb"));
+    EXPECT_EQ(assets->child(1)->text(0), QStringLiteral("door.png"));
+
+    Q_EMIT tree->itemActivated(scenes->child(0), 0);
+    EXPECT_EQ(openedScene, "main");
+    Q_EMIT tree->itemActivated(scripts->child(0), 0);
+    ASSERT_NE(openedScript, nullptr);
+    EXPECT_EQ(openedScript->Snapshot().canonicalSourcePath.filename(), "Door.cs");
+    Q_EMIT tree->itemActivated(tree->topLevelItem(3), 0);
+    EXPECT_EQ(openedPackages, 1);
+
+    // Find files keeps the matches and their folders.
+    search->setText(QStringLiteral("crate"));
+    EXPECT_TRUE(scenes->isHidden());
+    EXPECT_TRUE(scripts->isHidden());
+    EXPECT_FALSE(assets->isHidden());
+    EXPECT_TRUE(assets->isExpanded());
+    EXPECT_TRUE(assets->child(1)->isHidden());
+    EXPECT_FALSE(assets->child(0)->child(0)->isHidden());
+    search->clear();
+    EXPECT_FALSE(scenes->isHidden());
+    EXPECT_FALSE(assets->isExpanded()) << "Assets closes again";
+
+    // A closed folder stays closed when the list is made again.
+    scripts->setExpanded(false);
+    panel.SetWorkspaceRoot(fixture.root.string());
+    EXPECT_FALSE(tree->topLevelItem(1)->isExpanded());
+    panel.OnShutdown();
 }
 
 TEST(QtAuthoringPanelsTests, HierarchyShowsWhatEachObjectReallySendsInPlay)

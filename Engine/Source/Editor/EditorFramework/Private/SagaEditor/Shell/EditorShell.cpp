@@ -97,7 +97,7 @@ std::vector<MenuItemDescriptor> ViewMenuItems(std::string_view modeId)
         { "Hierarchy",       "saga.command.view.hierarchy",     "",             false },
         { "Inspector",       "saga.command.view.inspector",     "",             false },
         { "Kit",             "saga.command.view.kit",           "",             false },
-        { "Project Sources", "saga.command.view.project_sources","",            false },
+        { "Project",         "saga.command.view.project_sources","",            false },
         { "Code Box",        "saga.command.view.code_box",      "",             false },
         { "Problems",        "saga.command.view.problems",      "",             false },
         { "Packages",        "saga.command.view.packages",      "",             false },
@@ -715,6 +715,7 @@ void EditorShell::RegisterDefaultPanels()
     RegisterPanel(std::move(inspector), UIDockArea::Right);
     auto sources = std::make_unique<AssetBrowserPanel>();
     sources->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
+    auto* sourcesPanel = sources.get();
     RegisterPanel(std::move(sources), UIDockArea::Bottom);
     auto codeBox = std::make_unique<CodeBoxPanel>();
     codeBox->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
@@ -759,6 +760,25 @@ void EditorShell::RegisterDefaultPanels()
         if (!m_window) return;
         m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);
         m_window->FocusPanel(codeBoxPanel->GetPanelId());
+    });
+    // The Project panel opens a scene, a script in the Code Box, and Packages.
+    sourcesPanel->SetOpenSceneHandler([this](const std::string& sceneId)
+    {
+        if (m_host->GetDocumentWorkspace().SetActiveScene(sceneId))
+            m_host->GetSelectionManager().ClearSelection();
+    });
+    sourcesPanel->SetOpenScriptHandler([this, codeBoxPanel](CSharpSourceDocument& script)
+    {
+        codeBoxPanel->OpenScript(script);
+        if (!m_window) return;
+        m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);
+        m_window->FocusPanel(codeBoxPanel->GetPanelId());
+    });
+    sourcesPanel->SetOpenPackagesHandler([this]
+    {
+        if (!m_window) return;
+        m_window->SetPanelVisible("saga.panel.packages", true);
+        m_window->FocusPanel("saga.panel.packages");
     });
     inspectorPanel->SetFindReferencesHandler([this, codeBoxPanel](CSharpSourceDocument& script, const std::string& symbol)
     {

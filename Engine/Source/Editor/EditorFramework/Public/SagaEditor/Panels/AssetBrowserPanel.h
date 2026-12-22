@@ -7,17 +7,21 @@
 #pragma once
 
 #include "SagaEditor/Panels/IPanel.h"
+#include <functional>
 #include <memory>
 #include <string>
 
 namespace SagaEditor
 {
+class CSharpSourceDocument;
 class EditorDocumentWorkspace;
 
 // ─── Asset Browser Panel ──────────────────────────────────────────────────────
 
-/// Left pane: workspace directory tree. Right pane: asset thumbnail grid.
-/// Selecting a directory filters the grid. Double-clicking an asset opens it.
+/// The project's files as the creator knows them: Scenes, Scripts,
+/// Controls, Assets and Packages, and the project file, with Find files.
+/// Opening a scene shows it, a script opens in the Code Box, Packages opens
+/// the Packages panel.
 class AssetBrowserPanel : public IPanel
 {
 public:
@@ -36,6 +40,9 @@ public:
     /// Point the browser at the project workspace root.
     void SetWorkspaceRoot(const std::string& path);
     void SetDocumentWorkspace(EditorDocumentWorkspace* workspace);
+    void SetOpenSceneHandler(std::function<void(const std::string&)> handler);
+    void SetOpenScriptHandler(std::function<void(CSharpSourceDocument&)> handler);
+    void SetOpenPackagesHandler(std::function<void()> handler);
 
 private:
     struct Impl;
