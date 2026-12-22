@@ -1113,6 +1113,67 @@ public sealed class DoorOpener : SagaBehavior
     inspector.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, FullControlSaysWhereABehaviorsCodeComesFrom)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    SagaEditor::CSharpSourceDocument* asked = nullptr;
+    std::string askedSymbol;
+    inspector.SetOpenScriptHandler([](SagaEditor::CSharpSourceDocument&) {});
+    inspector.SetFindReferencesHandler([&](SagaEditor::CSharpSourceDocument& script, const std::string& symbol)
+    {
+        asked = &script;
+        askedSymbol = symbol;
+    });
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    ASSERT_EQ(inspector.AddBehavior("door opener"), "");
+    SagaEditor::CSharpSourceDocument* script = nullptr;
+    for (const auto& candidate : fixture.workspace.Scripts())
+        if (candidate->Snapshot().canonicalSourcePath.stem() == "DoorOpener") script = candidate.get();
+    ASSERT_NE(script, nullptr);
+    ASSERT_TRUE(script->ReplaceText("using SagaEngine.Scripting;\n\npublic sealed class DoorOpener : SagaBehavior\n{\n}\n"));
+    auto* widget = inspector.Widget();
+
+    inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
+    QApplication::processEvents();
+    EXPECT_EQ(widget->findChild<QWidget*>("SagaInspectorSource"), nullptr) << "Balanced keeps its own link";
+
+    inspector.SetDetail(SagaEditor::InspectorDetail::Complete);
+    QApplication::processEvents();
+    auto* origin = widget->findChild<QLabel*>("SagaInspectorSourceOrigin");
+    auto* users = widget->findChild<QLabel*>("SagaInspectorSourceUsers");
+    auto* references = widget->findChild<QToolButton*>("SagaInspectorFindReferences");
+    ASSERT_TRUE(origin && users && references);
+    EXPECT_EQ(origin->text(), QStringLiteral("C#  /  Project"));
+    EXPECT_EQ(users->text(), QStringLiteral("Attached to 1 object"));
+    references->click();
+    EXPECT_EQ(asked, script);
+    EXPECT_EQ(askedSymbol, "DoorOpener");
+    inspector.OnShutdown();
+
+    // The Code Box puts the caret on the type; without code help it says so.
+    SagaEditor::CodeBoxPanel codeBox;
+    codeBox.SetUndoRedoStack(&journal);
+    codeBox.SetDocumentWorkspace(&fixture.workspace);
+    codeBox.OnInit();
+    codeBox.OpenScript(*script);
+    EXPECT_FALSE(codeBox.FindReferences("DoorOpener"));
+    auto* editor = codeBox.Widget()->findChild<QPlainTextEdit*>("CodeBoxCSharpEditor");
+    auto* state = codeBox.Widget()->findChild<QLabel*>("CodeBoxState");
+    ASSERT_TRUE(editor && state);
+    EXPECT_EQ(editor->textCursor().blockNumber() + 1, 3);
+    EXPECT_EQ(editor->textCursor().positionInBlock(), static_cast<int>(std::string("public sealed class ").size()));
+    EXPECT_EQ(state->text(), QStringLiteral("Find references waits for code help to start"));
+    codeBox.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, ADistanceSettingShowsItsRangeInTheScene)
 {
     (void)Application();

@@ -1491,6 +1491,7 @@ struct CodeBoxPanel::Impl
         if (text == QLatin1String("Analysis passed")) state->setText(QStringLiteral("Code check passed"));
         else if (text == QLatin1String("Analysis failed")) state->setText(QStringLiteral("Problems found"));
         else if (text.contains(QLatin1String("recovery"))) state->setText(text);
+        else if (text.startsWith(QLatin1String("Find references"))) state->setText(text);
         else if (text == QLatin1String("Language service unavailable"))
             state->setText(QStringLiteral("Code help is off"));
         else if (text == QLatin1String("Language service starting") ||
@@ -1928,6 +1929,38 @@ void CodeBoxPanel::SetSceneTwoDimensional(bool twoDimensional)
 
 void CodeBoxPanel::RequestDefinition() { impl_->StartLanguageRequest("definition", true); }
 void CodeBoxPanel::RequestReferences() { impl_->StartLanguageRequest("references", true); }
+bool CodeBoxPanel::FindReferences(const std::string& symbol)
+{
+    auto& impl = *impl_;
+    if (!impl.document || symbol.empty()) return false;
+    impl.tabs->setCurrentWidget(impl.scriptingTab);
+    impl.CheckViewButton();
+    const auto name = QRegularExpression::escape(QString::fromStdString(symbol));
+    // The declaration first ("class OpeningDoor"), else the first use.
+    auto found = impl.editor->document()->find(QRegularExpression(
+        QStringLiteral("\\b(class|struct|interface|enum|record)\\s+%1\\b").arg(name)));
+    if (!found.isNull())
+    {
+        const auto at = found.selectedText().lastIndexOf(QString::fromStdString(symbol));
+        found.setPosition(found.selectionStart() + std::max<qsizetype>(0, at));
+    }
+    else found = impl.editor->document()->find(QRegularExpression(QStringLiteral("\\b%1\\b").arg(name)));
+    if (!found.isNull())
+    {
+        found.clearSelection();
+        impl.editor->setTextCursor(found);
+        impl.editor->centerCursor();
+    }
+    impl.editor->setFocus();
+    if (!impl.languageSession || impl.languageSession->State() != LanguageServiceState::Ready)
+    {
+        impl.SetState(QStringLiteral("Find references waits for code help to start"));
+        return false;
+    }
+    impl.StartLanguageRequest("references", true);
+    return true;
+}
+
 void CodeBoxPanel::RequestSymbols()
 {
     // Full Control's Symbols list answers at once; elsewhere the language

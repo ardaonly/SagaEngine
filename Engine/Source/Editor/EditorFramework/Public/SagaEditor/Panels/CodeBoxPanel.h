@@ -56,6 +56,10 @@ public:
     void RequestDefinition();
     void RequestReferences();
     void RequestSymbols();
+    /// Puts the caret on the declaration of `symbol` in the open script and
+    /// asks the code help where it is used. False, with a word on the strip,
+    /// while the code help is not ready.
+    bool FindReferences(const std::string& symbol);
     /// Presentation of the active work mode. view is "blocks", "split" or
     /// "code"; blockDepth is "high", "mixed" or "low"; technicalDetails shows
     /// the advanced C# tool buttons. None of these change the script.

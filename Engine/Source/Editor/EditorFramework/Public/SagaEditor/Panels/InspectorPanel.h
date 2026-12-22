@@ -87,6 +87,9 @@ public:
     void SetOpenScriptHandler(std::function<void(CSharpSourceDocument&)> handler);
     /// Opens a behavior's C# at a line, from the link under its settings.
     void SetOpenScriptLineHandler(std::function<void(CSharpSourceDocument&, std::uint32_t)> handler);
+    /// Full Control's Find references under a behavior: the script and the
+    /// name of the type it declares.
+    void SetFindReferencesHandler(std::function<void(CSharpSourceDocument&, const std::string&)> handler);
     /// Called with the selected object and the distance its "Show range in
     /// scene" draws as a ring, or with no value when no ring shows.
     void SetShowRangeHandler(std::function<void(const std::string&, std::optional<float>)> handler);

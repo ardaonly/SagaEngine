@@ -163,6 +163,9 @@ QFrame#SagaProblemsRunCard { background: {surface}; border: 1px solid {line}; bo
 QLabel#SagaProblemsRunCode { font-family: "JetBrains Mono"; font-size: 12px; }
 QToolButton#SagaProblemsOpenLog { color: {text}; border: 1px solid {line}; padding: 4px 10px; }
 QToolButton#SagaProblemsOpenLog:hover { border-color: {lineStrong}; }
+QToolButton#SagaInspectorFindReferences { color: {text}; border: 1px solid {line}; padding: 6px 10px; }
+QToolButton#SagaInspectorFindReferences:hover { border-color: {lineStrong}; }
+QToolButton#SagaInspectorFindReferences:disabled { color: {faint}; }
 
 QToolBar#SagaEditorWorkspaceToolbar { padding: 0 8px 0 4px; spacing: 0px; min-height: 48px; }
 QToolBar#SagaEditorWorkspaceToolbar::separator { margin: 14px 6px; }

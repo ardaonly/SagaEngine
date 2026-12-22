@@ -760,6 +760,16 @@ void EditorShell::RegisterDefaultPanels()
         m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);
         m_window->FocusPanel(codeBoxPanel->GetPanelId());
     });
+    inspectorPanel->SetFindReferencesHandler([this, codeBoxPanel](CSharpSourceDocument& script, const std::string& symbol)
+    {
+        codeBoxPanel->OpenScript(script);
+        if (m_window)
+        {
+            m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);
+            m_window->FocusPanel(codeBoxPanel->GetPanelId());
+        }
+        (void)codeBoxPanel->FindReferences(symbol);
+    });
     m_host->GetCommandRegistry().Register({"saga.command.script.analyze", "Analyze C#", "Script",
         [codeBoxPanel] { codeBoxPanel->Analyze(); }});
     m_host->GetCommandRegistry().Register({"saga.command.script.cancel", "Cancel Analysis", "Script",

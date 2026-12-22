@@ -14,6 +14,7 @@
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Scripting/BehaviorSettings.h"
+#include "SagaEditor/Scripting/CSharpOutline.h"
 #include "SagaEditor/Scripting/NewBehavior.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
@@ -49,6 +50,9 @@
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#include <filesystem>
+#include <system_error>
 #include <QWidget>
 
 #include <algorithm>
@@ -374,6 +378,7 @@ struct InspectorPanel::Impl
     UndoRedoStack* journal = nullptr;
     std::function<void(CSharpSourceDocument&)> openScript;
     std::function<void(CSharpSourceDocument&, std::uint32_t)> openScriptLine;
+    std::function<void(CSharpSourceDocument&, const std::string&)> findReferences;
     SelectionSubscription selectionSubscription = kInvalidSelectionSubscription;
     SceneDocument* observedScene = nullptr;
     SceneDocument::ChangeSubscription sceneSubscription = SceneDocument::InvalidChangeSubscription;
@@ -935,6 +940,8 @@ struct InspectorPanel::Impl
         // Balanced shows a behavior's settings too, after its own fields, with
         // the link to its C# under them.
         if (detail == InspectorDetail::Standard && type == "BehaviorAttachment") AddBehaviorSettings(component);
+        // Full Control says where a behavior's code comes from, as its page does.
+        if (detail == InspectorDetail::Complete && type == "BehaviorAttachment") AddBehaviorSource(component);
         if (Quick()) AddRule();
     }
 
@@ -1051,6 +1058,82 @@ struct InspectorPanel::Impl
         }
         for (const auto& setting : settings) AddSettingRow(setting, moduleId, attachment, scope);
         if (!Quick()) AddSourceLink(moduleId, *script, settings);
+    }
+
+    /// Full Control's Source block under a behavior: its language and where
+    /// the file lives, how many objects in the scene run it, its file, and
+    /// Find references for the type it declares.
+    void AddBehaviorSource(const SceneComponentReadModel& component)
+    {
+        const auto moduleId = ParseComponent(component).value(QStringLiteral("behaviorModuleId"))
+                                  .toString().toStdString();
+        auto* script = FindBehaviorScript(moduleId);
+        if (!script) return;
+        auto* block = new QWidget(sceneGroup);
+        block->setObjectName(QStringLiteral("SagaInspectorSource"));
+        auto* layout = new QVBoxLayout(block);
+        layout->setContentsMargins(0, 10, 0, 4);
+        layout->setSpacing(6);
+        layout->addWidget(MakeKickerLabel(QStringLiteral("Source"), block));
+        const auto path = script->Snapshot().canonicalSourcePath;
+        bool inProject = false;
+        if (workspace && workspace->Project() && !workspace->Project()->rootPath.empty())
+        {
+            std::error_code error;
+            const auto relative = std::filesystem::relative(path, workspace->Project()->rootPath, error);
+            inProject = !error && !relative.empty() && *relative.begin() != "..";
+        }
+        auto* origin = new QLabel(QStringLiteral("C#  /  %1").arg(inProject ? QStringLiteral("Project")
+                                                                         : QStringLiteral("Package")), block);
+        origin->setObjectName(QStringLiteral("SagaInspectorSourceOrigin"));
+        origin->setStyleSheet(QStringLiteral("font-weight: 600;"));
+        origin->setToolTip(QString::fromStdString(path.generic_string()));
+        layout->addWidget(origin);
+        int users = 0;
+        for (const auto& entity : workspace->ActiveScene()->Entities())
+            for (const auto& other : entity.components)
+                if (other.type == "BehaviorAttachment" &&
+                    ParseComponent(other).value(QStringLiteral("behaviorModuleId")).toString().toStdString() == moduleId)
+                {
+                    ++users;
+                    break;
+                }
+        auto* attached = new QLabel(users == 1 ? QStringLiteral("Attached to 1 object")
+                                               : QStringLiteral("Attached to %1 objects").arg(users), block);
+        attached->setObjectName(QStringLiteral("SagaInspectorSourceUsers"));
+        SetStyleRole(attached, "muted");
+        layout->addWidget(attached);
+        auto* file = new QToolButton(block);
+        file->setObjectName(QStringLiteral("SagaInspectorSourceFile"));
+        file->setText(QString::fromStdString(path.filename().string()));
+        file->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        file->setAutoRaise(true);
+        file->setToolTip(QStringLiteral("Open the C# in the Code Box"));
+        BindThemedIcon(file, [file](const QIcon& icon) { file->setIcon(icon); }, EditorIcon::ScriptCSharp);
+        layout->addWidget(file, 0, Qt::AlignLeft);
+        // The type the file declares; the file's name when none is found.
+        std::string symbol = path.stem().string();
+        for (const auto& declared : ReadCSharpOutline(script->Text()))
+            if (declared.kind == CSharpSymbolKind::Type) { symbol = declared.name; break; }
+        auto* references = new QToolButton(block);
+        references->setObjectName(QStringLiteral("SagaInspectorFindReferences"));
+        references->setText(QStringLiteral("Find references"));
+        references->setToolTip(QStringLiteral("Where the code uses %1").arg(QString::fromStdString(symbol)));
+        references->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        references->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        references->setEnabled(static_cast<bool>(findReferences));
+        BindThemedIcon(references, [references](const QIcon& icon) { references->setIcon(icon); }, EditorIcon::Search,
+                       EditorIconSurface::Theme, EditorIconColor::Mono);
+        layout->addWidget(references);
+        QObject::connect(file, &QToolButton::clicked, block, [this, moduleId]
+        {
+            if (auto* found = FindBehaviorScript(moduleId); found && openScript) openScript(*found);
+        });
+        QObject::connect(references, &QToolButton::clicked, block, [this, moduleId, symbol]
+        {
+            if (auto* found = FindBehaviorScript(moduleId); found && findReferences) findReferences(*found, symbol);
+        });
+        sceneForm->addRow(block);
     }
 
     /// Under a behavior's settings in Balanced and Full Control: its C# file,
@@ -1789,6 +1872,11 @@ void InspectorPanel::SetOpenScriptHandler(std::function<void(CSharpSourceDocumen
 void InspectorPanel::SetOpenScriptLineHandler(std::function<void(CSharpSourceDocument&, std::uint32_t)> handler)
 {
     m_impl->openScriptLine = std::move(handler);
+}
+
+void InspectorPanel::SetFindReferencesHandler(std::function<void(CSharpSourceDocument&, const std::string&)> handler)
+{
+    m_impl->findReferences = std::move(handler);
 }
 
 void InspectorPanel::SetShowRangeHandler(std::function<void(const std::string&, std::optional<float>)> handler)
