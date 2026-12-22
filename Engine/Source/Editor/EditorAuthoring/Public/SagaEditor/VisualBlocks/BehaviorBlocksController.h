@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace SagaEditor
@@ -24,6 +25,12 @@ struct BehaviorBlockSlot final
     std::string kind;
     std::string value;
     bool editable = false;
+    /// When the value's C# is a known value, such as Self.Position.Y, the
+    /// value block it reads as ("my height position"); empty otherwise.
+    /// Its words are w (a word) or value (a value inside it, as text).
+    std::string valueBlock;
+    bool valueCondition = false; ///< The value block is a condition, such as "Jump is pressed".
+    std::vector<std::pair<std::string, std::string>> valueWords; ///< (kind, text) pairs.
 };
 
 /// One piece of a block's header. kind is w (a word), slot (a value box;

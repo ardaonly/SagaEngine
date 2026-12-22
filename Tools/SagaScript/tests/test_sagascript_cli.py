@@ -16,6 +16,7 @@ from cli_suite.test_block_notes import TESTS as BLOCK_NOTES_TESTS
 from cli_suite.test_block_game import TESTS as BLOCK_GAME_TESTS
 from cli_suite.test_block_everyday import TESTS as BLOCK_EVERYDAY_TESTS
 from cli_suite.test_block_families import TESTS as BLOCK_FAMILY_TESTS
+from cli_suite.test_block_values import TESTS as BLOCK_VALUE_TESTS
 
 TESTS = (
     *WORKER_PROTOCOL_TESTS,
@@ -26,6 +27,7 @@ TESTS = (
     *BLOCK_GAME_TESTS,
     *BLOCK_EVERYDAY_TESTS,
     *BLOCK_FAMILY_TESTS,
+    *BLOCK_VALUE_TESTS,
     *ANALYSIS_TESTS,
     *PROJECTION_TESTS,
     *BLOCK_OPERATION_TESTS,

@@ -426,7 +426,11 @@ internal static partial class BehaviorBlocks
 
     /// <summary>One value box: the node it shows and the node an edit replaces.</summary>
     private sealed record Slot(string Name, BlockSlotKind Kind, ExpressionSyntax Node, SyntaxNode EditTarget,
-        string Value, bool Editable);
+        string Value, bool Editable)
+    {
+        /// <summary>The value block this box's C# reads as, if any: its id, whether it is a condition, its words.</summary>
+        public (string Id, bool Condition, List<Token> Words)? Block { get; init; }
+    }
 
     /// <summary>A body a block holds: an if's then and else, a loop's body.</summary>
     private sealed record Body(string Key, string Label, StatementSyntax Statement);
@@ -880,7 +884,10 @@ internal static partial class BehaviorBlocks
             }
         }
         description.Words.Add(new Token("slot", value, description.Slots.Count));
-        description.Slots.Add(new Slot(name, kind, node, target, value, editable));
+        description.Slots.Add(new Slot(name, kind, node, target, value, editable)
+        {
+            Block = kind == BlockSlotKind.Expression ? DescribeValue(node) : null,
+        });
     }
 
     /// <summary>The plain value a typed box shows, and the node an edit replaces; null when it is not one.</summary>
@@ -1294,13 +1301,24 @@ internal static partial class BehaviorBlocks
     {
         var slots = new JsonArray();
         foreach (var slot in description.Slots)
-            slots.Add(new JsonObject
+        {
+            var json = new JsonObject
             {
                 ["name"] = slot.Name,
                 ["kind"] = slot.Kind.ToString(),
                 ["value"] = slot.Value,
                 ["editable"] = slot.Editable,
-            });
+            };
+            // A box whose C# is a known value reads as that value block.
+            if (slot.Block is { } block)
+                json["block"] = new JsonObject
+                {
+                    ["templateId"] = block.Id,
+                    ["condition"] = block.Condition,
+                    ["words"] = TokensJson(block.Words),
+                };
+            slots.Add(json);
+        }
         return slots;
     }
 

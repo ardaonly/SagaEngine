@@ -885,3 +885,34 @@ TEST(BehaviorBlocksCanvasTests, OneBlockForOneJobPicksHowItWorksByItsWord)
     EXPECT_EQ(applied[0].blockId, "Lab/OnUpdate/0");
     EXPECT_EQ(applied[0].templateId, "control.if-held");
 }
+
+TEST(BehaviorBlocksCanvasTests, AValueBoxReadsAsItsValueBlockUntilItIsEdited)
+{
+    (void)Application();
+    std::string projection(kFamilyProjection);
+    // The action box holds Self.Position.Y, which reads as "my height position".
+    const std::string plain = R"({"name": "action", "kind": "Text", "value": "Jump", "editable": true})";
+    const auto at = projection.find(plain);
+    ASSERT_NE(at, std::string::npos);
+    projection.replace(at, plain.size(),
+        R"({"name": "action", "kind": "Expression", "value": "Self.Position.Y", "editable": true,)"
+        R"( "block": {"templateId": "value.my-y", "condition": false,)"
+        R"( "words": [{"t": "w", "x": "my height position"}]}})");
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetOperationHandler([](const SagaEditor::BehaviorBlockOperation&) { return std::string{}; });
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(projection));
+    canvas.show();
+
+    auto* value = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.value"));
+    ASSERT_NE(value, nullptr);
+    EXPECT_EQ(value->text(), QStringLiteral("my height position"));
+    EXPECT_TRUE(value->toolTip().contains(QStringLiteral("Self.Position.Y")));
+    auto* line = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Lab/OnUpdate/0.0"));
+    ASSERT_NE(line, nullptr);
+    EXPECT_FALSE(line->isVisible()) << "the C# waits behind the value block";
+    value->click();
+    EXPECT_TRUE(line->isVisible()) << "choosing the value block opens its C#";
+    EXPECT_FALSE(value->isVisible());
+    EXPECT_EQ(line->text(), QStringLiteral("Self.Position.Y"));
+}

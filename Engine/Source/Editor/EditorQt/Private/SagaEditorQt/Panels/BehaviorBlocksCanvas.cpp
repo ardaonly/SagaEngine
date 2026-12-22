@@ -2125,6 +2125,44 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
             { if (guard) guard->setText(QString::fromStdString(*previous)); });
         });
         layout->addWidget(line);
+        // A value whose C# is a known value reads as that value block, round
+        // for a value and square for a condition; choosing it opens its C#.
+        if (!slot.valueWords.empty() && theme_ != BlockTheme::CodeLine)
+        {
+            QStringList words;
+            for (const auto& [kind, text] : slot.valueWords)
+                words << (kind == "value" ? QStringLiteral("[%1]").arg(QString::fromStdString(text))
+                                          : QString::fromStdString(text));
+            auto* value = new QToolButton(box);
+            value->setObjectName(QStringLiteral("saga.blocks.value"));
+            value->setProperty("sagaValueBlock", QString::fromStdString(slot.valueBlock));
+            value->setText(words.join(QLatin1Char(' ')));
+            value->setFont(SansFont(12, slot.valueCondition ? 700 : 500));
+            value->setCursor(Qt::IBeamCursor);
+            value->setToolTip(QStringLiteral("In C#: %1\nClick to edit it").arg(QString::fromStdString(slot.value)));
+            value->setStyleSheet(colorStyle);
+            boxStyle.replace(QRegularExpression(QStringLiteral("border-radius: \\d+px")),
+                slot.valueCondition ? QStringLiteral("border-radius: 2px") : QStringLiteral("border-radius: 9px"));
+            box->setStyleSheet(boxStyle);
+            line->hide();
+            layout->addWidget(value);
+            QPointer<QToolButton> shown(value);
+            QObject::connect(value, &QToolButton::clicked, this, [guard, shown]
+            {
+                if (!guard || !shown) return;
+                shown->hide();
+                guard->show();
+                guard->setFocus();
+                guard->selectAll();
+            });
+            QObject::connect(line, &QLineEdit::editingFinished, this, [guard, shown, previous]
+            {
+                // Left as it was: the box reads as its value block again.
+                if (!guard || !shown || guard->text().toStdString() != *previous) return;
+                guard->hide();
+                shown->show();
+            });
+        }
     }
     if (quoted) addQuote("\xE2\x80\x9D", "\"");
     return box;

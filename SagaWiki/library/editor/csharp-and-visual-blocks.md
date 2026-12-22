@@ -381,6 +381,14 @@ method "When Jump happens", and each of the behavior's own methods as
   the values stay in their boxes, and an if keeps the blocks inside it and
   its otherwise part. Picking "then, otherwise" adds an empty otherwise
   part (`else { }`); picking "then" takes it away only while it is empty.
+- Value blocks: a box whose C# is a known value reads as that value, as a
+  round block ("my height position" for `Self.Position.Y`, "distance to
+  Player" for `DistanceTo("Player")`, "Score rounded down" for
+  `MathF.Floor(Score)`), and a condition as a square one ("Jump is pressed"
+  for `Input.IsPressed("Jump")`, "I am shown" for `Self.Visible`). A value
+  inside it shows in brackets. Choosing the value block opens its C# in the
+  box, and editing it edits that C#; a sum or anything else that is not one
+  known value keeps showing its C#.
 - Blocks read as sentences: their first word starts with a capital, as in
   "When Jump is pressed" or "Move up 2 meters"; the C# is not changed.
 - Anything else still shows its C# in a block, so nothing is hidden.
