@@ -16,6 +16,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMimeData>
+#include <QDropEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSplitter>
@@ -973,6 +975,63 @@ TEST(BehaviorBlocksCanvasTests, AValueBoxOffersValueBlocksInItsMenu)
     EXPECT_EQ(applied[0].kind, "setSlot");
     EXPECT_EQ(applied[0].value, "Input.IsPressed(\"Jump\")");
     values->parentWidget()->close();
+}
+
+TEST(BehaviorBlocksCanvasTests, AValueBlockDraggedFromThePaletteFillsAValueBox)
+{
+    (void)Application();
+    std::string projection(kProjection);
+    const auto end = projection.rfind('}');
+    projection.insert(end, R"json(, "values": [
+      {"templateId": "value.pressed", "category": "Control", "label": "{action} is pressed",
+       "code": "Input.IsPressed(\"Jump\")", "condition": true,
+       "words": [{"t": "value", "x": "Jump"}, {"t": "w", "x": "is pressed"}]}])json");
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(projection));
+
+    // The palette lists the value block under the blocks, ready to drag.
+    auto* pill = Find<QLabel>(canvas, QStringLiteral("saga.blocks.palette.value.value.pressed"));
+    ASSERT_NE(pill, nullptr);
+    EXPECT_EQ(pill->text(), QStringLiteral("[Jump] is pressed"));
+    EXPECT_TRUE(pill->toolTip().contains(QStringLiteral("Input.IsPressed")));
+
+    auto* condition = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/2.0"));
+    ASSERT_NE(condition, nullptr);
+    auto* box = condition->parentWidget();
+    ASSERT_TRUE(box->acceptDrops());
+
+    // A block from the palette is not a value: the box leaves it to the block
+    // around it, and does not light up.
+    const auto resting = box->styleSheet();
+    QMimeData block;
+    block.setData(QStringLiteral("application/x-saga-block-template"), QByteArray("game.say"));
+    QDragEnterEvent passed(QPoint(2, 2), Qt::CopyAction, &block, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(box, &passed);
+    EXPECT_EQ(box->styleSheet(), resting);
+
+    // A value block dropped on the box, or on its typing box, fills it.
+    QMimeData value;
+    value.setData(QStringLiteral("application/x-saga-value-block"), QByteArray("Input.IsPressed(\"Jump\")"));
+    QDragEnterEvent enter(QPoint(2, 2), Qt::CopyAction, &value, Qt::LeftButton, Qt::NoModifier);
+    enter.ignore();
+    QCoreApplication::sendEvent(condition, &enter);
+    EXPECT_TRUE(enter.isAccepted());
+    EXPECT_TRUE(box->styleSheet().contains(QStringLiteral("dashed")));
+    QDropEvent drop(QPointF(2, 2), Qt::CopyAction, &value, Qt::LeftButton, Qt::NoModifier);
+    drop.ignore();
+    QCoreApplication::sendEvent(box, &drop);
+    EXPECT_TRUE(drop.isAccepted());
+    EXPECT_EQ(box->styleSheet(), resting);
+    for (int i = 0; i < 3; ++i) QCoreApplication::processEvents();
+    ASSERT_EQ(applied.size(), 1u);
+    EXPECT_EQ(applied[0].kind, "setSlot");
+    EXPECT_EQ(applied[0].blockId, "Door/OnUpdate/2");
+    EXPECT_EQ(applied[0].slot, 0);
+    EXPECT_EQ(applied[0].value, "Input.IsPressed(\"Jump\")");
 }
 
 TEST(BehaviorBlocksCanvasTests, ATextInsideAValueBlockIsTypedInPlace)

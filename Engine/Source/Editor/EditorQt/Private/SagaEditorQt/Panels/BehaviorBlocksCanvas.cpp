@@ -59,6 +59,8 @@ namespace
 {
 constexpr const char* kTemplateMime = "application/x-saga-block-template";
 constexpr const char* kBlockMime = "application/x-saga-block-id";
+/// A value block dragged from the palette carries the C# it writes.
+constexpr const char* kValueMime = "application/x-saga-value-block";
 
 // The categories and their colors in each look. "Detect" asks about the
 // world (distance, keys, the clock), "Math" works a value out and "Lists"
@@ -783,6 +785,108 @@ private:
     Look look_;
     QString templateId_;
     QPoint pressed_;
+};
+
+/// A value block in the palette: drag it onto a value box to use it there.
+class PaletteValue final : public QLabel
+{
+public:
+    PaletteValue(QWidget* parent, const QString& text, QString code)
+        : QLabel(text, parent), code_(std::move(code))
+    {
+        setTextFormat(Qt::PlainText);
+        setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+        setCursor(Qt::OpenHandCursor);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton) pressed_ = event->position().toPoint();
+        QLabel::mousePressEvent(event);
+    }
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (!(event->buttons() & Qt::LeftButton) ||
+            (event->position().toPoint() - pressed_).manhattanLength() < QApplication::startDragDistance())
+            return QLabel::mouseMoveEvent(event);
+        StartDrag(*this, kValueMime, code_, Qt::CopyAction);
+    }
+
+private:
+    QString code_;
+    QPoint pressed_;
+};
+
+/// Lets a value box take a value block dropped on it. It watches the box and
+/// the typing boxes inside it, which would otherwise keep the drop to themselves.
+class ValueDropTarget final : public QObject
+{
+public:
+    ValueDropTarget(QFrame* box, QColor accent, std::function<void(const std::string&)> drop)
+        : QObject(box), box_(box), accent_(std::move(accent)), drop_(std::move(drop))
+    {
+        box->setAcceptDrops(true);
+        box->setProperty("sagaValueDrop", true);
+        box->installEventFilter(this);
+    }
+
+    void Watch(QWidget& widget) { widget.installEventFilter(this); }
+
+protected:
+    bool eventFilter(QObject*, QEvent* event) override
+    {
+        switch (event->type())
+        {
+        case QEvent::DragEnter:
+        case QEvent::DragMove:
+        {
+            auto* drag = static_cast<QDragMoveEvent*>(event);
+            if (!drag->mimeData()->hasFormat(kValueMime)) return false;
+            drag->acceptProposedAction();
+            SetHover(true);
+            return true;
+        }
+        case QEvent::DragLeave:
+            SetHover(false);
+            return false;
+        case QEvent::Drop:
+        {
+            auto* drop = static_cast<QDropEvent*>(event);
+            if (!drop->mimeData()->hasFormat(kValueMime)) return false;
+            SetHover(false);
+            drop->acceptProposedAction();
+            DeferDrop(*box_, [handler = drop_](const QMimeData& mime)
+            { handler(QString::fromUtf8(mime.data(kValueMime)).toStdString()); }, *drop->mimeData());
+            return true;
+        }
+        default:
+            return false;
+        }
+    }
+
+private:
+    void SetHover(bool hover)
+    {
+        if (hover == hover_) return;
+        hover_ = hover;
+        if (hover)
+        {
+            resting_ = box_->styleSheet();
+            box_->setStyleSheet(resting_ + QStringLiteral(" QFrame#SagaSlotBox { border: 1px dashed %1; }")
+                                               .arg(accent_.name()));
+        }
+        else
+        {
+            box_->setStyleSheet(resting_);
+        }
+    }
+
+    QFrame* box_;
+    QColor accent_;
+    std::function<void(const std::string&)> drop_;
+    QString resting_;
+    bool hover_ = false;
 };
 
 /// The end of a list of blocks: drop a block here to add it last.
@@ -2035,6 +2139,7 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
         });
     };
     if (quoted) addQuote("\xE2\x80\x9C", "\"");
+    ValueDropTarget* valueDrop = nullptr;
     if (!slot.editable)
     {
         auto* value = new QLabel(QString::fromStdString(slot.value), box);
@@ -2129,8 +2234,14 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
         // first in a box that holds a condition. Text and names keep their own menu.
         if ((slot.kind == "Number" || slot.kind == "Rate" || slot.kind == "Expression") && !projection_.values.empty())
         {
+            // A value block dragged from the palette drops onto the box too.
+            valueDrop = new ValueDropTarget(box, ChromeFor(theme_).accent, [guard, commit, previous](const std::string& code)
+            {
+                if (guard) guard->setText(QString::fromStdString(code));
+                commit(code, [guard, previous] { if (guard) guard->setText(QString::fromStdString(*previous)); });
+            });
             line->setContextMenuPolicy(Qt::CustomContextMenu);
-            line->setToolTip(line->toolTip() + QStringLiteral("\nRight-click to use a value block"));
+            line->setToolTip(line->toolTip() + QStringLiteral("\nRight-click to use a value block, or drag one here"));
             const bool condition = slot.valueCondition || slot.name == "condition" || slot.name == "first" ||
                 slot.name == "second";
             QObject::connect(line, &QLineEdit::customContextMenuRequested, this,
@@ -2324,6 +2435,8 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
         }
     }
     if (quoted) addQuote("\xE2\x80\x9D", "\"");
+    if (valueDrop)
+        for (auto* typing : box->findChildren<QLineEdit*>()) valueDrop->Watch(*typing);
     return box;
 }
 
@@ -2501,6 +2614,41 @@ void BehaviorBlocksCanvas::BuildPalette()
     };
     for (const BehaviorBlockTemplate* entry : everyday)
         addEntry(*entry);
+
+    // Value blocks wait under the blocks: dragged onto a value box, one fills it.
+    bool valuesHeaded = false;
+    for (const auto& value : projection_.values)
+    {
+        const int valueCategory = CategoryOf(value.category);
+        QStringList words;
+        for (const auto& [kind, text] : value.words)
+            words << (kind == "value" ? QStringLiteral("[%1]").arg(QString::fromStdString(text))
+                                      : QString::fromStdString(text));
+        const auto text = words.join(QLatin1Char(' '));
+        if (!shows(valueCategory) || !(found(text) || found(QString::fromStdString(value.label)) ||
+                                         found(QString::fromStdString(value.code))))
+            continue;
+        anyShown = true;
+        if (!valuesHeaded)
+        {
+            auto* label = new QLabel(QStringLiteral("Values: drag one onto a box"), palette_);
+            label->setObjectName(QStringLiteral("SagaBlocksMuted"));
+            label->setFont(SansFont(11, 600));
+            label->setStyleSheet(QStringLiteral("color: %1; margin-top: 8px;").arg(chrome.muted.name()));
+            paletteLayout_->addWidget(label);
+            valuesHeaded = true;
+        }
+        const auto color = CategoryColor(theme_, valueCategory);
+        auto* pill = new PaletteValue(palette_,
+            theme_ == BlockTheme::CodeLine ? QString::fromStdString(value.code) : text, QString::fromStdString(value.code));
+        pill->setObjectName(QString::fromStdString("saga.blocks.palette.value." + value.templateId));
+        pill->setFont(theme_ == BlockTheme::CodeLine ? MonoFont(12) : SansFont(12, value.condition ? 700 : 500));
+        pill->setStyleSheet(QStringLiteral(
+            "QLabel { color: %1; background: transparent; border: 1px solid %1; border-radius: %2px; padding: 2px 8px; }")
+                                .arg(color.name(), value.condition ? QStringLiteral("2") : QStringLiteral("9")));
+        pill->setToolTip(QStringLiteral("In C#: %1\nDrag onto a value box").arg(QString::fromStdString(value.code)));
+        paletteLayout_->addWidget(pill, 0, Qt::AlignLeft);
+    }
     if (!anyShown && !paletteFilter_.isEmpty())
     {
         auto* none = new QLabel(QStringLiteral("No block matches \u201C%1\u201D.").arg(paletteFilter_), palette_);

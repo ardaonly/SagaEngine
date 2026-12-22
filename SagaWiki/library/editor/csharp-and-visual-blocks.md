@@ -396,7 +396,9 @@ method "When Jump happens", and each of the behavior's own methods as
   box, and editing it edits that C#; a sum or anything else that is not one
   known value keeps showing its C#. A value box's right-click menu has "Use a value
   block", which writes the chosen value block's C# in the box with its
-  starting values; a condition box lists the conditions first. Value blocks
+  starting values; a condition box lists the conditions first. The palette
+  lists the value blocks under the blocks, and dragging one onto a value box
+  does the same. Value blocks
   that differ by one word are one value block too, with that word picked
   from the list beside it: my side / height / depth position, rounded off /
   down / up, the smaller / larger of two values, and an action is pressed /
