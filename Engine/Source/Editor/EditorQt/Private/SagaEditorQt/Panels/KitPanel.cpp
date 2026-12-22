@@ -18,6 +18,7 @@
 #include "KitCardDelegate.h"
 
 #include <QAction>
+#include <QButtonGroup>
 #include <QBuffer>
 #include <QByteArray>
 #include <QComboBox>
@@ -32,6 +33,8 @@
 #include <QMenu>
 #include <QPixmap>
 #include <QPointer>
+#include <QRadioButton>
+#include <QStyle>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -39,6 +42,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <memory>
@@ -131,6 +135,75 @@ public:
 private:
     QListWidget* cards_;
 };
+
+/// Under the scene the Kit is a wide strip, so the asset preview sits beside
+/// the cards in three columns. In a tall column it stands under them, one
+/// part above the next, as in the editor design.
+class KitPreviewWatcher final : public QObject
+{
+public:
+    KitPreviewWatcher(QWidget* kit, QBoxLayout* body, QBoxLayout* preview)
+        : QObject(kit), kit_(kit), body_(body), preview_(preview) {}
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Resize)
+        {
+            const bool tall = kit_->height() > kit_->width();
+            body_->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+            preview_->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QWidget* kit_;
+    QBoxLayout* body_;
+    QBoxLayout* preview_;
+};
+
+/// A click anywhere on a choice's frame picks it, as on its round button.
+class KitChoiceClicks final : public QObject
+{
+public:
+    KitChoiceClicks(QWidget* frame, QRadioButton* choice) : QObject(frame), choice_(choice) {}
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::MouseButtonRelease && choice_->isEnabled()) choice_->setChecked(true);
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QRadioButton* choice_;
+};
+
+/// "Arda Koyuncu  /  CC BY 4.0": who made it and its license, from the
+/// source's credit line ("Saga Assets by Arda Koyuncu, licensed under ...").
+std::string ShortCredit(const SagaAssetSource& source)
+{
+    std::string author = source.title;
+    if (const auto by = source.attribution.find(" by "); by != std::string::npos)
+    {
+        const auto start = by + 4;
+        const auto end = source.attribution.find_first_of(",(", start);
+        author = source.attribution.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        while (!author.empty() && author.back() == ' ') author.pop_back();
+    }
+    std::string license = source.license;
+    std::replace(license.begin(), license.end(), '-', ' ');
+    return license.empty() ? author : author + "  /  " + license;
+}
+
+/// "starter-arena.door-controller" reads "door controller".
+std::string BehaviorWords(const std::string& moduleId)
+{
+    const auto cut = moduleId.find_last_of("./");
+    auto words = cut == std::string::npos ? moduleId : moduleId.substr(cut + 1);
+    std::replace(words.begin(), words.end(), '-', ' ');
+    std::replace(words.begin(), words.end(), '_', ' ');
+    return words;
+}
 } // namespace
 
 struct KitPanel::Impl
@@ -142,7 +215,21 @@ struct KitPanel::Impl
     QListWidget* cards = nullptr;
     QLabel* notice = nullptr;
     QToolButton* save = nullptr;
-    QToolButton* addModel = nullptr;
+    // The asset preview: what a model is, and what choosing it does.
+    QFrame* preview = nullptr;
+    QLabel* previewPicture = nullptr;
+    QLabel* previewTitle = nullptr;
+    QLabel* previewKind = nullptr;
+    QLabel* previewCredit = nullptr;
+    QLabel* previewNote = nullptr;
+    QFrame* newChoice = nullptr;
+    QFrame* replaceChoice = nullptr;
+    QRadioButton* newButton = nullptr;
+    QRadioButton* replaceButton = nullptr;
+    QLabel* newText = nullptr;
+    QLabel* replaceText = nullptr;
+    QToolButton* placeModel = nullptr;
+    std::string previewedId;
     QToolButton* packages = nullptr;
     QLabel* caption = nullptr;
     QFrame* divider = nullptr;
@@ -228,11 +315,6 @@ struct KitPanel::Impl
         BindThemedIcon(save, [this](const QIcon& icon) { save->setIcon(icon); }, EditorIcon::Save,
                        EditorIconSurface::Theme, EditorIconColor::Mono);
         top->addWidget(save);
-        addModel = new QToolButton(widget);
-        addModel->setObjectName("SagaKitAddModel");
-        addModel->setText("Add to scene");
-        addModel->setToolTip("Keep this model in the project and place a copy at the scene origin.");
-        top->addWidget(addModel);
         search = new QLineEdit(widget);
         search->setObjectName("SagaKitSearch");
         search->setPlaceholderText("Search the Kit");
@@ -273,7 +355,13 @@ struct KitPanel::Impl
         cards->setFlow(QListView::LeftToRight);
         cards->installEventFilter(new KitWrapWatcher(cards));
         pages->addWidget(cards);
-        layout->addWidget(pages, 1);
+        auto* body = new QBoxLayout(QBoxLayout::LeftToRight);
+        body->setSpacing(12);
+        body->addWidget(pages, 1);
+        auto* parts = BuildPreview();
+        body->addWidget(preview);
+        layout->addLayout(body, 1);
+        widget->installEventFilter(new KitPreviewWatcher(widget, body, parts));
 
         notice = new QLabel(widget);
         notice->setObjectName("SagaKitNotice");
@@ -296,11 +384,8 @@ struct KitPanel::Impl
             if (!item) return;
             ShowMenu(item->data(kKeyRole).toString().toStdString(), cards->viewport()->mapToGlobal(at));
         });
-        QObject::connect(cards, &QListWidget::currentItemChanged, addModel, [this] { UpdateSave(); });
-        QObject::connect(addModel, &QToolButton::clicked, [this]
-        {
-            if (const auto* item = CurrentModel()) AddModel(item->id);
-        });
+        QObject::connect(cards, &QListWidget::currentItemChanged, preview, [this] { UpdateSave(); });
+        QObject::connect(placeModel, &QToolButton::clicked, [this] { UseModel(); });
         QObject::connect(save, &QToolButton::clicked, [this] { SaveSelected(); });
         QObject::connect(packages, &QToolButton::clicked, [this]
         { if (runCommand) runCommand("saga.command.view.packages"); });
@@ -320,6 +405,226 @@ struct KitPanel::Impl
             delete page;
         }
         else (void)objects.release(); // Its widget is already gone with the Kit's.
+    }
+
+    // ─── Asset preview ───────────────────────────────────────────────────────
+
+    QFrame* MakeChoice(const char* name, QRadioButton*& button, QLabel*& text)
+    {
+        auto* frame = new QFrame(preview);
+        frame->setObjectName(QStringLiteral("SagaKitPreviewChoice"));
+        auto* rows = new QVBoxLayout(frame);
+        rows->setContentsMargins(10, 8, 10, 8);
+        rows->setSpacing(2);
+        button = new QRadioButton(frame);
+        button->setObjectName(QString::fromLatin1(name));
+        rows->addWidget(button);
+        text = new QLabel(frame);
+        text->setObjectName(QString::fromLatin1(name) + QStringLiteral("Text"));
+        SetStyleRole(text, "muted");
+        text->setWordWrap(true);
+        text->setContentsMargins(22, 0, 0, 0);
+        rows->addWidget(text);
+        frame->installEventFilter(new KitChoiceClicks(frame, button));
+        text->installEventFilter(new KitChoiceClicks(text, button));
+        QObject::connect(button, &QRadioButton::toggled, frame, [this] { UpdatePreview(); });
+        return frame;
+    }
+
+    /// Builds the preview and returns the layout that holds its three parts.
+    QBoxLayout* BuildPreview()
+    {
+        preview = new QFrame(widget);
+        preview->setObjectName("SagaKitAssetPreview");
+        preview->setVisible(false);
+        auto* parts = new QBoxLayout(QBoxLayout::LeftToRight, preview);
+        parts->setContentsMargins(12, 0, 0, 0);
+        parts->setSpacing(14);
+
+        previewPicture = new QLabel(preview);
+        previewPicture->setObjectName("SagaKitPreviewPicture");
+        previewPicture->setAlignment(Qt::AlignCenter);
+        previewPicture->setFixedSize(132, 132);
+        parts->addWidget(previewPicture, 0, Qt::AlignTop);
+
+        auto* about = new QVBoxLayout();
+        about->setSpacing(4);
+        about->addWidget(MakeKickerLabel("Asset preview", preview));
+        previewTitle = new QLabel(preview);
+        previewTitle->setObjectName("SagaKitPreviewTitle");
+        about->addWidget(previewTitle);
+        previewKind = new QLabel(preview);
+        previewKind->setObjectName("SagaKitPreviewKind");
+        SetStyleRole(previewKind, "muted");
+        about->addWidget(previewKind);
+        about->addStretch(1);
+        previewCredit = new QLabel(preview);
+        previewCredit->setObjectName("SagaKitPreviewCredit");
+        SetStyleRole(previewCredit, "muted");
+        previewCredit->setWordWrap(true);
+        previewCredit->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        about->addWidget(previewCredit);
+        auto* aboutBox = new QWidget(preview);
+        aboutBox->setLayout(about);
+        aboutBox->setFixedWidth(180);
+        about->setContentsMargins(0, 0, 0, 0);
+        parts->addWidget(aboutBox);
+
+        auto* use = new QVBoxLayout();
+        use->setContentsMargins(0, 0, 0, 0);
+        use->setSpacing(6);
+        auto* heading = new QLabel("Use this model", preview);
+        heading->setObjectName("SagaKitPreviewUse");
+        use->addWidget(heading);
+        newChoice = MakeChoice("SagaKitPreviewNew", newButton, newText);
+        use->addWidget(newChoice);
+        replaceChoice = MakeChoice("SagaKitPreviewReplace", replaceButton, replaceText);
+        use->addWidget(replaceChoice);
+        // The two choices sit in frames of their own, so a group keeps one picked.
+        auto* choices = new QButtonGroup(preview);
+        choices->addButton(newButton);
+        choices->addButton(replaceButton);
+        newButton->setChecked(true);
+        previewNote = new QLabel(preview);
+        previewNote->setObjectName("SagaKitPreviewNote");
+        SetStyleRole(previewNote, "muted");
+        previewNote->setWordWrap(true);
+        use->addWidget(previewNote);
+        placeModel = new QToolButton(preview);
+        placeModel->setObjectName("SagaKitPlaceModel");
+        placeModel->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        placeModel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        SetButtonKind(placeModel, "primary");
+        BindThemedIcon(placeModel, [this](const QIcon& icon) { placeModel->setIcon(icon); }, EditorIcon::Add,
+                       EditorIconSurface::Inverse, EditorIconColor::Mono);
+        use->addWidget(placeModel);
+        use->addStretch(1);
+        auto* useBox = new QWidget(preview);
+        useBox->setLayout(use);
+        useBox->setFixedWidth(260);
+        parts->addWidget(useBox);
+        return parts;
+    }
+
+    /// The object a model can give its look to: the selected one, in a 3D
+    /// scene, when it already shows a model or shape.
+    const SceneEntityReadModel* LookTarget() const
+    {
+        const auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+        if (!scene || scene->Dimension() != SceneDimension::ThreeD) return nullptr;
+        const auto id = SelectedEntity();
+        const auto* entity = id.empty() ? nullptr : scene->FindEntity(id);
+        if (!entity) return nullptr;
+        for (const auto& component : entity->components)
+            if (component.type == "MeshRenderer") return entity;
+        return nullptr;
+    }
+
+    static std::string Named(const SceneEntityReadModel& entity)
+    {
+        return entity.name.empty() ? entity.entityId : entity.name;
+    }
+
+    /// "Keep its door controller behavior." from the object's behaviors.
+    static std::string KeepsText(const SceneEntityReadModel& entity)
+    {
+        std::vector<std::string> behaviors;
+        for (const auto& component : entity.components)
+        {
+            if (component.type != "BehaviorAttachment") continue;
+            // Canonical properties are compact JSON: "behaviorModuleId":"...".
+            const std::string key = "\"behaviorModuleId\":\"";
+            const auto& text = component.canonicalProperties;
+            const auto start = text.find(key);
+            const auto end = start == std::string::npos ? start : text.find('"', start + key.size());
+            behaviors.push_back(end == std::string::npos ? std::string{}
+                                : BehaviorWords(text.substr(start + key.size(), end - start - key.size())));
+        }
+        if (behaviors.empty()) return "Keep its place and size.";
+        if (behaviors.size() == 1 && !behaviors.front().empty())
+            return "Keep its " + behaviors.front() + " behavior.";
+        return "Keep its " + std::to_string(behaviors.size()) + " behaviors.";
+    }
+
+    void UpdatePreview()
+    {
+        const auto* item = CurrentModel();
+        preview->setVisible(item != nullptr);
+        if (!item) return;
+        const auto* catalog = Assets();
+        if (previewedId != item->id)
+        {
+            previewedId = item->id;
+            QPixmap picture;
+            const auto& model = item->models.front();
+            if (!model.preview.empty() && picture.load(QString::fromStdWString((catalog->root / model.preview).wstring())))
+                previewPicture->setPixmap(picture.scaled(previewPicture->size() - QSize(12, 12),
+                                                         Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            else previewPicture->setPixmap(MakeEditorIcon(EditorIcon::Model, EditorIconSurface::Theme,
+                                                          EditorIconColor::Category, 48).pixmap(48, 48));
+            previewTitle->setText(Q(item->title));
+            const auto* source = catalog->Source(item->source);
+            previewKind->setText((source ? Q(source->title) + QStringLiteral("  /  ") : QString()) +
+                                 QStringLiteral("3D model"));
+            previewCredit->setText(source ? Q(ShortCredit(*source)) : QString());
+            previewCredit->setToolTip(source ? Q("Keep this credit with your game: " + source->attribution)
+                                             : QString());
+        }
+
+        const auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+        const bool threeD = scene && scene->Dimension() == SceneDimension::ThreeD && journal;
+        const auto* target = LookTarget();
+        newButton->setText(QStringLiteral("Add a new object"));
+        newText->setText(Q("Place a new " + item->title + " with no behavior."));
+        newText->setToolTip(QStringLiteral("It starts in the middle of the scene. Move it from there."));
+        newButton->setEnabled(threeD);
+        replaceButton->setEnabled(target != nullptr);
+        if (target)
+        {
+            replaceButton->setText(Q("Replace " + Named(*target) + "'s appearance"));
+            replaceText->setText(Q(KeepsText(*target)));
+        }
+        else
+        {
+            replaceButton->setText(QStringLiteral("Replace an object's appearance"));
+            replaceText->setText(QStringLiteral("Select an object in the scene first."));
+            if (replaceButton->isChecked())
+            {
+                const QSignalBlocker keepNew(newButton);
+                const QSignalBlocker keepReplace(replaceButton);
+                newButton->setChecked(true);
+            }
+        }
+        const bool replacing = target && replaceButton->isChecked();
+        for (auto* choice : {newChoice, replaceChoice})
+        {
+            const bool chosen = threeD && (choice == replaceChoice ? replacing : !replacing);
+            if (choice->property("chosen").toBool() == chosen) continue;
+            choice->setProperty("chosen", chosen);
+            choice->style()->unpolish(choice);
+            choice->style()->polish(choice);
+        }
+        placeModel->setText(replacing ? Q("Change " + Named(*target) + "'s appearance")
+                                      : Q("Place " + item->title));
+        placeModel->setEnabled(threeD);
+        previewNote->setText(threeD ? QString()
+                                    : QStringLiteral("Open a 3D scene to use a model. A 2D scene uses pictures."));
+        previewNote->setVisible(!threeD);
+    }
+
+    void UseModel()
+    {
+        const auto* item = CurrentModel();
+        if (!item) return;
+        const auto* target = LookTarget();
+        if (!target || !replaceButton->isChecked())
+        {
+            AddModel(item->id);
+            return;
+        }
+        const auto placed = ReplaceSagaModelAppearance(*workspace, *journal, *Assets(), *item,
+                                                       target->entityId, DecodeModelPng);
+        ShowNotice(placed.entityId ? placed.note : placed.failure);
     }
 
     // ─── Sections ────────────────────────────────────────────────────────────
@@ -535,7 +840,7 @@ struct KitPanel::Impl
                 tip += " · " + parts.join(", ");
                 if (source) tip += "<br>" + Q(source->title).toHtmlEscaped() + ", " + Q(source->license);
                 if (!item->models.empty())
-                    tip += "<br>Choose Add to scene to place the model in a 3D scene.";
+                    tip += "<br>Select it to see how to use the model in a 3D scene.";
                 tip += "<br><i>Double-click to copy it into your project.</i>";
                 AddCard(Picture(*catalog, *item), item->title, "asset/" + item->id, tip,
                         parts.isEmpty() ? std::string{} : parts.front().toStdString());
@@ -555,7 +860,7 @@ struct KitPanel::Impl
 
     void UpdateSave()
     {
-        addModel->setVisible(CurrentModel() != nullptr);
+        UpdatePreview();
         const bool canSave = Current() != kAssetsTab && !SelectedEntity().empty();
         // Saving belongs to My Kit, where the saved parts show.
         save->setVisible(Current() == kMineTab);

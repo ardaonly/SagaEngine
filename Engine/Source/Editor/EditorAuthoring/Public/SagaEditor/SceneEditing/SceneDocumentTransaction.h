@@ -54,6 +54,9 @@ public:
     [[nodiscard]] bool SetComponentProperty(std::string entityId, std::string type,
                                             std::string property, std::string valueJson,
                                             std::string attachmentId = {});
+    /// One "Change Appearance" step, as SceneDocument::SetAppearance.
+    [[nodiscard]] bool SetAppearance(std::string entityId, std::string meshAssetId,
+                                     std::string materialAssetId);
 
 private:
     SceneDocument& document_;

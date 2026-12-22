@@ -128,6 +128,11 @@ public:
     [[nodiscard]] bool SetComponentProperty(std::string_view entityId, std::string_view type,
                                             std::string_view property, std::string_view valueJson,
                                             std::string_view attachmentId = {});
+    /// Gives an object another look in one change: its MeshRenderer shows
+    /// `meshAssetId` with `materialAssetId`. An object without one gets one.
+    /// Its place, size and behaviors stay as they are.
+    [[nodiscard]] bool SetAppearance(std::string_view entityId, std::string_view meshAssetId,
+                                     std::string_view materialAssetId);
     /// Makes the scene 2D or 3D in one change. Its cameras follow: in 2D a
     /// camera becomes orthographic and faces the X/Y plane from the front;
     /// in 3D it goes back to a perspective view. Objects keep their places.

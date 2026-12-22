@@ -1028,6 +1028,31 @@ bool SceneDocument::SetComponentProperty(std::string_view entityId, std::string_
     return false;
 }
 
+bool SceneDocument::SetAppearance(std::string_view entityId, std::string_view meshAssetId,
+                                  std::string_view materialAssetId)
+{
+    if (meshAssetId.empty() || materialAssetId.empty()) return false;
+    auto next = impl_->root;
+    auto* entity = FindEntityJson(next, entityId);
+    if (!entity) return false;
+    auto& components = (*entity)["components"];
+    Json* renderer = nullptr;
+    for (auto& component : components)
+        if (component.value("type", std::string{}) == "MeshRenderer") renderer = &component;
+    if (!renderer)
+    {
+        components.push_back({{"type", "MeshRenderer"}});
+        renderer = &components.back();
+    }
+    else if (renderer->value("meshAssetId", std::string{}) == meshAssetId &&
+             renderer->value("materialAssetId", std::string{}) == materialAssetId)
+        return false;
+    (*renderer)["meshAssetId"] = std::string(meshAssetId);
+    (*renderer)["materialAssetId"] = std::string(materialAssetId);
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
+    return RefreshReadModel();
+}
+
 DocumentSaveStatus SceneDocument::Save() { return impl_->text.Save(); }
 bool SceneDocument::Reload() { return impl_->text.Reload() && RefreshReadModel(); }
 DocumentExternalChangeState SceneDocument::CheckExternalChange() { return impl_->text.CheckExternalChange(); }

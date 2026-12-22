@@ -211,6 +211,14 @@ QToolButton#CodeBoxViewRelatedCode { color: {text}; border: 1px solid {line}; pa
 QToolButton#CodeBoxViewRelatedCode:hover, QToolButton#CodeBoxViewRelatedCode:checked { border-color: {text}; }
 QWidget#SagaKit QListWidget#SagaKitCards { background: {surface}; border: 0; }
 QToolButton#SagaKitPackages { color: {text}; }
+QFrame#SagaKitAssetPreview { border: 0; border-left: 1px solid {line}; }
+QLabel#SagaKitPreviewPicture { background: {background}; border: 1px solid {line}; }
+QLabel#SagaKitPreviewTitle { font-size: 18px; font-weight: 600; }
+QLabel#SagaKitPreviewUse { font-weight: 600; }
+QFrame#SagaKitPreviewChoice { border: 1px solid {line}; background: {surface}; }
+QFrame#SagaKitPreviewChoice[chosen="true"] { border-color: {accent}; background: {accentSoft}; }
+QFrame#SagaKitPreviewChoice QRadioButton { font-weight: 600; }
+QToolButton#SagaKitPlaceModel { padding: 7px 12px; }
 QWidget#SagaKit QListWidget#SagaHierarchyCards { background: {surface}; border: 0; }
 QTreeWidget#SagaHierarchyTree[sagaGrouped="true"] { border: 0; background: {surface}; outline: 0; }
 QTreeWidget#SagaHierarchyTree[sagaGrouped="true"]::item { padding: 4px 6px; border: 0; }

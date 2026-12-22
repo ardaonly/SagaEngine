@@ -3222,25 +3222,29 @@ TEST(QtAuthoringPanelsTests, KitPlacesPearlAsReusableUndoableGeometry)
     kit.OnInit();
     auto* cards = kit.Widget()->findChild<QListWidget*>("SagaKitCards");
     auto* tabs = kit.Widget()->findChild<QTabBar*>("SagaKitSections");
-    auto* add = kit.Widget()->findChild<QToolButton*>("SagaKitAddModel");
+    auto* preview = kit.Widget()->findChild<QFrame*>("SagaKitAssetPreview");
+    auto* add = kit.Widget()->findChild<QToolButton*>("SagaKitPlaceModel");
     auto* notice = kit.Widget()->findChild<QLabel*>("SagaKitNotice");
-    ASSERT_TRUE(cards && tabs && add && notice);
-    EXPECT_TRUE(add->isHidden());
+    ASSERT_TRUE(cards && tabs && preview && add && notice);
+    EXPECT_TRUE(preview->isHidden());
     tabs->setCurrentIndex(1);
     const auto pearl = cards->findItems(QStringLiteral("Pearl"), Qt::MatchExactly);
     ASSERT_EQ(pearl.size(), 1);
     cards->setCurrentItem(pearl.front());
-    ASSERT_FALSE(add->isHidden());
+    ASSERT_FALSE(preview->isHidden());
+    EXPECT_EQ(add->text(), QStringLiteral("Place Pearl"));
     auto* scene = fixture.workspace.ActiveScene();
     ASSERT_TRUE(scene);
     const auto count = scene->Entities().size();
     const auto sources = fixture.workspace.Project()->sources.size();
     const auto path = fixture.root / "Content" / "Models" / "saga.pearl" / "model.asset.json";
     ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::TwoD));
+    EXPECT_FALSE(add->isEnabled()) << "a 2D scene uses pictures";
     add->click();
     EXPECT_FALSE(fs::exists(path));
     EXPECT_EQ(scene->Entities().size(), count);
     ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::ThreeD));
+    EXPECT_TRUE(add->isEnabled());
     add->click();
     ASSERT_EQ(scene->Entities().size(), count + 1) << notice->text().toStdString();
     EXPECT_TRUE(notice->text().contains(QStringLiteral("CC BY 4.0")));
@@ -3272,6 +3276,87 @@ TEST(QtAuthoringPanelsTests, KitPlacesPearlAsReusableUndoableGeometry)
     EXPECT_EQ(scene->Entities().size(), count + 2);
     EXPECT_EQ(fs::file_size(path), 6u);
     EXPECT_TRUE(notice->text().contains(QStringLiteral("changed")));
+    kit.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, KitAssetPreviewGivesTheSelectedObjectAModelsLook)
+{
+    (void)Application();
+    Fixture fixture;
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_TRUE(scene);
+    ASSERT_TRUE(scene->AddComponent("door",
+        R"({"type":"MeshRenderer","meshAssetId":"saga.primitive.cube.mesh","materialAssetId":"saga.primitive.cube.material"})"));
+    ASSERT_TRUE(scene->AddComponent("door", R"({"type":"BehaviorAttachment","attachmentId":"attachment://door/door-controller",)"
+        R"("behaviorModuleId":"behavior://project/starter-arena.door-controller","enabled":true,)"
+        R"("instanceConfiguration":{},"requiredCapabilities":["World.Transform.ReadWrite"]})"));
+    ASSERT_TRUE(fixture.workspace.SaveAll());
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::KitPanel kit;
+    kit.SetDocumentWorkspace(&fixture.workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.SetBackpackFolder(fixture.root / "Backpack");
+    kit.SetSagaAssetsFolder(fs::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor" / "SagaAssets");
+    kit.OnInit();
+    auto* widget = kit.Widget();
+    auto* cards = widget->findChild<QListWidget*>("SagaKitCards");
+    auto* tabs = widget->findChild<QTabBar*>("SagaKitSections");
+    auto* preview = widget->findChild<QFrame*>("SagaKitAssetPreview");
+    auto* title = widget->findChild<QLabel*>("SagaKitPreviewTitle");
+    auto* kind = widget->findChild<QLabel*>("SagaKitPreviewKind");
+    auto* credit = widget->findChild<QLabel*>("SagaKitPreviewCredit");
+    auto* addNew = widget->findChild<QRadioButton*>("SagaKitPreviewNew");
+    auto* replace = widget->findChild<QRadioButton*>("SagaKitPreviewReplace");
+    auto* replaceText = widget->findChild<QLabel*>("SagaKitPreviewReplaceText");
+    auto* place = widget->findChild<QToolButton*>("SagaKitPlaceModel");
+    auto* notice = widget->findChild<QLabel*>("SagaKitNotice");
+    ASSERT_TRUE(cards && tabs && preview && title && kind && credit && addNew && replace && replaceText && place &&
+                notice);
+    tabs->setCurrentIndex(1);
+    const auto barrel = cards->findItems(QStringLiteral("Barrel"), Qt::MatchExactly);
+    ASSERT_EQ(barrel.size(), 1);
+    cards->setCurrentItem(barrel.front());
+    ASSERT_FALSE(preview->isHidden());
+    EXPECT_EQ(title->text(), QStringLiteral("Barrel"));
+    EXPECT_EQ(kind->text(), QStringLiteral("KayKit  /  3D model"));
+    EXPECT_EQ(credit->text(), QStringLiteral("Kay Lousberg  /  CC0 1.0"));
+    EXPECT_TRUE(credit->toolTip().contains(QStringLiteral("KayKit Prototype Bits")));
+    EXPECT_TRUE(addNew->isChecked());
+    EXPECT_FALSE(replace->isEnabled()) << "nothing is selected";
+    EXPECT_EQ(place->text(), QStringLiteral("Place Barrel"));
+
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    ASSERT_TRUE(replace->isEnabled());
+    EXPECT_EQ(replace->text(), QStringLiteral("Replace Door's appearance"));
+    EXPECT_EQ(replaceText->text(), QStringLiteral("Keep its door controller behavior."));
+    replace->setChecked(true);
+    EXPECT_FALSE(addNew->isChecked()) << "one choice at a time";
+    EXPECT_EQ(place->text(), QStringLiteral("Change Door's appearance"));
+    const auto count = scene->Entities().size();
+    place->click();
+    EXPECT_EQ(scene->Entities().size(), count) << "the door changes; nothing is added";
+    const auto look = [&]
+    {
+        for (const auto& component : scene->FindEntity("door")->components)
+            if (component.type == "MeshRenderer") return component.canonicalProperties;
+        return std::string{};
+    };
+    EXPECT_NE(look().find("kaykit.Barrel_A.mesh"), std::string::npos) << notice->text().toStdString();
+    EXPECT_NE(look().find("kaykit.Barrel_A.material"), std::string::npos);
+    EXPECT_TRUE(notice->text().startsWith(QStringLiteral("Door now looks like Barrel")));
+    EXPECT_EQ(std::count_if(scene->FindEntity("door")->components.begin(), scene->FindEntity("door")->components.end(),
+                            [](const auto& component) { return component.type == "BehaviorAttachment"; }), 1);
+    EXPECT_TRUE(fs::is_regular_file(fixture.root / "Content" / "Models" / "kaykit.Barrel_A" / "model.asset.json"));
+    journal.Undo();
+    EXPECT_NE(look().find("saga.primitive.cube.mesh"), std::string::npos) << "one step undoes the new look";
+
+    selection.ClearSelection();
+    EXPECT_FALSE(replace->isEnabled());
+    EXPECT_TRUE(addNew->isChecked()) << "with no object to change, the choice goes back to a new one";
+    tabs->setCurrentIndex(0);
+    EXPECT_TRUE(preview->isHidden());
     kit.OnShutdown();
 }
 

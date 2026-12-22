@@ -123,6 +123,16 @@ using SagaModelDecoder = std::optional<SagaModelImage> (*)(const std::vector<std
                                           const SagaAssetCatalog& catalog, const SagaAssetItem& item,
                                           SagaModelDecoder decodePng);
 
+/// Give an object in the active 3D scene the model's look, as one undoable
+/// step. The model's source is kept as PlaceSagaModel keeps it; the object
+/// keeps its place, size and behaviors. `entityId` is set on success.
+[[nodiscard]] KitPlacement ReplaceSagaModelAppearance(EditorDocumentWorkspace& workspace,
+                                                      UndoRedoStack& journal,
+                                                      const SagaAssetCatalog& catalog,
+                                                      const SagaAssetItem& item,
+                                                      const std::string& entityId,
+                                                      SagaModelDecoder decodePng);
+
 /// Which files of an asset to copy.
 enum class SagaAssetParts
 {

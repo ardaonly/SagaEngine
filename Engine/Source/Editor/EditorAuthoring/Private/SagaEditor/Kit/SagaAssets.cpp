@@ -4,6 +4,7 @@
 
 #include "SagaEditor/Kit/SagaAssets.h"
 
+#include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEngine/Resources/Formats/StaticModel.h"
 
@@ -404,31 +405,31 @@ std::vector<const SagaAssetItem*> SearchSagaAssets(const SagaAssetCatalog& catal
     return found;
 }
 
-KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
-                            const SagaAssetCatalog& catalog, const SagaAssetItem& item,
-                            SagaModelDecoder decodePng)
+namespace
 {
-    const auto* scene = workspace.ActiveScene();
-    if (!scene || scene->Dimension() != SceneDimension::ThreeD)
-        return {{}, {}, "Open a 3D scene to place a model."};
+/// Keeps the model's source in the project once, as PlaceSagaModel says.
+/// Empty on success, otherwise why it could not.
+std::string RegisterSagaModel(EditorDocumentWorkspace& workspace, const SagaAssetCatalog& catalog,
+                              const SagaAssetItem& item, SagaModelDecoder decodePng)
+{
     const auto* source = catalog.Source(item.source);
     if (!SafeId(item.id) || item.title.empty() || item.models.size() != 1 || !source ||
         source->license.empty() || source->attribution.empty())
-        return {{}, {}, "Expected one catalog model with its license and credit."};
+        return "Expected one catalog model with its license and credit.";
     const auto& entry = item.models.front();
     std::error_code error;
     const auto path = catalog.root / entry.file;
     if (!SafeRelative(entry.file) || !fs::is_regular_file(path, error) ||
         fs::file_size(path, error) > 32U * 1024U * 1024U || error)
-        return {{}, {}, "Expected a model file up to 32 MiB."};
+        return "Expected a model file up to 32 MiB.";
     const auto bytes = ReadBytes(path);
     if (!bytes || Sha256Hex(*bytes) != entry.sha256)
-        return {{}, {}, "The model does not match its catalog hash."};
+        return "The model does not match its catalog hash.";
 
     std::string problem;
     const auto model = SagaEngine::Resources::ImportStaticModel(
         std::vector<std::uint8_t>(bytes->begin(), bytes->end()), problem);
-    if (!model) return {{}, {}, problem};
+    if (!model) return problem;
     Json material = {{"shaderDependency", "renderer.solid"}, {"baseColor", model->baseColor},
                      {"metallic", model->metallic}, {"roughness", model->roughness}};
     if (!model->albedoPng.empty())
@@ -436,7 +437,7 @@ KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& j
         const auto image = decodePng ? decodePng(model->albedoPng) : std::nullopt;
         if (!image || !image->width || !image->height || image->width > 2048 || image->height > 2048 ||
             image->rgba8.size() != image->width * image->height * 4U)
-            return {{}, {}, "Expected a PNG texture up to 2048 by 2048 pixels."};
+            return "Expected a PNG texture up to 2048 by 2048 pixels.";
         material["albedo"] = {{"width", image->width}, {"height", image->height},
                               {"rgba8", Base64(image->rgba8)}};
     }
@@ -444,8 +445,20 @@ KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& j
         {"geometry", ModelGeometry(*model)}, {"material", std::move(material)},
         {"provenance", {{"license", source->license}, {"author", source->attribution},
                         {"origin", item.source + "/" + entry.file + " sha256:" + entry.sha256}}}};
-    problem = workspace.RegisterStaticModel(item.id, asset.dump());
-    if (!problem.empty()) return {{}, {}, problem};
+    return workspace.RegisterStaticModel(item.id, asset.dump());
+}
+} // namespace
+
+KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                            const SagaAssetCatalog& catalog, const SagaAssetItem& item,
+                            SagaModelDecoder decodePng)
+{
+    const auto* scene = workspace.ActiveScene();
+    if (!scene || scene->Dimension() != SceneDimension::ThreeD)
+        return {{}, {}, "Open a 3D scene to place a model."};
+    if (auto problem = RegisterSagaModel(workspace, catalog, item, decodePng); !problem.empty())
+        return {{}, {}, std::move(problem)};
+    const auto* source = catalog.Source(item.source);
 
     KitItem part;
     part.displayName = item.title;
@@ -457,6 +470,28 @@ KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& j
     auto result = PlaceKitItem(workspace, journal, part, std::nullopt);
     if (result.entityId) result.note += " Credit: " + source->attribution;
     else result.failure += " The model source stays in the project.";
+    return result;
+}
+
+KitPlacement ReplaceSagaModelAppearance(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                        const SagaAssetCatalog& catalog, const SagaAssetItem& item,
+                                        const std::string& entityId, SagaModelDecoder decodePng)
+{
+    auto* scene = workspace.ActiveScene();
+    if (!scene || scene->Dimension() != SceneDimension::ThreeD)
+        return {{}, {}, "Open a 3D scene to change an object's appearance."};
+    const auto* entity = scene->FindEntity(entityId);
+    if (!entity) return {{}, {}, "Select an object in the scene first."};
+    const auto name = entity->name.empty() ? entityId : entity->name;
+    if (auto problem = RegisterSagaModel(workspace, catalog, item, decodePng); !problem.empty())
+        return {{}, {}, std::move(problem)};
+    SceneDocumentTransaction edit(*scene, journal);
+    if (!edit.SetAppearance(entityId, item.id + ".mesh", item.id + ".material"))
+        return {{}, {}, name + " already looks like " + item.title + "."};
+    KitPlacement result;
+    result.entityId = entityId;
+    result.note = name + " now looks like " + item.title + " and keeps its behavior.";
+    if (const auto* source = catalog.Source(item.source)) result.note += " Credit: " + source->attribution;
     return result;
 }
 

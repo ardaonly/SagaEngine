@@ -262,6 +262,14 @@ bool SceneDocumentTransaction::SetComponentProperty(std::string entityId, std::s
         { return document_.SetComponentProperty(entityId, type, property, valueJson, attachmentId); });
 }
 
+bool SceneDocumentTransaction::SetAppearance(std::string entityId, std::string meshAssetId,
+                                             std::string materialAssetId)
+{
+    return PushMutation(journal_, document_, "Change Appearance",
+        [this, entityId, meshAssetId, materialAssetId]
+        { return document_.SetAppearance(entityId, meshAssetId, materialAssetId); });
+}
+
 SceneTransformDrag::SceneTransformDrag(SceneDocument& document, UndoRedoStack& journal,
                                        std::string entityId)
     : document_(document), journal_(journal), entityId_(std::move(entityId)) {}

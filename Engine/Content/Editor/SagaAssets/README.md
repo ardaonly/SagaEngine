@@ -18,10 +18,17 @@ Every file's SHA-256 is recorded in `catalog.json`.
 
 ## Place a 3D model
 
-Open a 3D scene, choose **Kit → Assets**, select a model such as Pearl
-and click **Add to scene**. The model appears selected at the origin.
-Move it with the gizmo and save the scene. Double-click still copies the
-original files without adding an object.
+Open a 3D scene, choose **Kit → Assets** and select a model such as
+Pearl. Its preview shows beside the cards, with its source and credit.
+Under **Use this model**, keep **Add a new object** and click
+**Place Pearl**. The model appears selected at the origin. Move it with
+the gizmo and save the scene. Double-click still copies the original
+files without adding an object.
+
+To give an object that is already in the scene this look, select the
+object first, choose **Replace <name>'s appearance** and click the
+button under it. The object keeps its place, size and behaviors; only
+its MeshRenderer changes, as one step that Undo takes back.
 
 The first placement saves a source at
 `Content/Models/<id>/model.asset.json` and registers it in the project.
