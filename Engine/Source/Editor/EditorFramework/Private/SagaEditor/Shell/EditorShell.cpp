@@ -778,6 +778,7 @@ void EditorShell::RegisterDefaultPanels()
     problems->SetDiagnosticsService(&m_host->GetEditorDiagnosticsService());
     problems->SetLocationActivated([this](const EditorDiagnosticLocation& location)
     { (void)ShowSourceLocation(location); });
+    problems->SetRetry([this] { (void)m_host->GetCommandDispatcher().Dispatch("saga.command.world.play"); });
     RegisterPanel(std::move(problems), UIDockArea::Bottom);
     auto packages = std::make_unique<PackagesPanel>();
     packages->SetCatalog(&m_host->GetPackageStateCatalog());
@@ -940,7 +941,13 @@ void EditorShell::SyncStatusBar(RuntimePlayState runtimeState, const SceneDocume
     const bool playing = runtimeState == RuntimePlayState::Running ||
         runtimeState == RuntimePlayState::Starting || runtimeState == RuntimePlayState::Preparing;
     const bool blocksPage = m_codeBoxPanel && m_codeBoxPanel->PresentedAsPage();
-    m_window->SetStatusHint(!scene ? std::string{} :
+    // Full Control sums up the code checks and the last run instead.
+    std::string summary;
+    if (scene && !playing && !blocksPage && m_activeAuthoringModeId == "full-control")
+        if (const auto* problems = dynamic_cast<const ProblemsPanel*>(FindPanel("saga.panel.problems")))
+            summary = ProblemSummary(problems->Counts(),
+                m_host->GetSagaScriptLanguageServiceSession().State() == LanguageServiceState::Ready);
+    m_window->SetStatusHint(!scene ? std::string{} : !summary.empty() ? summary :
         playing ? "F5  Stop" : blocksPage ? "Drag a block or use + to insert it" : "F5  Play");
 
     // While the game runs, the keys that play it, read once per Play from
@@ -1088,7 +1095,15 @@ void EditorShell::ReportPlayFailure()
     // The strip over the scene says it where the creator is looking, with
     // Try again and the run's log, so the Blocks page gives the scene back.
     if (m_codeBoxPanel && m_codeBoxPanel->PresentedAsPage()) LeaveBlocksPage();
-    if (auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")))
+    const auto log = snapshot.resultPath.empty() ? std::filesystem::path{}
+                                                 : snapshot.resultPath.parent_path() / "SagaRuntime.log";
+    auto* problems = dynamic_cast<ProblemsPanel*>(FindPanel("saga.panel.problems"));
+    if (problems) problems->SetRunLog(log);
+    // Full Control says it in Problems' Run tab, under the code, as its
+    // page does; the other modes say it over the scene.
+    const bool fullControl = m_activeAuthoringModeId == "full-control";
+    auto* viewport = fullControl ? nullptr : dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport"));
+    if (viewport)
     {
         std::string message = diagnostics.front().message;
         // The log has its own button; the sentence that names its folder goes.
@@ -1097,8 +1112,6 @@ void EditorShell::ReportPlayFailure()
         if (diagnostics.size() > 1)
             message += " (" + std::to_string(diagnostics.size() - 1) +
                 (diagnostics.size() == 2 ? " more problem" : " more problems") + " in Problems)";
-        const auto log = snapshot.resultPath.empty() ? std::filesystem::path{}
-                                                     : snapshot.resultPath.parent_path() / "SagaRuntime.log";
         viewport->ShowPlayProblem(message, log);
     }
     // Quick keeps the scene in view: the strip says why, and only a problem
@@ -1114,6 +1127,7 @@ void EditorShell::ReportPlayFailure()
         return;
     }
     ShowProblems(kPlayDiagnosticSource, std::move(diagnostics), "Play stopped");
+    if (fullControl && problems) problems->ShowRun();
 }
 
 void EditorShell::ShowProblems(const char* source, std::vector<DocumentDiagnostic> diagnostics,

@@ -159,6 +159,10 @@ QFrame[role="statusDivider"] { background: {line}; border: 0; }
 QLabel[role="keycap"] { color: {text}; background: {surface}; border: 1px solid {lineStrong}; padding: 0 5px; min-width: 10px; font-weight: 600; font-size: 11px; }
 QFrame[role="playProblem"] { background: {surface}; border: 0; border-bottom: 1px solid {line}; border-left: 3px solid #D92D20; }
 QLabel[role="playProblemTitle"] { color: {text}; font-weight: 600; }
+QFrame#SagaProblemsRunCard { background: {surface}; border: 1px solid {line}; border-left: 3px solid #D92D20; }
+QLabel#SagaProblemsRunCode { font-family: "JetBrains Mono"; font-size: 12px; }
+QToolButton#SagaProblemsOpenLog { color: {text}; border: 1px solid {line}; padding: 4px 10px; }
+QToolButton#SagaProblemsOpenLog:hover { border-color: {lineStrong}; }
 
 QToolBar#SagaEditorWorkspaceToolbar { padding: 0 8px 0 4px; spacing: 0px; min-height: 48px; }
 QToolBar#SagaEditorWorkspaceToolbar::separator { margin: 14px 6px; }

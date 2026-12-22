@@ -4,9 +4,15 @@
 
 #include "SagaEditor/Panels/ProblemsPanel.h"
 #include "SagaEditor/Diagnostics/IEditorDiagnosticsService.h"
+#include "SagaEditorQt/EditorIcons.h"
+#include "SagaEditorQt/EditorStyle.h"
 
 #include <QBrush>
+#include <QButtonGroup>
 #include <QColor>
+#include <QDesktopServices>
+#include <QFrame>
+#include <QGuiApplication>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -15,7 +21,9 @@
 #include <QString>
 #include <QThread>
 #include <QTreeWidget>
+#include <QToolButton>
 #include <QTreeWidgetItem>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -163,7 +171,59 @@ namespace
     return part.empty() ? "Saga" : part;
 }
 
+bool IsCSharpResource(const std::string& resource)
+{
+    return resource.size() > 3 && resource.compare(resource.size() - 3, 3, ".cs") == 0;
+}
+
+/// The heading of the Run tab's card, from what stopped the run.
+[[nodiscard]] QString RunHeading(const std::string& code)
+{
+    if (code.rfind("Play.Runtime.Startup", 0) == 0) return QStringLiteral("Game did not start");
+    if (code == "Play.Runtime.Crash") return QStringLiteral("Game closed unexpectedly");
+    if (code.rfind("Play.Runtime.", 0) == 0) return QStringLiteral("Game stopped");
+    if (code.rfind("Build.", 0) == 0) return QStringLiteral("Game was not built");
+    return QStringLiteral("Play stopped");
+}
 } // namespace
+
+ProblemGroup GroupOfProblem(const EditorDiagnostic& diagnostic)
+{
+    if (diagnostic.source == "editor.language-service" || IsCSharpResource(diagnostic.location.resource))
+        return ProblemGroup::CodeChecks;
+    if (diagnostic.source == "play" || diagnostic.source == "export") return ProblemGroup::Run;
+    return ProblemGroup::Other;
+}
+
+ProblemCounts CountProblems(const std::vector<EditorDiagnostic>& diagnostics)
+{
+    ProblemCounts counts;
+    for (const auto& diagnostic : diagnostics)
+    {
+        if (diagnostic.severity == EditorDiagnosticSeverity::Info) continue;
+        switch (GroupOfProblem(diagnostic))
+        {
+            case ProblemGroup::Run: ++counts.run; break;
+            case ProblemGroup::CodeChecks: ++counts.codeChecks; break;
+            case ProblemGroup::Other: ++counts.other; break;
+        }
+    }
+    return counts;
+}
+
+std::string ProblemSummary(const ProblemCounts& counts, bool codeChecked)
+{
+    std::string summary;
+    if (codeChecked)
+        summary = counts.codeChecks == 0 ? std::string("Code checks passed")
+                : std::to_string(counts.codeChecks) + (counts.codeChecks == 1 ? " code problem" : " code problems");
+    if (counts.run > 0)
+    {
+        if (!summary.empty()) summary += " \xC2\xB7 "; // a middle dot
+        summary += std::to_string(counts.run) + (counts.run == 1 ? " run error" : " run errors");
+    }
+    return summary;
+}
 
 ProblemRowText DescribeProblemRow(const EditorDiagnostic& diagnostic)
 {
@@ -200,6 +260,24 @@ struct ProblemsPanel::Impl
     QWidget* widget = nullptr;
     QLabel* summaryLabel = nullptr;
     QTreeWidget* tree = nullptr;
+    /// Full Control: Run, Code checks and Other as tabs over the list.
+    QWidget* groupTabs = nullptr;
+    QButtonGroup* groupButtons = nullptr;
+    QToolButton* runTab = nullptr;
+    QToolButton* codeTab = nullptr;
+    QToolButton* otherTab = nullptr;
+    ProblemGroup shownGroup = ProblemGroup::Run;
+    bool groupChosen = false; ///< The creator picked a tab; keep it.
+    /// Full Control's card over the Run tab: why the last run failed.
+    QFrame* runCard = nullptr;
+    QLabel* runHeading = nullptr;
+    QLabel* runMessage = nullptr;
+    QLabel* runCode = nullptr;
+    QLabel* runNote = nullptr;
+    QToolButton* openLog = nullptr;
+    QToolButton* retryButton = nullptr;
+    std::filesystem::path runLog;
+    std::function<void()> retry;
     QPushButton* clearButton = nullptr;
     IEditorDiagnosticsService* service = nullptr;
     EditorDiagnosticsSubscription subscription =
@@ -221,10 +299,93 @@ struct ProblemsPanel::Impl
         auto* header = new QHBoxLayout();
         summaryLabel = new QLabel("0 problems", widget);
         clearButton = new QPushButton("Clear", widget);
+        groupTabs = new QWidget(widget);
+        groupTabs->setObjectName(QStringLiteral("SagaProblemsGroups"));
+        auto* tabsRow = new QHBoxLayout(groupTabs);
+        tabsRow->setContentsMargins(6, 0, 0, 0);
+        tabsRow->setSpacing(20);
+        groupButtons = new QButtonGroup(groupTabs);
+        const auto makeTab = [this, tabsRow](const char* name, ProblemGroup group)
+        {
+            auto* tab = new QToolButton(groupTabs);
+            tab->setObjectName(QString::fromLatin1(name));
+            tab->setCheckable(true);
+            SetButtonKind(tab, "inspectorTab");
+            tabsRow->addWidget(tab);
+            groupButtons->addButton(tab, static_cast<int>(group));
+            return tab;
+        };
+        runTab = makeTab("SagaProblemsRunTab", ProblemGroup::Run);
+        codeTab = makeTab("SagaProblemsCodeTab", ProblemGroup::CodeChecks);
+        otherTab = makeTab("SagaProblemsOtherTab", ProblemGroup::Other);
+        runTab->setChecked(true);
+        groupTabs->hide();
+        QObject::connect(groupButtons, &QButtonGroup::idClicked, groupTabs, [this](int id)
+        {
+            groupChosen = true;
+            ShowGroup(static_cast<ProblemGroup>(id));
+        });
+        header->addWidget(groupTabs);
         header->addWidget(summaryLabel);
         header->addStretch();
         header->addWidget(clearButton);
         layout->addLayout(header);
+
+        runCard = new QFrame(widget);
+        runCard->setObjectName(QStringLiteral("SagaProblemsRunCard"));
+        runCard->setAttribute(Qt::WA_StyledBackground, true);
+        auto* card = new QHBoxLayout(runCard);
+        card->setContentsMargins(14, 12, 12, 12);
+        card->setSpacing(12);
+        auto* mark = new QLabel(runCard);
+        mark->setFixedSize(16, 16);
+        BindThemedIcon(mark, [mark](const QIcon& icon) { mark->setPixmap(icon.pixmap(16, 16)); },
+                       EditorIcon::Error, EditorIconSurface::Theme, EditorIconColor::Category);
+        card->addWidget(mark, 0, Qt::AlignTop);
+        auto* words = new QVBoxLayout();
+        words->setSpacing(3);
+        runHeading = new QLabel(runCard);
+        runHeading->setObjectName(QStringLiteral("SagaProblemsRunHeading"));
+        SetStyleRole(runHeading, "playProblemTitle");
+        words->addWidget(runHeading);
+        runMessage = new QLabel(runCard);
+        runMessage->setObjectName(QStringLiteral("SagaProblemsRunMessage"));
+        runMessage->setWordWrap(true);
+        runMessage->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        words->addWidget(runMessage);
+        runCode = new QLabel(runCard);
+        runCode->setObjectName(QStringLiteral("SagaProblemsRunCode"));
+        runCode->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        SetStyleRole(runCode, "muted");
+        words->addWidget(runCode);
+        runNote = new QLabel(runCard);
+        runNote->setObjectName(QStringLiteral("SagaProblemsRunNote"));
+        runNote->setWordWrap(true);
+        SetStyleRole(runNote, "muted");
+        words->addWidget(runNote);
+        card->addLayout(words, 1);
+        openLog = new QToolButton(runCard);
+        openLog->setObjectName(QStringLiteral("SagaProblemsOpenLog"));
+        openLog->setText(QStringLiteral("Open runtime log"));
+        openLog->setToolTip(QStringLiteral("What the game wrote while it tried to run"));
+        card->addWidget(openLog, 0, Qt::AlignTop);
+        retryButton = new QToolButton(runCard);
+        retryButton->setObjectName(QStringLiteral("SagaProblemsRetry"));
+        retryButton->setText(QStringLiteral("Retry"));
+        retryButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        SetButtonKind(retryButton, "primary");
+        BindThemedIcon(retryButton, [this](const QIcon& icon) { retryButton->setIcon(icon); }, EditorIcon::Play,
+                       EditorIconSurface::Inverse, EditorIconColor::Mono);
+        card->addWidget(retryButton, 0, Qt::AlignTop);
+        runCard->hide();
+        layout->addWidget(runCard);
+        QObject::connect(openLog, &QToolButton::clicked, runCard, [this]
+        {
+            // Headless runs (tests, CI) never open another program.
+            if (runLog.empty() || QGuiApplication::platformName() == QStringLiteral("offscreen")) return;
+            QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdWString(runLog.wstring())));
+        });
+        QObject::connect(retryButton, &QToolButton::clicked, runCard, [this] { if (retry) retry(); });
 
         tree = new QTreeWidget(widget);
         tree->setColumnCount(5);
@@ -367,6 +528,72 @@ struct ProblemsPanel::Impl
 
         summaryLabel->setText(SummaryText(diagnostics.size(), errors, warnings));
         clearButton->setEnabled(!diagnostics.empty());
+        ShowGroups();
+    }
+
+    /// Full Control's tabs with their counts; the other modes list every
+    /// problem under one summary.
+    void ShowGroups()
+    {
+        groupTabs->setVisible(technicalDetails);
+        summaryLabel->setVisible(!technicalDetails);
+        const auto counts = CountProblems(diagnostics);
+        runTab->setText(QStringLiteral("Run  %1").arg(counts.run));
+        codeTab->setText(QStringLiteral("Code checks  %1").arg(counts.codeChecks));
+        otherTab->setText(QStringLiteral("Other  %1").arg(counts.other));
+        std::size_t others = 0;
+        for (const auto& diagnostic : diagnostics)
+            if (GroupOfProblem(diagnostic) == ProblemGroup::Other) ++others;
+        otherTab->setVisible(others > 0 || shownGroup == ProblemGroup::Other);
+        if (!technicalDetails)
+        {
+            for (int row = 0; row < tree->topLevelItemCount(); ++row) tree->topLevelItem(row)->setHidden(false);
+            runCard->hide();
+            return;
+        }
+        // A new run failure comes forward; otherwise the tab with something
+        // in it, unless the creator picked one.
+        auto group = shownGroup;
+        if (!groupChosen)
+        {
+            std::size_t inGroup[3] = {0, 0, 0};
+            for (const auto& diagnostic : diagnostics) ++inGroup[static_cast<int>(GroupOfProblem(diagnostic))];
+            if (inGroup[0] > 0) group = ProblemGroup::Run;
+            else if (inGroup[1] > 0) group = ProblemGroup::CodeChecks;
+            else if (inGroup[2] > 0) group = ProblemGroup::Other;
+            else group = ProblemGroup::Run;
+        }
+        ShowGroup(group);
+    }
+
+    void ShowGroup(ProblemGroup group)
+    {
+        shownGroup = group;
+        if (auto* tab = groupButtons->button(static_cast<int>(group))) tab->setChecked(true);
+        const EditorDiagnostic* failure = nullptr;
+        for (std::size_t index = 0; index < diagnostics.size(); ++index)
+        {
+            const auto& diagnostic = diagnostics[index];
+            const bool shown = !technicalDetails || GroupOfProblem(diagnostic) == group;
+            if (auto* item = tree->topLevelItem(static_cast<int>(index))) item->setHidden(!shown);
+            if (shown && !failure && GroupOfProblem(diagnostic) == ProblemGroup::Run &&
+                diagnostic.severity == EditorDiagnosticSeverity::Error)
+                failure = &diagnostic;
+        }
+        const bool card = technicalDetails && group == ProblemGroup::Run && failure;
+        runCard->setVisible(card);
+        if (!card) return;
+        runHeading->setText(RunHeading(failure->code));
+        runMessage->setText(QString::fromStdString(DescribeProblemRow(*failure).message));
+        runCode->setText(QString::fromStdString(failure->code));
+        runCode->setVisible(!failure->code.empty());
+        // Said only when nothing in the C# is listed against it.
+        const auto counts = CountProblems(diagnostics);
+        runNote->setText(QStringLiteral("No code checks failed, so the cause is most likely in starting the game, not in your C#."));
+        runNote->setVisible(counts.codeChecks == 0 && failure->code.rfind("Play.Runtime.", 0) == 0);
+        std::error_code error;
+        openLog->setVisible(!runLog.empty() && std::filesystem::exists(runLog, error));
+        retryButton->setVisible(static_cast<bool>(retry));
     }
 };
 
@@ -429,6 +656,30 @@ void ProblemsPanel::SetTechnicalDetails(bool technicalDetails)
 {
     m_impl->technicalDetails = technicalDetails;
     m_impl->tree->setColumnHidden(4, !technicalDetails);
+    m_impl->ShowGroups();
+}
+
+ProblemCounts ProblemsPanel::Counts() const
+{
+    return CountProblems(m_impl->diagnostics);
+}
+
+void ProblemsPanel::SetRunLog(const std::filesystem::path& log)
+{
+    m_impl->runLog = log;
+    m_impl->ShowGroups();
+}
+
+void ProblemsPanel::SetRetry(std::function<void()> retry)
+{
+    m_impl->retry = std::move(retry);
+    m_impl->ShowGroups();
+}
+
+void ProblemsPanel::ShowRun()
+{
+    m_impl->groupChosen = false;
+    m_impl->ShowGroup(ProblemGroup::Run);
 }
 
 bool ProblemsPanel::TechnicalDetails() const noexcept

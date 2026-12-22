@@ -2809,6 +2809,101 @@ TEST(QtAuthoringPanelsTests, ProblemsSayWhatIsWrongWithoutEngineCodes)
     EXPECT_EQ(summary->text(), QStringLiteral("No problems"));
 }
 
+TEST(QtAuthoringPanelsTests, FullControlSplitsProblemsIntoRunAndCodeChecks)
+{
+    (void)Application();
+    using SagaEditor::EditorDiagnostic;
+    EditorDiagnostic startup;
+    startup.severity = SagaEditor::EditorDiagnosticSeverity::Error;
+    startup.source = "play";
+    startup.code = "Play.Runtime.StartupFailure";
+    startup.message = "The game could not start. SagaRuntime exited before it was ready.";
+    EditorDiagnostic packages;
+    packages.severity = SagaEditor::EditorDiagnosticSeverity::Error;
+    packages.source = "editor.packages";
+    packages.code = "Package.Lock.GraphMismatch";
+    packages.message = "The package list changed.";
+    EditorDiagnostic compile;
+    compile.severity = SagaEditor::EditorDiagnosticSeverity::Error;
+    compile.source = "play";
+    compile.code = "CS0103";
+    compile.message = "The name 'spead' does not exist in the current context";
+    compile.location.resource = "Scripts/OpeningDoor.cs";
+    compile.location.line = 19;
+    EXPECT_EQ(SagaEditor::GroupOfProblem(startup), SagaEditor::ProblemGroup::Run);
+    EXPECT_EQ(SagaEditor::GroupOfProblem(packages), SagaEditor::ProblemGroup::Other);
+    EXPECT_EQ(SagaEditor::GroupOfProblem(compile), SagaEditor::ProblemGroup::CodeChecks)
+        << "a C# error found by Play is still a problem in the code";
+
+    SagaEditor::ProblemCounts counts;
+    counts.run = 1;
+    EXPECT_EQ(SagaEditor::ProblemSummary(counts, true), "Code checks passed \xC2\xB7 1 run error");
+    EXPECT_EQ(SagaEditor::ProblemSummary(counts, false), "1 run error") << "no pass before the code was read";
+    counts = {};
+    counts.codeChecks = 2;
+    EXPECT_EQ(SagaEditor::ProblemSummary(counts, true), "2 code problems");
+    EXPECT_EQ(SagaEditor::ProblemSummary({}, false), "");
+
+    SagaEditor::ProblemsPanel panel;
+    int retried = 0;
+    panel.SetRetry([&retried] { ++retried; });
+    panel.SetDiagnostics({packages, startup});
+    auto* widget = panel.Widget();
+    auto* tree = widget->findChild<QTreeWidget*>(QStringLiteral("SagaProblemsList"));
+    auto* groups = widget->findChild<QWidget*>(QStringLiteral("SagaProblemsGroups"));
+    auto* run = widget->findChild<QToolButton*>(QStringLiteral("SagaProblemsRunTab"));
+    auto* code = widget->findChild<QToolButton*>(QStringLiteral("SagaProblemsCodeTab"));
+    auto* other = widget->findChild<QToolButton*>(QStringLiteral("SagaProblemsOtherTab"));
+    auto* card = widget->findChild<QWidget*>(QStringLiteral("SagaProblemsRunCard"));
+    auto* heading = widget->findChild<QLabel*>(QStringLiteral("SagaProblemsRunHeading"));
+    auto* note = widget->findChild<QLabel*>(QStringLiteral("SagaProblemsRunNote"));
+    auto* retry = widget->findChild<QToolButton*>(QStringLiteral("SagaProblemsRetry"));
+    auto* log = widget->findChild<QToolButton*>(QStringLiteral("SagaProblemsOpenLog"));
+    ASSERT_TRUE(tree && groups && run && code && other && card && heading && note && retry && log);
+    EXPECT_TRUE(groups->isHidden()) << "the simpler modes keep one list";
+    EXPECT_TRUE(card->isHidden());
+    EXPECT_FALSE(tree->topLevelItem(0)->isHidden());
+
+    panel.SetTechnicalDetails(true);
+    EXPECT_FALSE(groups->isHidden());
+    EXPECT_EQ(run->text(), QStringLiteral("Run  1"));
+    EXPECT_EQ(code->text(), QStringLiteral("Code checks  0"));
+    EXPECT_FALSE(other->isHidden());
+    EXPECT_TRUE(run->isChecked()) << "a run failure comes forward";
+    EXPECT_FALSE(card->isHidden());
+    EXPECT_EQ(heading->text(), QStringLiteral("Game did not start"));
+    EXPECT_FALSE(note->isHidden()) << "no code problem is listed against it";
+    EXPECT_TRUE(log->isHidden()) << "no log on disk";
+    EXPECT_TRUE(tree->topLevelItem(0)->isHidden()) << "the package problem is under Other";
+    EXPECT_FALSE(tree->topLevelItem(1)->isHidden());
+    retry->click();
+    EXPECT_EQ(retried, 1);
+
+    const auto logPath = fs::temp_directory_path() / "saga-problems-run.log";
+    { std::ofstream file(logPath); file << "log"; }
+    panel.SetRunLog(logPath);
+    EXPECT_FALSE(log->isHidden());
+    fs::remove(logPath);
+
+    code->click();
+    EXPECT_TRUE(card->isHidden());
+    EXPECT_TRUE(tree->topLevelItem(0)->isHidden());
+    EXPECT_TRUE(tree->topLevelItem(1)->isHidden());
+    // The creator's tab stays when the list changes; a new failure brings Run back.
+    panel.SetDiagnostics({packages, startup, compile});
+    EXPECT_TRUE(code->isChecked());
+    EXPECT_FALSE(tree->topLevelItem(2)->isHidden());
+    panel.ShowRun();
+    EXPECT_TRUE(run->isChecked());
+    EXPECT_FALSE(card->isHidden());
+    EXPECT_TRUE(note->isHidden()) << "a code problem is listed, so the note does not blame the start";
+
+    panel.SetTechnicalDetails(false);
+    EXPECT_TRUE(groups->isHidden());
+    EXPECT_TRUE(card->isHidden());
+    for (int row = 0; row < tree->topLevelItemCount(); ++row) EXPECT_FALSE(tree->topLevelItem(row)->isHidden());
+}
+
 TEST(QtAuthoringPanelsTests, HierarchyShowsWhatEachObjectReallySendsInPlay)
 {
     (void)Application();

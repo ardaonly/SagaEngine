@@ -10,6 +10,7 @@
 #include "SagaEditor/Panels/IPanel.h"
 
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -35,6 +36,34 @@ struct ProblemRowText
 };
 
 [[nodiscard]] ProblemRowText DescribeProblemRow(const EditorDiagnostic& diagnostic);
+
+// ─── Problem Groups ──────────────────────────────────────────────────────────
+
+/// Where Full Control lists a problem: Run for why the game did not start or
+/// stopped, Code checks for the C#, Other for packages, layout and the rest.
+enum class ProblemGroup
+{
+    Run,
+    CodeChecks,
+    Other,
+};
+
+[[nodiscard]] ProblemGroup GroupOfProblem(const EditorDiagnostic& diagnostic);
+
+struct ProblemCounts
+{
+    std::size_t run = 0;
+    std::size_t codeChecks = 0;
+    std::size_t other = 0;
+};
+
+[[nodiscard]] ProblemCounts CountProblems(const std::vector<EditorDiagnostic>& diagnostics);
+
+/// The status bar's summary in Full Control: "Code checks passed",
+/// "2 code problems", with " · 1 run error" after it when the game did not
+/// run. `codeChecked` says the code checks have read the code; until then
+/// only the run part is given, and nothing when there is none.
+[[nodiscard]] std::string ProblemSummary(const ProblemCounts& counts, bool codeChecked);
 
 // ─── Problems Panel ──────────────────────────────────────────────────────────
 
@@ -71,6 +100,16 @@ public:
     /// modes keep it in the tooltip.
     void SetTechnicalDetails(bool technicalDetails);
     [[nodiscard]] bool TechnicalDetails() const noexcept;
+
+    /// The counts by group of the problems shown now.
+    [[nodiscard]] ProblemCounts Counts() const;
+
+    /// Full Control's Run tab: why the last run failed, with Open runtime
+    /// log (when the log is on disk) and Retry, which calls `retry`.
+    void SetRunLog(const std::filesystem::path& log);
+    void SetRetry(std::function<void()> retry);
+    /// Brings the Run tab forward (Full Control).
+    void ShowRun();
 
 private:
     struct Impl;
