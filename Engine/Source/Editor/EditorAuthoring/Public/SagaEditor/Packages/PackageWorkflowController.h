@@ -103,6 +103,11 @@ public:
     [[nodiscard]] std::vector<PackageRecoveryInspection> InspectRecovery();
     [[nodiscard]] PackageWorkflowResult RetryRecovery(
         const std::filesystem::path& journalPath);
+    /// Where saved scripts use a module, changing nothing: the analysis a
+    /// removal runs, for a package's Usage page. Fails while another package
+    /// operation or review is active, and when packages need a refresh.
+    [[nodiscard]] PackageUsageAnalysis AnalyzeUsage(
+        const PackageWorkflowSelection& selection);
     void RequestCancellation() noexcept;
 
     [[nodiscard]] PackageWorkflowControllerSnapshot Snapshot() const;

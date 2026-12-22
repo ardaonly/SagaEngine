@@ -313,6 +313,9 @@ public:
         const std::function<PackageRefreshResult()>& refresh);
     [[nodiscard]] bool Active() const noexcept;
     [[nodiscard]] const std::vector<PackageTransactionReview>& History() const noexcept;
+    /// History before this index is applied; the rest was undone and can be
+    /// redone.
+    [[nodiscard]] std::size_t HistoryCursor() const noexcept { return historyCursor_; }
     [[nodiscard]] std::optional<PackageTransactionReview> UndoIntent() const;
     [[nodiscard]] std::optional<PackageTransactionReview> RedoIntent() const;
 

@@ -34,6 +34,8 @@
 
 #include <algorithm>
 #include <functional>
+#include <utility>
+#include <vector>
 
 namespace SagaEditor
 {
@@ -137,6 +139,16 @@ bool ReachesOut(const std::string& capability)
 
 constexpr int kDescriptionRole = Qt::UserRole + 1;
 constexpr int kKindRole = Qt::UserRole + 2;
+constexpr int kGroupRole = Qt::UserRole + 3; ///< A group's title row, as "Built in".
+
+/// Where a package comes from, as Full Control names its group.
+bool BuiltIn(const PackagesPanelRow& row) { return row.trust == "TrustedEngineDistribution"; }
+
+QString OriginName(const PackagesPanelRow& row)
+{
+    if (row.trust == "ProjectLocalData") return QStringLiteral("Project data");
+    return BuiltIn(row) ? QStringLiteral("Built in") : QStringLiteral("Project dependency");
+}
 
 QColor Mix(const QColor& a, const QColor& b, qreal t)
 {
@@ -151,8 +163,9 @@ class PackageRowDelegate final : public QStyledItemDelegate
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex&) const override
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
     {
+        if (index.data(kGroupRole).toBool()) return {option.rect.width(), option.fontMetrics.height() + 22};
         return {option.rect.width(), 2 * option.fontMetrics.height() + 26};
     }
 
@@ -165,6 +178,21 @@ public:
         const QColor accent = palette.color(QPalette::Link);
         const QColor muted = Mix(text, surface, 0.45);
         const QRect row = option.rect;
+        if (index.data(kGroupRole).toBool())
+        {
+            // A group's title, set like the page's other kickers.
+            painter->fillRect(row, surface);
+            QFont kicker = option.font;
+            kicker.setPixelSize(11);
+            kicker.setWeight(QFont::DemiBold);
+            kicker.setLetterSpacing(QFont::AbsoluteSpacing, 0.6);
+            painter->setFont(kicker);
+            painter->setPen(muted);
+            painter->drawText(row.adjusted(16, 10, -16, -2), Qt::AlignLeft | Qt::AlignVCenter,
+                              index.data(Qt::DisplayRole).toString().toUpper());
+            painter->restore();
+            return;
+        }
         const bool selected = option.state & QStyle::State_Selected;
         painter->fillRect(row, selected ? Mix(accent, surface, 0.88) : surface);
         if (selected) painter->fillRect(QRect(row.left(), row.top(), 3, row.height()), accent);
@@ -362,6 +390,22 @@ struct PackagesPanel::Impl
     QLabel* detailIcon = nullptr;
     QLabel* heading = nullptr;
     QLabel* version = nullptr;
+    QLabel* identity = nullptr; ///< Full Control: "com.saga.physics  /  Built in".
+    // Full Control's pages: Overview, Modules, Usage and History.
+    QTabBar* detailTabs = nullptr;
+    QWidget* overviewPage = nullptr;
+    QWidget* modulesPage = nullptr;
+    QTreeWidget* moduleList = nullptr;
+    QWidget* usagePage = nullptr;
+    QTreeWidget* usageList = nullptr;
+    QLabel* usageNote = nullptr;
+    QWidget* historyPage = nullptr;
+    QTreeWidget* historyList = nullptr;
+    QLabel* historyNote = nullptr;
+    /// What each module's usage read found, until the packages change.
+    std::vector<std::pair<PackageWorkflowSelection, PackageUsageAnalysis>> usageRead;
+    PackageWorkflowSelection usageFor;
+    QFutureWatcher<PackageUsageAnalysis>* usageWatcher = nullptr;
     QLabel* description = nullptr;
     QLabel* blocksKicker = nullptr;
     QLabel* blocksNote = nullptr;
@@ -510,7 +554,8 @@ struct PackagesPanel::Impl
         browser->setObjectName(QStringLiteral("PackageBrowser"));
         browser->setAccessibleName(QStringLiteral("Package modules"));
         browser->setIconSize(QSize(22, 22));
-        browser->setUniformItemSizes(true);
+        // Full Control puts a short title row above each group.
+        browser->setUniformItemSizes(false);
         browser->setFrameShape(QFrame::NoFrame);
         browser->setItemDelegate(new PackageRowDelegate(browser));
         listLayout->addWidget(browser, 1);
@@ -551,35 +596,58 @@ struct PackagesPanel::Impl
         change->setEnabled(false);
         titleRow->addWidget(change);
         right->addLayout(titleRow);
+        identity = new QLabel(preview);
+        identity->setObjectName(QStringLiteral("PackageIdentity"));
+        identity->setTextFormat(Qt::PlainText);
+        SetStyleRole(identity, "muted");
+        identity->hide();
+        right->addWidget(identity);
         description = new QLabel(preview);
         description->setObjectName(QStringLiteral("PackageDescription"));
         SetStyleRole(description, "muted");
         description->setWordWrap(true);
         description->setTextFormat(Qt::PlainText);
         right->addWidget(description);
-        const auto rule = [this, right]
+        const auto rule = [this](QVBoxLayout* into)
         {
             auto* line = new QFrame(preview);
             line->setObjectName(QStringLiteral("PackageRule"));
             line->setFixedHeight(1);
-            right->addWidget(line);
+            into->addWidget(line);
         };
-        rule();
+        // Full Control splits the details into pages, as in the editor design.
+        detailTabs = new QTabBar(preview);
+        detailTabs->setObjectName(QStringLiteral("PackageDetailTabs"));
+        detailTabs->setAccessibleName(QStringLiteral("Package pages"));
+        detailTabs->setDocumentMode(true);
+        detailTabs->setExpanding(false);
+        detailTabs->setDrawBase(false);
+        for (const auto* page : {"Overview", "Modules", "Usage", "History"})
+            detailTabs->addTab(QString::fromLatin1(page));
+        detailTabs->hide();
+        right->addWidget(detailTabs);
+        rule(right);
+        overviewPage = new QWidget(preview);
+        overviewPage->setObjectName(QStringLiteral("PackageOverviewPage"));
+        auto* overview = new QVBoxLayout(overviewPage);
+        overview->setContentsMargins(0, 0, 0, 0);
+        overview->setSpacing(10);
+        right->addWidget(overviewPage);
         blocksKicker = MakeKickerLabel({}, preview);
         blocksKicker->setObjectName(QStringLiteral("PackageBlocksKicker"));
-        right->addWidget(blocksKicker);
+        overview->addWidget(blocksKicker);
         blocks = new QWidget(preview);
         blocks->setObjectName(QStringLiteral("PackageBlocks"));
         auto* blockRows = new QVBoxLayout(blocks);
         blockRows->setContentsMargins(0, 0, 0, 0);
         blockRows->setSpacing(6);
-        right->addWidget(blocks);
+        overview->addWidget(blocks);
         blocksNote = new QLabel(QStringLiteral("Each one is C# you can call from a script, "
                                                "and a block in Quick and Balanced."), preview);
         blocksNote->setObjectName(QStringLiteral("PackageBlocksNote"));
         SetStyleRole(blocksNote, "muted");
         blocksNote->setWordWrap(true);
-        right->addWidget(blocksNote);
+        overview->addWidget(blocksNote);
         accessBox = new QWidget(preview);
         auto* accessRows = new QVBoxLayout(accessBox);
         accessRows->setContentsMargins(0, 8, 0, 0);
@@ -606,7 +674,7 @@ struct PackagesPanel::Impl
         SetStyleRole(accessNote, "muted");
         accessNote->setWordWrap(true);
         accessRows->addWidget(accessNote);
-        right->addWidget(accessBox);
+        overview->addWidget(accessBox);
         afterBox = new QWidget(preview);
         auto* afterRow = new QHBoxLayout(afterBox);
         afterRow->setContentsMargins(0, 8, 0, 0);
@@ -617,23 +685,25 @@ struct PackagesPanel::Impl
         afterPath = new QLabel(afterBox);
         afterPath->setObjectName(QStringLiteral("PackageAfterAdding"));
         afterRow->addWidget(afterPath, 1);
-        right->addWidget(afterBox);
-        BuildRemovalReview(right);
-        rule();
+        overview->addWidget(afterBox);
+        rule(overview);
         info = new QLabel(preview);
         info->setObjectName(QStringLiteral("PackageInfo"));
         SetStyleRole(info, "muted");
         info->setWordWrap(true);
         info->setTextFormat(Qt::PlainText);
         info->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        right->addWidget(info);
+        overview->addWidget(info);
+        BuildPages(right);
+        BuildRemovalReview(right);
         right->addStretch(1);
         scroll->setWidget(preview);
         split->addWidget(scroll);
         split->setStretchFactor(0, 0);
         split->setStretchFactor(1, 2);
         split->setStretchFactor(2, 3);
-        layout->addWidget(split, 1);
+        // The pages keep most of the height above Full Control's module table.
+        layout->addWidget(split, 3);
         QObject::connect(tabs, &QTabBar::currentChanged, widget, [this] { RebuildBrowser(); });
         QObject::connect(kinds, &QListWidget::currentRowChanged, widget, [this] { RebuildBrowser(); });
         QObject::connect(search, &QLineEdit::textChanged, widget,
@@ -715,12 +785,21 @@ struct PackagesPanel::Impl
             widget, [this]
             {
                 const auto result = watcher->result();
+                // A change to the packages can change what scripts use.
+                usageRead.clear();
                 Refresh();
                 if (result.review && controller &&
                     (result.status == PackageWorkflowStatus::Prepared ||
                      result.review->blocked))
                     ShowReview(*result.review);
             });
+        usageWatcher = new QFutureWatcher<PackageUsageAnalysis>(widget);
+        QObject::connect(usageWatcher, &QFutureWatcher<PackageUsageAnalysis>::finished, widget, [this]
+        {
+            StoreUsage(usageFor, usageWatcher->result());
+            Refresh();
+            UpdatePreview();
+        });
     }
 
     ~Impl()
@@ -806,44 +885,263 @@ struct PackagesPanel::Impl
         if (openSource && !path.empty()) openSource(path, row->data(0, Qt::UserRole + 1).toInt());
     }
 
-    void ShowRemoval(const PackageTransactionReview& review)
+    /// Lists each place a script uses the module, with Open beside it, and
+    /// returns how many scripts that is. Usages the analysis could not place
+    /// in a file stay listed as they were.
+    std::size_t FillUsage(QTreeWidget* table, const std::vector<PackageUsageLocation>& locations,
+                          const std::string& module, const std::vector<std::string>& unplaced)
     {
-        removalFor = {review.packageId, review.module};
-        usageTable->clear();
+        table->clear();
         std::vector<std::string> scripts;
-        for (const auto& location : review.usageLocations)
+        for (const auto& location : locations)
         {
             const auto file = location.sourcePath.filename().string();
             if (std::find(scripts.begin(), scripts.end(), location.sourcePath.generic_string()) == scripts.end())
                 scripts.push_back(location.sourcePath.generic_string());
-            auto* row = new QTreeWidgetItem(usageTable, {
+            auto* row = new QTreeWidgetItem(table, {
                 QString::fromStdString(file) + QStringLiteral("  /  ") + QString::number(location.startLine),
-                QString::fromStdString(location.module.empty() ? review.module : location.module),
+                QString::fromStdString(location.module.empty() ? module : location.module),
                 BlockName(location.apiId.empty() ? location.documentationId : location.apiId)});
             row->setData(0, Qt::UserRole, QString::fromStdString(location.sourcePath.generic_string()));
             row->setData(0, Qt::UserRole + 1, location.startLine);
             row->setToolTip(2, QString::fromStdString(location.documentationId));
-            auto* open = new QToolButton(usageTable);
+            auto* open = new QToolButton(table);
             open->setObjectName(QStringLiteral("PackageUsageOpen"));
             open->setText(QStringLiteral("Open"));
             SetButtonKind(open, "link");
             open->setEnabled(static_cast<bool>(openSource));
-            QObject::connect(open, &QToolButton::clicked, usageTable, [this, row] { OpenReference(row); });
-            usageTable->setItemWidget(row, 3, open);
+            QObject::connect(open, &QToolButton::clicked, table, [this, row] { OpenReference(row); });
+            table->setItemWidget(row, 3, open);
         }
-        // Usages the analysis could not place in a file stay listed as they were.
-        if (review.usageLocations.empty())
-            for (const auto& usage : review.usageImpact)
-                new QTreeWidgetItem(usageTable, {QString::fromStdString(usage), QString::fromStdString(review.module)});
-        const auto count = scripts.empty() ? review.usageImpact.size() : scripts.size();
+        if (locations.empty())
+            for (const auto& usage : unplaced)
+                new QTreeWidgetItem(table, {QString::fromStdString(usage), QString::fromStdString(module)});
+        FitRows(table, 3);
+        return scripts.empty() ? unplaced.size() : scripts.size();
+    }
+
+    /// A short table shows every row instead of scrolling.
+    static void FitRows(QTreeWidget* table, int sizedColumns)
+    {
+        for (int column = 0; column < sizedColumns; ++column) table->resizeColumnToContents(column);
+        const int rowsHeight = table->topLevelItemCount() * (table->fontMetrics().height() + 14);
+        table->setFixedHeight(table->header()->sizeHint().height() + rowsHeight + 4);
+    }
+
+    void ShowRemoval(const PackageTransactionReview& review)
+    {
+        removalFor = {review.packageId, review.module};
+        const auto count = FillUsage(usageTable, review.usageLocations, review.module, review.usageImpact);
+        // The review's analysis is fresh: Usage shows the same scripts.
+        PackageUsageAnalysis read;
+        read.passed = true;
+        read.locations = review.usageLocations;
+        if (review.usageLocations.empty()) read.usages = review.usageImpact;
+        StoreUsage(removalFor, std::move(read));
         const auto name = LookOf(review.packageId).name;
         removalTitle->setText(count == 1 ? QStringLiteral("1 script still uses ") + name
                                          : QStringLiteral("%1 scripts still use ").arg(count) + name);
         reviewReferences->setEnabled(openSource && !review.usageLocations.empty());
-        for (int column = 0; column < 3; ++column) usageTable->resizeColumnToContents(column);
-        const int rowsHeight = usageTable->topLevelItemCount() * (usageTable->fontMetrics().height() + 14);
-        usageTable->setFixedHeight(usageTable->header()->sizeHint().height() + rowsHeight + 4);
+        if (technicalDetails) detailTabs->setCurrentIndex(2);
         UpdatePreview();
+    }
+
+    void StoreUsage(const PackageWorkflowSelection& selection, PackageUsageAnalysis read)
+    {
+        for (auto& [module, known] : usageRead)
+            if (module == selection)
+            {
+                known = std::move(read);
+                return;
+            }
+        usageRead.emplace_back(selection, std::move(read));
+    }
+
+    [[nodiscard]] const PackageUsageAnalysis* UsageOf(const PackageWorkflowSelection& selection) const
+    {
+        for (const auto& [module, known] : usageRead)
+            if (module == selection) return &known;
+        return nullptr;
+    }
+
+    static QTreeWidget* MakeTable(QWidget* parent, const char* name, const QStringList& headers)
+    {
+        auto* table = new QTreeWidget(parent);
+        table->setObjectName(QString::fromLatin1(name));
+        table->setHeaderLabels(headers);
+        table->setRootIsDecorated(false);
+        table->setUniformRowHeights(true);
+        table->setFrameShape(QFrame::NoFrame);
+        return table;
+    }
+
+    static QWidget* MakePage(QWidget* parent, const char* name, const QString& kicker, QVBoxLayout*& rows)
+    {
+        auto* page = new QWidget(parent);
+        page->setObjectName(QString::fromLatin1(name));
+        rows = new QVBoxLayout(page);
+        rows->setContentsMargins(0, 0, 0, 0);
+        rows->setSpacing(8);
+        rows->addWidget(MakeKickerLabel(kicker, page));
+        page->hide();
+        return page;
+    }
+
+    static QLabel* MakeNote(QWidget* parent, const char* name)
+    {
+        auto* note = new QLabel(parent);
+        note->setObjectName(QString::fromLatin1(name));
+        SetStyleRole(note, "muted");
+        note->setWordWrap(true);
+        note->setTextFormat(Qt::PlainText);
+        return note;
+    }
+
+    void BuildPages(QVBoxLayout* right)
+    {
+        QVBoxLayout* rows = nullptr;
+        modulesPage = MakePage(preview, "PackageModulesPage", QStringLiteral("Modules"), rows);
+        moduleList = MakeTable(modulesPage, "PackageModuleList", {QStringLiteral("Module"),
+            QStringLiteral("Version"), QStringLiteral("State"), QStringLiteral("Runtime")});
+        moduleList->setAccessibleName(QStringLiteral("Modules of this package"));
+        rows->addWidget(moduleList);
+        auto* modulesNote = MakeNote(modulesPage, "PackageModulesNote");
+        modulesNote->setText(QStringLiteral("A project adds a package one module at a time, "
+                                            "and each module brings its own C# methods."));
+        rows->addWidget(modulesNote);
+        right->addWidget(modulesPage);
+        QObject::connect(moduleList, &QTreeWidget::itemClicked, modulesPage, [this](QTreeWidgetItem* item)
+        {
+            const int index = item->data(0, Qt::UserRole).toInt();
+            for (int i = 0; i < browser->count(); ++i)
+                if (browser->item(i)->data(Qt::UserRole).toInt() == index) browser->setCurrentRow(i);
+        });
+
+        usagePage = MakePage(preview, "PackageUsagePage", QStringLiteral("Direct references"), rows);
+        usageList = MakeTable(usagePage, "PackageUsageList", {QStringLiteral("Source"), QStringLiteral("Module"),
+                                                             QStringLiteral("Uses"), QStringLiteral("Action")});
+        usageList->setAccessibleName(QStringLiteral("Scripts that use this package"));
+        usageList->setSelectionMode(QAbstractItemView::NoSelection);
+        rows->addWidget(usageList);
+        usageNote = MakeNote(usagePage, "PackageUsageNote");
+        rows->addWidget(usageNote);
+        right->addWidget(usagePage);
+
+        historyPage = MakePage(preview, "PackageHistoryPage", QStringLiteral("Changes since the project opened"),
+                               rows);
+        historyList = MakeTable(historyPage, "PackageHistoryList", {QStringLiteral("Change"),
+            QStringLiteral("Module"), QStringLiteral("Version")});
+        historyList->setAccessibleName(QStringLiteral("Changes to this package"));
+        historyList->setSelectionMode(QAbstractItemView::NoSelection);
+        rows->addWidget(historyList);
+        historyNote = MakeNote(historyPage, "PackageHistoryNote");
+        rows->addWidget(historyNote);
+        right->addWidget(historyPage);
+        QObject::connect(detailTabs, &QTabBar::currentChanged, preview, [this] { ShowPage(); });
+    }
+
+    /// Shows the page Full Control's tabs pick; Quick and Balanced show the
+    /// overview alone.
+    void ShowPage()
+    {
+        const auto* row = BrowsedRow();
+        const bool pages = technicalDetails && row;
+        const int page = pages ? detailTabs->currentIndex() : 0;
+        detailTabs->setVisible(pages);
+        overviewPage->setVisible(page == 0);
+        modulesPage->setVisible(page == 1);
+        usagePage->setVisible(page == 2);
+        historyPage->setVisible(page == 3);
+        const bool blocked = row && !removalFor.packageId.empty() && browsing == removalFor;
+        // Full Control lists a blocked removal's scripts on Usage, above it.
+        removal->setVisible(blocked && (!technicalDetails || page == 2));
+        usageTable->setVisible(!technicalDetails);
+        if (!row) return;
+        const auto* read = UsageOf(browsing);
+        const auto scripts = read && read->passed ? FillUsage(usageList, read->locations, row->module, read->usages)
+                                                  : 0;
+        detailTabs->setTabText(2, scripts > 0 ? QStringLiteral("Usage  %1").arg(scripts) : QStringLiteral("Usage"));
+        if (page == 1) ShowModules(*row);
+        if (page == 2) ShowUsage(*row, read, scripts);
+        if (page == 3) ShowHistory();
+    }
+
+    void ShowModules(const PackagesPanelRow& browsed)
+    {
+        moduleList->clear();
+        for (std::size_t i = 0; i < model.Rows().size(); ++i)
+        {
+            const auto& row = model.Rows()[i];
+            if (row.packageId != browsed.packageId) continue;
+            auto* item = new QTreeWidgetItem(moduleList, {QString::fromStdString(row.module),
+                QString::fromStdString(row.version), QString::fromStdString(row.state),
+                QString::fromStdString(row.runtimeReadiness)});
+            item->setData(0, Qt::UserRole, static_cast<int>(i));
+            item->setToolTip(0, QStringLiteral("Show this module"));
+            if (row.module == browsed.module)
+            {
+                auto font = item->font(0);
+                font.setWeight(QFont::DemiBold);
+                item->setFont(0, font);
+            }
+        }
+        FitRows(moduleList, 4);
+    }
+
+    void ShowUsage(const PackagesPanelRow& row, const PackageUsageAnalysis* read, std::size_t scripts)
+    {
+        const auto name = LookOf(row.packageId).name;
+        usageList->setVisible(scripts > 0);
+        usageNote->setVisible(scripts == 0);
+        if (scripts > 0) return;
+        if (!row.enabled)
+            usageNote->setText(QStringLiteral("Add %1 to the project to call it from scripts.").arg(name));
+        else if (read && read->passed)
+            usageNote->setText(QStringLiteral("No script uses %1, so you can remove it.").arg(name));
+        else if (read)
+            usageNote->setText(QString::fromStdString(read->message));
+        else if (!controller)
+            usageNote->setText(QStringLiteral("Open a project to see which scripts use %1.").arg(name));
+        else if (usageWatcher->isRunning())
+            usageNote->setText(QStringLiteral("Looking for scripts that use %1...").arg(name));
+        else if (watcher->isRunning() || controller->Snapshot().active)
+            usageNote->setText(QStringLiteral("Scripts show here once the package change finishes."));
+        else
+        {
+            // Read once a module's Usage page opens; the result stays until
+            // the packages change.
+            usageFor = browsing;
+            usageNote->setText(QStringLiteral("Looking for scripts that use %1...").arg(name));
+            usageWatcher->setFuture(QtConcurrent::run([controller = controller, selection = usageFor]
+            { return controller->AnalyzeUsage(selection); }));
+            SyncActions();
+        }
+    }
+
+    void ShowHistory()
+    {
+        historyList->clear();
+        const auto name = LookOf(browsing.packageId).name;
+        if (workflow && !watcher->isRunning())
+        {
+            const auto& history = workflow->History();
+            const auto applied = workflow->HistoryCursor();
+            for (std::size_t i = history.size(); i-- > 0;)
+            {
+                const auto& change = history[i];
+                if (change.packageId != browsing.packageId) continue;
+                QString what = change.operation == PackageModuleOperation::Enable ? QStringLiteral("Added")
+                                                                                  : QStringLiteral("Removed");
+                if (i >= applied) what += QStringLiteral(", then undone");
+                new QTreeWidgetItem(historyList, {what, QString::fromStdString(change.module),
+                                                  QString::fromStdString(change.version)});
+            }
+        }
+        FitRows(historyList, 3);
+        const bool none = historyList->topLevelItemCount() == 0;
+        historyList->setVisible(!none);
+        historyNote->setText(none ? QStringLiteral("No changes to %1 since the project opened.").arg(name)
+                                  : QStringLiteral("Newest first. Package Undo and Redo walk this list."));
     }
 
     void ShowReview(const PackageTransactionReview& review)
@@ -965,6 +1263,7 @@ struct PackagesPanel::Impl
         }
         if (model.Refresh(*catalog, *readiness))
         {
+            usageRead.clear();
             RebuildRows();
             RebuildBrowser();
         }
@@ -1031,7 +1330,7 @@ struct PackagesPanel::Impl
         const QSignalBlocker updating(browser);
         browser->clear();
         const auto query = search->text().trimmed();
-        int restore = 0;
+        std::vector<std::size_t> shown;
         for (std::size_t i = 0; i < model.Rows().size(); ++i)
         {
             const auto& row = model.Rows()[i];
@@ -1045,6 +1344,28 @@ struct PackagesPanel::Impl
                 !matches(row.capabilities) && !matches(row.origin) &&
                 !std::any_of(row.previewBlockApiIds.begin(), row.previewBlockApiIds.end(), matches))
                 continue;
+            shown.push_back(i);
+        }
+        // Full Control groups what ships with Saga apart from the project's own.
+        if (technicalDetails)
+            std::stable_partition(shown.begin(), shown.end(),
+                                  [this](std::size_t i) { return BuiltIn(model.Rows()[i]); });
+        int restore = -1;
+        int first = -1;
+        for (std::size_t n = 0; n < shown.size(); ++n)
+        {
+            const auto i = shown[n];
+            const auto& row = model.Rows()[i];
+            const auto look = LookOf(row.packageId);
+            if (technicalDetails && (n == 0 || BuiltIn(model.Rows()[shown[n - 1]]) != BuiltIn(row)))
+            {
+                auto* group = new QListWidgetItem(BuiltIn(row) ? QStringLiteral("Built in")
+                                                               : QStringLiteral("Project"), browser);
+                group->setData(kGroupRole, true);
+                group->setData(Qt::UserRole, -1);
+                group->setFlags(Qt::NoItemFlags);
+            }
+            if (first < 0) first = browser->count();
 
             auto* item = new QListWidgetItem(MakeEditorIcon(look.icon,
                 EditorIconSurface::Theme, EditorIconColor::Category, 24), look.name, browser);
@@ -1056,9 +1377,9 @@ struct PackagesPanel::Impl
             if (row.packageId == browsing.packageId && row.module == browsing.module)
                 restore = browser->count() - 1;
         }
-        if (browser->count() > 0) browser->setCurrentRow(restore);
-        count->setText(browser->count() == 1 ? QStringLiteral("1 package")
-                                             : QStringLiteral("%1 packages").arg(browser->count()));
+        if (first >= 0) browser->setCurrentRow(restore >= 0 ? restore : first);
+        count->setText(shown.size() == 1 ? QStringLiteral("1 package")
+                                         : QStringLiteral("%1 packages").arg(shown.size()));
         UpdatePreview();
         SyncActions();
     }
@@ -1089,14 +1410,16 @@ struct PackagesPanel::Impl
         detailIcon->clear();
         version->clear();
         description->setText(note);
+        description->show();
         blocksKicker->hide();
         blocksNote->hide();
         ShowBlocks({});
         accessBox->hide();
         afterBox->hide();
-        removal->hide();
+        identity->hide();
         info->clear();
         change->hide();
+        ShowPage();
     }
 
     void UpdatePreview()
@@ -1113,8 +1436,9 @@ struct PackagesPanel::Impl
             return;
         }
         browsing = {row->packageId, row->module};
-        removal->setVisible(!removalFor.packageId.empty() && browsing == removalFor);
         const auto look = LookOf(row->packageId);
+        identity->setVisible(technicalDetails);
+        identity->setText(QString::fromStdString(row->packageId) + QStringLiteral("  /  ") + OriginName(*row));
         detailIcon->setPixmap(MakeEditorIcon(look.icon, EditorIconSurface::Theme, EditorIconColor::Category, 28)
                                   .pixmap(28, 28));
         heading->setText(look.name);
@@ -1128,6 +1452,9 @@ struct PackagesPanel::Impl
         // Adding is the page's one main action; removal waits behind a review.
         SetButtonKind(change, adds ? "accent" : "");
         description->setText(look.description);
+        // A package Saga doesn't describe has only its id, which Full Control
+        // already shows above.
+        description->setVisible(!technicalDetails || look.description != QString::fromStdString(row->packageId));
 
         const auto kind = KindOf(*row, look);
         const auto& apiIds = row->previewBlockApiIds;
@@ -1160,6 +1487,7 @@ struct PackagesPanel::Impl
             else if (technicalDetails)
                 infoText += QStringLiteral("\n\n") + QString::fromStdString(row->localSourceHash);
             info->setText(infoText);
+            ShowPage();
             return;
         }
 
@@ -1185,6 +1513,7 @@ struct PackagesPanel::Impl
         accessBox->setToolTip(QString::fromStdString(row->capabilities));
         infoText += QStringLiteral("\nRuntime: ") + QString::fromStdString(row->runtimeReadiness);
         info->setText(infoText);
+        ShowPage();
     }
 
     void ReviewModule()
@@ -1224,9 +1553,13 @@ struct PackagesPanel::Impl
 
     void StopAndWait()
     {
-        if (!watcher || !watcher->isRunning()) return;
-        if (controller) controller->RequestCancellation();
-        watcher->waitForFinished();
+        for (QFutureWatcherBase* running : {static_cast<QFutureWatcherBase*>(watcher),
+                                            static_cast<QFutureWatcherBase*>(usageWatcher)})
+        {
+            if (!running || !running->isRunning()) continue;
+            if (controller) controller->RequestCancellation();
+            running->waitForFinished();
+        }
     }
 };
 
@@ -1275,5 +1608,6 @@ void PackagesPanel::SetTechnicalDetails(bool technicalDetails)
 {
     impl_->technicalDetails = technicalDetails;
     impl_->technical->setVisible(technicalDetails);
+    impl_->RebuildBrowser();
 }
 }

@@ -265,4 +265,133 @@ TEST(PackageBrowserTests, ABlockedRemovalListsEachScriptBesideThePackage)
     EXPECT_TRUE(removal->isHidden());
     panel.OnShutdown();
 }
+
+TEST(PackageBrowserTests, FullControlGroupsPackagesAndSplitsOneIntoPages)
+{
+    int argc = 1;
+    char name[] = "PackageBrowserTests";
+    char* argv[] = {name, nullptr};
+    std::unique_ptr<QApplication> app;
+    if (!QApplication::instance())
+    {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        app = std::make_unique<QApplication>(argc, argv);
+    }
+    SagaEditor::PackageStateCatalog catalog;
+    std::string diagnostic;
+    ASSERT_TRUE(catalog.LoadInspection(R"({
+      "schemaVersion":1,"status":"Passed","offline":true,
+      "graphHash":"sha256:graph","generationId":"test",
+      "modules":[
+        {"packageId":"example.tween","version":"1.0.0","module":"tween.highlevel",
+         "enabled":true,"runtimeReadiness":"RuntimeBacked","artifactKinds":["apiSurface"],
+         "apiSurfaces":["tween"],"blocksSurfaces":[],"previewBlockApiIds":["Tween.MoveTo"],
+         "capabilities":[],"license":"MIT","trust":"ProjectDependency","origin":"example","offline":true},
+        {"packageId":"com.saga.physics","version":"0.0.11","module":"physics.highlevel",
+         "enabled":false,"runtimeReadiness":"RuntimeBacked","artifactKinds":["apiSurface"],
+         "apiSurfaces":["physics"],"blocksSurfaces":[],"capabilities":[],"license":"MPL-2.0",
+         "trust":"TrustedEngineDistribution","origin":"built-in","offline":true},
+        {"packageId":"com.saga.physics","version":"0.0.11","module":"physics.lowlevel",
+         "enabled":true,"runtimeReadiness":"RuntimeBacked","artifactKinds":["apiSurface"],
+         "apiSurfaces":["bodies"],"blocksSurfaces":[],"capabilities":[],"license":"MPL-2.0",
+         "trust":"TrustedEngineDistribution","origin":"built-in","offline":true}
+      ]})", diagnostic)) << diagnostic;
+    SagaEditor::ProjectReadinessSession readiness;
+    std::unique_ptr<QWidget> widget;
+    SagaEditor::PackagesPanel panel;
+    widget.reset(panel.Widget());
+    panel.SetCatalog(&catalog);
+    panel.SetReadiness(&readiness);
+    panel.SetOpenSourceHandler([](const std::string&, int) {});
+    panel.OnInit();
+    panel.SetTechnicalDetails(true);
+    auto* browser = widget->findChild<QListWidget*>("PackageBrowser");
+    auto* count = widget->findChild<QLabel*>("PackageCount");
+    auto* identity = widget->findChild<QLabel*>("PackageIdentity");
+    auto* pages = widget->findChild<QTabBar*>("PackageDetailTabs");
+    auto* overview = widget->findChild<QWidget*>("PackageOverviewPage");
+    auto* modules = widget->findChild<QTreeWidget*>("PackageModuleList");
+    auto* usagePage = widget->findChild<QWidget*>("PackageUsagePage");
+    auto* usage = widget->findChild<QTreeWidget*>("PackageUsageList");
+    auto* usageNote = widget->findChild<QLabel*>("PackageUsageNote");
+    auto* historyNote = widget->findChild<QLabel*>("PackageHistoryNote");
+    auto* removal = widget->findChild<QWidget*>("PackageRemovalReview");
+    auto* removalTable = widget->findChild<QTreeWidget*>("PackageUsageTable");
+    ASSERT_TRUE(browser && count && identity && pages && overview && modules && usagePage && usage &&
+                usageNote && historyNote && removal && removalTable);
+
+    // What ships with Saga comes first, under its own title.
+    QStringList rows;
+    for (int i = 0; i < browser->count(); ++i) rows << browser->item(i)->text();
+    EXPECT_EQ(rows, (QStringList{"Built in", "Physics", "Physics", "Project", "Tween"}));
+    EXPECT_EQ(browser->item(0)->flags(), Qt::NoItemFlags) << "a group title can't be picked";
+    EXPECT_EQ(browser->currentRow(), 1);
+    EXPECT_EQ(count->text(), "3 packages");
+
+    const auto pick = [&](const char* package)
+    {
+        const auto found = browser->findItems(QString::fromLatin1(package), Qt::MatchExactly);
+        ASSERT_FALSE(found.isEmpty());
+        browser->setCurrentItem(found.front());
+    };
+    pick("Tween");
+    EXPECT_EQ(identity->text(), "example.tween  /  Project dependency");
+    EXPECT_FALSE(pages->isHidden());
+    ASSERT_EQ(pages->count(), 4);
+    EXPECT_EQ(pages->tabText(0), "Overview");
+    EXPECT_FALSE(overview->isHidden());
+
+    pages->setCurrentIndex(1);
+    EXPECT_TRUE(overview->isHidden());
+    ASSERT_EQ(modules->topLevelItemCount(), 1);
+    EXPECT_EQ(modules->topLevelItem(0)->text(0), "tween.highlevel");
+    pick("Physics");
+    EXPECT_EQ(modules->topLevelItemCount(), 2) << "each module of the package";
+
+    pick("Tween");
+    pages->setCurrentIndex(2);
+    EXPECT_FALSE(usagePage->isHidden());
+    EXPECT_EQ(usageNote->text(), "Open a project to see which scripts use Tween.");
+    EXPECT_TRUE(removal->isHidden());
+
+    SagaEditor::PackageTransactionReview blocked;
+    blocked.operation = SagaEditor::PackageModuleOperation::Disable;
+    blocked.packageId = "example.tween";
+    blocked.module = "tween.highlevel";
+    blocked.blocked = true;
+    SagaEditor::PackageUsageLocation lift;
+    lift.sourcePath = "Scripts/LiftPlatform.cs";
+    lift.startLine = 24;
+    lift.apiId = "Tween.MoveTo";
+    lift.module = "tween.highlevel";
+    auto camera = lift;
+    camera.sourcePath = "Scripts/CameraRig.cs";
+    camera.startLine = 58;
+    camera.apiId = "Tween.RotateBy";
+    blocked.usageLocations = {lift, camera};
+    pages->setCurrentIndex(0);
+    panel.ShowRemovalReview(blocked);
+    // A blocked removal opens Usage: the scripts above, the review below.
+    EXPECT_EQ(pages->currentIndex(), 2);
+    EXPECT_EQ(pages->tabText(2), "Usage  2");
+    ASSERT_EQ(usage->topLevelItemCount(), 2);
+    EXPECT_EQ(usage->topLevelItem(1)->text(0), "CameraRig.cs  /  58");
+    EXPECT_NE(usage->itemWidget(usage->topLevelItem(1), 3), nullptr);
+    EXPECT_FALSE(removal->isHidden());
+    EXPECT_TRUE(removalTable->isHidden()) << "the scripts are listed once";
+    pages->setCurrentIndex(0);
+    EXPECT_TRUE(removal->isHidden());
+
+    pages->setCurrentIndex(3);
+    EXPECT_EQ(historyNote->text(), "No changes to Tween since the project opened.");
+
+    panel.SetTechnicalDetails(false);
+    EXPECT_EQ(browser->count(), 3) << "Quick and Balanced keep one list";
+    EXPECT_TRUE(pages->isHidden());
+    EXPECT_TRUE(identity->isHidden());
+    EXPECT_FALSE(overview->isHidden());
+    EXPECT_FALSE(removal->isHidden());
+    EXPECT_FALSE(removalTable->isHidden());
+    panel.OnShutdown();
+}
 }

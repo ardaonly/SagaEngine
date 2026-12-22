@@ -231,7 +231,9 @@ QLabel#PackageBlock { border: 1px solid {lineStrong}; border-left: 3px solid {ac
 QLabel#PackageSectionTitle { font-weight: 600; }
 QFrame#PackageRemovalReview { border: 1px solid {lineStrong}; background: {background}; }
 QLabel#PackageRemovalTitle { font-size: 15px; font-weight: 600; }
-QTreeWidget#PackageUsageTable { border: 0; background: transparent; }
+QTreeWidget#PackageUsageTable, QTreeWidget#PackageUsageList, QTreeWidget#PackageModuleList,
+QTreeWidget#PackageHistoryList { border: 0; background: transparent; }
+QLabel#PackageIdentity { font-family: "JetBrains Mono"; font-size: 12px; }
 QFrame#SagaKitAssetPreview { border: 0; border-left: 1px solid {line}; }
 QLabel#SagaKitPreviewPicture { background: {background}; border: 1px solid {line}; }
 QLabel#SagaKitPreviewTitle { font-size: 18px; font-weight: 600; }

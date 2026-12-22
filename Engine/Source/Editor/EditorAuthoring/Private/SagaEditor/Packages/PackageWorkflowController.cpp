@@ -510,6 +510,63 @@ PackageWorkflowResult PackageWorkflowController::RetryRecovery(
     return result;
 }
 
+PackageUsageAnalysis PackageWorkflowController::AnalyzeUsage(
+    const PackageWorkflowSelection& selection)
+{
+    PackageUsageAnalysis failed;
+    if (!selection.Valid())
+    {
+        failed.code = "editor.packages.selection-required";
+        failed.message = "Select a package module first.";
+        return failed;
+    }
+    if (!BeginOperation(PackageWorkflowControllerState::Analyzing))
+    {
+        failed.code = "editor.packages.reentrant";
+        failed.message = "Another package operation or review is active.";
+        return failed;
+    }
+    // Reading usage changes no project input, so it ends without touching
+    // diagnostics or readiness beyond the lease it held while it ran.
+    const auto end = [this]
+    {
+        const std::lock_guard lock(stateMutex_);
+        snapshot_.active = false;
+        readiness_.SetMutating(false);
+        if (readiness_.State() == ProjectReadinessState::RecoveryRequired)
+            snapshot_.state = PackageWorkflowControllerState::RecoveryRequired;
+        else if (readiness_.State() == ProjectReadinessState::ToolingOutOfDate)
+            snapshot_.state = PackageWorkflowControllerState::ToolingOutOfDate;
+        else
+            snapshot_.state = PackageWorkflowControllerState::Ready;
+        Notify();
+    };
+    auto [capture, captured] = Capture();
+    if (captured.status == PackageWorkflowStatus::Rejected || !capture.derivedStateCurrent)
+    {
+        end();
+        failed.code = captured.status == PackageWorkflowStatus::Rejected
+            ? captured.code : "editor.packages.tooling-out-of-date";
+        failed.message = captured.status == PackageWorkflowStatus::Rejected
+            ? captured.message : "Refresh packages to see which scripts use this one.";
+        return failed;
+    }
+    SetState(PackageWorkflowControllerState::Analyzing, "Analyzing usage");
+    const auto stagingRoot = capture.projectRoot /
+        ".saga/local/transactions/package" /
+        ("usage-" + std::to_string(std::chrono::steady_clock::now()
+            .time_since_epoch().count()));
+    auto usage = adapter_->AnalyzeUsage(capture, selection.packageId,
+        selection.module, stagingRoot,
+        {cancellation_, [this](std::string_view progress)
+        { SetState(PackageWorkflowControllerState::Analyzing,
+            std::string(progress)); }});
+    std::error_code error;
+    std::filesystem::remove_all(stagingRoot, error);
+    end();
+    return usage;
+}
+
 void PackageWorkflowController::RequestCancellation() noexcept
 {
     const std::lock_guard lock(stateMutex_);

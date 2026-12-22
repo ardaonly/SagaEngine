@@ -255,6 +255,38 @@ TEST_F(PackageWorkflowControllerTests, UsageDiagnosticsPublishExactLocationWitho
     EXPECT_EQ(diagnostic.message.find("Fixture.Use"), std::string::npos);
 }
 
+TEST_F(PackageWorkflowControllerTests, ReadingUsageListsScriptsAndChangesNothing)
+{
+    adapter->reportUsage = true;
+    const auto manifest = Read(root / "Fixture.sagaproj");
+    const auto lock = Read(root / "SagaPackage.lock");
+    const auto usage = controller->AnalyzeUsage({"pkg", "instrumentation"});
+    ASSERT_TRUE(usage.passed) << usage.message;
+    ASSERT_EQ(usage.locations.size(), 1U);
+    EXPECT_EQ(usage.locations.front().sourcePath, fs::path("Scripts/Use.cs"));
+    EXPECT_EQ(usage.locations.front().startLine, 7);
+    EXPECT_EQ(Read(root / "Fixture.sagaproj"), manifest);
+    EXPECT_EQ(Read(root / "SagaPackage.lock"), lock);
+    EXPECT_TRUE(diagnostics.GetAll().empty());
+    EXPECT_FALSE(fs::exists(adapter->usageStagingRoot));
+    EXPECT_EQ(adapter->usageStagingRoot.parent_path().filename(), "package");
+    const auto snapshot = controller->Snapshot();
+    EXPECT_FALSE(snapshot.active);
+    EXPECT_EQ(snapshot.state, PackageWorkflowControllerState::Ready);
+    EXPECT_NE(readiness.State(), ProjectReadinessState::Mutating);
+
+    controller->Select({"pkg", "instrumentation"});
+    ASSERT_EQ(controller->PrepareSelected(PackageModuleOperation::Disable).status,
+        PackageWorkflowStatus::Rejected);
+    adapter->reportUsage = false;
+    ASSERT_EQ(controller->PrepareSelected(PackageModuleOperation::Disable).status,
+        PackageWorkflowStatus::Prepared);
+    // A review in progress holds the project; reading waits for it.
+    EXPECT_EQ(controller->AnalyzeUsage({"pkg", "instrumentation"}).code,
+        "editor.packages.reentrant");
+    EXPECT_EQ(controller->Cancel().status, PackageWorkflowStatus::Cancelled);
+}
+
 TEST_F(PackageWorkflowControllerTests, OpeningAProjectFromAnEarlierEngineRelocksItsPackages)
 {
     adapter->refreshResult = {false,
