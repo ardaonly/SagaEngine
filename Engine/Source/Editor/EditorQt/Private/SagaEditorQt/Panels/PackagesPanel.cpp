@@ -78,7 +78,6 @@ QString KindOf(const PackagesPanelRow& row, const PackageLook& look)
 {
     if (!look.kind.isEmpty()) return look.kind;
     if (row.trust == "ProjectLocalData") return QStringLiteral("Data");
-    if (!row.previewBlockApiIds.empty()) return QStringLiteral("Blocks");
     return QStringLiteral("Package");
 }
 
@@ -363,6 +362,7 @@ struct PackagesPanel::Impl
     QLabel* version = nullptr;
     QLabel* description = nullptr;
     QLabel* blocksKicker = nullptr;
+    QLabel* blocksNote = nullptr;
     QWidget* blocks = nullptr;
     QWidget* accessBox = nullptr;
     QLabel* access = nullptr;
@@ -486,7 +486,6 @@ struct PackagesPanel::Impl
                            EditorIconSurface::Theme, EditorIconColor::Category);
         };
         addKind(QStringLiteral("All packages"), EditorIcon::Package);
-        addKind(QStringLiteral("Block libraries"), EditorIcon::BlockBehavior);
         addKind(QStringLiteral("Local data"), EditorIcon::Folder);
         kinds->setCurrentRow(0);
         navLayout->addWidget(kinds, 1);
@@ -566,6 +565,12 @@ struct PackagesPanel::Impl
         blockRows->setContentsMargins(0, 0, 0, 0);
         blockRows->setSpacing(6);
         right->addWidget(blocks);
+        blocksNote = new QLabel(QStringLiteral("Each one is C# you can call from a script, "
+                                               "and a block in Quick and Balanced."), preview);
+        blocksNote->setObjectName(QStringLiteral("PackageBlocksNote"));
+        SetStyleRole(blocksNote, "muted");
+        blocksNote->setWordWrap(true);
+        right->addWidget(blocksNote);
         accessBox = new QWidget(preview);
         auto* accessRows = new QVBoxLayout(accessBox);
         accessRows->setContentsMargins(0, 8, 0, 0);
@@ -891,8 +896,7 @@ struct PackagesPanel::Impl
     }
 
     [[nodiscard]] bool InProject() const { return tabs->currentIndex() == 1; }
-    [[nodiscard]] bool BlockLibraries() const { return kinds->currentRow() == 1; }
-    [[nodiscard]] bool LocalData() const { return kinds->currentRow() == 2; }
+    [[nodiscard]] bool LocalData() const { return kinds->currentRow() == 1; }
 
     void RebuildBrowser()
     {
@@ -904,7 +908,6 @@ struct PackagesPanel::Impl
         {
             const auto& row = model.Rows()[i];
             if (InProject() && !row.enabled) continue;
-            if (BlockLibraries() && row.previewBlockApiIds.empty()) continue;
             if (LocalData() && row.trust != "ProjectLocalData") continue;
             const auto look = LookOf(row.packageId);
             const auto matches = [&](const std::string& value)
@@ -959,6 +962,7 @@ struct PackagesPanel::Impl
         version->clear();
         description->setText(note);
         blocksKicker->hide();
+        blocksNote->hide();
         ShowBlocks({});
         accessBox->hide();
         afterBox->hide();
@@ -998,9 +1002,14 @@ struct PackagesPanel::Impl
         const auto kind = KindOf(*row, look);
         const auto& apiIds = row->previewBlockApiIds;
         blocksKicker->setVisible(!apiIds.empty());
-        blocksKicker->setText((apiIds.size() == 1 ? QStringLiteral("1 new block")
-                                                  : QStringLiteral("%1 new blocks").arg(apiIds.size())) +
-                              QStringLiteral("  /  ") + kind.toUpper());
+        // A package adds C# methods; blocks are how Quick and Balanced show them.
+        blocksKicker->setText(((apiIds.size() == 1 ? QStringLiteral("1 new method")
+                                                   : QStringLiteral("%1 new methods").arg(apiIds.size())) +
+                               QStringLiteral("  /  ") + kind).toUpper());
+        blocksNote->setVisible(!apiIds.empty());
+        blocksNote->setText(apiIds.size() == 1
+            ? QStringLiteral("It is C# you can call from a script, and a block in Quick and Balanced.")
+            : QStringLiteral("Each one is C# you can call from a script, and a block in Quick and Balanced."));
         ShowBlocks(apiIds);
         afterBox->setVisible(!apiIds.empty() && !localData);
         afterPath->setText(QStringLiteral("Blocks  /  ") + kind + QStringLiteral("  /  ") + look.name);

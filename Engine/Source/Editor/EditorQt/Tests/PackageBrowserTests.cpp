@@ -86,7 +86,8 @@ TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules
     EXPECT_FALSE(rescan->isEnabled()); // No controller attached.
     ASSERT_EQ(browser->count(), 2);
     EXPECT_EQ(count->text(), "2 packages");
-    kinds->setCurrentRow(2); // Local data
+    ASSERT_EQ(kinds->count(), 2) << "packages are C# libraries; blocks are one way to use them";
+    kinds->setCurrentRow(1); // Local data
     EXPECT_EQ(browser->count(), 0);
     EXPECT_TRUE(description->text().contains("package.json"));
     kinds->setCurrentRow(0);
@@ -97,6 +98,8 @@ TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules
     ASSERT_EQ(blocks.size(), 1);
     EXPECT_EQ(blocks.front()->text(), "Jump") << "a block reads as words";
     EXPECT_EQ(access->text(), "Pushes objects and reads what they touch.");
+    EXPECT_TRUE(Details(preview).contains("1 NEW METHOD"));
+    EXPECT_TRUE(Details(preview).contains("C# you can call from a script"));
     EXPECT_TRUE(Details(preview).contains("World.Physics.ReadWrite"));
     EXPECT_TRUE(Details(preview).contains("No network or file access requested."));
     EXPECT_EQ(change->text(), "Add to project");
@@ -115,7 +118,7 @@ TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules
     EXPECT_TRUE(Details(preview).contains("physics.lowlevel"));
     EXPECT_EQ(change->text(), "Review removal");
     tabs->setCurrentIndex(0);
-    kinds->setCurrentRow(1); // Block libraries
+    search->setText("highlevel");
     ASSERT_EQ(browser->count(), 1);
     EXPECT_TRUE(Details(preview).contains("physics.highlevel"));
     EXPECT_EQ(change->text(), "Add to project");
@@ -140,7 +143,8 @@ TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules
          "trust":"ProjectLocalData","origin":"local:Packages/org.example.movement","offline":true}
       ]})", diagnostic)) << diagnostic;
     panel.Refresh();
-    EXPECT_EQ(browser->count(), 0); // No block APIs to preview.
+    EXPECT_EQ(browser->count(), 0); // Nothing new matches the search.
+    search->clear();
     tabs->setCurrentIndex(1);
     kinds->setCurrentRow(0);
     ASSERT_EQ(browser->count(), 1);
@@ -149,7 +153,7 @@ TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules
     EXPECT_EQ(change->text(), "Review removal");
     EXPECT_TRUE(warnings->text().contains("org.example.invalid"));
     tabs->setCurrentIndex(0);
-    kinds->setCurrentRow(2);
+    kinds->setCurrentRow(1);
     ASSERT_EQ(browser->count(), 2);
     search->setText("vehicle");
     ASSERT_EQ(browser->count(), 1);
