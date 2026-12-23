@@ -19,6 +19,7 @@
 #include "SagaEditor/Gizmos/TransformGizmo.h"
 #include "SagaEditor/Packages/PackageAuthoring.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/SceneEditing/Tilemap.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
@@ -4034,4 +4035,107 @@ TEST(QtAuthoringPanelsTests, ScenePickerShowsEverySceneAndSwitchesTheOpenOne)
     ASSERT_NE(fixture.workspace.ActiveScene(), nullptr);
     EXPECT_EQ(fixture.workspace.ActiveScene()->SceneId(), "main");
     EXPECT_FALSE(tree->findItems(QStringLiteral("Door"), Qt::MatchRecursive).isEmpty());
+}
+
+TEST(QtAuthoringPanelsTests, TheSceneBarPaintsAndErasesTilesInA2DScene)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    SagaEditor::WorldViewportPanel viewport;
+    QWidget* frame = viewport.DockWidget();
+    viewport.SetDocumentWorkspace(&fixture.workspace);
+    viewport.SetSelectionManager(&selection);
+    viewport.SetUndoRedoStack(&journal);
+    viewport.OnInit();
+    auto* surface = viewport.Widget();
+    surface->resize(800, 600);
+    auto* select = frame->findChild<QToolButton*>(QStringLiteral("SagaSceneSelect"));
+    auto* paint = frame->findChild<QToolButton*>(QStringLiteral("SagaScenePaint"));
+    auto* erase = frame->findChild<QToolButton*>(QStringLiteral("SagaSceneErase"));
+    ASSERT_NE(select, nullptr);
+    ASSERT_NE(paint, nullptr);
+    ASSERT_NE(erase, nullptr);
+    EXPECT_FALSE(paint->isVisibleTo(frame)) << "tiles are painted in a 2D scene";
+    EXPECT_FALSE(erase->isVisibleTo(frame));
+    ASSERT_TRUE(SagaEditor::SceneDocumentTransaction(*scene, journal).SetDimension(SagaEditor::SceneDimension::TwoD));
+    QApplication::processEvents();
+    EXPECT_TRUE(paint->isVisibleTo(frame));
+    EXPECT_TRUE(erase->isVisibleTo(frame));
+
+    const auto mouse = [&](QEvent::Type type, Qt::MouseButton button, Qt::MouseButtons buttons, const QPointF& at)
+    {
+        QMouseEvent event(type, at, surface->mapToGlobal(at), button, buttons, Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    };
+    const auto stroke = [&](const QPointF& from, const QPointF& to)
+    {
+        mouse(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton, from);
+        mouse(QEvent::MouseMove, Qt::NoButton, Qt::LeftButton, to);
+        mouse(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton, to);
+    };
+    const auto tilemap = [&]() -> std::optional<SagaEditor::Tilemap>
+    {
+        for (const auto& entity : scene->Entities())
+            for (const auto& component : entity.components)
+                if (component.type == "Tilemap") return SagaEditor::ReadTilemap(component.canonicalProperties);
+        return std::nullopt;
+    };
+    const auto count = scene->Entities().size();
+    const QPointF middle(400, 300);
+
+    // The first stroke makes the tiles, as one step, and chooses them.
+    paint->click();
+    EXPECT_TRUE(paint->isChecked());
+    EXPECT_TRUE(paint->toolTip().contains(QStringLiteral("Floor"))) << paint->toolTip().toStdString();
+    stroke(middle, middle + QPointF(160, 0));
+    ASSERT_EQ(scene->Entities().size(), count + 1);
+    const auto tiles = scene->Entities().back();
+    EXPECT_EQ(tiles.name, "Tiles");
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", tiles.entityId));
+    ASSERT_TRUE(tilemap());
+    const auto row = tilemap()->cells;
+    ASSERT_GE(row.size(), 2U) << "a drag paints every cell it passes";
+    for (const auto& cell : row)
+    {
+        EXPECT_EQ(cell.tileId, "floor");
+        EXPECT_EQ(cell.y, row.front().y) << "one row";
+    }
+    EXPECT_TRUE(paint->isChecked()) << "Paint stays on for the next stroke";
+
+    // The arrow picks another tile; the next stroke paints on the same tiles.
+    ASSERT_NE(paint->menu(), nullptr);
+    Q_EMIT paint->menu()->aboutToShow();
+    QAction* wall = nullptr;
+    for (QAction* action : paint->menu()->actions())
+        if (action->text() == QStringLiteral("Wall")) wall = action;
+    ASSERT_NE(wall, nullptr);
+    wall->trigger();
+    EXPECT_TRUE(paint->toolTip().contains(QStringLiteral("Wall")));
+    stroke(middle + QPointF(0, -120), middle + QPointF(0, -120));
+    EXPECT_EQ(scene->Entities().size(), count + 1);
+    EXPECT_EQ(tilemap()->cells.size(), row.size() + 1);
+
+    // Erase takes a cell away; Esc goes back to Select.
+    erase->click();
+    EXPECT_TRUE(erase->isChecked());
+    stroke(middle, middle);
+    EXPECT_EQ(tilemap()->cells.size(), row.size());
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(surface, &escape);
+    EXPECT_TRUE(select->isChecked());
+
+    // Each stroke is one step back, the first takes the tiles away.
+    journal.Undo();
+    EXPECT_EQ(tilemap()->cells.size(), row.size() + 1);
+    journal.Undo();
+    journal.Undo();
+    EXPECT_EQ(scene->Entities().size(), count);
+
+    ASSERT_TRUE(SagaEditor::SceneDocumentTransaction(*scene, journal).SetDimension(SagaEditor::SceneDimension::ThreeD));
+    QApplication::processEvents();
+    EXPECT_FALSE(paint->isVisibleTo(frame));
 }

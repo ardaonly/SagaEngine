@@ -121,10 +121,13 @@ SceneToolbar::SceneToolbar(QWidget* parent) : QFrame(parent)
         {"SagaSceneMove", "Move", "Move the selected objects (1 or W)", EditorIcon::Move},
         {"SagaSceneRotate", "Rotate", "Rotate the selected objects (2 or E)", EditorIcon::Rotate},
         {"SagaSceneScale", "Scale", "Scale the selected objects (3 or R)", EditorIcon::Scale},
+        {"SagaScenePaint", "Paint", "", EditorIcon::SnapGrid},
+        {"SagaSceneErase", "Erase", "Erase tiles: click or drag over them. Esc goes back to Select.",
+         EditorIcon::Delete},
     };
     auto* group = new QButtonGroup(this);
     group->setExclusive(true);
-    for (int index = 0; index < 4; ++index)
+    for (int index = 0; index < kTools; ++index)
     {
         auto* button = MakeButton(this, tools[index].name, QString::fromLatin1(tools[index].text),
                                   QString::fromLatin1(tools[index].tip));
@@ -140,6 +143,25 @@ SceneToolbar::SceneToolbar(QWidget* parent) : QFrame(parent)
                 onTool(tool);
         });
     }
+    // Paint's arrow picks the tile it puts down.
+    QToolButton* paint = tools_[static_cast<int>(SceneToolbarState::Tool::Paint)];
+    auto* tileMenu = new QMenu(paint);
+    QObject::connect(tileMenu, &QMenu::aboutToShow, this, [this, tileMenu]
+    {
+        tileMenu->clear();
+        const auto list = listTiles ? listTiles() : std::vector<SceneToolbarTile>{};
+        for (const SceneToolbarTile& tile : list)
+        {
+            QAction* choice = tileMenu->addAction(QString::fromStdString(tile.name));
+            choice->setCheckable(true);
+            choice->setChecked(tile.id == state_.brushTile);
+            QObject::connect(choice, &QAction::triggered, this, [this, id = tile.id, name = tile.name]
+            { if (onTile) onTile(id, name); });
+        }
+        if (list.empty()) tileMenu->addAction(QStringLiteral("No tiles"))->setEnabled(false);
+    });
+    paint->setMenu(tileMenu);
+    paint->setPopupMode(QToolButton::MenuButtonPopup);
 
     auto* divider2 = new QFrame(this);
     SetStyleRole(divider2, "sceneDivider");
@@ -206,11 +228,17 @@ void SceneToolbar::Show(const SceneToolbarState& state)
 {
     state_ = state;
     const auto index = static_cast<int>(state.tool);
-    for (int at = 0; at < 4; ++at)
+    for (int at = 0; at < kTools; ++at)
     {
         tools_[at]->setChecked(at == index);
         tools_[at]->setEnabled(state.hasScene);
     }
+    // Tiles are painted on a 2D scene's plane.
+    for (const auto tool : {SceneToolbarState::Tool::Paint, SceneToolbarState::Tool::Erase})
+        tools_[static_cast<int>(tool)]->setVisible(state.twoDimensional);
+    tools_[static_cast<int>(SceneToolbarState::Tool::Paint)]->setToolTip(
+        QStringLiteral("Paint %1 tiles: click or drag on the scene. The arrow picks another tile. "
+                       "Esc goes back to Select.").arg(QString::fromStdString(state.brushTileName)));
     objects_->setEnabled(state.hasScene);
     dimension_->setEnabled(state.hasScene);
     dimension_->setText((state.twoDimensional ? QStringLiteral("2D") : QStringLiteral("3D")) +

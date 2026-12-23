@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file SceneToolbar.h
-/// @brief The bar over the scene: objects, 2D or 3D, the four tools, snapping
-///        and the view, as in the editor design.
+/// @brief The bar over the scene: objects, 2D or 3D, the four tools (and
+///        Paint and Erase in a 2D scene), snapping and the view, as in the
+///        editor design.
 
 #pragma once
 
@@ -22,13 +23,23 @@ namespace SagaEditor
 /// What the scene bar shows. The viewport owns it; the bar only reflects it.
 struct SceneToolbarState
 {
-    enum class Tool { Select, Move, Rotate, Scale };
+    enum class Tool { Select, Move, Rotate, Scale, Paint, Erase };
     Tool tool = Tool::Select;
+    /// The tile Paint puts down, as the scene's tilemap names it.
+    std::string brushTile = "floor";
+    std::string brushTileName = "Floor";
     bool twoDimensional = false;
     bool snap = false;
     float snapStep = 0.5f;
     ViewportMode view = ViewportMode::Perspective;
     bool hasScene = false;
+};
+
+/// One tile under Paint's arrow.
+struct SceneToolbarTile
+{
+    std::string id;
+    std::string name;
 };
 
 /// One object in the Objects menu; depth indents children under parents.
@@ -58,6 +69,9 @@ public:
     /// Lists the open scene's objects when the Objects menu opens.
     std::function<std::vector<SceneToolbarObject>()> listObjects;
     std::function<void(const std::string& objectId)> onObject;
+    /// Lists the tiles Paint can put down when its arrow opens (2D only).
+    std::function<std::vector<SceneToolbarTile>()> listTiles;
+    std::function<void(const std::string& tileId, const std::string& name)> onTile;
 
 private:
     void BuildObjectsMenu();
@@ -65,7 +79,8 @@ private:
     SceneToolbarState state_;
     QToolButton* objects_ = nullptr;
     QToolButton* dimension_ = nullptr;
-    QToolButton* tools_[4] = {};
+    static constexpr int kTools = 6;
+    QToolButton* tools_[kTools] = {};
     QToolButton* snap_ = nullptr;
     QToolButton* view_ = nullptr;
 };

@@ -701,6 +701,20 @@ bool SceneDocument::SetTransform(std::string_view entityId,
 
 namespace
 {
+/// Tiles need scene schema 2, which only adds component types to schema 1.
+/// A scene made before tiles moves up when it first gets a tilemap, so a
+/// 2D scene from any project can take them.
+void RaiseSchemaForTiles(Json& next, const Json& components)
+{
+    if (next.value("schemaVersion", 1) != 1) return;
+    for (const auto& component : components)
+        if (component.is_object() && component.value("type", std::string{}) == "Tilemap")
+        {
+            next["schemaVersion"] = 2;
+            return;
+        }
+}
+
 template<class Edit>
 bool ApplyTransformBatch(Json& next, std::span<const Edit> edits)
 {
@@ -804,6 +818,7 @@ std::optional<std::string> SceneDocument::CreateEntity(
     Json entity = {{"entityId", id}, {"name", std::move(name)},
                    {"components", std::move(components)}};
     if (parentEntityId) entity["parentEntityId"] = *parentEntityId;
+    RaiseSchemaForTiles(next, entity["components"]);
     next["entities"].push_back(std::move(entity));
     if (!impl_->text.ReplaceText(next.dump(2) + "\n") || !RefreshReadModel())
         return std::nullopt;
@@ -986,6 +1001,7 @@ bool SceneDocument::AddComponent(std::string_view entityId, std::string_view com
     auto next = impl_->root;
     auto* entity = FindEntityJson(next, entityId);
     if (!entity) return false;
+    RaiseSchemaForTiles(next, Json::array({component}));
     (*entity)["components"].push_back(std::move(component));
     // A second component of a type is refused by the validator.
     if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;

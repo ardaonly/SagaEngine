@@ -55,6 +55,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/SceneEditing/SceneObjectPresets.cpp
         Private/SagaEditor/SceneEditing/SceneSelectionIdentity.cpp
         Private/SagaEditor/SceneEditing/Tilemap.cpp
+        Private/SagaEditor/SceneEditing/TilemapBrush.cpp
         Private/SagaEditor/Scripting/BehaviorSettings.cpp
         Private/SagaEditor/Scripting/CSharpOutline.cpp
         Private/SagaEditor/Scripting/NewBehavior.cpp
@@ -124,6 +125,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/SceneEditing/ObjectBrush.h
         Public/SagaEditor/SceneEditing/SceneSelectionIdentity.h
         Public/SagaEditor/SceneEditing/Tilemap.h
+        Public/SagaEditor/SceneEditing/TilemapBrush.h
         Public/SagaEditor/SceneEditing/SceneLayoutSelection.h
         Public/SagaEditor/SceneEditing/SceneTransformSelection.h
         Public/SagaEditor/Scripting/BehaviorSettings.h

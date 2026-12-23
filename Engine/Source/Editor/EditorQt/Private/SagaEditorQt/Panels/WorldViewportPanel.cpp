@@ -16,6 +16,7 @@
 #include "SagaEditor/Processes/ToolProcessRunner.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/SceneEditing/TilemapBrush.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Viewport/CameraController.h"
@@ -309,6 +310,7 @@ public:
     /// Select only picks objects; Move, Rotate and Scale show their gizmo.
     void SetTool(std::optional<GizmoMode> tool)
     {
+        StopTiles(false);
         if (transformDrag) EndGizmoDrag(false);
         selectOnly = !tool.has_value();
         if (tool) gizmo.SetMode(*tool);
@@ -317,6 +319,53 @@ public:
         RequestFrame();
         NotifyViewChanged();
     }
+
+    /// Paint (a tile id) or Erase (an empty id) on a 2D scene's tiles; the
+    /// scene bar's other tools end it. A click or a drag is one stroke.
+    void SetTileTool(const std::string& tileId, const std::string& tileName = {})
+    {
+        if (!TwoDimensionalScene() || shuttingDown) return;
+        StopPainting();
+        EndPlacing();
+        if (transformDrag) EndGizmoDrag(false);
+        CancelBox();
+        StopFlight();
+        if (!tileId.empty())
+        {
+            brushTile = tileId;
+            if (!tileName.empty()) brushTileName = tileName;
+        }
+        tiles = std::make_unique<TilemapBrush>(tileId);
+        selectOnly = true;
+        hoveredHandle = GizmoHandle::None;
+        cachedFrame.reset();
+        setCursor(Qt::CrossCursor);
+        const auto local = QPointF(mapFromGlobal(QCursor::pos()));
+        if (observedScene && rect().contains(local.toPoint()))
+            tiles->Hover(*observedScene, TileTarget(), RayAt(local));
+        RequestFrame();
+        NotifyViewChanged();
+    }
+
+    void StopTiles(bool notify = true)
+    {
+        if (!tiles) return;
+        tiles.reset();
+        unsetCursor();
+        RequestFrame();
+        if (notify) NotifyViewChanged();
+    }
+
+    /// The chosen object, whose tilemap the brush prefers.
+    std::string TileTarget() const
+    {
+        const auto* entity = PrimaryEntityWithTransform();
+        return entity ? entity->entityId : std::string{};
+    }
+
+    std::unique_ptr<TilemapBrush> tiles;
+    std::string brushTile = "floor";
+    std::string brushTileName = "Floor";
 
     /// The open scene, or null; the scene bar reads it.
     [[nodiscard]] const SceneDocument* Scene() const noexcept { return observedScene; }
@@ -376,6 +425,7 @@ public:
                       std::function<void()> ended, float footprint)
     {
         EndPlacing();
+        StopTiles();
         if (!observedScene || shuttingDown || !place) { if (ended) ended(); return; }
         if (paint) StopPainting();
         if (previousTool) FinishPivotEdit();
@@ -688,6 +738,7 @@ protected:
         resizeTimer.stop();
         StopPainting();
         EndPlacing();
+        if (tiles) tiles->Cancel();
         ResetViewportInput();
         host.Hide();
         QWidget::hideEvent(event);
@@ -695,6 +746,7 @@ protected:
     void focusOutEvent(QFocusEvent* event) override
     {
         if (paint) { paint->CancelStroke(); RequestFrame(); }
+        if (tiles) { tiles->Cancel(); RequestFrame(); }
         CancelBox();
         StopFlight();
         pendingPick.reset();
@@ -750,6 +802,15 @@ protected:
                     QToolTip::showText(event->globalPosition().toPoint(), paint->Message(), this);
                 else PaintAt(event->position());
             }
+            return;
+        }
+        if (tiles && event->button() == Qt::LeftButton)
+        {
+            setFocus();
+            if (observedScene && journal && !tiles->Begin(*observedScene, TileTarget(), RayAt(event->position())))
+                QToolTip::showText(event->globalPosition().toPoint(), QString::fromStdString(tiles->Message()), this);
+            RequestFrame();
+            event->accept();
             return;
         }
         layoutClick = event->button() == Qt::RightButton && event->buttons() == Qt::RightButton &&
@@ -809,6 +870,15 @@ protected:
                 paint->CancelStroke();
             PaintAt(position);
             return;
+        }
+        if (tiles && observedScene)
+        {
+            if (tiles->Drawing() && !event->buttons().testFlag(Qt::LeftButton)) tiles->Cancel();
+            if (tiles->Drawing()) tiles->Add(RayAt(position));
+            else tiles->Hover(*observedScene, TileTarget(), RayAt(position));
+            RequestFrame();
+            // The other buttons still move the camera.
+            if (tiles->Drawing()) { event->accept(); return; }
         }
         if (placing && !event->buttons())
         {
@@ -878,6 +948,26 @@ protected:
                 if (state != BoxState::Cancelled && moved) SelectBox(event->position());
                 return;
             }
+        }
+        if (tiles && event->button() == Qt::LeftButton && tiles->Drawing())
+        {
+            // The step notifies the workspace at once, so hold the brush meanwhile.
+            auto brush = std::move(tiles);
+            auto* scene = observedScene;
+            brush->Add(RayAt(event->position()));
+            const auto changed = scene && journal ? brush->Finish(*scene, *journal) : std::nullopt;
+            brush->Cancel();
+            if (!brush->Message().empty())
+                QToolTip::showText(event->globalPosition().toPoint(), QString::fromStdString(brush->Message()), this);
+            const bool stillBound = !shuttingDown && observedScene == scene && scene && !tiles && TwoDimensionalScene();
+            // The inspector then shows the tiles just painted.
+            if (changed && stillBound && selection)
+                selection->SetSelection(SceneSelectionId(scene->SceneId(), *changed));
+            if (stillBound && !tiles) tiles = std::move(brush);
+            else if (!tiles) { unsetCursor(); NotifyViewChanged(); }
+            RequestFrame();
+            event->accept();
+            return;
         }
         if (paint)
         {
@@ -990,6 +1080,13 @@ protected:
         if (paint && event->key() == Qt::Key_Escape)
         {
             StopPainting();
+            event->accept();
+            return;
+        }
+        if (tiles && event->key() == Qt::Key_Escape)
+        {
+            if (tiles->Drawing()) { tiles->Cancel(); RequestFrame(); }
+            else SetTool(std::nullopt);
             event->accept();
             return;
         }
@@ -1413,6 +1510,7 @@ private:
         {
             CancelBox();
             StopPainting();
+            StopTiles(false);
             EndPlacing();
             pendingPick.reset();
             snapshotBuilder = {};
@@ -1473,6 +1571,7 @@ private:
             mode = ViewportMode::Perspective;
         }
         if (changed) StopPainting();
+        if (changed) StopTiles(false);
         if (changed) RequestFrame();
         if (changed) NotifyViewChanged();
     }
@@ -1582,6 +1681,12 @@ private:
         if (paint)
         {
             host.SetOverlayLines(paint->Overlay(camera, static_cast<float>(PhysicalWidth()),
+                static_cast<float>(PhysicalHeight()), static_cast<float>(devicePixelRatioF())));
+            return;
+        }
+        if (tiles)
+        {
+            host.SetOverlayLines(tiles->Overlay(camera, static_cast<float>(PhysicalWidth()),
                 static_cast<float>(PhysicalHeight()), static_cast<float>(devicePixelRatioF())));
             return;
         }
@@ -1774,6 +1879,7 @@ private:
     void StartPainting()
     {
         if (!observedScene || !selection || !journal || shuttingDown || transformDrag || paint) return;
+        StopTiles();
         if (previousTool)
         {
             QToolTip::showText(mapToGlobal(rect().center()), tr("Press Insert to finish editing the pivot first."), this);
@@ -2235,7 +2341,11 @@ struct WorldViewportPanel::Impl
         state.snap = surface->snapAlways;
         state.snapStep = surface->SnapStep();
         state.view = surface->mode;
-        if (surface->selectOnly)
+        state.brushTile = surface->brushTile;
+        state.brushTileName = surface->brushTileName;
+        if (surface->tiles)
+            state.tool = surface->tiles->Erasing() ? SceneToolbarState::Tool::Erase : SceneToolbarState::Tool::Paint;
+        else if (surface->selectOnly)
             state.tool = SceneToolbarState::Tool::Select;
         else
             switch (surface->gizmo.GetMode())
@@ -2276,7 +2386,24 @@ struct WorldViewportPanel::Impl
                 case SceneToolbarState::Tool::Move: surface->SetTool(GizmoMode::Translate); break;
                 case SceneToolbarState::Tool::Rotate: surface->SetTool(GizmoMode::Rotate); break;
                 case SceneToolbarState::Tool::Scale: surface->SetTool(GizmoMode::Scale); break;
+                case SceneToolbarState::Tool::Paint: surface->SetTileTool(surface->brushTile); break;
+                case SceneToolbarState::Tool::Erase: surface->SetTileTool({}); break;
             }
+            Sync(); // A tool the scene does not take stays unchosen.
+            surface->setFocus(Qt::OtherFocusReason);
+        };
+        toolbar->listTiles = [this]
+        {
+            std::vector<SceneToolbarTile> list;
+            if (const SceneDocument* scene = surface->Scene())
+                for (const auto& tile : TilemapBrushTiles(*scene, surface->TileTarget()))
+                    list.push_back({tile.tileId, tile.name});
+            return list;
+        };
+        toolbar->onTile = [this](const std::string& tileId, const std::string& name)
+        {
+            surface->SetTileTool(tileId, name);
+            Sync();
             surface->setFocus(Qt::OtherFocusReason);
         };
         toolbar->onDimension = [this](bool)

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
+#include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/SceneEditing/Tilemap.h"
+#include "SagaEditor/SceneEditing/TilemapBrush.h"
 #include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
+#include "SagaEditor/Viewport/ViewportCamera.h"
 
 #include <gtest/gtest.h>
 
@@ -16,17 +19,35 @@ namespace
 namespace fs = std::filesystem;
 using namespace SagaEditor;
 
-/// A 2D scene with one object that holds `tilemap`.
-fs::path WriteScene(const std::string& tilemap)
+/// A 2D scene with one object that holds `tilemap`, or a scene made before
+/// tiles (schema 1) with one plain object when `tilemap` is empty.
+fs::path WriteScene(const std::string& tilemap, const char* dimension = "2D")
 {
     const auto path = fs::temp_directory_path() / ("saga-tilemap-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sagascene");
-    std::ofstream(path, std::ios::binary)
-        << R"({"schemaVersion":2,"sceneId":"layout","dimension":"2D","entities":[)"
-        << R"({"entityId":"tiles","name":"Tiles","components":[)"
-        << R"({"type":"Transform","position":[10,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},)"
-        << tilemap << "]}]}";
+    std::ofstream file(path, std::ios::binary);
+    file << R"({"schemaVersion":)" << (tilemap.empty() ? 1 : 2) << R"(,"sceneId":"layout","dimension":")"
+         << dimension << R"(","entities":[)";
+    if (tilemap.empty())
+        file << R"({"entityId":"thing","name":"Thing","components":[)"
+             << R"({"type":"Transform","position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}]}]})";
+    else
+        file << R"({"entityId":"tiles","name":"Tiles","components":[)"
+             << R"({"type":"Transform","position":[10,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},)"
+             << tilemap << "]}]}";
     return path;
+}
+
+/// Looking straight down at the X/Y plane from in front, as a 2D scene is seen.
+ViewportRay At(float x, float y) { return {{x, y, 10.0f}, {0.0f, 0.0f, -1.0f}}; }
+
+std::optional<Tilemap> TilemapIn(const SceneDocument& scene, std::string_view entityId)
+{
+    const auto* entity = scene.FindEntity(entityId);
+    if (!entity) return std::nullopt;
+    for (const auto& component : entity->components)
+        if (component.type == "Tilemap") return ReadTilemap(component.canonicalProperties);
+    return std::nullopt;
 }
 } // namespace
 
@@ -118,4 +139,82 @@ TEST(TilemapTests, ASceneOpensATilemapPaintsItAndDrawsEachCell)
     ASSERT_TRUE(scene.Undo());
     EXPECT_EQ(BuildEditorRenderSceneSnapshot(scene).snapshot.entities.size(), 2U);
     fs::remove(path);
+}
+
+TEST(TilemapTests, TheBrushMakesTilesPaintsThemAndErasesThemOneStrokeAStep)
+{
+    const auto path = WriteScene("");
+    SceneDocument scene(path);
+    ASSERT_TRUE(scene.Load());
+    UndoRedoStack journal;
+
+    // The first stroke on a scene with no tiles makes them, at the origin,
+    // though the scene was made before tiles.
+    TilemapBrush wall("wall");
+    ASSERT_TRUE(wall.Begin(scene, "thing", At(0.2f, 0.1f)));
+    wall.Add(At(0.4f, -0.3f)); // the same cell again
+    wall.Add(At(2.1f, 0.2f)); // a quick drag still fills the cell between
+    EXPECT_EQ(wall.StrokeCells().size(), 3U);
+    const auto made = wall.Finish(scene, journal);
+    ASSERT_TRUE(made.has_value()) << wall.Message();
+    EXPECT_EQ(scene.FindEntity(*made)->name, "Tiles");
+    ASSERT_TRUE(TilemapIn(scene, *made));
+    EXPECT_EQ(TilemapIn(scene, *made)->cells.size(), 3U);
+    EXPECT_EQ(BuildEditorRenderSceneSnapshot(scene).snapshot.entities.size(), 3U);
+
+    // The next stroke paints on those tiles, not on new ones.
+    TilemapBrush floor("floor");
+    ASSERT_TRUE(floor.Begin(scene, "", At(1.0f, 0.0f)));
+    floor.Add(At(1.0f, 1.0f));
+    ASSERT_EQ(floor.Finish(scene, journal), made);
+    EXPECT_EQ(TilemapIn(scene, *made)->CellAt(1, 0)->tileId, "floor");
+    EXPECT_EQ(TilemapIn(scene, *made)->cells.size(), 4U);
+
+    TilemapBrush erase("");
+    EXPECT_TRUE(erase.Erasing());
+    ASSERT_TRUE(erase.Begin(scene, *made, At(0.0f, 0.0f)));
+    ASSERT_EQ(erase.Finish(scene, journal), made);
+    EXPECT_EQ(TilemapIn(scene, *made)->CellAt(0, 0), nullptr);
+    EXPECT_EQ(TilemapIn(scene, *made)->cells.size(), 3U);
+
+    // Each stroke is one step back.
+    journal.Undo();
+    EXPECT_EQ(TilemapIn(scene, *made)->cells.size(), 4U);
+    journal.Undo();
+    EXPECT_EQ(TilemapIn(scene, *made)->CellAt(1, 0)->tileId, "wall");
+    journal.Undo();
+    EXPECT_EQ(scene.FindEntity(*made), nullptr) << "undoing the first stroke takes the tiles away";
+
+    TilemapBrush lava("lava");
+    EXPECT_FALSE(lava.Begin(scene, "", At(0.0f, 0.0f)));
+    EXPECT_EQ(lava.Message(), "This tilemap has no lava tile.");
+    EXPECT_FALSE(erase.Begin(scene, "", At(0.0f, 0.0f))) << "with no tiles there is nothing to erase";
+    fs::remove(path);
+}
+
+TEST(TilemapTests, TheBrushFollowsTheTilemapsPlaceAndKeepsTo2D)
+{
+    auto tilemap = DefaultTilemap();
+    tilemap.cellSize = 2;
+    const auto path = WriteScene(TilemapJson(tilemap));
+    SceneDocument scene(path);
+    ASSERT_TRUE(scene.Load());
+    UndoRedoStack journal;
+    EXPECT_EQ(TilemapBrushTiles(scene, "").size(), DefaultTilemap().tiles.size());
+
+    // The tilemap's object stands at x = 10 and its cells are 2 wide.
+    TilemapBrush metal("metal");
+    metal.Hover(scene, "", At(13.1f, -0.9f));
+    EXPECT_FALSE(metal.Overlay(ViewportCamera{}, 800, 600, 1).empty()) << "the hovered cell is outlined";
+    ASSERT_TRUE(metal.Begin(scene, "", At(13.1f, -0.9f)));
+    ASSERT_EQ(metal.Finish(scene, journal), std::optional<std::string>("tiles"));
+    ASSERT_NE(TilemapIn(scene, "tiles")->CellAt(2, 0), nullptr);
+    fs::remove(path);
+
+    const auto flat = WriteScene("", "3D");
+    SceneDocument deep(flat);
+    ASSERT_TRUE(deep.Load());
+    EXPECT_FALSE(metal.Begin(deep, "", At(0, 0)));
+    EXPECT_EQ(metal.Message(), "Tiles are painted in a 2D scene.");
+    fs::remove(flat);
 }
