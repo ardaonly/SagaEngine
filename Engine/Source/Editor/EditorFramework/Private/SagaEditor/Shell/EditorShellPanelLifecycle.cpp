@@ -34,6 +34,7 @@ bool EditorShell::UnregisterPanel(const std::string& panelId)
         {"saga.panel.packages", "saga.command.view.packages"},
         {"saga.panel.performance_transition", "saga.command.view.performance_transition"},
         {"saga.panel.gpu_timings", "saga.command.view.gpu_timings"},
+        {"saga.panel.local_session", "saga.command.view.local_session"},
     };
     for (const auto& [ownedPanel, command] : panelCommands)
         if (panelId == ownedPanel)

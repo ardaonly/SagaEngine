@@ -49,6 +49,7 @@
 #include "SagaEditor/Panels/CodeBoxPanel.h"
 #include "SagaEditor/Panels/ConsolePanel.h"
 #include "SagaEditor/Panels/GpuTimingsPanel.h"
+#include "SagaEditor/Panels/LocalSessionPanel.h"
 #include "SagaEditor/Panels/ReplayTimelinePanel.h"
 #include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
 #include "SagaEditor/Panels/WorldViewportPanel.h"
@@ -103,6 +104,7 @@ std::vector<MenuItemDescriptor> ViewMenuItems(std::string_view modeId)
         { "Packages",        "saga.command.view.packages",      "",             false },
         { "Gameplay Performance", "saga.command.view.performance_transition", "", false },
         { "Console",         "saga.command.view.console",       "",             false },
+        { "Local Session",   "saga.command.view.local_session", "",             false },
         { "GPU Timings",     "saga.command.view.gpu_timings",   "",             false },
         { "Replay Timeline", "saga.command.view.replay_timeline", "",           false },
         { "", "", "", true },
@@ -115,7 +117,7 @@ std::vector<MenuItemDescriptor> ViewMenuItems(std::string_view modeId)
     if (modeId == "quick-production")
         hidden = {"saga.command.view.project_sources",
                   "saga.command.view.performance_transition", "saga.command.view.console",
-                  "saga.command.view.gpu_timings"};
+                  "saga.command.view.gpu_timings", "saga.command.view.local_session"};
     else if (modeId == "balanced")
         hidden = {"saga.command.view.console", "saga.command.view.gpu_timings"};
     std::erase_if(items, [&hidden](const MenuItemDescriptor& item)
@@ -561,6 +563,7 @@ void EditorShell::RegisterPanel(std::unique_ptr<IPanel> panel, UIDockArea area)
             return "saga.command.view.performance_transition";
         if (id == "saga.panel.console") return "saga.command.view.console";
         if (id == "saga.panel.gpu_timings") return "saga.command.view.gpu_timings";
+        if (id == "saga.panel.local_session") return "saga.command.view.local_session";
         if (id == "saga.panel.replay_timeline") return "saga.command.view.replay_timeline";
         if (id == "saga.panel.customize_workspace")
             return "saga.command.view.customize_workspace";
@@ -674,22 +677,7 @@ void EditorShell::RegisterDefaultPanels()
         m_window->SetStatusMessage("An exported game now starts in this scene.");
     });
     // During a server Play the game measures what each object sends.
-    hierarchy->SetNetworkCostSource([this]
-    {
-        HierarchyNetworkCostSource source;
-        if (!m_runtimeProcessController) return source;
-        const auto snapshot = m_runtimeProcessController->Snapshot();
-        source.playing = snapshot.state == RuntimePlayState::Running;
-        source.starting = snapshot.state == RuntimePlayState::Preparing ||
-                          snapshot.state == RuntimePlayState::Starting;
-        source.playSessionId = snapshot.playSessionId;
-        source.reports = snapshot.networkCostPaths;
-        // A server Play listens on a port; its player windows join it.
-        if (snapshot.networkPort != 0 || (source.starting && m_playWithPlayers))
-            source.players = kLocalTestPlayers;
-        source.playersJoined = snapshot.playersJoined;
-        return source;
-    });
+    hierarchy->SetNetworkCostSource([this] { return CurrentPlaySession(); });
     RegisterPanel(std::move(hierarchy), UIDockArea::Left);
     auto kit = std::make_unique<KitPanel>();
     kit->SetCommandRunner([this](const std::string& commandId)
@@ -837,6 +825,11 @@ void EditorShell::RegisterDefaultPanels()
     auto gpuTimings = GpuTimingsPanel::Create();
     gpuTimings->SetSource([viewportPanel] { return viewportPanel->GpuTimings(); });
     RegisterPanel(std::move(gpuTimings), UIDockArea::Bottom);
+    auto localSession = LocalSessionPanel::Create();
+    localSession->SetSource([this] { return CurrentPlaySession(); });
+    localSession->SetSelectionManager(&m_host->GetSelectionManager());
+    localSession->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
+    RegisterPanel(std::move(localSession), UIDockArea::Bottom);
     RegisterPanel(ReplayTimelinePanel::Create(), UIDockArea::Bottom);
     // The console keeps a running record of what the status bar only shows
     // for a moment: every editor notification, oldest first.
@@ -1110,6 +1103,23 @@ void EditorShell::SyncWorkflowCommandState()
     if (auto* packagePanel = dynamic_cast<PackagesPanel*>(
             FindPanel("saga.panel.packages")))
         packagePanel->Refresh();
+}
+
+LocalPlaySession EditorShell::CurrentPlaySession() const
+{
+    LocalPlaySession session;
+    if (!m_runtimeProcessController) return session;
+    const auto snapshot = m_runtimeProcessController->Snapshot();
+    session.playing = snapshot.state == RuntimePlayState::Running;
+    session.starting = snapshot.state == RuntimePlayState::Preparing ||
+                       snapshot.state == RuntimePlayState::Starting;
+    session.playSessionId = snapshot.playSessionId;
+    session.reports = snapshot.networkCostPaths;
+    // A server Play listens on a port; its player windows join it.
+    if (snapshot.networkPort != 0 || (session.starting && m_playWithPlayers))
+        session.players = kLocalTestPlayers;
+    session.playersJoined = snapshot.playersJoined;
+    return session;
 }
 
 void EditorShell::SyncPlayChoice()

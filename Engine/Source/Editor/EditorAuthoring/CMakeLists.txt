@@ -33,6 +33,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Standalone/NativeAotCompiler.cpp
         Private/SagaEditor/Standalone/StandaloneBuildCoordinator.cpp
         Private/SagaEditor/Standalone/StandalonePublicationTransaction.cpp
+        Private/SagaEditor/Play/LocalSession.cpp
         Private/SagaEditor/Play/NetworkCost.cpp
         Private/SagaEditor/Play/PlayPreparationPipeline.cpp
         Private/SagaEditor/Play/PlayProblemReport.cpp
@@ -101,6 +102,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Standalone/GameExport.h
         Public/SagaEditor/Standalone/NativeAotCompiler.h
         Public/SagaEditor/Standalone/StandaloneBuildCoordinator.h
+        Public/SagaEditor/Play/LocalSession.h
         Public/SagaEditor/Play/NetworkCost.h
         Public/SagaEditor/Play/PlayPreparationPipeline.h
         Public/SagaEditor/Play/PlayProblemReport.h
@@ -165,6 +167,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/StandaloneBuildCoordinatorTests.cpp
         Tests/PlayPreparationPipelineTests.cpp
         Tests/PlayProblemReportTests.cpp
+        Tests/LocalSessionTests.cpp
         Tests/NetworkCostTests.cpp
         Tests/PackageAuthoringTests.cpp
         Tests/PackageWorkflowControllerTests.cpp

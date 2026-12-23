@@ -15,6 +15,7 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/CustomizeEditorDialog.cpp
         Private/SagaEditorQt/Panels/CustomizeWorkspacePanel.cpp
         Private/SagaEditorQt/Panels/GpuTimingsPanel.cpp
+        Private/SagaEditorQt/Panels/LocalSessionPanel.cpp
         Private/SagaEditorQt/Panels/ReplayTimelinePanel.cpp
         Private/SagaEditorQt/Panels/HierarchyPanel.cpp
         Private/SagaEditorQt/Panels/PathPlacementDialog.cpp

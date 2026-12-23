@@ -123,7 +123,7 @@ const std::vector<std::string>& ProductPanelIds()
         "saga.panel.hierarchy", "saga.panel.kit", "saga.panel.viewport", "saga.panel.inspector",
         "saga.panel.assetbrowser", "saga.panel.code_box", "saga.panel.problems",
         "saga.panel.packages", "saga.panel.performance_transition",
-        "saga.panel.console", "saga.panel.gpu_timings",
+        "saga.panel.console", "saga.panel.gpu_timings", "saga.panel.local_session",
         "saga.panel.replay_timeline",
         "saga.panel.customize_workspace"};
     return ids;

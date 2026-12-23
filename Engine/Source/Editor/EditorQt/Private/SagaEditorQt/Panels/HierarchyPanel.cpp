@@ -1165,14 +1165,10 @@ struct HierarchyPanel::Impl
         }
         sessionBox->setVisible(shown);
         if (!shown) return;
-        AddSessionRow(EditorIcon::Server, QStringLiteral("Server"),
-                      source.playing ? QStringLiteral("Running") : QStringLiteral("Starting"), source.playing);
-        for (std::uint32_t player = 1; player <= source.players; ++player)
-        {
-            const bool joined = player <= source.playersJoined;
-            AddSessionRow(EditorIcon::Player, QStringLiteral("Player %1").arg(player),
-                          joined ? QStringLiteral("Connected") : QStringLiteral("Joining"), joined);
-        }
+        for (const LocalSessionProcess& process : LocalSessionProcesses(source))
+            AddSessionRow(process.server ? EditorIcon::Server : EditorIcon::Player,
+                          QString::fromStdString(process.name), QString::fromStdString(process.state),
+                          process.ready);
     }
 
     // ── Network cost ────────────────────────────────────────────────────────

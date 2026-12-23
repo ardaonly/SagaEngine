@@ -6,6 +6,7 @@
 
 #include "SagaEditor/Diagnostics/EditorDiagnostic.h"
 #include "SagaEditor/Notifications/EditorNotificationCenter.h"
+#include "SagaEditor/Play/LocalSession.h"
 #include "SagaEditor/Project/EditorProjectWorkflowController.h"
 #include "SagaEditor/Shell/ShellLayout.h"
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
@@ -138,6 +139,8 @@ private:
     [[nodiscard]] std::string SelectedObjectName() const;
     /// Ticks Single Player or Server + 2 Players in the Play menu.
     void SyncPlayChoice();
+    /// The running Play, as the Hierarchy and the Local Session panel follow it.
+    [[nodiscard]] LocalPlaySession CurrentPlaySession() const;
     /// Asks for a name and adds a 2D or 3D scene to the project, then shows it.
     void NewScene(SceneDimension dimension);
     /// Starts Export Game in the background; one export at a time.

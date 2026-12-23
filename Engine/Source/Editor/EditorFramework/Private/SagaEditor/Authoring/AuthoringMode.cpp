@@ -40,6 +40,7 @@ constexpr const char* kPerformance = "saga.panel.performance_transition";
 constexpr const char* kConsole = "saga.panel.console";
 constexpr const char* kGpuTimings = "saga.panel.gpu_timings";
 constexpr const char* kReplay = "saga.panel.replay_timeline";
+constexpr const char* kLocalSession = "saga.panel.local_session";
 
 constexpr const char* kPlay = "saga.command.world.play";
 constexpr const char* kStop = "saga.command.world.stop";
@@ -104,7 +105,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
                                 "saga.command.view.code_box"};
     balanced.layout.groups = {{"left", {kHierarchy, kKit, kAssets}, 260},
                               {"right", {kInspector}, 280},
-                              {"bottom", {kCodeBox, kProblems, kGpuTimings, kReplay}, 380}};
+                              {"bottom", {kCodeBox, kProblems, kLocalSession, kGpuTimings, kReplay}, 380}};
     balanced.layout.ownWindowPanels = {kPackages, kPerformance};
 
     EditorWorkMode full;
@@ -136,7 +137,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
                           {"right", {kInspector}, 300},
                           // One zone under the scene: Problems, Console and GPU
                           // Timings are tabs beside the code, so it keeps the room.
-                          {"bottom", {kCodeBox, kProblems, kConsole, kGpuTimings, kReplay}, 340}};
+                          {"bottom", {kCodeBox, kProblems, kConsole, kLocalSession, kGpuTimings, kReplay}, 340}};
     full.layout.ownWindowPanels = {kPackages, kPerformance};
 
     return {std::move(quick), std::move(balanced), std::move(full)};
@@ -290,7 +291,7 @@ std::string WorkModePanelDisplayName(const std::string& panelId)
         {kAssets, "Assets"}, {kProblems, "Problems"},
         {kPackages, "Packages"}, {kPerformance, "Performance"},
         {kConsole, "Console"}, {kGpuTimings, "GPU Timings"},
-        {kReplay, "Replay Timeline"},
+        {kReplay, "Replay Timeline"}, {kLocalSession, "Local Session"},
         {"saga.panel.customize_workspace", "Customize Workspace"}};
     for (const auto& [id, name] : names)
         if (panelId == id) return name;

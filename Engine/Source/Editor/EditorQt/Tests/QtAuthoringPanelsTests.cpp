@@ -7,6 +7,7 @@
 #include "SagaEditor/Panels/HierarchyPanel.h"
 #include "SagaEditor/Panels/InspectorPanel.h"
 #include "SagaEditor/Panels/KitPanel.h"
+#include "SagaEditor/Panels/LocalSessionPanel.h"
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Panels/CodeBoxPanel.h"
 #include "SagaEditor/Panels/GpuTimingsPanel.h"
@@ -4227,4 +4228,75 @@ TEST(QtAuthoringPanelsTests, TheKitsTilesTabPaintsWithTheTileClickedInA2DScene)
     QApplication::processEvents();
     EXPECT_FALSE(tabNames().contains(QStringLiteral("Tiles")));
     EXPECT_FALSE(viewport.TileBrush().has_value()) << "a 3D scene ends painting";
+}
+
+TEST(QtAuthoringPanelsTests, LocalSessionFollowsTheServerItsPlayersAndWhatEachObjectSends)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    auto panel = SagaEditor::LocalSessionPanel::Create();
+    EXPECT_EQ(panel->GetPanelId(), "saga.panel.local_session");
+    EXPECT_EQ(panel->GetTitle(), "Local Session");
+    SagaEditor::LocalPlaySession play;
+    panel->SetSelectionManager(&selection);
+    panel->SetDocumentWorkspace(&fixture.workspace);
+    panel->SetSource([&] { return play; });
+    panel->OnInit();
+    EXPECT_EQ(panel->SummaryText().rfind("Press Play", 0), 0U) << panel->SummaryText();
+    auto* events = panel->Widget()->findChild<QTreeWidget*>(QStringLiteral("SagaLocalSessionEvents"));
+    auto* network = panel->Widget()->findChild<QTreeWidget*>(QStringLiteral("SagaLocalSessionNetwork"));
+    auto* note = panel->Widget()->findChild<QLabel*>(QStringLiteral("SagaLocalSessionNetworkNote"));
+    ASSERT_NE(events, nullptr);
+    ASSERT_NE(network, nullptr);
+    ASSERT_NE(note, nullptr);
+
+    play.playSessionId = "editor-play-1";
+    play.starting = true;
+    play.players = 2;
+    panel->Refresh();
+    EXPECT_EQ(panel->SummaryText(), "Starting the server and 2 player windows.");
+
+    // The game's own report: the door moves every frame, the root sends a score.
+    const auto report = fixture.root / "net-cost.json";
+    Write(report, R"({"format":"saga.net-cost/1","role":"server","playerName":"","players":2,"sendRateHz":30,)"
+        R"("seconds":1.0,"wireBytesPerSecond":4096.0,"partsBytesPerSecond":3000.0,"lines":[)"
+        R"({"kind":"world","entity":"door","name":"Door","behavior":"","detail":"position, rotation",)"
+        R"("bytesPerSecond":2900.0,"sendsPerSecond":30.0,"recipients":2},)"
+        R"({"kind":"shared","entity":"root","name":"Root","behavior":"Game.Score","detail":"Screen.Text",)"
+        R"("bytesPerSecond":80.0,"sendsPerSecond":1.0,"recipients":2}]})");
+    play.starting = false;
+    play.playing = true;
+    play.playersJoined = 2;
+    play.reports = {report};
+    panel->Refresh();
+    EXPECT_EQ(panel->SummaryText(), "The server is running and 2 of 2 players have joined.");
+    ASSERT_EQ(events->topLevelItemCount(), 4);
+    EXPECT_EQ(events->topLevelItem(0)->text(1), QStringLiteral("Server"));
+    EXPECT_EQ(events->topLevelItem(0)->text(2), QStringLiteral("Starting"));
+    EXPECT_EQ(events->topLevelItem(3)->text(1), QStringLiteral("Player 2"));
+    EXPECT_EQ(events->topLevelItem(3)->text(3), QStringLiteral("2 of 2"));
+    ASSERT_EQ(network->topLevelItemCount(), 2) << "every sender while nothing is chosen";
+    EXPECT_EQ(network->topLevelItem(0)->text(1), QStringLiteral("Door")) << "most expensive first";
+    EXPECT_EQ(network->topLevelItem(0)->text(0), QStringLiteral("Server"));
+    EXPECT_TRUE(note->text().contains(QStringLiteral("measured once a second")));
+
+    // A click on a row chooses its object, and the table follows it.
+    Q_EMIT network->itemClicked(network->topLevelItem(0), 0);
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", "door"));
+    ASSERT_EQ(network->topLevelItemCount(), 1);
+    EXPECT_EQ(note->text(), QStringLiteral("Following Door."));
+    auto* follow = panel->Widget()->findChild<QCheckBox*>(QStringLiteral("SagaLocalSessionFollow"));
+    ASSERT_NE(follow, nullptr);
+    follow->setChecked(false);
+    EXPECT_EQ(network->topLevelItemCount(), 2);
+
+    play.playing = false;
+    play.players = 0;
+    panel->Refresh();
+    ASSERT_EQ(events->topLevelItemCount(), 5);
+    EXPECT_EQ(events->topLevelItem(4)->text(2), QStringLiteral("Stopped"));
+    EXPECT_EQ(events->topLevelItem(4)->text(1), QStringLiteral("Server"));
+    EXPECT_EQ(panel->SummaryText().rfind("The last Play stopped", 0), 0U);
+    panel->OnShutdown();
 }
