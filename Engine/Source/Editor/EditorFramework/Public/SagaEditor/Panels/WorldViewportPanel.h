@@ -77,6 +77,13 @@ public:
     void CancelPlacing();
     [[nodiscard]] bool Placing() const noexcept;
 
+    /// Paints `tileId` on a 2D scene's tiles, as the scene bar's Paint does,
+    /// or erases with an empty id. Nothing in a 3D scene. Another tool or
+    /// Esc ends it. `tileName` is how the scene bar names the tile.
+    void PaintTiles(const std::string& tileId, const std::string& tileName = {});
+    /// The tile being painted ("" while erasing), or nothing.
+    [[nodiscard]] std::optional<std::string> TileBrush() const;
+
     void OnInit()     override;
     void OnShutdown() override;
 

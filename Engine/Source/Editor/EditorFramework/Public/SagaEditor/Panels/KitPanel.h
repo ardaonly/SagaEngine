@@ -63,6 +63,11 @@ public:
     void SetPointPlacer(std::function<void(const std::string& name, float footprint, PlaceAtPoint place,
                                            std::function<void()> ended)> begin,
                         std::function<void()> cancel);
+    /// In a 2D scene the Tiles tab shows the tiles to paint and Erase. One
+    /// click on a card calls `paint` with the tile's id and name ("" and
+    /// "Erase" for Erase); the scene then paints with it.
+    void SetTilePainter(std::function<void(const std::string& tileId, const std::string& name)> paint);
+
     /// The part being placed by pointing, if any.
     [[nodiscard]] std::string PlacingKey() const;
     [[nodiscard]] bool ObjectsTab() const noexcept;

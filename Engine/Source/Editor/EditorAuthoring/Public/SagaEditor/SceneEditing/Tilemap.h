@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -85,4 +86,9 @@ bool PaintTilemapCells(Tilemap& tilemap, std::span<const std::pair<int, int>> ce
 /// A tilemap with the tiles Saga ships with (Floor, Wall, Barrier, Metal and
 /// Grid, drawn with the built-in tile shapes) and no cells yet.
 [[nodiscard]] Tilemap DefaultTilemap();
+
+/// The color (0xRRGGBB) a tile of Saga's own is drawn in, for its card in
+/// the Kit; nothing for any other tile. The packager's built-in tile
+/// shapes (ContentCompiler.cs) give the same colors.
+[[nodiscard]] std::optional<std::uint32_t> SagaTileColor(std::string_view meshAssetId) noexcept;
 } // namespace SagaEditor

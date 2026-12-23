@@ -11,6 +11,7 @@
 #include "SagaEditor/Panels/HierarchyPanel.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
+#include "SagaEditor/SceneEditing/TilemapBrush.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditorQt/EditorIcons.h"
@@ -23,6 +24,7 @@
 #include <QByteArray>
 #include <QComboBox>
 #include <QImage>
+#include <QPainter>
 #include <QImageReader>
 #include <QEvent>
 #include <QFrame>
@@ -63,7 +65,32 @@ enum Section : int
     kAssetsTab = 1,
     kMineTab = 2,
     kObjectsTab = 3,
+    kTilesTab = 4, ///< Shown in a 2D scene, after the Kit tab.
 };
+
+/// A tile's card: a square of its color with a darker edge, or the part
+/// icon for a tile that is not one of Saga's own.
+QIcon TileCard(const TilemapTile& tile)
+{
+    const auto color = SagaTileColor(tile.meshAssetId);
+    if (!color)
+        return MakeEditorIcon(EditorIcon::Part, EditorIconSurface::Theme, EditorIconColor::Category, 48);
+    QPixmap picture(48, 48);
+    picture.fill(Qt::transparent);
+    QPainter painter(&picture);
+    const QColor fill(QRgb(0xFF000000u | *color));
+    painter.setPen(QPen(fill.darker(135), 2));
+    painter.setBrush(fill);
+    painter.drawRect(QRectF(5, 5, 38, 38));
+    // The grid tile shows its lines, as it does in the scene.
+    if (tile.meshAssetId == "saga.primitive.tile-grid.mesh")
+    {
+        painter.setPen(QPen(fill.darker(150), 1));
+        painter.drawLine(QPointF(24, 6), QPointF(24, 42));
+        painter.drawLine(QPointF(6, 24), QPointF(42, 24));
+    }
+    return QIcon(picture);
+}
 
 constexpr int kKeyRole = Qt::UserRole + 1;
 
@@ -238,6 +265,8 @@ struct KitPanel::Impl
     std::function<void(const std::string&, float, KitPanel::PlaceAtPoint, std::function<void()>)> beginPointing;
     std::function<void()> cancelPointing;
     std::string pointingKey; ///< The part being placed by pointing.
+    std::function<void(const std::string&, const std::string&)> paintTiles;
+    std::string chosenTile; ///< The Tiles card last clicked, kept chosen.
 
     /// In Quick the scene's objects are the first tab of the strip: the
     /// same cards, selection, Duplicate and Delete as the Hierarchy's.
@@ -687,6 +716,78 @@ struct KitPanel::Impl
         SwitchSection();
     }
 
+    /// The Tiles tab comes after the Kit tab while the open scene is 2D.
+    void SyncTilesTab()
+    {
+        const auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+        const bool on = scene && scene->Dimension() == SceneDimension::TwoD;
+        int at = -1, kit = -1;
+        for (int index = 0; index < sections->count(); ++index)
+        {
+            if (sections->tabData(index).toInt() == kTilesTab) at = index;
+            if (sections->tabData(index).toInt() == kSagaTab) kit = index;
+        }
+        if (on == (at >= 0)) return;
+        if (on)
+        {
+            const QSignalBlocker blocker(sections);
+            const int index = sections->insertTab(kit + 1, "Tiles");
+            sections->setTabData(index, static_cast<int>(kTilesTab));
+            sections->setTabToolTip(index, "Tiles to paint on this 2D scene. Click one, then click or drag in the scene.");
+        }
+        else
+        {
+            // Leaving the tab shows the Kit; the tab shown otherwise stays as it is.
+            if (Current() == kTilesTab) Show(kSagaTab);
+            const QSignalBlocker blocker(sections);
+            sections->removeTab(at);
+            chosenTile.clear();
+        }
+    }
+
+    void WorkspaceChanged()
+    {
+        SyncTilesTab();
+        // The tiles follow the scene's tilemap, so a new tile shows at once.
+        if (Current() == kTilesTab) Populate();
+        else UpdateSave();
+    }
+
+    void AddTiles(const QString& text)
+    {
+        const auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+        if (!scene) return;
+        for (const auto& tile : TilemapBrushTiles(*scene, SelectedEntity()))
+        {
+            if (!text.isEmpty() && !Q(tile.name).contains(text, Qt::CaseInsensitive)) continue;
+            QString tip = "<b>" + Q(tile.name).toHtmlEscaped() + "</b>";
+            if (tile.solid) tip += "<br>Solid: players and bodies cannot pass it.";
+            tip += "<br><i>Click, then click or drag in the scene to paint it. Esc stops.</i>";
+            AddCard(TileCard(tile), tile.name, "tile/" + tile.tileId, tip, tile.solid ? "Solid" : "");
+        }
+        if (text.isEmpty() || QStringLiteral("Erase").contains(text, Qt::CaseInsensitive))
+            AddCard(MakeEditorIcon(EditorIcon::Delete, EditorIconSurface::Theme, EditorIconColor::Mono, 48),
+                    "Erase", "tile/", "<b>Erase</b><br><i>Click, then click or drag over tiles to take them away.</i>");
+        for (int row = 0; row < cards->count(); ++row)
+            if (cards->item(row)->data(kKeyRole).toString().toStdString() == chosenTile)
+                cards->setCurrentRow(row);
+    }
+
+    /// One click on a Tiles card: the scene paints with that tile.
+    void ChooseTile(const std::string& key)
+    {
+        StopPointing();
+        if (!paintTiles) return;
+        chosenTile = key;
+        const std::string tileId = key.substr(5);
+        std::string name = "Erase";
+        if (const auto* scene = workspace ? workspace->ActiveScene() : nullptr)
+            for (const auto& tile : TilemapBrushTiles(*scene, SelectedEntity()))
+                if (tile.tileId == tileId) name = tile.name;
+        auto paint = paintTiles;
+        paint(tileId, name);
+    }
+
     void Detach()
     {
         if (workspace && workspaceSubscription != EditorDocumentWorkspace::InvalidChangeSubscription)
@@ -814,9 +915,11 @@ struct KitPanel::Impl
         cards->clear();
         category->setVisible(tab == kAssetsTab);
         caption->setText(tab == kSagaTab ? "Ready-to-use objects" :
+                         tab == kTilesTab ? "Paint the floor and walls" :
                          tab == kAssetsTab ? "Models and pictures" : "Parts you saved");
         const QString text = search->text().trimmed();
         if (tab == kSagaTab) AddParts(sagaItems, text);
+        else if (tab == kTilesTab) AddTiles(text);
         else if (tab == kMineTab)
         {
             AddParts(backpack, text);
@@ -877,6 +980,7 @@ struct KitPanel::Impl
 
     void Use(const std::string& key)
     {
+        if (key.rfind("tile/", 0) == 0) { ChooseTile(key); return; }
         StopPointing();
         if (key.rfind("asset/", 0) == 0) CopyAsset(key.substr(6), SagaAssetParts::All);
         else Place(key);
@@ -885,6 +989,7 @@ struct KitPanel::Impl
     /// One click on a part's card: place it by pointing in the scene.
     void Point(const std::string& key)
     {
+        if (key.rfind("tile/", 0) == 0) { ChooseTile(key); return; }
         if (!beginPointing || key.rfind("asset/", 0) == 0) return;
         const auto* part = FindPart(key);
         if (!part) return;
@@ -1002,6 +1107,7 @@ struct KitPanel::Impl
 
     void ShowMenu(const std::string& key, const QPoint& at)
     {
+        if (key.rfind("tile/", 0) == 0) return; // a tile has nothing more to do
         QMenu menu(cards);
         if (key.rfind("asset/", 0) == 0)
         {
@@ -1082,8 +1188,8 @@ void KitPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace)
     m_impl->workspace = workspace;
     if (m_impl->objects) m_impl->objects->SetDocumentWorkspace(workspace);
     if (workspace)
-        m_impl->workspaceSubscription = workspace->SubscribeChanges([impl = m_impl.get()] { impl->UpdateSave(); });
-    m_impl->UpdateSave();
+        m_impl->workspaceSubscription = workspace->SubscribeChanges([impl = m_impl.get()] { impl->WorkspaceChanged(); });
+    m_impl->WorkspaceChanged();
 }
 
 void KitPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
@@ -1136,6 +1242,11 @@ void KitPanel::SetPointPlacer(std::function<void(const std::string&, float, Plac
     m_impl->StopPointing();
     m_impl->beginPointing = std::move(begin);
     m_impl->cancelPointing = std::move(cancel);
+}
+
+void KitPanel::SetTilePainter(std::function<void(const std::string&, const std::string&)> paint)
+{
+    m_impl->paintTiles = std::move(paint);
 }
 
 std::string KitPanel::PlacingKey() const { return m_impl->pointingKey; }

@@ -175,4 +175,15 @@ Tilemap DefaultTilemap()
                      tile("metal", "Metal", true), tile("grid", "Grid", false)};
     return tilemap;
 }
+
+std::optional<std::uint32_t> SagaTileColor(std::string_view meshAssetId) noexcept
+{
+    constexpr std::pair<std::string_view, std::uint32_t> colors[] = {
+        {"saga.primitive.tile-floor.mesh", 0xDBE0E6u}, {"saga.primitive.tile-wall.mesh", 0x6B788Cu},
+        {"saga.primitive.tile-barrier.mesh", 0x7399CCu}, {"saga.primitive.tile-metal.mesh", 0x8C949Eu},
+        {"saga.primitive.tile-grid.mesh", 0xEDF0F2u}};
+    for (const auto& [mesh, color] : colors)
+        if (mesh == meshAssetId) return color;
+    return std::nullopt;
+}
 } // namespace SagaEditor

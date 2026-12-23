@@ -2503,6 +2503,17 @@ void WorldViewportPanel::BeginPlacing(std::function<bool(const std::array<float,
     m_impl->surface->BeginPlacing(std::move(place), std::move(ended), footprint);
 }
 void WorldViewportPanel::CancelPlacing() { m_impl->surface->EndPlacing(); }
+void WorldViewportPanel::PaintTiles(const std::string& tileId, const std::string& tileName)
+{
+    m_impl->surface->SetTileTool(tileId, tileName);
+    m_impl->Sync();
+    m_impl->surface->setFocus(Qt::OtherFocusReason);
+}
+std::optional<std::string> WorldViewportPanel::TileBrush() const
+{
+    const auto& tiles = m_impl->surface->tiles;
+    return tiles ? std::optional<std::string>(tiles->TileId()) : std::nullopt;
+}
 bool WorldViewportPanel::Placing() const noexcept { return m_impl->surface->placing.has_value(); }
 float WorldViewportPanel::RangeMeters() const noexcept { return m_impl->surface->rangeMeters; }
 bool WorldViewportPanel::PlayProblemShown() const noexcept

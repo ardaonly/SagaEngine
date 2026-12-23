@@ -1412,6 +1412,14 @@ void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLay
                         viewport->CancelPlacing();
                 });
         else kit->SetPointPlacer({}, {});
+        // In a 2D scene a click on a Tiles card paints with it in the scene.
+        kit->SetTilePainter([this](const std::string& tileId, const std::string& name)
+        {
+            auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport"));
+            if (!viewport) return;
+            if (m_codeBoxPanel && m_codeBoxPanel->PresentedAsPage()) LeaveBlocksPage();
+            viewport->PaintTiles(tileId, name);
+        });
     }
     (void)m_host->GetUserWorkspaceService().ActivateMode(mode);
     ApplyUserWorkspace(restoreLayout);

@@ -4139,3 +4139,92 @@ TEST(QtAuthoringPanelsTests, TheSceneBarPaintsAndErasesTilesInA2DScene)
     QApplication::processEvents();
     EXPECT_FALSE(paint->isVisibleTo(frame));
 }
+
+TEST(QtAuthoringPanelsTests, TheKitsTilesTabPaintsWithTheTileClickedInA2DScene)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    SagaEditor::WorldViewportPanel viewport;
+    QWidget* frame = viewport.DockWidget();
+    viewport.SetDocumentWorkspace(&fixture.workspace);
+    viewport.SetSelectionManager(&selection);
+    viewport.SetUndoRedoStack(&journal);
+    viewport.OnInit();
+    auto* surface = viewport.Widget();
+    surface->resize(800, 600);
+    SagaEditor::KitPanel kit;
+    kit.SetDocumentWorkspace(&fixture.workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.SetBackpackFolder(fs::path(fixture.root.string() + "-kit"));
+    kit.SetTilePainter([&](const std::string& tileId, const std::string& name) { viewport.PaintTiles(tileId, name); });
+    kit.OnInit();
+    auto* tabs = kit.Widget()->findChild<QTabBar*>(QStringLiteral("SagaKitSections"));
+    auto* cards = kit.Widget()->findChild<QListWidget*>(QStringLiteral("SagaKitCards"));
+    ASSERT_NE(tabs, nullptr);
+    ASSERT_NE(cards, nullptr);
+    const auto tabNames = [&]
+    {
+        QStringList names;
+        for (int index = 0; index < tabs->count(); ++index) names << tabs->tabText(index);
+        return names;
+    };
+    EXPECT_FALSE(tabNames().contains(QStringLiteral("Tiles"))) << "a 3D scene has no tiles to paint";
+
+    ASSERT_TRUE(SagaEditor::SceneDocumentTransaction(*scene, journal).SetDimension(SagaEditor::SceneDimension::TwoD));
+    QApplication::processEvents();
+    const auto names = tabNames();
+    ASSERT_TRUE(names.contains(QStringLiteral("Tiles"))) << names.join(", ").toStdString();
+    EXPECT_EQ(names.indexOf(QStringLiteral("Tiles")), names.indexOf(QStringLiteral("Kit")) + 1)
+        << "Kit, Tiles, Assets, as in the design";
+    tabs->setCurrentIndex(names.indexOf(QStringLiteral("Tiles")));
+    QStringList shown;
+    for (int row = 0; row < cards->count(); ++row) shown << cards->item(row)->text();
+    EXPECT_EQ(shown, (QStringList{"Floor", "Wall", "Barrier", "Metal", "Grid", "Erase"}));
+
+    const auto mouse = [&](QEvent::Type type, Qt::MouseButton button, Qt::MouseButtons buttons, const QPointF& at)
+    {
+        QMouseEvent event(type, at, surface->mapToGlobal(at), button, buttons, Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    };
+    const auto click = [&](const QPointF& at)
+    {
+        mouse(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton, at);
+        mouse(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton, at);
+    };
+    const auto tilemap = [&]() -> std::optional<SagaEditor::Tilemap>
+    {
+        for (const auto& entity : scene->Entities())
+            for (const auto& component : entity.components)
+                if (component.type == "Tilemap") return SagaEditor::ReadTilemap(component.canonicalProperties);
+        return std::nullopt;
+    };
+
+    // A click on Wall paints walls in the scene, with Paint on in the scene bar.
+    Q_EMIT cards->itemClicked(cards->findItems(QStringLiteral("Wall"), Qt::MatchExactly).front());
+    EXPECT_EQ(viewport.TileBrush(), std::optional<std::string>("wall"));
+    auto* paint = frame->findChild<QToolButton*>(QStringLiteral("SagaScenePaint"));
+    ASSERT_NE(paint, nullptr);
+    EXPECT_TRUE(paint->isChecked());
+    EXPECT_TRUE(paint->toolTip().contains(QStringLiteral("Wall")));
+    click({400, 300});
+    ASSERT_TRUE(tilemap());
+    ASSERT_EQ(tilemap()->cells.size(), 1U);
+    EXPECT_EQ(tilemap()->cells.front().tileId, "wall");
+    ASSERT_NE(cards->currentItem(), nullptr);
+    EXPECT_EQ(cards->currentItem()->text(), QStringLiteral("Wall")) << "the card stays chosen";
+
+    Q_EMIT cards->itemClicked(cards->findItems(QStringLiteral("Erase"), Qt::MatchExactly).front());
+    EXPECT_EQ(viewport.TileBrush(), std::optional<std::string>(""));
+    click({400, 300});
+    EXPECT_TRUE(tilemap()->cells.empty());
+
+    ASSERT_TRUE(SagaEditor::SceneDocumentTransaction(*scene, journal).SetDimension(SagaEditor::SceneDimension::ThreeD));
+    QApplication::processEvents();
+    EXPECT_FALSE(tabNames().contains(QStringLiteral("Tiles")));
+    EXPECT_FALSE(viewport.TileBrush().has_value()) << "a 3D scene ends painting";
+}
