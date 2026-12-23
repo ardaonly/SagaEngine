@@ -107,9 +107,9 @@ the label, a `ref` parameter, no way to reach the method) is reported with its
 reason in the Blocks tab, never dropped silently.
 
 From the runtime package, `Log.Warn`, `Log.Error`, `LookAt` and `MoveTowards`
-are found this way; end the game, giving the screen a value and the
-low-level `TrySetPosition` return a value, so they are offered with
-`[SagaBlock]`. A behavior that derives from a project base class
+are found this way; end the game and giving the screen a value return a
+value, so they are offered with `[SagaBlock]`. `TrySetPosition` has no block
+of its own: Go to writes the same engine call, just as fast. A behavior that derives from a project base class
 (`Player : GameBehavior`) is recognized as a behavior, and the base class's
 methods and members work inside it.
 
@@ -374,13 +374,18 @@ method "When Jump happens", and each of the behavior's own methods as
   becomes held or released, "move ... once" becomes each second, "if a is
   more than b" becomes is less than or equals, and so on for and / or,
   change / reduce, rounded off / down / up, sine / cosine, smaller / larger,
-  my side / height / depth position, pause / resume the replay, go to the
-  point / the object, remove this object / the touched object / the object,
-  a copy in its place / at a point, move forward / back / up / down / right
-  / left, set active, show and set color of me / the object (another
-  object by its scene id), set size evenly / by axis, grow / multiply size,
-  face / set rotation to, and if ... then / then, otherwise. The palette
-  shows each of these
+  my side / height / depth position, pause / resume the replay, remove
+  this object / the touched object / the object, a copy in its place / at a
+  point, set active of me / the object (another object by its scene id),
+  set size evenly / by axis, grow / multiply size, face / set rotation to,
+  and if ... then / then, otherwise. Some blocks have two words to pick, each
+  with its own list: "move forward 2 meters once" picks the way (forward /
+  back / up / down / right / left) and how often (once / each second); "I go
+  to the point" picks who goes (I / the object) and where to (the point / the
+  object); "show me" picks show or switch between shown and hidden, and me or
+  the object; "set color of me to color Gold" picks me or the object, and a
+  color by name or by hex code. `TrySetPosition` has no block of its own,
+  since Go to makes the same call. The palette shows each of these
   once; searching for any of its ways finds it. Each way still writes its own
   C# (`Input.IsHeld`, `MathF.Floor`, `-=`), and that C# reads back as the
   block with that word picked. Picking another word is one undoable edit:

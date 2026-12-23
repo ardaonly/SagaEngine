@@ -71,6 +71,7 @@ struct BehaviorBlockChoice final
 {
     std::string templateId;
     std::string choice;
+    int mark = 0; ///< Which picked word of the block this is, counted from 0, for a block with two.
 };
 
 /// A variable code at a block can read: a local declared before it, a loop

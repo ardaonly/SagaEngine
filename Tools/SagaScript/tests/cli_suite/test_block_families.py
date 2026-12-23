@@ -75,7 +75,7 @@ FAMILY_WORDS = {
     "motion.move": ["once", "each second"],
     "motion.rotate": ["once", "each second"],
     "motion.set-y": ["height", "side", "depth"],
-    "motion.position": ["the point", "the object"],
+    "motion.position": ["I, the point", "I, the object", "the object, the point"],
     "detect.my-y": ["height", "side", "depth"],
     "math.round": ["off", "down", "up"],
     "math.sine": ["sine", "cosine"],
@@ -90,10 +90,11 @@ FAMILY_WORDS = {
     "looks.size-percent": ["evenly", "by axis"],
     "looks.grow": ["grow", "multiply"],
     "motion.face-direction": ["face", "set rotation to"],
-    "motion.step": ["forward", "back", "up", "down", "right", "left"],
+    "motion.step": [f"{way}, {often}" for often in ("once", "each second")
+                    for way in ("forward", "back", "up", "down", "right", "left")],
     "game.active": ["me", "the object"],
-    "looks.visible": ["me", "the object"],
-    "looks.color": ["me", "the object"],
+    "looks.visible": ["show, me", "show, the object", "switch, me"],
+    "looks.color": ["me, color", "the object, color", "me, hex code"],
 }
 
 # A library declares its families with [SagaBlock] Family and Choice.
@@ -118,6 +119,10 @@ SWAPS = [
     ("Lab/OnUpdate/12", "motion.step-back", "        Self.Position -= Self.Forward * 2;\n"),
     ("Lab/OnUpdate/13", "game.object-shown", "        World.Find(\"Door\").Visible = false;\n"),
     ("Lab/OnUpdate/14", "looks.color", "        Self.Color = Color.Green;\n"),
+    # A block with two words to pick changes by either of them.
+    ("Lab/OnUpdate/12", "motion.rise-each-second", "        Self.Position += 2 * Time.Delta * Vector3.Up;\n"),
+    ("Lab/OnUpdate/13", "looks.toggle", "        Self.Visible = !Self.Visible;\n"),
+    ("Lab/OnUpdate/14", "looks.hex", "        Self.Color = Color.FromHex(\"#1F5EFF\");\n"),
     # A library's family: a value of another kind gives way to the new box's own.
     ("Lab/OnUpdate/15", SAVE_NUMBER, "        Context.State.TrySetInt32(\"door\", 0);\n"),
 ]
@@ -165,7 +170,7 @@ def test_one_block_for_one_job() -> None:
             members = [item for item in palette.values() if item.get("family") == head]
             assert sorted(item["choice"] for item in members) == sorted(words), (head, members)
             # The palette's own block of the family shows its word on the block.
-            assert {"t": "choice", "x": words[0]} in palette[head]["words"], palette[head]["words"]
+            assert {"t": "choice", "x": words[0].split(", ")[0]} in palette[head]["words"], palette[head]["words"]
         assert "family" not in palette["game.say"] and "choice" not in palette["game.say"]
         saves = [palette[item] for item in (SAVE_BOOL, SAVE_NUMBER, SAVE_TEXT)]
         assert [item.get("family") for item in saves] == [SAVE_BOOL] * 3, saves
@@ -191,9 +196,14 @@ def test_one_block_for_one_job() -> None:
         assert [item["x"] for item in blocks[7]["words"]] == ["if", "score", "is more than", "3"]
         assert [item["x"] for item in blocks[8]["words"]] == ["change", "score", "by", "2"]
         assert blocks[11]["choices"] == []
-        assert [item["x"] for item in blocks[12]["words"]] == ["move", "up", "2", "meters"]
+        assert [item["x"] for item in blocks[12]["words"]] == ["move", "up", "2", "meters", "once"]
+        assert [(item.get("mark", 0), item["choice"]) for item in blocks[12]["choices"]] == [
+            (0, "forward"), (0, "back"), (0, "up"), (0, "down"), (0, "right"), (0, "left"),
+            (1, "once"), (1, "each second")]
+        assert [(item.get("mark", 0), item["choice"]) for item in blocks[13]["choices"]] == [
+            (0, "show"), (0, "switch"), (1, "me"), (1, "the object")]
         assert [item["x"] for item in blocks[13]["words"]] == ["show", "me", "false"]
-        assert [item["x"] for item in blocks[14]["words"]] == ["set color of", "the object", "Door", "to", "Green"]
+        assert [item["x"] for item in blocks[14]["words"]] == ["set color of", "the object", "Door", "to", "color", "Green"]
         assert [item["x"] for item in blocks[15]["words"]] == ["show", "yes or no", "true", "on the screen as", "door"]
         assert [item["choice"] for item in blocks[15]["choices"]] == ["yes or no", "number", "text"]
 

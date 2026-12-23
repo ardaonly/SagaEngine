@@ -19,7 +19,9 @@ internal static partial class BehaviorBlocks
 
     /// <summary>
     /// The blocks that are one block, each with the word it is picked by.
-    /// The first one stands for the family in the palette.
+    /// The first one stands for the family in the palette. A block with two
+    /// words to pick, such as which way and how often it moves, gives both,
+    /// split by <see cref="ChoiceSplit"/>, in the order its label shows them.
     /// </summary>
     private static readonly (string Id, string Choice)[][] Families =
     [
@@ -27,13 +29,19 @@ internal static partial class BehaviorBlocks
         [("motion.move", "once"), ("motion.glide", "each second")],
         [("motion.rotate", "once"), ("motion.spin", "each second")],
         [("motion.set-y", "height"), ("motion.set-x", "side"), ("motion.set-z", "depth")],
-        [("motion.position", "the point"), ("motion.go-to-object", "the object")],
-        [("motion.step", "forward"), ("motion.step-back", "back"), ("motion.rise", "up"), ("motion.lower", "down"),
-         ("motion.shift", "right"), ("motion.shift-left", "left")],
+        // Who goes, and where to.
+        [("motion.position", "I|the point"), ("motion.go-to-object", "I|the object"),
+         ("game.object-position", "the object|the point")],
+        // Which way, and once or each second.
+        [("motion.step", "forward|once"), ("motion.step-back", "back|once"), ("motion.rise", "up|once"),
+         ("motion.lower", "down|once"), ("motion.shift", "right|once"), ("motion.shift-left", "left|once"),
+         ("motion.step-each-second", "forward|each second"), ("motion.step-back-each-second", "back|each second"),
+         ("motion.rise-each-second", "up|each second"), ("motion.lower-each-second", "down|each second"),
+         ("motion.shift-each-second", "right|each second"), ("motion.shift-left-each-second", "left|each second")],
         // What a block changes: this object, or another one by its scene id.
         [("game.active", "me"), ("game.object-active", "the object")],
-        [("looks.visible", "me"), ("game.object-shown", "the object")],
-        [("looks.color", "me"), ("game.object-color", "the object")],
+        [("looks.visible", "show|me"), ("game.object-shown", "show|the object"), ("looks.toggle", "switch|me")],
+        [("looks.color", "me|color"), ("game.object-color", "the object|color"), ("looks.hex", "me|hex code")],
         [("detect.my-y", "height"), ("detect.my-x", "side"), ("detect.my-z", "depth")],
         [("math.round", "off"), ("math.floor", "down"), ("math.ceiling", "up")],
         [("math.sine", "sine"), ("math.cosine", "cosine")],
@@ -79,9 +87,46 @@ internal static partial class BehaviorBlocks
         return AllTemplates.Where(item => item.Family == family).Select(item => (item.Id, item.Choice)).ToList();
     }
 
-    /// <summary>The word a label shows where it has <see cref="ChoiceMark"/>.</summary>
-    private static Token ChoiceToken(BlockTemplate template) =>
-        new("choice", template.Choice.Length > 0 ? template.Choice : FamilyOf(template.Id)?.Choice ?? "");
+    /// <summary>Splits the words of a block that has more than one word to pick.</summary>
+    private const char ChoiceSplit = '|';
+
+    /// <summary>A block's picked words, one for each <see cref="ChoiceMark"/> in its label.</summary>
+    private static string[] ChoiceWords(string choice) => choice.Split(ChoiceSplit);
+
+    /// <summary>
+    /// The word a label shows at its <paramref name="mark"/>th <see cref="ChoiceMark"/>,
+    /// counted from 0.
+    /// </summary>
+    private static Token ChoiceToken(BlockTemplate template, int mark = 0)
+    {
+        var words = ChoiceWords(template.Choice.Length > 0 ? template.Choice : FamilyOf(template.Id)?.Choice ?? "");
+        return new("choice", mark < words.Length ? words[mark] : "");
+    }
+
+    /// <summary>
+    /// For each word a block shows to pick, the blocks it can become by
+    /// changing only that word, its own among them: (mark, block, word).
+    /// </summary>
+    private static IReadOnlyList<(int Mark, string Id, string Choice)> MarkedChoices(string templateId)
+    {
+        var family = Choices(templateId);
+        var own = family.FirstOrDefault(item => item.Id == templateId).Choice;
+        if (own is null) return [];
+        var mine = ChoiceWords(own);
+        var result = new List<(int, string, string)>();
+        for (var mark = 0; mark < mine.Length; ++mark)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (id, choice) in family)
+            {
+                var words = ChoiceWords(choice);
+                if (words.Length != mine.Length) continue;
+                var same = Enumerable.Range(0, mine.Length).All(other => other == mark || words[other] == mine[other]);
+                if (same && seen.Add(words[mark])) result.Add((mark, id, words[mark]));
+            }
+        }
+        return result;
+    }
 
     /// <summary>
     /// Changes a block to another one of its family, such as "pressed" to

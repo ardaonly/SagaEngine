@@ -150,7 +150,7 @@ internal static partial class BehaviorBlocks
             "Self.Move({0}, {1}, {2});", [Number("x", "0"), Number("y", "1"), Number("z", "0")]),
         new("motion.rotate", Motion, "turn {x} {y} {z} degrees {~}", "Self.Rotate", BlockTemplateShape.Call,
             "Self.Rotate({0}, {1}, {2});", [Number("x", "0"), Number("y", "90"), Number("z", "0")]),
-        new("motion.position", Motion, "go to {~} {x} {y} {z}", "Self.Position", BlockTemplateShape.AssignVector,
+        new("motion.position", Motion, "{~} go to {~} {x} {y} {z}", "Self.Position", BlockTemplateShape.AssignVector,
             "Self.Position = new Vector3({0}, {1}, {2});", [Number("x", "0"), Number("y", "0"), Number("z", "0")]),
         new("motion.scale", Motion, "set size {~} to {x} {y} {z}", "Self.Scale", BlockTemplateShape.AssignVector,
             "Self.Scale = new Vector3({0}, {1}, {2});", [Number("x", "1"), Number("y", "1"), Number("z", "1")]),
@@ -163,9 +163,9 @@ internal static partial class BehaviorBlocks
             BlockTemplateShape.Call, "WalkWithInput({0}, {1});", [Number("speed", "5"), Number("height", "1.2")]),
         new("motion.walk", Motion, "walk {x} {z} meters each second", "Walk", BlockTemplateShape.Call,
             "Walk({0}, {1});", [Number("x", "0"), Number("z", "-2")]),
-        new("looks.visible", Looks, "show {~} {visible}", "Self.Visible", BlockTemplateShape.Assign,
+        new("looks.visible", Looks, "{~} {~} {visible}", "Self.Visible", BlockTemplateShape.Assign,
             "Self.Visible = {0};", [Toggle("visible")]),
-        new("looks.color", Looks, "set color of {~} to {color}", "Self.Color", BlockTemplateShape.AssignColor,
+        new("looks.color", Looks, "set color of {~} to {~} {color}", "Self.Color", BlockTemplateShape.AssignColor,
             "Self.Color = Color.{0};", [new("color", BlockSlotKind.Color, "Gold")]),
         new("game.say", Looks, "say {message}", "Log.Info", BlockTemplateShape.Call,
             "Log.Info({0});", [Text("message", "Hello")]),
@@ -233,26 +233,37 @@ internal static partial class BehaviorBlocks
         // Motion
         // One block moves a distance in a direction; the direction is its
         // word. Forward and back are the way the object faces.
-        Pattern("motion.step", Motion, "move {~} {meters} meters", "Self.Position += Self.Forward * {0};",
+        Pattern("motion.step", Motion, "move {~} {meters} meters {~}", "Self.Position += Self.Forward * {0};",
             [Number("meters", "1")], description: "Moves the way the object faces."),
-        Pattern("motion.step-back", Motion, "move {~} {meters} meters", "Self.Position -= Self.Forward * {0};",
+        Pattern("motion.step-back", Motion, "move {~} {meters} meters {~}", "Self.Position -= Self.Forward * {0};",
             [Number("meters", "1")], description: "Moves away from the way the object faces."),
-        Pattern("motion.step-each-second", Motion, "move forward {speed} meters each second",
+        Pattern("motion.step-each-second", Motion, "move {~} {speed} meters {~}",
             "Self.Position += {0} * Self.Forward;", [Rate("speed", "2")],
             description: "Moves the way the object faces, the same distance each second at any frame rate."),
-        Pattern("motion.rise", Motion, "move {~} {meters} meters", "Self.Position += Vector3.Up * {0};",
+        Pattern("motion.step-back-each-second", Motion, "move {~} {speed} meters {~}",
+            "Self.Position -= {0} * Self.Forward;", [Rate("speed", "2")],
+            description: "Moves away from the way the object faces, the same distance each second at any frame rate."),
+        Pattern("motion.rise-each-second", Motion, "move {~} {speed} meters {~}",
+            "Self.Position += {0} * Vector3.Up;", [Rate("speed", "2")]),
+        Pattern("motion.lower-each-second", Motion, "move {~} {speed} meters {~}",
+            "Self.Position += {0} * Vector3.Down;", [Rate("speed", "2")]),
+        Pattern("motion.shift-each-second", Motion, "move {~} {speed} meters {~}",
+            "Self.Position += {0} * Vector3.Right;", [Rate("speed", "2")]),
+        Pattern("motion.shift-left-each-second", Motion, "move {~} {speed} meters {~}",
+            "Self.Position += {0} * Vector3.Left;", [Rate("speed", "2")]),
+        Pattern("motion.rise", Motion, "move {~} {meters} meters {~}", "Self.Position += Vector3.Up * {0};",
             [Number("meters", "1")]),
-        Pattern("motion.lower", Motion, "move {~} {meters} meters", "Self.Position += Vector3.Down * {0};",
+        Pattern("motion.lower", Motion, "move {~} {meters} meters {~}", "Self.Position += Vector3.Down * {0};",
             [Number("meters", "1")]),
-        Pattern("motion.shift", Motion, "move {~} {meters} meters", "Self.Position += Vector3.Right * {0};",
+        Pattern("motion.shift", Motion, "move {~} {meters} meters {~}", "Self.Position += Vector3.Right * {0};",
             [Number("meters", "1")]),
-        Pattern("motion.shift-left", Motion, "move {~} {meters} meters", "Self.Position += Vector3.Left * {0};",
+        Pattern("motion.shift-left", Motion, "move {~} {meters} meters {~}", "Self.Position += Vector3.Left * {0};",
             [Number("meters", "1")]),
         Pattern("motion.slide-to", Motion, "slide to {x} {y} {z} at {speed} meters each second",
             "Self.MoveTowards({0}, {1}, {2}, {3} * Time.Delta);",
             [Number("x", "0"), Number("y", "0"), Number("z", "0"), Number("speed", "2")],
             description: "Call it every frame; it stops on arrival."),
-        Pattern("motion.go-to-object", Motion, "go to {~} {target}", "Self.Position = World.Find({0}).Position;",
+        Pattern("motion.go-to-object", Motion, "{~} go to {~} {target}", "Self.Position = World.Find({0}).Position;",
             [Text("target", "Player")], description: "Jumps to the object with this scene id."),
         Pattern("motion.set-x", Motion, "set my {~} position to {x} meters", "Self.Position = Self.Position with {{ X = {0} }};",
             [Number("x", "0")]),
@@ -268,7 +279,7 @@ internal static partial class BehaviorBlocks
             [Number("x", "0"), Number("y", "0"), Number("z", "0")]),
 
         // Looks
-        Pattern("looks.toggle", Looks, "switch between shown and hidden", "Self.Visible = !Self.Visible;", []),
+        Pattern("looks.toggle", Looks, "{~} {~} between shown and hidden", "Self.Visible = !Self.Visible;", []),
         Pattern("looks.grow", Looks, "{~} size by {amount}", "Self.Scale += Vector3.One * {0};",
             [Number("amount", "0.1")], description: "A negative number shrinks the object."),
         Pattern("looks.size-percent", Looks, "set size {~} to {percent} percent", "Self.Scale = Vector3.One * ({0} / 100f);",
@@ -279,7 +290,7 @@ internal static partial class BehaviorBlocks
         Pattern("looks.blend", Looks, "blend color toward {color} by {amount}",
             "Self.Color = Color.Lerp(Self.Color, Color.{0}, {1});", [ColorName("color", "Red"), Number("amount", "0.1")],
             description: "0 keeps the color, 1 takes the new one."),
-        Pattern("looks.hex", Looks, "set color to hex {hex}", "Self.Color = Color.FromHex({0});",
+        Pattern("looks.hex", Looks, "set color of {~} to {~} {hex}", "Self.Color = Color.FromHex({0});",
             [Text("hex", "#1F5EFF")]),
         new("looks.light-brightness", Looks, "set light brightness to {value}", "Self.LightIntensity",
             BlockTemplateShape.Assign, "Self.LightIntensity = {0};", [Number("value", "1")]),
@@ -377,11 +388,11 @@ internal static partial class BehaviorBlocks
         // Game: another object by its scene id, and copies of this one.
         Pattern("game.object-active", Game, "set {~} {target} active {active}", "World.Find({0}).Active = {1};",
             [Text("target", "Door"), Toggle("active")]),
-        Pattern("game.object-shown", Game, "show {~} {target} {visible}", "World.Find({0}).Visible = {1};",
+        Pattern("game.object-shown", Game, "{~} {~} {target} {visible}", "World.Find({0}).Visible = {1};",
             [Text("target", "Door"), Toggle("visible")]),
-        Pattern("game.object-color", Game, "set color of {~} {target} to {color}", "World.Find({0}).Color = Color.{1};",
+        Pattern("game.object-color", Game, "set color of {~} {target} to {~} {color}", "World.Find({0}).Color = Color.{1};",
             [Text("target", "Door"), ColorName("color", "Green")]),
-        Pattern("game.object-position", Game, "put {target} at {x} {y} {z}",
+        Pattern("game.object-position", Game, "{~} {target} goes to {~} {x} {y} {z}",
             "World.Find({0}).Position = new Vector3({1}, {2}, {3});",
             [Text("target", "Coin"), Number("x", "0"), Number("y", "1"), Number("z", "0")]),
         Pattern("game.object-remove", Game, "remove {~} {target}", "World.Find({0}).Destroy();", [Text("target", "Coin")]),
@@ -703,11 +714,12 @@ internal static partial class BehaviorBlocks
             TemplateId = template.Id, Category = template.Category, Label = template.Label, Level = template.Level,
         };
         var slotIndex = 0;
+        var markIndex = 0;
         foreach (var part in SplitLabel(template.Label))
         {
             if (part == ChoiceMark)
             {
-                description.Words.Add(ChoiceToken(template));
+                description.Words.Add(ChoiceToken(template, markIndex++));
             }
             else if (part.StartsWith('{'))
             {
@@ -767,11 +779,12 @@ internal static partial class BehaviorBlocks
                 TemplateId = template.Id, Category = template.Category, Label = template.Label, Level = template.Level,
             };
             var slotIndex = 0;
+            var markIndex = 0;
             foreach (var part in SplitLabel(template.Label))
             {
                 if (part == ChoiceMark)
                 {
-                    description.Words.Add(ChoiceToken(template));
+                    description.Words.Add(ChoiceToken(template, markIndex++));
                 }
                 else if (part.StartsWith('{'))
                 {
@@ -1203,7 +1216,7 @@ internal static partial class BehaviorBlocks
             if (FamilyOf(template.Id) is { } family)
             {
                 ((JsonObject)palette[^1]!)["family"] = family.Family;
-                ((JsonObject)palette[^1]!)["choice"] = family.Choice;
+                ((JsonObject)palette[^1]!)["choice"] = string.Join(", ", ChoiceWords(family.Choice));
             }
         }
         return palette;
@@ -1279,12 +1292,19 @@ internal static partial class BehaviorBlocks
         };
     }
 
-    /// <summary>The words a block can be switched to with a swap edit, its own among them.</summary>
+    /// <summary>
+    /// The words a block can be switched to with a swap edit, its own among
+    /// them. A block with two words to pick says which word each is for.
+    /// </summary>
     private static JsonArray ChoicesJson(string templateId)
     {
         var choices = new JsonArray();
-        foreach (var (id, choice) in Choices(templateId))
-            choices.Add(new JsonObject { ["templateId"] = id, ["choice"] = choice });
+        foreach (var (mark, id, choice) in MarkedChoices(templateId))
+        {
+            var json = new JsonObject { ["templateId"] = id, ["choice"] = choice };
+            if (mark > 0) json["mark"] = mark;
+            choices.Add(json);
+        }
         return choices;
     }
 

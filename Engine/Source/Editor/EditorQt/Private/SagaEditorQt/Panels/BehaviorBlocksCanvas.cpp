@@ -1959,6 +1959,7 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
             pieces.push_back(token);
     }
     bool first = true;
+    int mark = 0;
     for (auto& piece : pieces)
     {
         if (!code)
@@ -1993,7 +1994,7 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
         const auto text = QString::fromStdString(piece.text);
         if (!code && piece.kind == "choice")
         {
-            row->addWidget(BuildChoice(ownerId, text, category, hat, editable, owner), 0, Qt::AlignVCenter);
+            row->addWidget(BuildChoice(ownerId, text, category, hat, editable, owner, mark++), 0, Qt::AlignVCenter);
             continue;
         }
         if (!code && (piece.kind == "var" || piece.kind == "num" || piece.kind == "str"))
@@ -2035,7 +2036,7 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
 }
 
 QWidget* BehaviorBlocksCanvas::BuildChoice(const std::string& ownerId, const QString& text, int category, bool hat,
-    bool editable, QWidget* parent)
+    bool editable, QWidget* parent, int mark)
 {
     // One block for one job: the word that picks how it works, such as
     // "held" in "when Jump is held", opens the other ways in a list.
@@ -2047,7 +2048,13 @@ QWidget* BehaviorBlocksCanvas::BuildChoice(const std::string& ownerId, const QSt
     pick->setFont(SansFont(13, 700));
     pick->setStyleSheet(QStringLiteral("QToolButton { color: %1; background: transparent; border: none; padding: 0; }"
         " QToolButton::menu-indicator { image: none; }").arg(look.text.name()));
-    if (!block || block->choices.size() < 2)
+    // A block with two words to pick, such as which way and how often it
+    // moves, lists for each word the blocks that change only that word.
+    std::vector<BehaviorBlockChoice> choices;
+    if (block)
+        for (const auto& choice : block->choices)
+            if (choice.mark == mark) choices.push_back(choice);
+    if (choices.size() < 2)
     {
         pick->setAttribute(Qt::WA_TransparentForMouseEvents);
         return pick;
@@ -2056,7 +2063,7 @@ QWidget* BehaviorBlocksCanvas::BuildChoice(const std::string& ownerId, const QSt
     pick->setCursor(Qt::PointingHandCursor);
     pick->setToolTip(QStringLiteral("Pick another way for this block to work"));
     auto* menu = new QMenu(pick);
-    for (const auto& choice : block->choices)
+    for (const auto& choice : choices)
     {
         auto* action = menu->addAction(QString::fromStdString(choice.choice));
         action->setCheckable(true);

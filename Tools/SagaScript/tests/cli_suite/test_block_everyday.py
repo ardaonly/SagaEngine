@@ -35,6 +35,11 @@ LAB_SOURCE = (
 EXPECTED = {
     "motion.step": "Self.Position += Self.Forward * 1;",
     "motion.step-each-second": "Self.Position += 2 * Time.Delta * Self.Forward;",
+    "motion.step-back-each-second": "Self.Position -= 2 * Time.Delta * Self.Forward;",
+    "motion.rise-each-second": "Self.Position += 2 * Time.Delta * Vector3.Up;",
+    "motion.lower-each-second": "Self.Position += 2 * Time.Delta * Vector3.Down;",
+    "motion.shift-each-second": "Self.Position += 2 * Time.Delta * Vector3.Right;",
+    "motion.shift-left-each-second": "Self.Position += 2 * Time.Delta * Vector3.Left;",
     "motion.rise": "Self.Position += Vector3.Up * 1;",
     "motion.shift": "Self.Position += Vector3.Right * 1;",
     "motion.step-back": "Self.Position -= Self.Forward * 1;",
@@ -213,7 +218,11 @@ def test_everyday_blocks_compile_and_read_back() -> None:
         slide = _last_block(projections["motion-slide-to"])
         assert [slot["value"] for slot in slide["slots"]] == ["0", "0", "0", "2"]
         step = _last_block(projections["motion-step-each-second"])
-        assert [item["x"] for item in step["words"]] == ["move forward", "2", "meters each second"]
+        # Which way and how often are two words picked on one block.
+        assert [item["x"] for item in step["words"]] == ["move", "forward", "2", "meters", "each second"]
+        assert [(item.get("mark", 0), item["choice"]) for item in step["choices"]] == [
+            (0, "forward"), (0, "back"), (0, "up"), (0, "down"), (0, "right"), (0, "left"),
+            (1, "once"), (1, "each second")]
         blend = _last_block(projections["looks-blend"])
         assert [(slot["kind"], slot["value"]) for slot in blend["slots"]] == [("Color", "Red"), ("Number", "0.1")]
         added = _last_block(projections["list-add"])

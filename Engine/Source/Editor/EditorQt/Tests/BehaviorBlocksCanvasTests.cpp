@@ -26,6 +26,7 @@
 #include <QTextLayout>
 #include <QToolButton>
 
+#include <algorithm>
 #include <vector>
 
 namespace
@@ -886,6 +887,56 @@ TEST(BehaviorBlocksCanvasTests, OneBlockForOneJobPicksHowItWorksByItsWord)
     EXPECT_EQ(applied[0].kind, "swap");
     EXPECT_EQ(applied[0].blockId, "Lab/OnUpdate/0");
     EXPECT_EQ(applied[0].templateId, "control.if-held");
+}
+
+TEST(BehaviorBlocksCanvasTests, ABlockWithTwoWordsToPickListsEachWordsOwnWays)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(R"json({
+  "documentId": "lab", "documentVersion": 1, "sourceHash": "sha256:x",
+  "behaviors": [{"type": "Lab", "missingEvents": [], "variables": [], "events": [{
+    "id": "Lab/OnUpdate", "event": "OnUpdate", "label": "Every frame", "kind": "event", "startLine": 3, "blocks": [
+      {"id": "Lab/OnUpdate/0", "templateId": "motion.rise", "category": "Motion",
+       "label": "move {~} {meters} meters {~}", "code": "Self.Position += Vector3.Up * 2;", "container": false,
+       "startLine": 5, "endLine": 5,
+       "words": [{"t": "w", "x": "move"}, {"t": "choice", "x": "up"}, {"t": "slot", "x": "2", "slot": 0},
+                 {"t": "w", "x": "meters"}, {"t": "choice", "x": "once"}],
+       "tokens": [{"t": "var", "x": "Self"}],
+       "slots": [{"name": "meters", "kind": "Number", "value": "2", "editable": true}],
+       "bodies": [],
+       "choices": [{"templateId": "motion.step", "choice": "forward"},
+                   {"templateId": "motion.rise", "choice": "up"},
+                   {"templateId": "motion.lower", "choice": "down"},
+                   {"templateId": "motion.rise", "choice": "once", "mark": 1},
+                   {"templateId": "motion.rise-each-second", "choice": "each second", "mark": 1}]}]}]}],
+  "palette": []
+})json"));
+
+    std::vector<QToolButton*> picks;
+    for (auto* button : canvas.findChildren<QToolButton*>(QStringLiteral("saga.blocks.choice")))
+        if (button->menu()) picks.push_back(button);
+    ASSERT_EQ(picks.size(), 2u);
+    std::sort(picks.begin(), picks.end(), [](QToolButton* a, QToolButton* b) { return a->x() < b->x(); });
+    // Which way: three ways, up ticked.
+    const auto ways = picks[0]->menu()->actions();
+    ASSERT_EQ(ways.size(), 3);
+    EXPECT_EQ(ways[1]->text(), QStringLiteral("up"));
+    EXPECT_TRUE(ways[1]->isChecked());
+    // How often: once ticked, each second picks the block that moves each second.
+    const auto often = picks[1]->menu()->actions();
+    ASSERT_EQ(often.size(), 2);
+    EXPECT_EQ(often[0]->text(), QStringLiteral("once"));
+    EXPECT_TRUE(often[0]->isChecked());
+    often[1]->trigger();
+    for (int i = 0; i < 3; ++i) QCoreApplication::processEvents();
+    ASSERT_EQ(applied.size(), 1u);
+    EXPECT_EQ(applied[0].kind, "swap");
+    EXPECT_EQ(applied[0].templateId, "motion.rise-each-second");
 }
 
 TEST(BehaviorBlocksCanvasTests, AValueBoxReadsAsItsValueBlockUntilItIsEdited)

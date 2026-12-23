@@ -80,7 +80,8 @@ BehaviorBlock ParseBlock(const Json& block)
     result.text = block.value("text", std::string{});
     result.scope = ParseScope(block.value("scope", Json::array()));
     for (const auto& choice : block.value("choices", Json::array()))
-        result.choices.push_back({choice.value("templateId", std::string{}), choice.value("choice", std::string{})});
+        result.choices.push_back({choice.value("templateId", std::string{}), choice.value("choice", std::string{}),
+            choice.value("mark", 0)});
     return result;
 }
 

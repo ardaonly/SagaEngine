@@ -715,8 +715,8 @@ public sealed class GameObject
     public bool IsNear(GameObject other, float distance) =>
         other.IsValid && other.Handle != Handle && DistanceTo(other) <= distance;
 
-    [SagaBlock("set position to x {x} y {y} z {z} now", Category = "Motion", Level = BlockLevel.Low,
-        Description = "Writes the position straight to the engine and reports whether it worked.")]
+    /// <summary>Writes the position straight to the engine and reports whether it worked.</summary>
+    /// <remarks>Go to (<c>Self.Position = …</c>) makes this same call, so it has no block of its own.</remarks>
     public bool TrySetPosition(float x, float y, float z)
     {
         return Host is not null && Host.TrySetPosition(Handle, x, y, z);
