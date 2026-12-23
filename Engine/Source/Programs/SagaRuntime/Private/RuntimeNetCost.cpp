@@ -22,6 +22,8 @@ constexpr std::size_t kMaxLines = 200;
 std::string FieldNames(std::uint8_t fields)
 {
     if (fields & kCostFieldDestroyed) return "removed";
+    if (fields & kCostFieldOutOfRange)
+        return "out of range";
     std::string text;
     const auto add = [&](std::uint8_t bit, const char* name)
     {

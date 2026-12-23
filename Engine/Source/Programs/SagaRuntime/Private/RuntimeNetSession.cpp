@@ -58,6 +58,8 @@ enum EntityField : std::uint8_t
     kFieldScale = 1 << 3,
     kFieldColor = 1 << 4,
     kFieldDestroyed = 1 << 5,
+    /// The object left the player's range: hidden there until it is back.
+    kFieldOutOfRange = 1 << 6,
 };
 
 enum PlayersOp : std::uint8_t { kPlayerJoined = 1, kPlayerLeft = 2, kYouAre = 3 };
@@ -829,6 +831,7 @@ void RuntimeNetSession::ServerSendWorld(PeerState& peer)
     }
     Writer writer;
     std::size_t first = 0;
+    const auto viewers = ServerViewers(peer);
     const auto flush = [&](std::size_t end)
     {
         if (writer.Empty()) return true;
@@ -852,9 +855,17 @@ void RuntimeNetSession::ServerSendWorld(PeerState& peer)
             if (sent.known && !sent.exists) continue;
             fields = kFieldDestroyed;
         }
+        else if (!ServerInRange(viewers, now, sent))
+        {
+            // Told once; the first world still names every index. A
+            // character the player owns is where its range is measured from.
+            if (sent.known && sent.outOfRange)
+                continue;
+            fields = kFieldOutOfRange;
+        }
         else
         {
-            const bool fresh = !sent.known || !sent.exists;
+            const bool fresh = !sent.known || !sent.exists || sent.outOfRange;
             if (fresh || sent.active != now.active || sent.visible != now.visible) fields |= kFieldFlags;
             if (fresh || !Near(sent.position, now.position)) fields |= kFieldPosition;
             if (fresh || !SameRotation(sent.rotation, now.rotation)) fields |= kFieldRotation;
@@ -877,8 +888,43 @@ void RuntimeNetSession::ServerSendWorld(PeerState& peer)
                   owners_[index] != 0 ? kNetCostPlayerOwned : std::string_view{},
                   writer.Size() - before, 1, fields, costRound_);
         sent = now;
+        sent.outOfRange = fields == kFieldOutOfRange;
     }
     (void)flush(entityCount_);
+}
+
+std::vector<std::array<float, 3>> RuntimeNetSession::ServerViewers(const PeerState& peer) const
+{
+    std::vector<std::array<float, 3>> viewers;
+    if (!(options_.interestRadius > 0.0F))
+        return viewers;
+    for (std::size_t index = 0; index < entityCount_; ++index)
+    {
+        if (owners_[index] != peer.id)
+            continue;
+        const auto position = world_->GetPosition(HandleAt(index));
+        if (position.Succeeded())
+            viewers.push_back(V(position.position));
+    }
+    return viewers;
+}
+
+bool RuntimeNetSession::ServerInRange(const std::vector<std::array<float, 3>>& viewers,
+                                      const EntityRecord& now,
+                                      const EntityRecord& sent) const
+{
+    // Without a character to measure from, everything is in range.
+    if (viewers.empty())
+        return true;
+    const bool has = sent.known && sent.exists && !sent.outOfRange;
+    const float range = options_.interestRadius * (has ? 1.1F : 1.0F);
+    // The object's edge: half the diagonal of a box of its scale.
+    const float edge = 0.5F * std::sqrt(now.scale[0] * now.scale[0] + now.scale[1] * now.scale[1] +
+                                        now.scale[2] * now.scale[2]);
+    for (const auto& viewer : viewers)
+        if (Distance(viewer, now.position) - edge <= range)
+            return true;
+    return false;
 }
 
 bool RuntimeNetSession::ServerSendState(PeerState& peer)
@@ -1063,6 +1109,13 @@ void RuntimeNetSession::ClientReceiveWorld(std::span<const std::uint8_t> bytes, 
         if (fields & kFieldDestroyed)
         {
             (void)world_->DestroyEntity(entity);
+            glides_[index].active = false;
+            continue;
+        }
+        if (fields & kFieldOutOfRange)
+        {
+            // Back in range, it comes whole, its visibility with it.
+            (void)world_->SetVisible(entity, false);
             glides_[index].active = false;
             continue;
         }

@@ -20,6 +20,10 @@
 ///  - Server: every behavior except those on characters players own.
 ///  - Client: only behaviors on the character this player owns.
 ///
+/// With RuntimeNetOptions::interestRadius, the server sends each player only
+/// the objects near a character the player owns; the player hides the rest
+/// until they come near again, when the server sends them whole.
+///
 /// Both sides must run the same build of the game: entities are matched by
 /// their place in the scene. Entities scripts create at run time are not
 /// sent over the network.
@@ -212,6 +216,8 @@ private:
         std::array<float, 4> rotation{0.0F, 0.0F, 0.0F, 1.0F};
         std::array<float, 3> scale{1.0F, 1.0F, 1.0F};
         std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F};
+        /// Sent as out of the player's range: hidden there, nothing else.
+        bool outOfRange = false;
     };
     struct PeerState
     {
@@ -255,6 +261,13 @@ private:
     [[nodiscard]] bool ServerSendScene(NetPeerId to);
     void ServerSendUpdate(PeerState& peer);
     void ServerSendWorld(PeerState& peer);
+    /// Where the characters `peer` owns stand, for its range.
+    [[nodiscard]] std::vector<std::array<float, 3>> ServerViewers(const PeerState& peer) const;
+    /// Whether `now` is within the range of `viewers`; one the player already
+    /// has stays until it is a tenth further out.
+    [[nodiscard]] bool ServerInRange(const std::vector<std::array<float, 3>>& viewers,
+                                     const EntityRecord& now,
+                                     const EntityRecord& sent) const;
     [[nodiscard]] bool ServerSendState(PeerState& peer);
     bool ServerSendOwner(std::size_t index, NetPeerId to = kNetEveryone);
     void ServerReceiveMoves(NetPeerId from, std::span<const std::uint8_t> bytes);

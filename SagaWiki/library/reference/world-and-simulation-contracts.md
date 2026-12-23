@@ -253,6 +253,10 @@ World relevance can inform networking, replication, resource loading, and render
 
 The data crossing those seams should be copied identifiers and bounded snapshots rather than private container access. This prevents one subsystem from changing the world while another iterates its internal structure.
 
+### Player range in SagaRuntime
+
+A SagaRuntime server started with `--net-interest <metres>` (`RuntimeNetOptions::interestRadius`) sends each player only the objects within that distance of a character the player owns, measured from the character to the object's edge (half the diagonal of a box of its scale), so a wide floor stays in range while the player stands on it. An object already sent stays until it is a tenth further out, so one at the edge does not flicker. When an object leaves a player's range the server sends one short record and the player hides it; when it comes back the server sends it whole, with its visibility, so the player shows it where it now is. The first world still names every object, so a player starts even when the last object is far away. Characters the player owns are always sent, a player who owns no character gets everything, and destroyed objects, owners, shared values and game messages go to every player as before. Without the option, or with 0, every object goes to every player. The network cost report names the records as `out of range`.
+
 ## Commands and events
 
 Commands request mutation; events report a committed fact. Both identify their world/project context, target identity, operation kind, and payload schema. A command result distinguishes accepted, rejected, unsupported, stale, or failed. Unsupported commands remain explicit rather than treated as successful no-ops.

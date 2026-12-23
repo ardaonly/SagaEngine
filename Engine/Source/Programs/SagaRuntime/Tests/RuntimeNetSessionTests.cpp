@@ -37,6 +37,7 @@ public:
                  std::span<const std::uint8_t> bytes)
     {
         inboxes[to.ToString()].push_back({from, {bytes.begin(), bytes.end()}});
+        bytesTo[to.ToString()] += bytes.size();
     }
     bool Take(const Net::NetworkAddress& self, Net::NetworkAddress& from, std::vector<std::uint8_t>& bytes)
     {
@@ -48,6 +49,7 @@ public:
         return true;
     }
     std::map<std::string, std::deque<std::pair<Net::NetworkAddress, std::vector<std::uint8_t>>>> inboxes;
+    std::map<std::string, std::size_t> bytesTo; ///< Everything delivered to each address.
 };
 
 class SimSocket final : public Net::IDatagramSocket
@@ -130,11 +132,12 @@ struct Process
     std::unique_ptr<RuntimeNetSession> net;
 };
 
-RuntimeNetOptions Server()
+RuntimeNetOptions Server(float interestRadius = 0.0F)
 {
     RuntimeNetOptions options;
     options.role = RuntimeNetRole::Server;
     options.port = 27015;
+    options.interestRadius = interestRadius;
     return options;
 }
 
@@ -159,10 +162,9 @@ bool Near(const std::array<float, 3>& a, const std::array<float, 3>& b, float to
 
 struct Arena
 {
-    explicit Arena(bool record = false)
-        : server(Server(), network, "10.0.0.1")
-        , ada(Client("Ada"), network, "10.0.0.11")
-        , bora(Client("Bora"), network, "10.0.0.12")
+    explicit Arena(bool record = false, float interestRadius = 0.0F)
+        : server(Server(interestRadius), network, "10.0.0.1"),
+          ada(Client("Ada"), network, "10.0.0.11"), bora(Client("Bora"), network, "10.0.0.12")
     {
         if (record)
         {
@@ -337,6 +339,154 @@ TEST(RuntimeNetSession, EachPlayerMovesTheirOwnCharacter)
     EXPECT_TRUE(Near(arena.bora.Position(kAda), {0.0F, 0.0F, 0.0F}, 1e-2F));
     // Bora's character did not move.
     EXPECT_TRUE(Near(arena.server.Position(kBora), {3.0F, 0.0F, 0.0F}));
+}
+
+/// An arena whose server sends each player only what is within 10 m of
+/// the character they own; Ada owns hers and Bora his.
+struct RangedArena : Arena
+{
+    RangedArena() : Arena(false, 10.0F)
+    {
+        EXPECT_TRUE(server.net->SetOwner(Process::Handle(kAda), ada.net->LocalPlayer()));
+        EXPECT_TRUE(server.net->SetOwner(Process::Handle(kBora), bora.net->LocalPlayer()));
+        Run(5);
+    }
+
+    /// Bora walks along x to `x`, no faster than the server allows.
+    void WalkBora(float x)
+    {
+        auto at = bora.Position(kBora)[0];
+        while (std::fabs(at - x) > 1e-4F)
+        {
+            at += std::clamp(x - at, -0.3F, 0.3F);
+            (void)bora.script.SetPosition(Process::Handle(kBora), {at, 0.0F, 0.0F});
+            Run(1);
+        }
+        Run(10);
+    }
+
+    void MoveCoin(std::array<float, 3> to)
+    {
+        (void)server.script.SetPosition(Process::Handle(kCoin), {to[0], to[1], to[2]});
+        Run(10);
+    }
+
+    static bool Shows(const Process& player, std::size_t index)
+    {
+        return player.script.GetVisible(Process::Handle(index)).value;
+    }
+};
+
+TEST(RuntimeNetSession, FarObjectsAreHiddenUntilAPlayerComesNear)
+{
+    RangedArena arena;
+    for (const Process* player : {&arena.ada, &arena.bora})
+        EXPECT_TRUE(RangedArena::Shows(*player, kCoin));
+
+    // The coin goes 40 m away: out of both players' range.
+    arena.MoveCoin({40.0F, 1.0F, 0.0F});
+    for (const Process* player : {&arena.ada, &arena.bora})
+    {
+        EXPECT_FALSE(RangedArena::Shows(*player, kCoin));
+        EXPECT_TRUE(Near(player->Position(kCoin), {0.0F, 1.0F, 5.0F}));
+    }
+    EXPECT_TRUE(RangedArena::Shows(arena.server, kCoin));
+
+    // Bora walks over to it and sees it where it is; Ada, far behind, sees
+    // neither the coin nor Bora any more, though Bora still sees himself.
+    arena.WalkBora(33.0F);
+    EXPECT_TRUE(RangedArena::Shows(arena.bora, kCoin));
+    EXPECT_TRUE(Near(arena.bora.Position(kCoin), {40.0F, 1.0F, 0.0F}));
+    EXPECT_FALSE(RangedArena::Shows(arena.ada, kCoin));
+    EXPECT_FALSE(RangedArena::Shows(arena.ada, kBora));
+    EXPECT_TRUE(RangedArena::Shows(arena.bora, kBora));
+    EXPECT_FALSE(RangedArena::Shows(arena.bora, kFloor));
+
+    // Back beside Ada, the coin shows again for her and not for Bora.
+    arena.MoveCoin({0.0F, 1.0F, 5.0F});
+    EXPECT_TRUE(RangedArena::Shows(arena.ada, kCoin));
+    EXPECT_TRUE(Near(arena.ada.Position(kCoin), {0.0F, 1.0F, 5.0F}));
+    EXPECT_FALSE(RangedArena::Shows(arena.bora, kCoin));
+    EXPECT_TRUE(Near(arena.bora.Position(kCoin), {40.0F, 1.0F, 0.0F}));
+}
+
+TEST(RuntimeNetSession, AnObjectAtTheEdgeStaysUntilItIsATenthFurther)
+{
+    RangedArena arena;
+    // Ada stands at x = -3; the coin's edge is 0.87 m from its middle, so it
+    // comes into range at 10.87 m and leaves past 11.87 m.
+    const auto at = [](float distance) { return std::array<float, 3>{-3.0F, 0.0F, distance}; };
+    arena.MoveCoin(at(10.5F));
+    EXPECT_TRUE(RangedArena::Shows(arena.ada, kCoin));
+    arena.MoveCoin(at(11.5F));
+    arena.Run(50); // A short move glides there.
+    EXPECT_TRUE(RangedArena::Shows(arena.ada, kCoin));
+    EXPECT_TRUE(Near(arena.ada.Position(kCoin), at(11.5F), 1e-2F));
+    arena.MoveCoin(at(12.5F));
+    EXPECT_FALSE(RangedArena::Shows(arena.ada, kCoin));
+    arena.MoveCoin(at(11.5F));
+    EXPECT_FALSE(RangedArena::Shows(arena.ada, kCoin));
+    arena.MoveCoin(at(10.5F));
+    EXPECT_TRUE(RangedArena::Shows(arena.ada, kCoin));
+}
+
+TEST(RuntimeNetSession, AWideObjectIsInRangeByItsEdge)
+{
+    RangedArena arena;
+    // The floor's middle is 63 m from Ada, but at 100 m across it reaches her.
+    (void)arena.server.script.SetScale(Process::Handle(kFloor), {100.0F, 1.0F, 100.0F});
+    arena.MoveCoin({0.0F, 1.0F, 5.0F});
+    (void)arena.server.script.SetPosition(Process::Handle(kFloor), {60.0F, 0.0F, 0.0F});
+    arena.Run(10);
+    EXPECT_TRUE(RangedArena::Shows(arena.ada, kFloor));
+    EXPECT_TRUE(Near(arena.ada.Position(kFloor), {60.0F, 0.0F, 0.0F}, 1e-2F));
+    (void)arena.server.script.SetScale(Process::Handle(kFloor), {1.0F, 1.0F, 1.0F});
+    arena.Run(10);
+    EXPECT_FALSE(RangedArena::Shows(arena.ada, kFloor));
+}
+
+TEST(RuntimeNetSession, WithoutARangeOrACharacterEveryPlayerGetsEverything)
+{
+    Arena arena;
+    ASSERT_TRUE(arena.server.net->SetOwner(Process::Handle(kAda), arena.ada.net->LocalPlayer()));
+    (void)arena.server.script.SetPosition(Process::Handle(kCoin), {400.0F, 1.0F, 0.0F});
+    arena.Run(10);
+    EXPECT_TRUE(arena.ada.script.GetVisible(Process::Handle(kCoin)).value);
+    EXPECT_TRUE(Near(arena.ada.Position(kCoin), {400.0F, 1.0F, 0.0F}));
+
+    // With a range, a player who owns no character still gets everything.
+    Arena ranged(false, 10.0F);
+    ASSERT_TRUE(ranged.server.net->SetOwner(Process::Handle(kAda), ranged.ada.net->LocalPlayer()));
+    (void)ranged.server.script.SetPosition(Process::Handle(kCoin), {400.0F, 1.0F, 0.0F});
+    ranged.Run(10);
+    EXPECT_FALSE(ranged.ada.script.GetVisible(Process::Handle(kCoin)).value);
+    EXPECT_TRUE(ranged.bora.script.GetVisible(Process::Handle(kCoin)).value);
+    EXPECT_TRUE(Near(ranged.bora.Position(kCoin), {400.0F, 1.0F, 0.0F}));
+}
+
+TEST(RuntimeNetSession, AFarObjectCostsNothingOnceItHasLeft)
+{
+    // What Ada is sent while the far coin drifts for two seconds.
+    const auto sentToAda = [](float interestRadius) {
+        Arena arena(false, interestRadius);
+        EXPECT_TRUE(
+            arena.server.net->SetOwner(Process::Handle(kAda), arena.ada.net->LocalPlayer()));
+        (void)arena.server.script.SetPosition(Process::Handle(kCoin), {40.0F, 1.0F, 0.0F});
+        arena.Run(10);
+        const auto address = Net::NetworkAddress("10.0.0.11", 50000).ToString();
+        const auto before = arena.network.bytesTo[address];
+        for (int frame = 0; frame < 120; ++frame)
+        {
+            (void)arena.server.script.SetPosition(
+                Process::Handle(kCoin), {40.0F + 0.01F * static_cast<float>(frame), 1.0F, 0.0F});
+            arena.Run(1);
+        }
+        return arena.network.bytesTo[address] - before;
+    };
+    const auto everything = sentToAda(0.0F);
+    const auto nearOnly = sentToAda(10.0F);
+    EXPECT_GT(everything, 0U);
+    EXPECT_LT(nearOnly * 3U, everything);
 }
 
 TEST(RuntimeNetSession, OtherPlayersGlideInsteadOfJumping)

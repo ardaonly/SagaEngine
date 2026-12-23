@@ -59,6 +59,7 @@ enum RuntimeNetCostField : std::uint8_t
     kCostFieldScale = 1 << 3,
     kCostFieldColor = 1 << 4,
     kCostFieldDestroyed = 1 << 5,
+    kCostFieldOutOfRange = 1 << 6,
 };
 
 /// One line of the report: one source, over the last window.

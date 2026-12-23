@@ -41,6 +41,12 @@ struct RuntimeNetOptions
     float maxPlayerSpeed = 25.0F;
     /// How many times a second the world goes over the network.
     std::uint32_t sendRateHz = 30;
+    /// Server: each player is sent only the objects within this many metres
+    /// of a character they own, measured to the object's edge; the others
+    /// are hidden on that player until they come near again. A player who
+    /// owns no character is sent everything. 0 sends every object to every
+    /// player.
+    float interestRadius = 0.0F;
     /// Several players on one computer: each writes its result, startup
     /// record and log under its own name (result-v1.player-2.json) so they
     /// do not overwrite the server's. Empty uses the envelope's names.

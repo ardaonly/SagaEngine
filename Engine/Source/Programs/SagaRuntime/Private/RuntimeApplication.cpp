@@ -268,6 +268,11 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
             commandLine.net.maxPlayers = static_cast<std::uint32_t>(
                 ParseWholeNumber(argv[++i], "--net-max-players", 1, 64));
         }
+        else if (arg == "--net-interest" && i + 1 < argc)
+        {
+            commandLine.net.interestRadius = static_cast<float>(
+                ParseWholeNumber(argv[++i], "--net-interest", 0, 100000));
+        }
         else if (arg == "--record-net" && i + 1 < argc)
             commandLine.net.recording = argv[++i];
         else if (arg == "--replay-net" && i + 1 < argc)
@@ -289,35 +294,44 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
         }
         else if (arg == "--help" || arg == "--?")
         {
-            std::printf("Usage: SagaRuntime [options]\n"
-                        "  --headless, -h        Run without window / renderer\n"
-                        "  --package-manifest <path>\n"
-                        "                         Validate startup package manifest before initialization\n"
-                        "  --package-base-directory <path>\n"
-                        "                         Resolve package-relative manifest and asset paths from this directory\n"
-                        "  --play-envelope <path>\n"
-                        "                         Run a verified local launch envelope\n"
-                        "  --local-zone          Stream Play input to a private loopback ZoneServer\n"
-                        "  --record-input <path> Record local zone commands to a new replay file\n"
-                        "  --replay-input <path> Verify movement with --play-envelope or --replay-map\n"
-                        "  --replay-map <path>   Load only a cooked input map for headless verification\n"
-                        "  --write-input-baseline <path> Save per-command replay results to a new file\n"
-                        "  --check-input-baseline <path> Report the first differing command and field\n"
-                        "  --expect-input-hash <hex> Fail if the replay result differs from this hash\n"
-                        "  --smoke-interactions  Inject the configured logical action twice for headless proof\n"
-                        "  --net-server <port>   Host a multiplayer game on this UDP port (usually with --headless)\n"
-                        "  --net-join <host[:port]>\n"
-                        "                         Join a multiplayer game; the port defaults to 27015\n"
-                        "  --player-name <name>  Name shown to other players when joining\n"
-                        "  --net-max-players <n> Players a server lets in, 1 to 64 (default 8)\n"
-                        "  --record-net <path>   Capture this server or client to a new file\n"
-                        "  --replay-net <path>   Inspect a trusted local multiplayer recording offline\n"
-                        "  --check-replay-test <case.sagatest>  Check --replay-net <client.saganet> offline\n"
-                        "  --net-tick <tick>     Seek a multiplayer recording (default last tick)\n"
-                        "  --net-output-tag <tag> Name this player's result and log files, like player-2\n"
-                        "  --net-cost            Write what each object and behavior sends, once a second,\n"
-                        "                         beside the result as net-cost.json (for the editor)\n"
-                        "  --help, --?           Show this help\n");
+            std::printf(
+                "Usage: SagaRuntime [options]\n"
+                "  --headless, -h        Run without window / renderer\n"
+                "  --package-manifest <path>\n"
+                "                         Validate startup package manifest before initialization\n"
+                "  --package-base-directory <path>\n"
+                "                         Resolve package-relative manifest and asset paths from "
+                "this directory\n"
+                "  --play-envelope <path>\n"
+                "                         Run a verified local launch envelope\n"
+                "  --local-zone          Stream Play input to a private loopback ZoneServer\n"
+                "  --record-input <path> Record local zone commands to a new replay file\n"
+                "  --replay-input <path> Verify movement with --play-envelope or --replay-map\n"
+                "  --replay-map <path>   Load only a cooked input map for headless verification\n"
+                "  --write-input-baseline <path> Save per-command replay results to a new file\n"
+                "  --check-input-baseline <path> Report the first differing command and field\n"
+                "  --expect-input-hash <hex> Fail if the replay result differs from this hash\n"
+                "  --smoke-interactions  Inject the configured logical action twice for headless "
+                "proof\n"
+                "  --net-server <port>   Host a multiplayer game on this UDP port (usually with "
+                "--headless)\n"
+                "  --net-join <host[:port]>\n"
+                "                         Join a multiplayer game; the port defaults to 27015\n"
+                "  --player-name <name>  Name shown to other players when joining\n"
+                "  --net-max-players <n> Players a server lets in, 1 to 64 (default 8)\n"
+                "  --net-interest <metres>\n"
+                "                         Send each player only the objects this near their\n"
+                "                         character (default 0: every object)\n"
+                "  --record-net <path>   Capture this server or client to a new file\n"
+                "  --replay-net <path>   Inspect a trusted local multiplayer recording offline\n"
+                "  --check-replay-test <case.sagatest>  Check --replay-net <client.saganet> "
+                "offline\n"
+                "  --net-tick <tick>     Seek a multiplayer recording (default last tick)\n"
+                "  --net-output-tag <tag> Name this player's result and log files, like player-2\n"
+                "  --net-cost            Write what each object and behavior sends, once a "
+                "second,\n"
+                "                         beside the result as net-cost.json (for the editor)\n"
+                "  --help, --?           Show this help\n");
             commandLine.showHelp = true;
         }
     }
@@ -336,15 +350,16 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
 
 [[nodiscard]] bool IsValueOption(const std::string& argument) noexcept
 {
-    return argument == "--package-manifest" ||
-           argument == "--package-base-directory" ||
+    return argument == "--package-manifest" || argument == "--package-base-directory" ||
            argument == "--write-input-baseline" || argument == "--check-input-baseline" ||
-           argument == "--replay-input" || argument == "--replay-map" || argument == "--expect-input-hash" ||
-           argument == "--record-input" || argument == "--play-envelope" ||
-           argument == "--net-server" || argument == "--net-join" ||
-           argument == "--player-name" || argument == "--net-max-players" ||
+           argument == "--replay-input" || argument == "--replay-map" ||
+           argument == "--expect-input-hash" || argument == "--record-input" ||
+           argument == "--play-envelope" || argument == "--net-server" ||
+           argument == "--net-join" || argument == "--player-name" ||
+           argument == "--net-max-players" || argument == "--net-interest" ||
            argument == "--record-net" || argument == "--replay-net" ||
-           argument == "--check-replay-test" || argument == "--net-tick" || argument == "--net-output-tag";
+           argument == "--check-replay-test" || argument == "--net-tick" ||
+           argument == "--net-output-tag";
 }
 
 [[nodiscard]] bool IsFlagOption(const std::string& argument) noexcept
