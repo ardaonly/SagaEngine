@@ -118,6 +118,8 @@ std::string SagaUsageText()
         "  --project <path>                  Project manifest for workflow smoke\n"
         "  --profile <id>                    Workflow smoke profile/view preset id\n"
         "  --workflow-report-out <path>      Workflow smoke report output path\n"
+        "  --play-smoke                      Press Play once in --project, without a window\n"
+        "  --play-report-out <path>          Where --play-smoke writes what happened\n"
         "  --local-workspace-transaction-smoke Emit local workspace transaction report\n"
         "  --local-workspace-presence-lock-smoke Emit local presence/lock metadata report\n"
         "  --local-workspace-review-smoke Emit local review/comment/audit metadata report\n"
@@ -250,6 +252,20 @@ SagaConfigResult ParseSagaAppConfig(int argc, char* argv[])
         else if (arg == "--workflow-smoke")
         {
             result.config.workflowSmoke = true;
+        }
+        else if (arg == "--play-smoke")
+        {
+            result.config.playSmoke = true;
+        }
+        else if (arg == "--play-report-out")
+        {
+            if (!HasValue(i, argc))
+            {
+                result.ok = false;
+                result.error = "Saga: --play-report-out requires a path";
+                return result;
+            }
+            result.config.playSmokeReportPath = std::filesystem::path(argv[++i]);
         }
         else if (arg == "--project")
         {

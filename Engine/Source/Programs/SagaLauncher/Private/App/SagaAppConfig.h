@@ -35,6 +35,7 @@ struct SagaAppConfig
     std::filesystem::path sagaScriptProjectManifest;
     std::filesystem::path workflowProjectPath;
     std::filesystem::path workflowReportPath;
+    std::filesystem::path playSmokeReportPath;
     std::filesystem::path localWorkspaceTransactionReportPath;
     std::filesystem::path localWorkspacePresenceLockReportPath;
     std::filesystem::path localWorkspaceLockTargetPath;
@@ -61,6 +62,7 @@ struct SagaAppConfig
     SagaProductTargetKind target = SagaProductTargetKind::Editor;
     bool                  validateSagaScript = false;
     bool                  workflowSmoke = false;
+    bool                  playSmoke = false;
     bool                  localWorkspaceTransactionSmoke = false;
     bool                  localWorkspacePresenceLockSmoke = false;
     bool                  localWorkspaceReviewSmoke = false;

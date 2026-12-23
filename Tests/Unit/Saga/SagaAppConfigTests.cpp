@@ -203,6 +203,39 @@ TEST(SagaAppConfigTest, WorkflowSmokeArgumentsAreParsed)
               fs::path("/tmp/starter_arena_product_shell_workflow_report.json"));
 }
 
+TEST(SagaAppConfigTest, PlaySmokeArgumentsAreParsed)
+{
+    const char* argvRaw[] = {
+        "Saga",
+        "--play-smoke",
+        "--project",
+        "My Games/Starter Arena/StarterArena.sagaproj",
+        "--play-report-out",
+        "/tmp/play.json",
+    };
+    auto* argv = const_cast<char**>(argvRaw);
+
+    const SagaConfigResult result = ParseSagaAppConfig(6, argv);
+
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_TRUE(result.config.playSmoke);
+    EXPECT_FALSE(result.config.workflowSmoke);
+    EXPECT_EQ(result.config.workflowProjectPath,
+              fs::path("My Games/Starter Arena/StarterArena.sagaproj"));
+    EXPECT_EQ(result.config.playSmokeReportPath, fs::path("/tmp/play.json"));
+}
+
+TEST(SagaAppConfigTest, PlaySmokeReportNeedsAPath)
+{
+    const char* argvRaw[] = {"Saga", "--play-smoke", "--play-report-out"};
+    auto* argv = const_cast<char**>(argvRaw);
+
+    const SagaConfigResult result = ParseSagaAppConfig(3, argv);
+
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("--play-report-out"), std::string::npos);
+}
+
 TEST(SagaAppConfigTest, LocalWorkspaceTransactionSmokeArgumentsAreParsed)
 {
     const char* argvRaw[] = {

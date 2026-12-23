@@ -43,6 +43,8 @@ saga_add_program(SagaLauncher
         Private/Reports/SagaProductWorkflowSmokeReport.h
         Private/Targets/SagaLauncherTargets.cpp
         Private/Targets/SagaLauncherTargets.h
+        Private/Workflows/SagaPlaySmoke.cpp
+        Private/Workflows/SagaPlaySmoke.h
         Private/Workflows/SagaScriptGate.cpp
         Private/Workflows/SagaScriptGate.h
 )

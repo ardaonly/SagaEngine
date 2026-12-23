@@ -9,6 +9,7 @@
 #include "ProductIntegration/SagaLocalWorkspaceTransactionReport.h"
 #include "Launcher/SagaMainWindow.h"
 #include "Reports/SagaProductWorkflowSmokeReport.h"
+#include "Workflows/SagaPlaySmoke.h"
 #include "Workflows/SagaScriptGate.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/Processes/ManagedToolRuntime.h"
@@ -81,6 +82,7 @@ constexpr int kExitStartupFailure = 1;
         config.localWorkspacePresenceLockSmoke ||
         config.localWorkspaceTransactionSmoke ||
         config.workflowSmoke ||
+        config.playSmoke ||
         config.validateSagaScript ||
         config.prepareOnly ||
         config.target == SagaProductTargetKind::Runtime ||
@@ -268,6 +270,29 @@ int SagaApp::Run(const SagaAppConfig& config,
         }
         return result.started && result.exitCode != 0 ?
             result.exitCode : kExitStartupFailure;
+    }
+
+    if (config.playSmoke)
+    {
+        if (config.workflowProjectPath.empty() || config.playSmokeReportPath.empty())
+        {
+            err << "Saga: --play-smoke requires --project <.sagaproj> and "
+                << "--play-report-out <path>\n";
+            return kExitStartupFailure;
+        }
+        SagaPlaySmokeRequest request;
+        request.executablePath = config.executablePath;
+        request.projectManifestPath = std::filesystem::absolute(config.workflowProjectPath);
+        request.reportPath = config.playSmokeReportPath;
+        const SagaPlaySmokeResult result = RunPlaySmoke(request);
+        out << "play.report=" << request.reportPath.string() << '\n';
+        out << "play.state=" << result.state << '\n';
+        if (!result.ok)
+        {
+            err << "Saga: Play did not work: " << result.problem << '\n';
+            return kExitStartupFailure;
+        }
+        return kExitOk;
     }
 
     if (config.workflowSmoke)

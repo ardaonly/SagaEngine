@@ -124,3 +124,22 @@ jobs:
 
       - name: Export the sample and play it
         run: python Tools/Developer/CI/windows_package_test.py game --package package --exporter package-tools/SagaStandaloneBuild.exe
+
+  play:
+    name: Windows Play in the package
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Download the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.zip-artifact }}
+          path: package
+
+      # The editor's Play, pressed in a copy of the packaged sample, by the
+      # packaged Saga and only its own tools.
+      - name: Press Play in the packaged sample
+        run: python Tools/Developer/CI/windows_package_test.py play --package package

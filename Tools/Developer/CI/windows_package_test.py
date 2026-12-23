@@ -5,6 +5,7 @@
     python windows_package_test.py installer --package <folder with SagaSetup-*.exe>
     python windows_package_test.py game      --package <folder with the zip> \
         --exporter <SagaStandaloneBuild.exe>
+    python windows_package_test.py play      --package <folder with the zip>
 
 start      unpacks the zip, looks for DLLs a clean Windows does not have, and
            starts Saga and SagaRuntime.
@@ -12,6 +13,10 @@ installer  installs silently, opens Saga, uninstalls silently, and checks that
            the program, its shortcuts and its registry entries are gone.
 game       exports the packaged StarterArena sample with the packaged tools,
            then plays the exported game headless.
+play       copies the packaged StarterArena sample to a folder of its own and
+           presses Play in it with the packaged Saga (Saga --play-smoke), the
+           way the editor's Play button does. Both folders have a space in
+           their names, as "Program Files" and "SagaEngine 0.0.12" do.
 
 Every program runs with a bare environment: only Windows on PATH, and no
 Visual Studio or .NET to be found. --work is the scratch folder; it must be
@@ -21,6 +26,7 @@ outside a Saga checkout, or Saga would use the checkout instead of itself.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -242,6 +248,32 @@ def test_game(args: argparse.Namespace, work: Path) -> None:
         raise Failure("the first game failed. " + "\n".join(failed))
 
 
+def test_play(args: argparse.Namespace, work: Path) -> None:
+    download = work / "Saga Download"
+    download.mkdir()
+    saga = unpack(args.package, download)
+    project = work / "My Games" / "Starter Arena"
+    shutil.copytree(saga / "samples/StarterArena", project)
+    report = work / "play.json"
+    result = subprocess.run(
+        [str(saga / "bin/Saga.exe"), "--play-smoke",
+         "--project", str(project / "StarterArena.sagaproj"),
+         "--play-report-out", str(report)],
+        capture_output=True, text=True, errors="replace", timeout=900)
+    output = (result.stdout + result.stderr).strip()
+    details = report.read_text(encoding="utf-8") if report.is_file() else ""
+    if details:
+        print(details)
+    if result.returncode == 0 and details:
+        print(f"Play worked in {saga.name}: the game ran and stopped cleanly.")
+        return
+    problem = ""
+    if details:
+        problem = json.loads(details).get("problem", "")
+    raise Failure(f"Play did not work in the packaged Saga (code {result.returncode:#x}). "
+                  f"{problem or output[-800:] or 'Saga wrote no report.'}")
+
+
 def annotate(title: str, message: str) -> None:
     """One red line on the run page, readable without opening the log."""
     escaped = message[:3000].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
@@ -251,7 +283,8 @@ def annotate(title: str, message: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    tests = {"start": test_start, "installer": test_installer, "game": test_game}
+    tests = {"start": test_start, "installer": test_installer, "game": test_game,
+             "play": test_play}
     parser.add_argument("test", choices=tests)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--exporter", type=Path, help="SagaStandaloneBuild.exe, for game")
