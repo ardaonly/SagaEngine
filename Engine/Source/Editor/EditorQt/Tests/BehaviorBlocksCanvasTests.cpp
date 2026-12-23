@@ -439,7 +439,7 @@ TEST(BehaviorBlocksCanvasTests, BlocksReadNamesAsWordsAndFullControlKeepsTheCSha
     EXPECT_FALSE(HasLabel(canvas, QStringLiteral("_maxHP2Value")));
 }
 
-TEST(BehaviorBlocksCanvasTests, HighReadsAsSentencesAndLowAsCSharpInEveryLook)
+TEST(BehaviorBlocksCanvasTests, HighReadsAsSentencesWithPicturesAndLowAsCSharpInEveryLook)
 {
     (void)Application();
     SagaEditor::BehaviorBlocksCanvas canvas;
@@ -463,6 +463,11 @@ TEST(BehaviorBlocksCanvasTests, HighReadsAsSentencesAndLowAsCSharpInEveryLook)
             EXPECT_FALSE(HasLabel(canvas, QStringLiteral("Self")));
             EXPECT_FALSE(HasLabel(canvas, QStringLiteral("OnUpdate")));
             EXPECT_FALSE(canvas.ShowsCode());
+            // A sentence has pictures, and its yes or no box says yes or no.
+            EXPECT_FALSE(canvas.findChildren<QWidget*>(QStringLiteral("saga.blocks.icon")).isEmpty());
+            auto* shown = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/2/0.0"));
+            ASSERT_NE(shown, nullptr);
+            EXPECT_EQ(shown->text(), QStringLiteral("yes"));
         }
         canvas.SetDepth(SagaEditor::BlockDepth::Low);
         QApplication::processEvents();
@@ -471,6 +476,10 @@ TEST(BehaviorBlocksCanvasTests, HighReadsAsSentencesAndLowAsCSharpInEveryLook)
         EXPECT_TRUE(HasLabel(canvas, QStringLiteral("OnUpdate"))) << "the stack names its C# method";
         EXPECT_FALSE(HasLabel(canvas, QStringLiteral("Turn by")));
         EXPECT_FALSE(HasLabel(canvas, QStringLiteral("Every frame")));
+        EXPECT_TRUE(canvas.findChildren<QWidget*>(QStringLiteral("saga.blocks.icon")).isEmpty()) << "C# reads without pictures";
+        auto* shown = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/2/0.0"));
+        ASSERT_NE(shown, nullptr);
+        EXPECT_EQ(shown->text(), QStringLiteral("true"));
     }
 }
 

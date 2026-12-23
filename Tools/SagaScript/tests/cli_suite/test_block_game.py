@@ -172,7 +172,7 @@ def test_game_blocks_read_and_insert() -> None:
         assert _words(near) == ["if near", "Player", "within", "1.5", "meters"]
         assert [item["templateId"] for item in near["children"]] == [
             "variable.shared-change", "game.broadcast", "game.destroy"]
-        assert _words(near["children"][1]) == ["broadcast", "coin taken"]
+        assert _words(near["children"][1]) == ["send message", "coin taken"]
         assert every["templateId"] == "control.every"
         assert _words(every) == ["every", "2", "seconds"]
         chase, face, received, after, won = event("Ghost", "OnUpdate")
@@ -187,7 +187,7 @@ def test_game_blocks_read_and_insert() -> None:
         assert copy["templateId"] == "game.copy"
         assert _words(copy) == ["make a copy of", "Coin", "in its place"]
         assert copy_at["templateId"] == "game.copy-at"
-        assert _words(copy_at) == ["make a copy of", "Coin", "at", "1", "2.5", "3"]
+        assert _words(copy_at) == ["make a copy of", "Coin", "at", "right", "1", "up", "2.5", "back", "3"]
         (go_to,) = event("Door", "OnStart")
         assert go_to["templateId"] == "game.load-scene"
         assert _words(go_to) == ["go to scene", "Castle"]
@@ -195,7 +195,7 @@ def test_game_blocks_read_and_insert() -> None:
         assert walk_input["templateId"] == "motion.walk-input"
         assert _words(walk_input) == ["walk with the move keys at", "6", "and jump", "1.5"]
         assert walk["templateId"] == "motion.walk"
-        assert _words(walk) == ["walk", "0", "-2", "meters each second"]
+        assert _words(walk) == ["walk right", "0", "back", "-2", "meters each second"]
         palette = {item["templateId"]: item for item in projection["palette"]}
         assert palette["motion.walk-input"]["category"] == "Motion"
         assert palette["control.every"]["container"] is True

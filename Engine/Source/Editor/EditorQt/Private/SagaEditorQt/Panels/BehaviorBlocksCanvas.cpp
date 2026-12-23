@@ -100,6 +100,118 @@ constexpr const char* kGlyphs[kCategoryCount] = {
     "M3 5H5V7H3ZM3 11H5V13H3ZM3 17H5V19H3ZM8 6H21M8 12H21M8 18H21",
     "M4 18C6 9 10 5 13 5M16 7A3 3 0 1 0 16 13A3 3 0 1 0 16 7M3 21H21",
     "M8 7L3 12L8 17M16 7L21 12L16 17"};
+// Small line pictures on the blocks, drawn on a 24 by 24 grid like the
+// category glyphs: a flag for the game starting, an arrow for a turn, the
+// way a block moves. Only the sentences show them; C# reads without.
+namespace BlockIcons
+{
+constexpr const char* kFlag = "M5 21V4M5 4H17L14.5 8L17 12H5";
+constexpr const char* kForever = "M6 8C2 8 2 16 6 16C10 16 14 8 18 8C22 8 22 16 18 16C14 16 10 8 6 8Z";
+constexpr const char* kAppear = "M12 3V7M12 17V21M3 12H7M17 12H21M6 6L8.5 8.5M15.5 15.5L18 18M6 18L8.5 15.5M15.5 8.5L18 6";
+constexpr const char* kRemoved = "M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3M9 9L15 15M15 9L9 15";
+constexpr const char* kTouch = "M8 7A5 5 0 1 0 8 17A5 5 0 1 0 8 7M16 7A5 5 0 1 0 16 17A5 5 0 1 0 16 7";
+constexpr const char* kApart = "M6 8A4 4 0 1 0 6 16A4 4 0 1 0 6 8M18 8A4 4 0 1 0 18 16A4 4 0 1 0 18 8";
+constexpr const char* kPlayer = "M12 4A3.5 3.5 0 1 0 12 11A3.5 3.5 0 1 0 12 4M5 20C5 16 8 14 12 14C16 14 19 16 19 20";
+constexpr const char* kTurn = "M20 12A8 8 0 1 1 17.7 6.3M20 4V9H15";
+constexpr const char* kForward = "M12 20V4M6 10L12 4L18 10";
+constexpr const char* kBack = "M12 4V20M6 14L12 20L18 14";
+constexpr const char* kRight = "M4 12H20M14 6L20 12L14 18";
+constexpr const char* kLeft = "M20 12H4M10 6L4 12L10 18";
+constexpr const char* kUp = "M12 17V3M7 8L12 3L17 8M5 21H19";
+constexpr const char* kDown = "M12 3V17M7 12L12 17L17 12M5 21H19";
+constexpr const char* kTarget = "M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3M12 8A4 4 0 1 0 12 16A4 4 0 1 0 12 8";
+constexpr const char* kChase = "M3 12H14M9 7L14 12L9 17M19 10A2 2 0 1 0 19 14A2 2 0 1 0 19 10";
+constexpr const char* kEye = "M2 12C5 7 8.5 5 12 5C15.5 5 19 7 22 12C19 17 15.5 19 12 19C8.5 19 5 17 2 12ZM12 9A3 3 0 1 0 12 15A3 3 0 1 0 12 9";
+constexpr const char* kWalk = "M7 4C5 4 4 6 4 8S5 12 7 12S9 10 9 8S8 4 7 4M17 10C15 10 14 12 14 14S15 18 17 18S19 16 19 14S18 10 17 10";
+constexpr const char* kClock = "M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3M12 7V12L15.5 14";
+constexpr const char* kRepeat = "M17 2L21 6L17 10M3 11V9A3 3 0 0 1 6 6H21M7 22L3 18L7 14M21 13V15A3 3 0 0 1 18 18H3";
+constexpr const char* kKey = "M3 6H21V18H3ZM7 14H17M7 10H7.01M11 10H11.01M15 10H15.01";
+constexpr const char* kMessage = "M3 6H21V18H3ZM3 6L12 13L21 6";
+constexpr const char* kColor = "M12 3C9 8 6 11 6 14.5A6 6 0 0 0 18 14.5C18 11 15 8 12 3Z";
+constexpr const char* kSay = "M4 5H20V15H10L6 19V15H4Z";
+constexpr const char* kSize = "M4 20L20 4M14 4H20V10M10 20H4V14";
+constexpr const char* kTrash = "M4 7H20M9 7V4H15V7M6 7L7 20H17L18 7";
+constexpr const char* kCopy = "M8 8H20V20H8ZM4 16V4H16";
+constexpr const char* kNew = "M4 4H20V20H4ZM12 8V16M8 12H16";
+constexpr const char* kDice = "M4 4H20V20H4ZM8.5 8.5H8.51M15.5 15.5H15.51M12 12H12.01M15.5 8.5H15.51M8.5 15.5H8.51";
+constexpr const char* kStop = "M6 6H18V18H6Z";
+constexpr const char* kScene = "M6 21V3H18V21M14 12H14.01M3 21H21";
+constexpr const char* kLight = "M9 18H15M10 21H14M12 3A6 6 0 0 0 8 13.5V16H16V13.5A6 6 0 0 0 12 3";
+constexpr const char* kNumber = "M9 4L7 20M17 4L15 20M4 9H20M3 15H19";
+constexpr const char* kReplay = "M4 5H20V19H4ZM4 9H20M4 15H20M8 5V9M16 5V9M8 15V19M16 15V19";
+constexpr const char* kForce = "M3 12H16M11 7L16 12L11 17M20 5V19";
+constexpr const char* kList = "M3 5H5V7H3ZM3 11H5V13H3ZM3 17H5V19H3ZM8 6H21M8 12H21M8 18H21";
+
+/// The picture for an event's hat, such as the flag for OnStart.
+const char* ForEvent(std::string_view event)
+{
+    if (event == "OnStart") return kFlag;
+    if (event == "OnUpdate") return kForever;
+    if (event == "OnCreate") return kAppear;
+    if (event == "OnDestroy") return kRemoved;
+    if (event == "OnTouch") return kTouch;
+    if (event == "OnTouchEnd") return kApart;
+    if (event == "OnPlayerJoined" || event == "OnPlayerLeft") return kPlayer;
+    return nullptr;
+}
+
+/// The picture for a block, by its block and the way it moves (its first
+/// picked word, such as "left" in "move left 2 meters"); null for none.
+const char* ForBlock(std::string_view id, std::string_view way)
+{
+    const auto starts = [id](std::string_view prefix) { return id.substr(0, prefix.size()) == prefix; };
+    const auto is = [id](std::initializer_list<std::string_view> ids)
+    { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+    if (starts("motion.step") || starts("motion.rise") || starts("motion.lower") || starts("motion.shift"))
+    {
+        if (way == "back") return kBack;
+        if (way == "up") return kUp;
+        if (way == "down") return kDown;
+        if (way == "right") return kRight;
+        if (way == "left") return kLeft;
+        return kForward;
+    }
+    if (is({"motion.glide", "motion.move"})) return kForward;
+    if (is({"motion.spin", "motion.rotate", "motion.face-direction", "motion.rotation"})) return kTurn;
+    if (is({"motion.position", "motion.go-to-object", "motion.slide-to", "game.object-position", "motion.set-x",
+            "motion.set-y", "motion.set-z"})) return kTarget;
+    if (is({"motion.chase"})) return kChase;
+    if (is({"motion.face"})) return kEye;
+    if (is({"motion.walk", "motion.walk-input"})) return kWalk;
+    if (is({"control.every", "control.after"})) return kClock;
+    if (is({"control.repeat", "control.while", "control.for-each"})) return kRepeat;
+    if (is({"control.if-pressed", "control.if-held", "control.if-released", "detect.if-pushed",
+            "detect.input-value"})) return kKey;
+    if (is({"control.received", "game.broadcast"})) return kMessage;
+    if (is({"control.if-touching", "control.if-touched"})) return kTouch;
+    if (is({"control.if-near", "detect.distance"})) return kTarget;
+    if (is({"control.stop"})) return kStop;
+    if (is({"looks.visible", "looks.toggle", "game.object-shown", "detect.if-shown"})) return kEye;
+    if (is({"looks.color", "looks.hex", "looks.blend", "looks.opacity", "game.object-color"})) return kColor;
+    if (is({"game.say"})) return kSay;
+    if (is({"motion.scale", "looks.grow", "looks.size-percent", "looks.multiply-size"})) return kSize;
+    if (is({"game.destroy", "game.destroy-touched", "game.object-remove"})) return kTrash;
+    if (is({"game.copy", "game.copy-at"})) return kCopy;
+    if (is({"game.spawn"})) return kNew;
+    if (is({"math.random", "math.if-chance"})) return kDice;
+    if (is({"game.load-scene"})) return kScene;
+    if (starts("looks.light-")) return kLight;
+    if (starts("variable.shared-") || is({"control.if-shared"})) return kNumber;
+    if (starts("replay.")) return kReplay;
+    if (starts("list.")) return kList;
+    if (is({"detect.game-time"})) return kClock;
+    return nullptr;
+}
+
+/// The first word a block shows to pick, or empty.
+std::string_view FirstChoice(const std::vector<BehaviorBlockToken>& words)
+{
+    for (const auto& token : words)
+        if (token.kind == "choice") return token.text;
+    return {};
+}
+} // namespace BlockIcons
+
 constexpr const char* kColorNames[] = {
     "White", "Black", "Gray", "Red", "Orange", "Yellow", "Gold", "Green", "Blue", "Purple", "Pink", "Clear"};
 
@@ -1956,6 +2068,16 @@ void BehaviorBlocksCanvas::BuildChips()
     }
 }
 
+void BehaviorBlocksCanvas::AddIcon(QHBoxLayout* row, QWidget* owner, const char* path, const QColor& color)
+{
+    // C# reads without pictures.
+    if (!path || ShowsCode()) return;
+    auto* icon = new Swatch(owner, color, 16, QString::fromLatin1(path));
+    icon->setObjectName(QStringLiteral("saga.blocks.icon"));
+    row->addWidget(icon, 0, Qt::AlignVCenter);
+    row->addSpacing(6);
+}
+
 void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std::vector<BehaviorBlockToken>& tokens,
     const std::string& ownerId, const std::vector<BehaviorBlockSlot>& inputs, int category, bool hat, bool editable)
 {
@@ -1967,7 +2089,8 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
     std::vector<BehaviorBlockToken> pieces;
     for (const auto& token : tokens)
     {
-        if (!pieces.empty() && token.kind != "slot" && pieces.back().kind == token.kind)
+        // A picked word is a list of its own: two of them side by side stay two.
+        if (!pieces.empty() && token.kind != "slot" && token.kind != "choice" && pieces.back().kind == token.kind)
             pieces.back().text += token.text;
         else
             pieces.push_back(token);
@@ -2161,9 +2284,16 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
     };
     if (quoted) addQuote("\xE2\x80\x9C", "\"");
     ValueDropTarget* valueDrop = nullptr;
+    // A sentence says yes or no where C# says true or false.
+    const auto shownValue = [this, &slot]
+    {
+        if (slot.kind != "Toggle" || ShowsCode() || (slot.value != "true" && slot.value != "false"))
+            return QString::fromStdString(slot.value);
+        return slot.value == "true" ? QStringLiteral("yes") : QStringLiteral("no");
+    };
     if (!slot.editable)
     {
-        auto* value = new QLabel(QString::fromStdString(slot.value), box);
+        auto* value = new QLabel(shownValue(), box);
         value->setObjectName(name);
         value->setTextFormat(Qt::PlainText);
         value->setFont(font);
@@ -2175,11 +2305,12 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
     {
         auto* toggle = new QToolButton(box);
         toggle->setObjectName(name);
-        toggle->setText(QString::fromStdString(slot.value));
+        toggle->setText(shownValue());
         toggle->setFont(font);
         toggle->setStyleSheet(colorStyle);
         toggle->setCursor(Qt::PointingHandCursor);
-        toggle->setToolTip(QStringLiteral("Click to switch between true and false"));
+        toggle->setToolTip(ShowsCode() ? QStringLiteral("Click to switch between true and false")
+                                       : QStringLiteral("Click to switch between yes and no"));
         QObject::connect(toggle, &QToolButton::clicked, this, [commit, current = slot.value]
         { commit(current == "true" ? "false" : "true", {}); });
         layout->addWidget(toggle);
@@ -2564,7 +2695,10 @@ void BehaviorBlocksCanvas::BuildPalette()
                         look.glyph ? QString::fromLatin1(kGlyphs[kEvents]) : QString()));
                     row->addSpacing(7);
                 }
-                AddTokens(row, entry, {{"w", EventLabel(missing).toStdString(), -1}}, {}, {}, kEvents, true, false);
+                AddIcon(row, entry, BlockIcons::ForEvent(missing), look.text);
+                // Low depth names the C# method the event adds, as its stacks do.
+                AddTokens(row, entry, {{ShowsCode() ? "fn" : "w", ShowsCode() ? missing : EventLabel(missing).toStdString(), -1}},
+                    {}, {}, kEvents, true, false);
                 addPlus(entry, row, look.text);
                 QObject::connect(entry, &QPushButton::clicked, this, [this, name = type.type, missing]
                 { (void)Apply({.kind = "addEvent", .typeName = name, .event = missing}); });
@@ -2624,10 +2758,22 @@ void BehaviorBlocksCanvas::BuildPalette()
                 look.glyph ? QString::fromLatin1(kGlyphs[entryCategory]) : QString()));
             row->addSpacing(7);
         }
+        AddIcon(row, button, BlockIcons::ForBlock(entry.templateId, BlockIcons::FirstChoice(entry.words)), look.text);
         auto tokens = ShowsCode() ? entry.tokens : entry.words;
         // An if with an else reads differently from a plain if.
         if (entry.bodies > 1) tokens.push_back({"kw", ShowsCode() ? " ... else" : "... else", -1});
-        AddTokens(row, button, tokens, entry.templateId, entry.inputs, entryCategory, false, false);
+        // A box that starts with a known value, such as Time.Elapsed, reads
+        // as that value block (the game time), as it will once placed.
+        auto inputs = entry.inputs;
+        for (auto& input : inputs)
+            for (const auto& value : projection_.values)
+                if (input.valueWords.empty() && !value.code.empty() && value.code == input.value)
+                {
+                    input.valueBlock = value.templateId;
+                    input.valueCondition = value.condition;
+                    input.valueWords = value.words;
+                }
+        AddTokens(row, button, tokens, entry.templateId, inputs, entryCategory, false, false);
         addPlus(button, row, look.text);
         QObject::connect(button, &QPushButton::clicked, this, [this, id = entry.templateId] { (void)AddFromPalette(id); });
         if (sideList_) target->addWidget(button);
@@ -2999,6 +3145,7 @@ QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
             look.glyph ? QString::fromLatin1(kGlyphs[kEvents]) : QString()));
         row->addSpacing(7);
     }
+    AddIcon(row, hat, BlockIcons::ForEvent(event.event), look.text);
     // Low depth names the C# method the stack is, such as OnUpdate.
     const auto& hatText = ShowsCode() && !event.event.empty() ? event.event : event.label;
     AddTokens(row, hat, {{ShowsCode() || event.kind == "function" ? "fn" : "w", hatText, -1}}, event.id, {}, kEvents, true, false);
@@ -3100,6 +3247,8 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
             look.glyph ? QString::fromLatin1(kGlyphs[category]) : QString()));
         row->addSpacing(7);
     }
+    AddIcon(row, frame, BlockIcons::ForBlock(block.templateId, BlockIcons::FirstChoice(block.words)),
+        look.text);
     AddTokens(row, frame, ShowsCode() ? block.tokens : block.words, block.id, block.inputs,
         category, false, true);
     frame->clicked = [this, id = block.id] { Select(id); };

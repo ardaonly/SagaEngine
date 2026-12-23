@@ -41,7 +41,7 @@ internal static partial class BehaviorBlocks
         // What a block changes: this object, or another one by its scene id.
         [("game.active", "me"), ("game.object-active", "the object")],
         [("looks.visible", "show|me"), ("game.object-shown", "show|the object"), ("looks.toggle", "switch|me")],
-        [("looks.color", "me|color"), ("game.object-color", "the object|color"), ("looks.hex", "me|hex code")],
+        [("looks.color", "me|color"), ("game.object-color", "the object|color"), ("looks.hex", "me|color code")],
         [("detect.my-y", "height"), ("detect.my-x", "side"), ("detect.my-z", "depth")],
         [("math.round", "off"), ("math.floor", "down"), ("math.ceiling", "up")],
         [("math.sine", "sine"), ("math.cosine", "cosine")],

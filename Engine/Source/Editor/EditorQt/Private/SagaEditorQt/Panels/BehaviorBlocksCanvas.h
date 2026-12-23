@@ -162,6 +162,8 @@ private:
         QWidget* parent, int mark = 0);
     QWidget* BuildSlot(const std::string& ownerId, const BehaviorBlockSlot& slot, int index, int category,
         QWidget* parent);
+    /// A small picture before a block's words, such as a flag; none in C#.
+    void AddIcon(QHBoxLayout* row, QWidget* owner, const char* path, const QColor& color);
     void AddTokens(QHBoxLayout* row, QWidget* owner, const std::vector<BehaviorBlockToken>& tokens,
         const std::string& ownerId, const std::vector<BehaviorBlockSlot>& inputs, int category, bool hat,
         bool editable);

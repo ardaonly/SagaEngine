@@ -128,6 +128,7 @@ public sealed class SagaRandom
     internal SagaRandom(ulong seed) => Reseed(seed);
 
     /// <summary>Starts the sequence again from <paramref name="seed"/>.</summary>
+    [SagaBlock(Level = BlockLevel.Low)]
     public void Reseed(ulong seed) => state = seed == 0 ? 0x9E3779B97F4A7C15UL : seed;
 
     /// <summary>A number from 0 up to, not including, 1.</summary>

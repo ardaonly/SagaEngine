@@ -513,20 +513,25 @@ public sealed class GameObject
     }
 
     /// <summary>Pushes the object with a steady force in newtons, for this frame.</summary>
+    [SagaBlock(Level = BlockLevel.Low)]
     public void AddForce(Vector3 force) =>
         Host?.TrySetEntityVector(Handle, EntityVectorProperty.Force, force.X, force.Y, force.Z, 0f);
 
     /// <summary>Pushes the object with a steady force in newtons, for this frame.</summary>
+    [SagaBlock("push me steadily right {x} up {y} back {z}")]
     public void AddForce(float x, float y, float z) => AddForce(new Vector3(x, y, z));
 
     /// <summary>Gives the object a sudden push, such as a jump or a hit, in newton-seconds.</summary>
+    [SagaBlock(Level = BlockLevel.Low)]
     public void AddImpulse(Vector3 impulse) =>
         Host?.TrySetEntityVector(Handle, EntityVectorProperty.Impulse, impulse.X, impulse.Y, impulse.Z, 0f);
 
     /// <summary>Gives the object a sudden push, such as a jump or a hit, in newton-seconds.</summary>
+    [SagaBlock("give me a push right {x} up {y} back {z}")]
     public void AddImpulse(float x, float y, float z) => AddImpulse(new Vector3(x, y, z));
 
     /// <summary>Twists the object around the X, Y and Z axes, in newton-meters, for this frame.</summary>
+    [SagaBlock(Level = BlockLevel.Low)]
     public void AddTorque(Vector3 torque) =>
         Host?.TrySetEntityVector(Handle, EntityVectorProperty.Torque, torque.X, torque.Y, torque.Z, 0f);
 
@@ -671,9 +676,11 @@ public sealed class GameObject
     }
 
     /// <summary>Turns the object so it faces the point (x, y, z), keeping it upright.</summary>
+    [SagaBlock("look at the point right {x} up {y} back {z}")]
     public void LookAt(float x, float y, float z) => LookAt(new Vector3(x, y, z));
 
     /// <summary>Turns the object so it faces <paramref name="target"/>, keeping it upright.</summary>
+    [SagaBlock(Level = BlockLevel.Low)]
     public void LookAt(Vector3 target)
     {
         if (!TryGetPosition(out var p)) return;
@@ -689,6 +696,7 @@ public sealed class GameObject
     }
 
     /// <summary>Moves toward (x, y, z) by at most <paramref name="maxDistance"/> and stops on arrival.</summary>
+    [SagaBlock("move toward right {x} up {y} back {z} at most {maxDistance} meters")]
     public void MoveTowards(float x, float y, float z, float maxDistance)
     {
         if (!TryGetPosition(out var p)) return;
@@ -834,12 +842,14 @@ public sealed class ScriptLogger
     }
 
     /// <summary>Writes a warning to the console.</summary>
+    [SagaBlock(Level = BlockLevel.Low)]
     public void Warn(string message)
     {
         Host?.Log(ScriptLogLevel.Warn, message);
     }
 
     /// <summary>Writes an error to the console.</summary>
+    [SagaBlock(Level = BlockLevel.Low)]
     public void Error(string message)
     {
         Host?.Log(ScriptLogLevel.Error, message);

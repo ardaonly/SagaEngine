@@ -384,7 +384,7 @@ method "When Jump happens", and each of the behavior's own methods as
   to the point" picks who goes (I / the object) and where to (the point / the
   object); "show me" picks show or switch between shown and hidden, and me or
   the object; "set color of me to color Gold" picks me or the object, and a
-  color by name or by hex code. `TrySetPosition` has no block of its own,
+  color by name or by color code. `TrySetPosition` has no block of its own,
   since Go to makes the same call. The palette shows each of these
   once; searching for any of its ways finds it. Each way still writes its own
   C# (`Input.IsHeld`, `MathF.Floor`, `-=`), and that C# reads back as the
@@ -450,7 +450,15 @@ each look with its own fixed colors: Swiss label (white blocks, thin lines, a
 small category square, the default in the light editor), Code line (dark, the
 default in the dark editor) and Soft puzzle (rounded blocks with a light
 category fill and a puzzle tab). So a dark editor at High still reads as
-sentences, and a light one at Low as C#. Category chips above the palette
+sentences, and a light one at Low as C#.
+
+A sentence never shows C#: a row of numbers says which way each one goes
+(`Move right 0 up 1 back 0 meters`, `Tip 0 turn 90 roll 0 degrees`, `back` being
++Z since forward is -Z), a yes or no box reads yes or no, and a block has a
+small picture before its words, such as a flag for When the game starts, a
+loop for Every frame, an arrow for a turn, and the way a move goes. Blocks that
+take a `Vector3`, and the console, seed and torque calls, are Low blocks: at
+High they wait under More control. Low shows the C# itself, with no pictures. Category chips above the palette
 show one category at a time, and the search box above the palette keeps
 only the blocks whose words, description or C# contain what is typed. Under the blocks, the C# file is shown with the
 same colors: clicking a block highlights its lines, and clicking a line selects

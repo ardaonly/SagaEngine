@@ -142,17 +142,17 @@ internal static partial class BehaviorBlocks
         new("control.continue", Control, "next round", "", BlockTemplateShape.Generic, "continue;", []),
         // Every frame wants these two: they move and turn by an amount each
         // second instead of each frame.
-        new("motion.glide", Motion, "move {x} {y} {z} meters {~}", "Self.Move", BlockTemplateShape.Call,
+        new("motion.glide", Motion, "move right {x} up {y} back {z} meters {~}", "Self.Move", BlockTemplateShape.Call,
             "Self.Move({0}, {1}, {2});", [Rate("x", "1"), Rate("y", "0"), Rate("z", "0")]),
-        new("motion.spin", Motion, "turn {x} {y} {z} degrees {~}", "Self.Rotate", BlockTemplateShape.Call,
+        new("motion.spin", Motion, "tip {x} turn {y} roll {z} degrees {~}", "Self.Rotate", BlockTemplateShape.Call,
             "Self.Rotate({0}, {1}, {2});", [Rate("x", "0"), Rate("y", "90"), Rate("z", "0")]),
-        new("motion.move", Motion, "move {x} {y} {z} meters {~}", "Self.Move", BlockTemplateShape.Call,
+        new("motion.move", Motion, "move right {x} up {y} back {z} meters {~}", "Self.Move", BlockTemplateShape.Call,
             "Self.Move({0}, {1}, {2});", [Number("x", "0"), Number("y", "1"), Number("z", "0")]),
-        new("motion.rotate", Motion, "turn {x} {y} {z} degrees {~}", "Self.Rotate", BlockTemplateShape.Call,
+        new("motion.rotate", Motion, "tip {x} turn {y} roll {z} degrees {~}", "Self.Rotate", BlockTemplateShape.Call,
             "Self.Rotate({0}, {1}, {2});", [Number("x", "0"), Number("y", "90"), Number("z", "0")]),
-        new("motion.position", Motion, "{~} go to {~} {x} {y} {z}", "Self.Position", BlockTemplateShape.AssignVector,
+        new("motion.position", Motion, "{~} go to {~} right {x} up {y} back {z}", "Self.Position", BlockTemplateShape.AssignVector,
             "Self.Position = new Vector3({0}, {1}, {2});", [Number("x", "0"), Number("y", "0"), Number("z", "0")]),
-        new("motion.scale", Motion, "set size {~} to {x} {y} {z}", "Self.Scale", BlockTemplateShape.AssignVector,
+        new("motion.scale", Motion, "set size {~} to wide {x} tall {y} deep {z}", "Self.Scale", BlockTemplateShape.AssignVector,
             "Self.Scale = new Vector3({0}, {1}, {2});", [Number("x", "1"), Number("y", "1"), Number("z", "1")]),
         new("motion.chase", Motion, "chase {target} at {speed} meters each second", "Chase", BlockTemplateShape.Call,
             "Chase({0}, {1});", [Text("target", "Player"), Number("speed", "3")]),
@@ -161,7 +161,7 @@ internal static partial class BehaviorBlocks
         // A character walks: walls, slopes and gravity stop it, unlike "move".
         new("motion.walk-input", Motion, "walk with the move keys at {speed} and jump {height}", "WalkWithInput",
             BlockTemplateShape.Call, "WalkWithInput({0}, {1});", [Number("speed", "5"), Number("height", "1.2")]),
-        new("motion.walk", Motion, "walk {x} {z} meters each second", "Walk", BlockTemplateShape.Call,
+        new("motion.walk", Motion, "walk right {x} back {z} meters each second", "Walk", BlockTemplateShape.Call,
             "Walk({0}, {1});", [Number("x", "0"), Number("z", "-2")]),
         new("looks.visible", Looks, "{~} {~} {visible}", "Self.Visible", BlockTemplateShape.Assign,
             "Self.Visible = {0};", [Toggle("visible")]),
@@ -169,20 +169,20 @@ internal static partial class BehaviorBlocks
             "Self.Color = Color.{0};", [new("color", BlockSlotKind.Color, "Gold")]),
         new("game.say", Looks, "say {message}", "Log.Info", BlockTemplateShape.Call,
             "Log.Info({0});", [Text("message", "Hello")]),
-        new("game.active", Game, "set {~} active {active}", "Self.Active", BlockTemplateShape.Assign,
+        new("game.active", Game, "keep {~} in the game {active}", "Self.Active", BlockTemplateShape.Assign,
             "Self.Active = {0};", [Toggle("active")]),
         new("game.destroy", Game, "remove {~}", "Self.Destroy", BlockTemplateShape.Call,
             "Self.Destroy();", []),
         new("game.destroy-touched", Game, "remove {~}", "other.Destroy", BlockTemplateShape.Call,
             "other.Destroy();", []),
-        new("game.broadcast", Game, "broadcast {message}", "Broadcast", BlockTemplateShape.Call,
+        new("game.broadcast", Game, "send message {message}", "Broadcast", BlockTemplateShape.Call,
             "Broadcast({0});", [Text("message", "start")]),
-        new("game.spawn", Game, "spawn {name}", "World.Spawn", BlockTemplateShape.Call,
+        new("game.spawn", Game, "make a new {name}", "World.Spawn", BlockTemplateShape.Call,
             "World.Spawn({0});", [Text("name", "Cube")]),
         // A hidden object in the scene works as a template: its copies are shown.
         new("game.copy", Game, "make a copy of {target} {~}", "Copy", BlockTemplateShape.Call,
             "Copy({0});", [Text("target", "Coin")]),
-        new("game.copy-at", Game, "make a copy of {target} {~} {x} {y} {z}", "CopyAt", BlockTemplateShape.Call,
+        new("game.copy-at", Game, "make a copy of {target} {~} right {x} up {y} back {z}", "CopyAt", BlockTemplateShape.Call,
             "CopyAt({0}, {1}, {2}, {3});", [Text("target", "Coin"), Number("x", "0"), Number("y", "1"), Number("z", "0")]),
         // A queued request: the rest of this update still runs in the old scene.
         new("game.load-scene", Game, "go to scene {name}", "World.LoadScene", BlockTemplateShape.Call,
@@ -218,7 +218,7 @@ internal static partial class BehaviorBlocks
         new("variable.shared-change", Variables, "change game number {name} by {amount}", "Shared.Change",
             BlockTemplateShape.Call, "Shared.Change({0}, {1});", [Text("name", "score"), Number("amount", "1")])
             { Description = "Adds to a game number. A negative amount takes away." },
-        new("variable.let", Variables, "let {name} = {value}", "", BlockTemplateShape.Generic,
+        new("variable.let", Variables, "make {name} start at {value}", "", BlockTemplateShape.Generic,
             "var {0} = {1};", [new("name", BlockSlotKind.Name, "value"), Number("value", "0")]),
         new("variable.set", Variables, "set {variable} to {value}", "", BlockTemplateShape.Generic,
             "{0} = {1};", [new("variable", BlockSlotKind.Variable, ""), Number("value", "0")]),
@@ -259,7 +259,7 @@ internal static partial class BehaviorBlocks
             [Number("meters", "1")]),
         Pattern("motion.shift-left", Motion, "move {~} {meters} meters {~}", "Self.Position += Vector3.Left * {0};",
             [Number("meters", "1")]),
-        Pattern("motion.slide-to", Motion, "slide to {x} {y} {z} at {speed} meters each second",
+        Pattern("motion.slide-to", Motion, "slide to right {x} up {y} back {z} at {speed} meters each second",
             "Self.MoveTowards({0}, {1}, {2}, {3} * Time.Delta);",
             [Number("x", "0"), Number("y", "0"), Number("z", "0"), Number("speed", "2")],
             description: "Call it every frame; it stops on arrival."),
@@ -274,7 +274,7 @@ internal static partial class BehaviorBlocks
         Pattern("motion.face-direction", Motion, "{~} {degrees} degrees",
             "Self.Rotation = Self.Rotation with {{ Y = {0} }};", [Number("degrees", "90")],
             description: "0 faces forward; the turn is around the up axis."),
-        new("motion.rotation", Motion, "{~} {x} {y} {z} degrees", "Self.Rotation",
+        new("motion.rotation", Motion, "{~} tip {x} turn {y} roll {z} degrees", "Self.Rotation",
             BlockTemplateShape.AssignVector, "Self.Rotation = new Vector3({0}, {1}, {2});",
             [Number("x", "0"), Number("y", "0"), Number("z", "0")]),
 
@@ -285,7 +285,7 @@ internal static partial class BehaviorBlocks
         Pattern("looks.size-percent", Looks, "set size {~} to {percent} percent", "Self.Scale = Vector3.One * ({0} / 100f);",
             [Number("percent", "100")]),
         Pattern("looks.multiply-size", Looks, "{~} size by {times}", "Self.Scale *= {0};", [Number("times", "2")]),
-        Pattern("looks.opacity", Looks, "set opacity to {amount}", "Self.Color = Self.Color with {{ A = {0} }};",
+        Pattern("looks.opacity", Looks, "fade to {amount}", "Self.Color = Self.Color with {{ A = {0} }};",
             [Number("amount", "0.5")], description: "1 is solid, 0 is invisible."),
         Pattern("looks.blend", Looks, "blend color toward {color} by {amount}",
             "Self.Color = Color.Lerp(Self.Color, Color.{0}, {1});", [ColorName("color", "Red"), Number("amount", "0.1")],
@@ -386,13 +386,13 @@ internal static partial class BehaviorBlocks
             "foreach (var item in {0})\n{{\n}}", [List()]) { Description = "Runs its blocks once for each item of a list." },
 
         // Game: another object by its scene id, and copies of this one.
-        Pattern("game.object-active", Game, "set {~} {target} active {active}", "World.Find({0}).Active = {1};",
+        Pattern("game.object-active", Game, "keep {~} {target} in the game {active}", "World.Find({0}).Active = {1};",
             [Text("target", "Door"), Toggle("active")]),
         Pattern("game.object-shown", Game, "{~} {~} {target} {visible}", "World.Find({0}).Visible = {1};",
             [Text("target", "Door"), Toggle("visible")]),
         Pattern("game.object-color", Game, "set color of {~} {target} to {~} {color}", "World.Find({0}).Color = Color.{1};",
             [Text("target", "Door"), ColorName("color", "Green")]),
-        Pattern("game.object-position", Game, "{~} {target} goes to {~} {x} {y} {z}",
+        Pattern("game.object-position", Game, "{~} {target} goes to {~} right {x} up {y} back {z}",
             "World.Find({0}).Position = new Vector3({1}, {2}, {3});",
             [Text("target", "Coin"), Number("x", "0"), Number("y", "1"), Number("z", "0")]),
         Pattern("game.object-remove", Game, "remove {~} {target}", "World.Find({0}).Destroy();", [Text("target", "Coin")]),
@@ -549,9 +549,9 @@ internal static partial class BehaviorBlocks
             when !local.UsingKeyword.IsKind(SyntaxKind.UsingKeyword) && local.AwaitKeyword == default:
         {
             var description = new Description { TemplateId = "variable.let", Category = Variables };
-            description.Words.Add(new Token("kw", local.IsConst ? "let constant" : "let"));
+            description.Words.Add(new Token("kw", local.IsConst ? "make the constant" : "make"));
             description.Words.Add(new Token("var", variable.Identifier.Text));
-            description.Words.Add(new Token("w", "="));
+            description.Words.Add(new Token("w", "start at"));
             AddSlot(description, "value", BlockSlotKind.Number, initializer.Value);
             return description;
         }

@@ -249,9 +249,11 @@ def test_runtime_bridge_blocks_come_from_the_package_reference() -> None:
         assert [slot["value"] for slot in blocks[0]["slots"]] == ["0", "0", "5"]
         palette = {item["templateId"]: item for item in projection["palette"]}
         assert palette[warn]["code"] == "Log.Warn({0});" and palette[warn]["category"] == "Looks"
-        # Found without markup, words from the method's name and parameters.
+        # A block with no words of its own takes them from the method's name
+        # and parameters; a High block names the way each number goes.
         assert palette[warn]["label"] == "warn {message}"
-        assert palette[toward]["label"] == "move towards x {x} y {y} z {z} max distance {maxDistance}"
+        assert palette[warn]["level"] == "Low"
+        assert palette[toward]["label"] == "move toward right {x} up {y} back {z} at most {maxDistance} meters"
         assert palette[toward]["category"] == "Motion"
         # Only the project's own references give blocks, never the tool's.
         assert all(key.startswith(("api:M:SagaEngine.Scripting.", "function:"))

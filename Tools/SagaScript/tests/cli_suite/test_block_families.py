@@ -94,7 +94,7 @@ FAMILY_WORDS = {
                     for way in ("forward", "back", "up", "down", "right", "left")],
     "game.active": ["me", "the object"],
     "looks.visible": ["show, me", "show, the object", "switch, me"],
-    "looks.color": ["me, color", "the object, color", "me, hex code"],
+    "looks.color": ["me, color", "the object, color", "me, color code"],
 }
 
 # A library declares its families with [SagaBlock] Family and Choice.
@@ -186,7 +186,7 @@ def test_one_block_for_one_job() -> None:
             {"templateId": "control.if-held", "choice": "held"},
             {"templateId": "control.if-released", "choice": "released"},
         ]
-        assert [item["x"] for item in blocks[2]["words"]] == ["turn", "0", "90", "0", "degrees", "each second"]
+        assert [item["x"] for item in blocks[2]["words"]] == ["tip", "0", "turn", "90", "roll", "0", "degrees", "each second"]
         assert [item["x"] for item in blocks[3]["words"]] == ["set my", "height", "position to", "2", "meters"]
         # An if with an otherwise part is the if block with that word picked.
         assert blocks[6]["templateId"] == "control.if-else"
