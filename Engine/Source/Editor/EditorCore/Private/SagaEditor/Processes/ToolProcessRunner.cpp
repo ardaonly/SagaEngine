@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Processes/ToolProcessRunner.h"
+#include "SagaEditor/Processes/WindowsCommandLine.h"
 
 #include <algorithm>
 #include <array>
@@ -37,31 +38,6 @@ void AppendBounded(std::string& destination,
 }
 
 #ifdef _WIN32
-std::string QuoteWindowsArgument(const std::string& argument)
-{
-    if (argument.find_first_of(" \t\"") == std::string::npos) return argument;
-    std::string quoted = "\"";
-    std::size_t slashes = 0;
-    for (const char character : argument)
-    {
-        if (character == '\\') { ++slashes; continue; }
-        if (character == '"')
-        {
-            quoted.append(slashes * 2 + 1, '\\');
-            quoted.push_back('"');
-        }
-        else
-        {
-            quoted.append(slashes, '\\');
-            quoted.push_back(character);
-        }
-        slashes = 0;
-    }
-    quoted.append(slashes * 2, '\\');
-    quoted.push_back('"');
-    return quoted;
-}
-
 bool MakeWindowsPipe(HANDLE& readHandle, HANDLE& writeHandle)
 {
     SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
@@ -189,9 +165,7 @@ ToolProcessResult ToolProcessRunner::Run(const ToolProcessRequest& request) cons
         result.diagnosticMessage = std::to_string(GetLastError());
         return result;
     }
-    std::string command = QuoteWindowsArgument(request.executable.string());
-    for (const auto& argument : request.arguments)
-        command += " " + QuoteWindowsArgument(argument);
+    std::string command = BuildWindowsCommandLine(request.executable.string(), request.arguments);
     std::vector<char> commandLine(command.begin(), command.end());
     commandLine.push_back('\0');
     auto environment = WindowsEnvironment(request);

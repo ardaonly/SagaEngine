@@ -24,6 +24,7 @@ saga_add_editor_module(EditorCore
         Private/SagaEditor/Processes/ToolEnvironment.h
         Private/SagaEditor/Processes/ToolProcessRunner.cpp
         Private/SagaEditor/Processes/ToolProcessSession.cpp
+        Private/SagaEditor/Processes/WindowsCommandLine.cpp
         Private/SagaEditor/Performance/BuildProfiles.cpp
         Private/SagaEditor/Scripting/SagaScriptWorkerClient.cpp
         Private/SagaEditor/Scripting/SagaScriptLanguageServiceClient.cpp
@@ -55,6 +56,7 @@ saga_add_editor_module(EditorCore
         Public/SagaEditor/Processes/ManagedToolRuntime.h
         Public/SagaEditor/Processes/ToolProcessRunner.h
         Public/SagaEditor/Processes/ToolProcessSession.h
+        Public/SagaEditor/Processes/WindowsCommandLine.h
         Public/SagaEditor/Performance/BuildProfiles.h
         Public/SagaEditor/Scripting/SagaScriptWorkerClient.h
         Public/SagaEditor/Scripting/SagaScriptLanguageServiceClient.h
@@ -92,6 +94,7 @@ saga_register_module_tests(EditorCore
         Tests/ToolchainDoctorTests.cpp
         Tests/ToolProcessRunnerTests.cpp
         Tests/ToolProcessSessionTests.cpp
+        Tests/WindowsCommandLineTests.cpp
         Tests/BuildProfilesTests.cpp
         Tests/SagaScriptLanguageServiceClientTests.cpp
         Tests/SagaScriptWorkerClientTests.cpp

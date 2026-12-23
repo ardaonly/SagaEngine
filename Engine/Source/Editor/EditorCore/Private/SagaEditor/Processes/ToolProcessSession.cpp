@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Processes/ToolProcessSession.h"
+#include "SagaEditor/Processes/WindowsCommandLine.h"
 
 #include <condition_variable>
 #include <deque>
@@ -48,8 +49,7 @@ public:
         SetHandleInformation(stdinWrite_, HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(stdoutRead_, HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(stderrRead_, HANDLE_FLAG_INHERIT, 0);
-        std::string command = Quote(value.process.executable.string());
-        for (const auto& argument : value.process.arguments) command += " " + Quote(argument);
+        std::string command = BuildWindowsCommandLine(value.process.executable.string(), value.process.arguments);
         std::vector<char> mutableCommand(command.begin(), command.end()); mutableCommand.push_back('\0');
         STARTUPINFOA startup{}; startup.cb = sizeof(startup); startup.dwFlags = STARTF_USESTDHANDLES;
         startup.hStdInput = stdinRead; startup.hStdOutput = stdoutWrite; startup.hStdError = stderrWrite;
@@ -268,7 +268,6 @@ private:
 #endif
     }
 #ifdef _WIN32
-    static std::string Quote(const std::string& value) { if (value.find_first_of(" \t\"") == std::string::npos) return value; return "\"" + value + "\""; }
     static void CloseIf(HANDLE& value) { if (value && value != INVALID_HANDLE_VALUE) { CloseHandle(value); value = INVALID_HANDLE_VALUE; } }
     HANDLE stdinWrite_ = INVALID_HANDLE_VALUE, stdoutRead_ = INVALID_HANDLE_VALUE, stderrRead_ = INVALID_HANDLE_VALUE;
     HANDLE process_ = INVALID_HANDLE_VALUE, threadHandle_ = INVALID_HANDLE_VALUE, job_ = INVALID_HANDLE_VALUE;
