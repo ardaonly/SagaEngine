@@ -483,6 +483,38 @@ TEST(BehaviorBlocksCanvasTests, HighReadsAsSentencesWithPicturesAndLowAsCSharpIn
     }
 }
 
+TEST(BehaviorBlocksCanvasTests, NewScriptAsksForAnotherScriptAndSaysWhyNot)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetSource(QStringLiteral("Door.cs"), QString::fromLatin1(kSource));
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.show();
+    QApplication::processEvents();
+    const auto newScript = [&canvas]() -> QToolButton*
+    {
+        for (auto* button : canvas.findChildren<QToolButton*>())
+            if (button->property("action").toString() == QStringLiteral("saga.blocks.new-script")) return button;
+        return nullptr;
+    };
+    EXPECT_EQ(newScript(), nullptr) << "no button when nothing makes scripts";
+
+    int asked = 0;
+    std::string answer;
+    canvas.SetNewScriptHandler([&] { ++asked; return answer; });
+    ASSERT_NE(newScript(), nullptr);
+    EXPECT_EQ(newScript()->text(), QStringLiteral("+ New script"));
+    newScript()->click();
+    QApplication::processEvents();
+    EXPECT_EQ(asked, 1);
+    answer = "Select an object in an open scene first.";
+    newScript()->click();
+    QApplication::processEvents();
+    EXPECT_EQ(asked, 2);
+    EXPECT_EQ(Find<QLabel>(canvas, QStringLiteral("SagaBlocksStatus"))->text(),
+              QStringLiteral("Select an object in an open scene first."));
+}
+
 TEST(BehaviorBlocksCanvasTests, WorkModeDepthAndCodePlacementShapeTheCanvas)
 {
     (void)Application();

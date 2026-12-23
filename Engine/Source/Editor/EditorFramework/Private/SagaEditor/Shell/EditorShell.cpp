@@ -746,6 +746,8 @@ void EditorShell::RegisterDefaultPanels()
         m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);
         m_window->FocusPanel(codeBoxPanel->GetPanelId());
     });
+    // The blocks' "+ New script" gives the selected object another C# file.
+    codeBoxPanel->SetOnNewScript([inspectorPanel] { return inspectorPanel->AddNewScript(); });
     // The link under a behavior's settings opens its C# at the setting's line.
     inspectorPanel->SetOpenScriptLineHandler([this, codeBoxPanel](CSharpSourceDocument& script, std::uint32_t line)
     {

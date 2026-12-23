@@ -97,6 +97,10 @@ public:
     /// creates or reuses Scripts/<Name>.cs, attaches it to the selected
     /// object and opens it. Empty on success, otherwise why it could not.
     std::string AddBehavior(std::string_view typedName);
+    /// What the blocks' "+ New script" does: the same, with a name made
+    /// from the object's ("Player Script", then "Player Script 2"...), so
+    /// each script of an object is a new C# file. Empty on success.
+    std::string AddNewScript();
     void SetDetail(InspectorDetail detail);
     [[nodiscard]] InspectorDetail GetDetail() const noexcept;
 

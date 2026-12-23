@@ -125,6 +125,9 @@ public:
     [[nodiscard]] bool PaletteShown() const noexcept { return paletteShown_; }
     /// Shows "Add package" under the side list's blocks; empty hides it.
     void SetOpenPackages(std::function<void()> open);
+    /// "+ New script": gives the object another script, a C# file of its
+    /// own. Returns why it could not, or empty. No handler, no button.
+    void SetNewScriptHandler(std::function<std::string()> handler);
     /// Whether a chosen measure in the side list opens its value panel.
     void SetValuePanelEnabled(bool enabled);
     /// A 2D scene: the angle dial is drawn as on the screen, not from above.
@@ -194,6 +197,7 @@ private:
     void FillEventPicker();
     void FollowEventPicker();
     std::function<void()> openPackages_;
+    std::function<std::string()> newScript_;
     QWidget* paletteColumn_ = nullptr;
     QLabel* paletteTitle_ = nullptr;
     QWidget* categoryList_ = nullptr;

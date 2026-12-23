@@ -1994,6 +1994,10 @@ std::string CodeBoxPanel::CodePlace() const
 }
 
 void CodeBoxPanel::SetOpenPackages(std::function<void()> open) { impl_->blockCanvas->SetOpenPackages(std::move(open)); }
+void CodeBoxPanel::SetOnNewScript(std::function<std::string()> newScript)
+{
+    impl_->blockCanvas->SetNewScriptHandler(std::move(newScript));
+}
 
 void CodeBoxPanel::SetOnBlockDepthChosen(std::function<void(const std::string&)> chosen)
 {

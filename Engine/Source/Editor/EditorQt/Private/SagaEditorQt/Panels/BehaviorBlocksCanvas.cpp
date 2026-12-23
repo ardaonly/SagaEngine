@@ -2897,6 +2897,12 @@ void BehaviorBlocksCanvas::SetCodePlacement(BlockCodePlacement placement)
     }
 }
 
+void BehaviorBlocksCanvas::SetNewScriptHandler(std::function<std::string()> handler)
+{
+    newScript_ = std::move(handler);
+    Rebuild();
+}
+
 void BehaviorBlocksCanvas::SetDepth(BlockDepth depth)
 {
     if (depth == depth_)
@@ -3086,6 +3092,30 @@ void BehaviorBlocksCanvas::Rebuild()
             { (void)Apply({.kind = "addFunction", .typeName = name, .name = text.toStdString()}); });
         });
         eventsLayout_->addWidget(function);
+    }
+    // An object can have many scripts: each one is a C#
+    // file of its own, so two "When the game starts" never get in each
+    // other's way.
+    if (newScript_)
+    {
+        auto* script = new QToolButton(events_);
+        script->setObjectName(QStringLiteral("SagaBlocksTextButton"));
+        script->setProperty("action", QStringLiteral("saga.blocks.new-script"));
+        script->setAccessibleName(QStringLiteral("New script"));
+        script->setText(QStringLiteral("+ New script"));
+        script->setToolTip(QStringLiteral("Give this object another script. Each script is a C# file of its own."));
+        script->setFont(SansFont(12, 500));
+        QObject::connect(script, &QToolButton::clicked, this, [this]
+        {
+            // Making the script opens it, which draws this canvas again.
+            QTimer::singleShot(0, this, [this]
+            {
+                if (!newScript_) return;
+                const auto failure = newScript_();
+                if (!failure.empty()) SetStatus(QString::fromStdString(failure));
+            });
+        });
+        eventsLayout_->addWidget(script);
     }
     (void)chrome;
     if (!selected_.empty() && !FindBehaviorBlock(projection_, selected_))

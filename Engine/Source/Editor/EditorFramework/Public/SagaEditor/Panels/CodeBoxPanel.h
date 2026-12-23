@@ -86,6 +86,9 @@ public:
     [[nodiscard]] std::string CodePlace() const;
     /// Opens the packages from "Add package" under the page's palette.
     void SetOpenPackages(std::function<void()> open);
+    /// What the blocks' "+ New script" does: gives the selected object
+    /// another script and opens it. Returns why it could not, or empty.
+    void SetOnNewScript(std::function<std::string()> newScript);
     /// Whether a chosen turn, distance or time in Quick's blocks opens its panel.
     void SetBlockValuePanel(bool shown);
     /// The open scene is 2D: a turn is drawn as on the screen, not from above.

@@ -813,6 +813,36 @@ TEST(QtAuthoringPanelsTests, InspectorDetailFollowsTheWorkMode)
     inspector.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, NewScriptGivesTheObjectAnotherCSharpFileEachTime)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    EXPECT_NE(inspector.AddNewScript(), "") << "a new script needs an object";
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    ASSERT_EQ(inspector.AddNewScript(), "");
+    ASSERT_EQ(inspector.AddNewScript(), "") << "a second script is a second file";
+    QApplication::processEvents();
+
+    std::vector<std::string> files;
+    for (const auto& script : fixture.workspace.Scripts())
+        files.push_back(script->Snapshot().canonicalSourcePath.filename().string());
+    EXPECT_NE(std::find(files.begin(), files.end(), "DoorScript.cs"), files.end());
+    EXPECT_NE(std::find(files.begin(), files.end(), "DoorScript2.cs"), files.end());
+    const auto* door = fixture.workspace.ActiveScene()->FindEntity("door");
+    ASSERT_NE(door, nullptr);
+    EXPECT_EQ(std::count_if(door->components.begin(), door->components.end(),
+                  [](const auto& component) { return component.type == "BehaviorAttachment"; }), 2)
+        << "the object runs both scripts";
+    inspector.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, InspectorInQuickNamesTheScriptAndShowsOnlyWords)
 {
     (void)Application();

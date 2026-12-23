@@ -1678,6 +1678,34 @@ struct InspectorPanel::Impl
         return {};
     }
 
+    /// A new script for the selected object, named after it: the first of
+    /// "Player Script", "Player Script 2", ... whose file is not in the
+    /// project yet, so it is always a new C# file.
+    std::string AddNewScript()
+    {
+        if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty())
+            return "Select an object in an open scene first.";
+        const auto* entity = workspace->ActiveScene()->FindEntity(selectedEntityId);
+        if (!entity) return "Select an object in an open scene first.";
+        const std::string base = (BehaviorClassNameFromText(entity->name).empty() ? std::string("My")
+                                                                                 : entity->name) + " Script";
+        for (int number = 1; number < 1000; ++number)
+        {
+            const auto name = number == 1 ? base : base + " " + std::to_string(number);
+            const auto plan = PlanNewBehavior(name, selectedEntityId);
+            if (plan.className.empty()) return "The object's name needs at least one letter.";
+            const bool taken = std::any_of(workspace->Scripts().begin(), workspace->Scripts().end(),
+                [&](const auto& script)
+                {
+                    const auto file = script->Snapshot().canonicalSourcePath.filename().string();
+                    return file == plan.fileName ||
+                        script->Snapshot().canonicalSourcePath.stem().string() == plan.className;
+                });
+            if (!taken) return AddBehavior(name);
+        }
+        return "This object has too many scripts already.";
+    }
+
     static std::array<double, 3> RowValues(const SceneTransformReadModel& transform, std::size_t row)
     {
         if (row == PositionRow) return transform.position;
@@ -2037,6 +2065,11 @@ void InspectorPanel::SetShowRangeHandler(std::function<void(const std::string&, 
 std::string InspectorPanel::AddBehavior(std::string_view typedName)
 {
     return m_impl->AddBehavior(typedName);
+}
+
+std::string InspectorPanel::AddNewScript()
+{
+    return m_impl->AddNewScript();
 }
 
 void InspectorPanel::SetDetail(InspectorDetail detail)
