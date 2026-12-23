@@ -22,6 +22,8 @@ SOURCE = (
     "        Self.Move(0, 1, 0);\n"
     "        Self.Rotate(0, 90, 0);\n"
     "        var speed = 2;\n"
+    "        Self.Say(\"Hello!\");\n"
+    "        Self.Say(\"Bye\", 2);\n"
     "    }\n"
     "}\n"
 )
@@ -80,3 +82,16 @@ def test_high_blocks_read_as_sentences() -> None:
     assert [item["x"] for item in blocks[2]["words"]] == ["make", "speed", "start at", "2"]
     # The C# face is unchanged.
     assert blocks[0]["code"] == "Self.Move(0, 1, 0);"
+
+
+def test_say_shows_a_bubble_and_the_log_is_for_low() -> None:
+    projection = _projection()
+    palette = {entry["templateId"]: entry for entry in projection["palette"]}
+    assert palette["looks.say"].get("level", "High") == "High"
+    assert palette["looks.say-for"].get("level", "High") == "High"
+    assert palette["game.say"]["level"].lower() == "low"
+    blocks = projection["behaviors"][0]["events"][0]["blocks"]
+    assert blocks[3]["templateId"] == "looks.say"
+    assert blocks[4]["templateId"] == "looks.say-for"
+    words = [item["x"] for item in blocks[4]["words"]]
+    assert words[0] == "say" and words[-2:] == ["2", "seconds"], words

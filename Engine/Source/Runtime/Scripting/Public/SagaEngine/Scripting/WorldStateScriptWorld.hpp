@@ -205,6 +205,17 @@ public:
 
     void AttachPhysics(ISagaScriptPhysicsPort* physics) noexcept { physics_ = physics; }
 
+    /// What an entity is saying, for the speech bubble over it.
+    struct Speech
+    {
+        std::string text;
+        double seconds = 0;         ///< Zero: until the entity says something else.
+        std::uint64_t revision = 0; ///< New for each line, so saying it again starts it over.
+    };
+    static constexpr std::size_t kMaxSpeechBytes = 300;
+    /// Null when a live entity says nothing, and for any other handle.
+    [[nodiscard]] const Speech* SpeechOf(ScriptEntityHandle entity) const noexcept;
+
     // ── ISagaScriptWorld ───────────────────────────────────────────────────
 
     /// Uses "runtime-entity-<handle>" with a suffix on collision.
@@ -236,6 +247,9 @@ public:
     [[nodiscard]] ScriptStateBoolResult GetVisibleInHierarchy(ScriptEntityHandle entity) const override;
     [[nodiscard]] ScriptHostOperationResult SetColor(ScriptEntityHandle entity, ScriptColor color) override;
     [[nodiscard]] ScriptEntityColorResult GetColor(ScriptEntityHandle entity) const override;
+    /// Keeps at most kMaxSpeechBytes of the text, cut at a whole character.
+    [[nodiscard]] ScriptHostOperationResult SetSpeech(
+        ScriptEntityHandle entity, const std::string& text, double seconds) override;
 
     [[nodiscard]] ScriptHostOperationResult SetPhysicsVector(ScriptEntityHandle entity,
         ScriptPhysicsVector kind, ScriptVector3 value) override;
@@ -299,6 +313,8 @@ private:
     std::function<void(ScriptEntityHandle)> entityCreated_;
     std::function<void(ScriptEntityHandle, ScriptEntityHandle)> entityCloned_;
     ISagaScriptPhysicsPort* physics_ = nullptr;
+    std::unordered_map<std::uint64_t, Speech> speech_;  ///< By handle value.
+    std::uint64_t speechRevision_ = 0;
 };
 
 } // namespace SagaEngine::Scripting

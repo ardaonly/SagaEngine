@@ -227,6 +227,26 @@ physics. `Self.Touching()` lists every object touching this one, and
 `Self.IsTouching(other)` asks about any object. A behavior that uses touches
 needs the physics capability, which the script tool grants on its own.
 
+### Saying something
+
+An object can talk, as in a comic: a white bubble over it, with its tail
+pointing at it.
+
+| Block | C# | What it does |
+| --- | --- | --- |
+| say "Hello!" | `Self.Say("Hello!");` | Shows the bubble until the object says something else. |
+| say "Hello!" for 2 seconds | `Self.Say("Hello!", 2);` | Shows it for 2 seconds. Saying it again starts the time over. |
+
+`Self.Say("")` takes the bubble away. A number or a value works too:
+`Self.Say(score)`. Long lines wrap, and a bubble holds at most five lines and
+300 bytes of text. A hidden or removed object shows no bubble. The bubble uses
+a font that comes with the computer (Segoe UI or Arial on Windows, Arial on
+macOS, DejaVu Sans on Linux) and falls back to a small built-in font; Turkish
+letters show in all of them. Only the computer that runs the behavior shows
+the bubble: in a multiplayer game a line said on the server does not reach the
+players yet. "write in the log" (`Log.Info`) is the Low block that writes to
+the Play log instead, for the person making the game.
+
 ### Copies
 
 A game often needs many of one thing: coins, enemies, bullets. Make one in
@@ -351,8 +371,10 @@ method "When Jump happens", and each of the behavior's own methods as
 "Function Name()"). Every statement becomes a block:
 
 - Templates with their own words: move, turn, go to, set size, show/hide, set
-  color, set active, remove, spawn, say (`Log.Info`), "when an input is
-  pressed/held/released", stop (`return;`).
+  color, set active, remove, spawn, say and say for some seconds
+  (`Self.Say`, a speech bubble over the object), write in the log
+  (`Log.Info`, a Low block), "when an input is pressed/held/released", stop
+  (`return;`).
 - Game blocks (see Making a game with blocks below): every N seconds, once
   after N seconds, broadcast and "when I receive", if near an object, chase
   and face an object, set, change or test a shared value such as the

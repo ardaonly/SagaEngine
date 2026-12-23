@@ -440,6 +440,10 @@ public:
         ScriptEntityHandle, ScriptColor) { return {}; }
     [[nodiscard]] virtual ScriptEntityColorResult GetColor(
         ScriptEntityHandle) const { return {}; }
+    /// Shows text in a speech bubble over the entity for `seconds`, or until
+    /// it says something else when seconds is zero. Empty text clears it.
+    [[nodiscard]] virtual ScriptHostOperationResult SetSpeech(
+        ScriptEntityHandle, const std::string&, double) { return {}; }
     [[nodiscard]] virtual ScriptHostOperationResult DestroyEntity(
         ScriptEntityHandle) { return {}; }
     /// False once an entity is destroyed; behavior queries skip it. A world
