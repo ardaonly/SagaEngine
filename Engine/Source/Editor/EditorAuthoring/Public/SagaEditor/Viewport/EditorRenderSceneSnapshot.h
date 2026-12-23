@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "SagaEditor/SceneEditing/Tilemap.h"
 #include "SagaEngine/Math/Transform.h"
 
 #include <cstddef>
@@ -60,6 +61,7 @@ private:
     template<class T> struct Entry { T value; bool used = false; };
     std::unordered_map<std::string, Entry<MeshIds>> meshes_;
     std::unordered_map<std::string, Entry<EditorDirectionalLightSnapshot>> lights_;
+    std::unordered_map<std::string, Entry<std::optional<Tilemap>>> tilemaps_;
     std::size_t parseCount_ = 0;
     std::size_t previousMeshCount_ = 0;
 

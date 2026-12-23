@@ -54,6 +54,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
     parseCount_ = 0;
     for (auto& pair : meshes_) pair.second.used = false;
     for (auto& pair : lights_) pair.second.used = false;
+    for (auto& pair : tilemaps_) pair.second.used = false;
     const auto decode = [this](auto& cache, const std::string& source, auto parse) -> const auto&
     {
         auto it = cache.find(source);
@@ -104,6 +105,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
             {
                 meshes_.clear();
                 lights_.clear();
+                tilemaps_.clear();
                 result.diagnostics.push_back("Scene snapshot parent is missing: " + *parentId);
                 return result;
             }
@@ -112,6 +114,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
             {
                 meshes_.clear();
                 lights_.clear();
+                tilemaps_.clear();
                 result.diagnostics.push_back("Scene snapshot encountered a parent cycle: " + parent->entityId);
                 return result;
             }
@@ -161,6 +164,38 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
             catch (const Json::exception&)
             { result.diagnostics.push_back("MeshRenderer properties are malformed: " + entity.entityId); }
         }
+        // Each cell of a tilemap is drawn as its tile's mesh, and picks as
+        // the tilemap's own object.
+        if (const auto* tiles = Component(entity, "Tilemap"))
+        {
+            auto found = tilemaps_.find(tiles->canonicalProperties);
+            if (found == tilemaps_.end())
+            {
+                ++parseCount_;
+                found = tilemaps_.try_emplace(tiles->canonicalProperties).first;
+                found->second.value = ReadTilemap(tiles->canonicalProperties);
+            }
+            found->second.used = true;
+            if (const auto& tilemap = found->second.value)
+            {
+                const auto size = static_cast<float>(tilemap->cellSize);
+                for (const auto& cell : tilemap->cells)
+                {
+                    const auto* tile = tilemap->FindTile(cell.tileId);
+                    Transform local;
+                    local.position = {static_cast<float>(cell.x) * size, static_cast<float>(cell.y) * size, 0.0f};
+                    local.scale = {size, size, size};
+                    const AffineTransform affine = local;
+                    EditorRenderEntitySnapshot renderEntity;
+                    renderEntity.sceneEntityId = entity.entityId;
+                    renderEntity.worldTransform = worldTransform.CombineWith(affine);
+                    renderEntity.meshArtifactId = tile->meshAssetId;
+                    renderEntity.materialArtifactId = tile->materialAssetId;
+                    result.snapshot.entities.push_back(std::move(renderEntity));
+                }
+            }
+            else result.diagnostics.push_back("Tilemap properties are malformed: " + entity.entityId);
+        }
         if (const auto* light = Component(entity, "DirectionalLight"))
         {
             try
@@ -185,12 +220,14 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
     const auto unused = [](const auto& pair) { return !pair.second.used; };
     std::erase_if(meshes_, unused);
     std::erase_if(lights_, unused);
+    std::erase_if(tilemaps_, unused);
     auto& rendered = result.snapshot.entities;
     previousMeshCount_ = rendered.size();
     const auto byId = [](const auto& left, const auto& right)
     { return left.sceneEntityId < right.sceneEntityId; };
+    // Stable, so a tilemap's cells keep their order from one build to the next.
     if (!std::is_sorted(rendered.begin(), rendered.end(), byId))
-        std::sort(rendered.begin(), rendered.end(), byId);
+        std::stable_sort(rendered.begin(), rendered.end(), byId);
     posesValid_ = result.Succeeded();
     return result;
 }

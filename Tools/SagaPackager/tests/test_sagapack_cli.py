@@ -1563,6 +1563,52 @@ def test_two_dimensional_scene_uses_an_orthographic_camera() -> None:
         assert "Content.Schema.UnknownField" in scene_codes("3D", {**perspective, "orthographicSize": 5})
 
 
+def test_tilemap_cells_are_checked_as_the_editor_checks_them() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "EmptyProject"
+        shutil.copytree(REPO_ROOT / "Samples" / "EmptyProject", project, ignore=shutil.ignore_patterns("Build"))
+        manifest = project / "EmptyProject.sagaproj"
+
+        # A new tilemap paints with the built-in tile shapes.
+        assets = root / "assets"
+        result = run_cli("compile-assets", "--project", str(manifest), "--out", str(assets))
+        assert result.returncode == 0, result.stderr + result.stdout
+        tiles = {f"saga.primitive.tile-{name}.{kind}" for name in ("floor", "wall", "barrier", "metal", "grid")
+                 for kind in ("mesh", "material")}
+        assert tiles <= set(artifact_hashes(assets))
+
+        scene_path = project / "Scenes" / "Main.sagascene"
+        original_scene = load(scene_path)
+        wall = {"tileId": "wall", "name": "Wall", "meshAssetId": "saga.primitive.tile-wall.mesh",
+                "materialAssetId": "saga.primitive.tile-wall.material", "solid": True}
+
+        def scene_codes(tilemap: dict, schema: int = 2) -> list[str]:
+            scene = json.loads(json.dumps(original_scene))
+            scene["schemaVersion"] = schema
+            scene["entities"].append({"entityId": "tiles", "name": "Tiles", "components": [
+                {"type": "Transform", "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+                {"type": "Tilemap", "cellSize": 1, "tiles": [wall], "cells": [], **tilemap}]})
+            write_json(scene_path, scene)
+            output = root / ("scenes-" + str(len(list(root.iterdir()))))
+            run_cli("compile-scenes", "--project", str(manifest), "--out", str(output))
+            return [item["code"] for item in load(output / "compile-result.json")["diagnostics"]]
+
+        rejected = {"Scene.Component.Unknown", "Scene.Component.TilemapInvalid", "Scene.Asset.Unresolved",
+                    "Content.Schema.UnknownField", "Scene.Tilemap.IdTaken"}
+        # Without a script manifest the scene build still fails, but only for that reason.
+        assert not rejected & set(scene_codes({"cells": [{"x": 0, "y": 0, "tileId": "wall"},
+                                                        {"x": -3, "y": 2, "tileId": "wall"}]}))
+        assert "Scene.Component.Unknown" in scene_codes({}, schema=1)
+        assert "Scene.Component.TilemapInvalid" in scene_codes({"cellSize": 0})
+        assert "Scene.Component.TilemapInvalid" in scene_codes({"cells": [{"x": 0.5, "y": 0, "tileId": "wall"}]})
+        assert "Scene.Component.TilemapInvalid" in scene_codes({"cells": [{"x": 0, "y": 0, "tileId": "lava"}]})
+        assert "Scene.Component.TilemapInvalid" in scene_codes(
+            {"cells": [{"x": 1, "y": 1, "tileId": "wall"}, {"x": 1, "y": 1, "tileId": "wall"}]})
+        assert "Scene.Asset.Unresolved" in scene_codes({"tiles": [{**wall, "meshAssetId": "saga.primitive.tile-lava.mesh"}]})
+        assert "Content.Schema.UnknownField" in scene_codes({"layer": 2})
+
+
 def test_material_surface_values_are_optional_and_range_checked() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1629,6 +1675,7 @@ def run_all() -> None:
         test_static_model_preserves_surface_and_rejects_bad_buffers,
         test_builtin_primitives_need_no_project_asset,
         test_two_dimensional_scene_uses_an_orthographic_camera,
+        test_tilemap_cells_are_checked_as_the_editor_checks_them,
         test_material_surface_values_are_optional_and_range_checked,
         *VISIBLE_SLICE_TESTS,
         test_invalid_scene_does_not_replace_current_manifest,

@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "SagaEditor/SceneEditing/Tilemap.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+namespace SagaEditor
+{
+namespace
+{
+using Json = nlohmann::json;
+
+bool HasOnly(const Json& value, std::initializer_list<std::string_view> keys)
+{
+    for (const auto& [key, unused] : value.items())
+        if (std::find(keys.begin(), keys.end(), key) == keys.end()) return false;
+    return true;
+}
+
+bool NonEmpty(const Json& value, const char* key)
+{
+    return value.contains(key) && value[key].is_string() && !value[key].get_ref<const std::string&>().empty();
+}
+
+/// A whole number within the cell limit.
+bool Coordinate(const Json& value, const char* key)
+{
+    if (!value.contains(key) || !value[key].is_number()) return false;
+    const auto number = value[key].get<double>();
+    return std::isfinite(number) && std::floor(number) == number && std::fabs(number) <= kTilemapCellLimit;
+}
+
+bool InOrder(const TilemapCell& left, const TilemapCell& right)
+{
+    return left.y != right.y ? left.y < right.y : left.x < right.x;
+}
+
+Json CellsOf(const Tilemap& tilemap)
+{
+    auto cells = Json::array();
+    for (const auto& cell : tilemap.cells)
+        cells.push_back({{"tileId", cell.tileId}, {"x", cell.x}, {"y", cell.y}});
+    return cells;
+}
+} // namespace
+
+const TilemapTile* Tilemap::FindTile(std::string_view tileId) const noexcept
+{
+    const auto found = std::find_if(tiles.begin(), tiles.end(), [tileId](const auto& tile) { return tile.tileId == tileId; });
+    return found == tiles.end() ? nullptr : &*found;
+}
+
+const TilemapCell* Tilemap::CellAt(int x, int y) const noexcept
+{
+    const TilemapCell probe{x, y, {}};
+    const auto found = std::lower_bound(cells.begin(), cells.end(), probe, InOrder);
+    return found != cells.end() && found->x == x && found->y == y ? &*found : nullptr;
+}
+
+std::string TilemapProblem(std::string_view componentJson)
+{
+    const auto component = Json::parse(componentJson, nullptr, false);
+    if (!component.is_object() || !HasOnly(component, {"type", "cellSize", "tiles", "cells"}) ||
+        component.value("type", std::string{}) != "Tilemap")
+        return "Tiles hold only a cell size, their tiles and their cells.";
+    if (!component.contains("cellSize") || !component["cellSize"].is_number() ||
+        !std::isfinite(component["cellSize"].get<double>()) || component["cellSize"].get<double>() <= 0)
+        return "Tiles need a cell size above zero.";
+    if (!component.contains("tiles") || !component["tiles"].is_array())
+        return "Tiles need a list of the tiles they can paint.";
+    std::set<std::string> tileIds;
+    for (const auto& tile : component["tiles"])
+    {
+        if (!tile.is_object() || !HasOnly(tile, {"tileId", "name", "meshAssetId", "materialAssetId", "solid"}) ||
+            !NonEmpty(tile, "tileId") || !NonEmpty(tile, "name") || !NonEmpty(tile, "meshAssetId") ||
+            !NonEmpty(tile, "materialAssetId") || !tile.contains("solid") || !tile["solid"].is_boolean())
+            return "Each tile needs an id, a name, a mesh, a material and whether it is solid.";
+        if (!tileIds.insert(tile["tileId"].get<std::string>()).second)
+            return "Two tiles have the same id.";
+    }
+    if (!component.contains("cells") || !component["cells"].is_array())
+        return "Tiles need a list of their cells.";
+    std::set<std::pair<long long, long long>> places;
+    for (const auto& cell : component["cells"])
+    {
+        if (!cell.is_object() || !HasOnly(cell, {"x", "y", "tileId"}) || !Coordinate(cell, "x") ||
+            !Coordinate(cell, "y") || !NonEmpty(cell, "tileId"))
+            return "Each cell needs whole numbers for x and y and the tile it holds.";
+        if (!tileIds.contains(cell["tileId"].get<std::string>()))
+            return "A cell holds a tile the tilemap does not have.";
+        if (!places.insert({cell["x"].get<long long>(), cell["y"].get<long long>()}).second)
+            return "Two cells are in the same place.";
+    }
+    return {};
+}
+
+std::optional<Tilemap> ReadTilemap(std::string_view componentJson)
+{
+    if (!TilemapProblem(componentJson).empty()) return std::nullopt;
+    const auto component = Json::parse(componentJson);
+    Tilemap tilemap;
+    tilemap.cellSize = component["cellSize"].get<double>();
+    for (const auto& tile : component["tiles"])
+        tilemap.tiles.push_back({tile["tileId"].get<std::string>(), tile["name"].get<std::string>(),
+                                 tile["meshAssetId"].get<std::string>(), tile["materialAssetId"].get<std::string>(),
+                                 tile["solid"].get<bool>()});
+    for (const auto& cell : component["cells"])
+        tilemap.cells.push_back({cell["x"].get<int>(), cell["y"].get<int>(), cell["tileId"].get<std::string>()});
+    std::sort(tilemap.cells.begin(), tilemap.cells.end(), InOrder);
+    return tilemap;
+}
+
+std::string TilemapJson(const Tilemap& tilemap)
+{
+    auto tiles = Json::array();
+    for (const auto& tile : tilemap.tiles)
+        tiles.push_back({{"materialAssetId", tile.materialAssetId}, {"meshAssetId", tile.meshAssetId},
+                         {"name", tile.name}, {"solid", tile.solid}, {"tileId", tile.tileId}});
+    return Json{{"cellSize", tilemap.cellSize}, {"cells", CellsOf(tilemap)}, {"tiles", std::move(tiles)},
+                {"type", "Tilemap"}}.dump();
+}
+
+std::string TilemapCellsJson(const Tilemap& tilemap) { return CellsOf(tilemap).dump(); }
+
+bool PaintTilemapCells(Tilemap& tilemap, std::span<const std::pair<int, int>> cells, std::string_view tileId)
+{
+    if (!tileId.empty() && !tilemap.FindTile(tileId)) return false;
+    bool changed = false;
+    for (const auto& [x, y] : cells)
+    {
+        if (std::abs(x) > kTilemapCellLimit || std::abs(y) > kTilemapCellLimit) continue;
+        const TilemapCell probe{x, y, std::string(tileId)};
+        const auto at = std::lower_bound(tilemap.cells.begin(), tilemap.cells.end(), probe, InOrder);
+        const bool there = at != tilemap.cells.end() && at->x == x && at->y == y;
+        if (tileId.empty())
+        {
+            if (!there) continue;
+            tilemap.cells.erase(at);
+        }
+        else if (there)
+        {
+            if (at->tileId == tileId) continue;
+            at->tileId = std::string(tileId);
+        }
+        else tilemap.cells.insert(at, probe);
+        changed = true;
+    }
+    return changed;
+}
+
+std::pair<int, int> TilemapCellAt(const Tilemap& tilemap, double localX, double localY) noexcept
+{
+    const auto cell = [&tilemap](double value)
+    {
+        const auto at = std::floor(value / tilemap.cellSize + 0.5);
+        return static_cast<int>(std::clamp(at, -static_cast<double>(kTilemapCellLimit),
+                                           static_cast<double>(kTilemapCellLimit)));
+    };
+    return {cell(localX), cell(localY)};
+}
+
+Tilemap DefaultTilemap()
+{
+    Tilemap tilemap;
+    const auto tile = [](const char* id, const char* name, bool solid) -> TilemapTile
+    {
+        const std::string shape = std::string("saga.primitive.tile-") + id;
+        return {id, name, shape + ".mesh", shape + ".material", solid};
+    };
+    tilemap.tiles = {tile("floor", "Floor", false), tile("wall", "Wall", true), tile("barrier", "Barrier", true),
+                     tile("metal", "Metal", true), tile("grid", "Grid", false)};
+    return tilemap;
+}
+} // namespace SagaEditor

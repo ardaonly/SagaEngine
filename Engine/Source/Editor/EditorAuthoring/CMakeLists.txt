@@ -54,6 +54,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/SceneEditing/GameplayPieces.cpp
         Private/SagaEditor/SceneEditing/SceneObjectPresets.cpp
         Private/SagaEditor/SceneEditing/SceneSelectionIdentity.cpp
+        Private/SagaEditor/SceneEditing/Tilemap.cpp
         Private/SagaEditor/Scripting/BehaviorSettings.cpp
         Private/SagaEditor/Scripting/CSharpOutline.cpp
         Private/SagaEditor/Scripting/NewBehavior.cpp
@@ -122,6 +123,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/SceneEditing/ScatterPlacement.h
         Public/SagaEditor/SceneEditing/ObjectBrush.h
         Public/SagaEditor/SceneEditing/SceneSelectionIdentity.h
+        Public/SagaEditor/SceneEditing/Tilemap.h
         Public/SagaEditor/SceneEditing/SceneLayoutSelection.h
         Public/SagaEditor/SceneEditing/SceneTransformSelection.h
         Public/SagaEditor/Scripting/BehaviorSettings.h
@@ -173,6 +175,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/SceneDocumentTransactionTests.cpp
         Tests/PathPlacementTests.cpp
         Tests/SceneSelectionIdentityTests.cpp
+        Tests/TilemapTests.cpp
         Tests/BehaviorSettingsTests.cpp
         Tests/CSharpOutlineTests.cpp
         Tests/NewBehaviorTests.cpp

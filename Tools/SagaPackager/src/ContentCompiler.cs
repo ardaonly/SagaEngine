@@ -110,6 +110,12 @@ internal static partial class ContentCompiler
     [
         new(BuiltinPrimitivePrefix + "cube", "box", [1, 1, 1], [0.8, 0.8, 0.8, 1]),
         new(BuiltinPrimitivePrefix + "plane", "plane", [10, 10], [0.6, 0.6, 0.6, 1]),
+        // The tiles a new Tilemap paints with: one cell wide, floors thin.
+        new(BuiltinPrimitivePrefix + "tile-floor", "box", [1, 1, 0.1], [0.86, 0.88, 0.9, 1]),
+        new(BuiltinPrimitivePrefix + "tile-wall", "box", [1, 1, 1], [0.42, 0.47, 0.55, 1]),
+        new(BuiltinPrimitivePrefix + "tile-barrier", "box", [1, 1, 1], [0.45, 0.6, 0.8, 1]),
+        new(BuiltinPrimitivePrefix + "tile-metal", "box", [1, 1, 1], [0.55, 0.58, 0.62, 1]),
+        new(BuiltinPrimitivePrefix + "tile-grid", "box", [1, 1, 0.1], [0.93, 0.94, 0.95, 1]),
     ];
 
     private static void AddBuiltinPrimitive(BuiltinPrimitive primitive,
@@ -361,6 +367,7 @@ internal static partial class ContentCompiler
         var eventReferences = new List<(string Source, string Target, string Subject)>();
         var attachmentIds = new Dictionary<string, string>(StringComparer.Ordinal);
         var attachmentReferences = new List<(string Attachment, string Module, string Subject)>();
+        var tileEntities = new List<JsonObject>();
         if (!value.TryGetProperty("entities", out var entityArray) || entityArray.ValueKind != JsonValueKind.Array)
         {
             diagnostics.Add(Error("Scene.Source.EntitiesMissing", path, "Scene entities must be an array."));
@@ -626,6 +633,10 @@ internal static partial class ContentCompiler
                                 "Collider requires Box, Sphere or Capsule, positive size[3], center[3], friction >= 0, restitution 0..1, isTrigger and layer 0..31."));
                         components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
+                    // The cells become objects of their own; the component does not ship.
+                    case "Tilemap" when sceneSchema == 2:
+                        tileEntities.AddRange(CompileTilemap(component, entityId, artifacts, assetHashes, diagnostics));
+                        break;
                     case "PointLight" when sceneSchema == 2:
                     case "SpotLight" when sceneSchema == 2:
                         var spot = type == "SpotLight";
@@ -684,6 +695,14 @@ internal static partial class ContentCompiler
                 ["name"] = name,
                 ["parentEntityId"] = parentId.Length == 0 ? null : parentId,
             });
+        }
+        foreach (var tile in tileEntities)
+        {
+            var tileId = tile["entityId"]!.GetValue<string>();
+            if (!entityIds.Add(tileId))
+                diagnostics.Add(Error("Scene.Tilemap.IdTaken", tileId,
+                    $"Another object already has the id '{tileId}' a tilemap cell needs."));
+            else entities.Add(tile);
         }
         foreach (var parent in parents.Where(item => !entityIds.Contains(item.Value)))
             diagnostics.Add(Error("Scene.Entity.ParentMissing", parent.Key, $"Parent entity '{parent.Value}' does not exist."));

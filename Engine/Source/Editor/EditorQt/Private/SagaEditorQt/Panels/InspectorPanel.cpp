@@ -311,6 +311,17 @@ std::optional<QString> ReadableValue(const std::string& key, const QJsonValue& v
     if (quick && value.isString() && IsPlainWord(text)) return text;
     if (key == "requiredCapabilities" && value.isArray())
         return quick ? QString() : ReadableCapabilities(value.toArray());
+    // A tilemap's grid is painted in the scene; here it reads as its size
+    // and the names of its tiles.
+    if (key == "cells" && value.isArray())
+        return value.toArray().size() == 1 ? QStringLiteral("1 cell")
+                                           : QStringLiteral("%1 cells").arg(value.toArray().size());
+    if (key == "tiles" && value.isArray())
+    {
+        QStringList names;
+        for (const auto& tile : value.toArray()) names << tile.toObject().value(QStringLiteral("name")).toString();
+        return names.join(QStringLiteral(", "));
+    }
     if (value.isObject())
     {
         const auto count = value.toObject().size();
@@ -900,7 +911,7 @@ struct InspectorPanel::Impl
                     });
                 editor = host;
             }
-            else if (const auto words = detail == InspectorDetail::Complete ?
+            else if (const auto words = detail == InspectorDetail::Complete && key != "cells" && key != "tiles" ?
                          std::nullopt : ReadableValue(key, value, detail))
             {
                 if (words->isEmpty()) continue;

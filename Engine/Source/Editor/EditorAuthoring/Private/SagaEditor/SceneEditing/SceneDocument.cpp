@@ -2,6 +2,7 @@
 
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
+#include "SagaEditor/SceneEditing/Tilemap.h"
 
 #include "SagaEngine/Math/MathConstants.h"
 #include "SagaEngine/Math/Quat.h"
@@ -296,6 +297,12 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                     !BooleanAt(component, "isTrigger"))
                     return {{"Scene.ColliderInvalid",
                         ObjectLabel(entity) + "Collider needs a box, sphere or capsule shape, a size above zero, bounce between 0 and 1 and a layer from 0 to 31."}};
+            }
+            // A grid of tiles; the packager turns its cells into objects.
+            else if (type == "Tilemap" && schemaVersion == 2)
+            {
+                if (const auto problem = TilemapProblem(component.dump()); !problem.empty())
+                    return {{"Scene.TilemapInvalid", ObjectLabel(entity) + problem}};
             }
             else if ((type == "PointLight" || type == "SpotLight") && schemaVersion == 2)
             {

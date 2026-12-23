@@ -91,6 +91,7 @@ std::string ComponentDisplayName(std::string_view type)
         {"TriggerParticipant", "Trigger body"},
         {"RigidBody", "Physics body"},
         {"ReplicatedBody", "Networked body"},
+        {"Tilemap", "Tiles"},
     };
     for (const auto& [engineName, shownName] : names)
         if (engineName == type) return std::string(shownName);
