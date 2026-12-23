@@ -401,7 +401,7 @@ QWidget* SagaMainWindow::BuildLearnPage(QWidget* parent)
          "Saga writes a C# file for it and opens it in the Code box."},
         {"Build it with blocks",
          "Open the Blocks tab in the Code box. Drag \"turn ... degrees each second\" into "
-         "Every frame. The C# under the blocks changes with them; you can edit either one."},
+         "Forever. The C# under the blocks changes with them; you can edit either one."},
         {"Play again",
          "Press Play. Saga saves for you and runs the game. If something is wrong, it opens "
          "the line or block to fix, and Problems lists every message."},

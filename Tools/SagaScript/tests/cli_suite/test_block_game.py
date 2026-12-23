@@ -263,7 +263,7 @@ TOUCH_SOURCE = (
 
 
 def test_touch_events_and_blocks() -> None:
-    """"When touching something" is an event with the touched object as
+    """"When I touch something" is an event with the touched object as
     "other"; blocks ask what it is, remove it, or ask about a touch anywhere."""
     with tempfile.TemporaryDirectory(prefix="sagascript-touch-") as temporary:
         root = Path(temporary).resolve()
@@ -296,7 +296,7 @@ def test_touch_events_and_blocks() -> None:
         player = by_id[4]["payload"]["behaviors"][0]
         assert player["missingEvents"] == ["OnCreate", "OnStart", "OnDestroy", "OnTouchEnd", "OnPlayerJoined", "OnPlayerLeft"]
         events = {item["event"]: item for item in player["events"]}
-        assert events["OnTouch"]["label"] == "When touching something"
+        assert events["OnTouch"]["label"] == "When I touch something"
         (touched,) = events["OnTouch"]["blocks"]
         assert touched["templateId"] == "control.if-touched"
         assert _words(touched) == ["if the touched object is", "Coin"]

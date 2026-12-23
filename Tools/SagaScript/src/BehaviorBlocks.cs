@@ -404,7 +404,7 @@ internal static partial class BehaviorBlocks
         // Control. The comparisons come last: any if of that shape reads as them.
         new("control.while", Control, "repeat while {condition}", "", BlockTemplateShape.Generic,
             "while ({0})\n{{\n}}", [Condition("false")])
-            { Level = "Low", Description = "Repeats inside one frame. To repeat over time, use Every frame." },
+            { Level = "Low", Description = "Repeats inside one frame. To repeat over time, use Forever." },
         Pattern("control.if-not", Control, "if not {condition}", "if (!{0})\n{{\n}}", [Condition("Self.Visible")]),
         Pattern("control.if-and", Control, "if {first} {~} {second}", "if ({0} && {1})\n{{\n}}",
             [Value("first", "true"), Value("second", "true")]),
@@ -421,12 +421,12 @@ internal static partial class BehaviorBlocks
     /// <summary>The events a behavior can react to, in the order they are shown.</summary>
     public static readonly (string Method, string Label, string Signature)[] EventMethods =
     [
-        ("OnCreate", "When created", "public override void OnCreate()"),
+        ("OnCreate", "When I appear", "public override void OnCreate()"),
         ("OnStart", "When the game starts", "public override void OnStart()"),
-        ("OnUpdate", "Every frame", "public override void OnUpdate(float deltaTime)"),
-        ("OnDestroy", "When removed", "public override void OnDestroy()"),
-        ("OnTouch", "When touching something", "public override void OnTouch(GameObject other)"),
-        ("OnTouchEnd", "When no longer touching", "public override void OnTouchEnd(GameObject other)"),
+        ("OnUpdate", "Forever", "public override void OnUpdate(float deltaTime)"),
+        ("OnDestroy", "When I am removed", "public override void OnDestroy()"),
+        ("OnTouch", "When I touch something", "public override void OnTouch(GameObject other)"),
+        ("OnTouchEnd", "When I stop touching something", "public override void OnTouchEnd(GameObject other)"),
         // Qualified, because games often have a behavior called Player.
         ("OnPlayerJoined", "When a player joins", "public override void OnPlayerJoined(SagaEngine.Scripting.Player player)"),
         ("OnPlayerLeft", "When a player leaves", "public override void OnPlayerLeft(SagaEngine.Scripting.Player player)"),

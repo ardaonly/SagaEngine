@@ -92,7 +92,7 @@ TEST(BehaviorBlocksControllerTests, ProjectsBlocksAndEachEditIsOneUndoableCSharp
     const auto& spinner = projection.behaviors.front();
     EXPECT_EQ(spinner.type, "Spinner");
     ASSERT_EQ(spinner.events.size(), 1u);
-    EXPECT_EQ(spinner.events[0].label, "Every frame");
+    EXPECT_EQ(spinner.events[0].label, "Forever");
     EXPECT_EQ(spinner.events[0].kind, "event");
     ASSERT_EQ(spinner.events[0].blocks.size(), 2u);
     const auto& rotate = spinner.events[0].blocks[0];

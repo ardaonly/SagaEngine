@@ -62,7 +62,8 @@ constexpr const char* kBlockMime = "application/x-saga-block-id";
 /// A value block dragged from the palette carries the C# it writes.
 constexpr const char* kValueMime = "application/x-saga-value-block";
 
-// The categories and their colors in each look. "Detect" asks about the
+// The categories and their colors in each look. The names shown are the
+// plain ones (Sensing, Operators); the ids stay. "Detect" asks about the
 // world (distance, keys, the clock), "Math" works a value out and "Lists"
 // keeps many values in order. "Code" is C# that has no block of its own,
 // such as a call to one of the behavior's functions. "Physics" belongs to
@@ -75,7 +76,7 @@ enum Category : int
 constexpr const char* kCategoryIds[kCategoryCount] = {
     "Events", "Control", "Motion", "Looks", "Detect", "Math", "Game", "Variables", "Lists", "Physics", "Code"};
 constexpr const char* kCategoryNames[kCategoryCount] = {
-    "Events", "Control", "Motion", "Sound and looks", "Detect", "Math", "Game", "Variables", "Lists", "Physics", "C#"};
+    "Events", "Control", "Motion", "Looks", "Sensing", "Operators", "Game", "Variables", "Lists", "Physics", "C#"};
 constexpr const char* kSwissColor[kCategoryCount] = {
     "#D9930D", "#9333C4", "#1F63D6", "#C23A4B", "#0B7FA6", "#4F46C8", "#3E8A2E", "#B45B0A", "#8A5A2B", "#0E8C8C",
     "#77776F"};
@@ -1226,9 +1227,9 @@ int IndexOf(const std::string& blockId)
 QString EventLabel(const std::string& event)
 {
     static const std::map<std::string, const char*> labels = {
-        {"OnCreate", "When created"}, {"OnStart", "When the game starts"},
-        {"OnUpdate", "Every frame"}, {"OnDestroy", "When removed"},
-        {"OnTouch", "When touching something"}, {"OnTouchEnd", "When no longer touching"},
+        {"OnCreate", "When I appear"}, {"OnStart", "When the game starts"},
+        {"OnUpdate", "Forever"}, {"OnDestroy", "When I am removed"},
+        {"OnTouch", "When I touch something"}, {"OnTouchEnd", "When I stop touching something"},
         {"OnPlayerJoined", "When a player joins"}, {"OnPlayerLeft", "When a player leaves"}};
     const auto found = labels.find(event);
     return found == labels.end() ? QString::fromStdString(event) : QString::fromLatin1(found->second);
@@ -1826,7 +1827,7 @@ bool BehaviorBlocksCanvas::AddFromPalette(const std::string& templateId, const s
     if (parent.empty()) std::tie(parent, index) = InsertionPoint();
     if (parent.empty())
     {
-        SetStatus(QStringLiteral("Add an event first, such as Every frame."));
+        SetStatus(QStringLiteral("Add an event first, such as Forever."));
         return false;
     }
     BehaviorBlockOperation operation{.kind = "insert", .parentId = parent, .templateId = templateId};
@@ -1880,7 +1881,7 @@ bool BehaviorBlocksCanvas::PasteClipboard(const std::string& parentId, std::opti
     if (parent.empty()) std::tie(parent, index) = InsertionPoint();
     if (parent.empty())
     {
-        SetStatus(QStringLiteral("Add an event first, such as Every frame."));
+        SetStatus(QStringLiteral("Add an event first, such as Forever."));
         return false;
     }
     BehaviorBlockOperation operation{.kind = "paste", .parentId = parent, .value = text.toStdString()};

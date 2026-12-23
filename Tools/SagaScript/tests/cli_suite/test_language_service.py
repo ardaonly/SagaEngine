@@ -903,7 +903,7 @@ def test_blocks_project_and_edit_behavior_csharp() -> None:
         assert door["type"] == "Door"
         assert door["missingEvents"] == ["OnCreate", "OnDestroy", "OnTouch", "OnTouchEnd", "OnPlayerJoined", "OnPlayerLeft"]
         update = next(item for item in door["events"] if item["event"] == "OnUpdate")
-        assert update["id"] == "Door/OnUpdate" and update["label"] == "Every frame"
+        assert update["id"] == "Door/OnUpdate" and update["label"] == "Forever"
         rotate, code_block, jump = update["blocks"]
         # "N * deltaTime" is an amount each second: the box shows N.
         assert rotate["templateId"] == "motion.spin" and rotate["startLine"] == 7

@@ -127,7 +127,7 @@ each block is one line of ordinary C# on the behavior:
 | broadcast "start" | `Broadcast("start");` | Sends a message to every behavior in the game, this one included. |
 | when I receive "start" | `if (Received("start")) { }` | Runs its blocks once for each message with that name. |
 | if near "Player" within 1 meters | `if (IsNear("Player", 1)) { }` | Asks whether this object is within that distance of the object with that scene id. |
-| chase "Player" at 3 meters each second | `Chase("Player", 3);` | Moves toward the object and stops on arrival; put it in Every frame. |
+| chase "Player" at 3 meters each second | `Chase("Player", 3);` | Moves toward the object and stops on arrival; put it in Forever. |
 | face "Player" | `Face("Player");` | Turns to look at the object, keeping upright. |
 | set game number "score" to 0 | `Shared.Set("score", 0);` | Sets a number every behavior can read. A number never set reads 0. |
 | change game number "score" by 1 | `Shared.Change("score", 1);` | Adds to it; a negative amount takes away. |
@@ -188,8 +188,8 @@ the floor touches it, and so does a trigger the player walks into.
 
 | Block | C# | What it does |
 | --- | --- | --- |
-| When touching something | `public override void OnTouch(GameObject other)` | An event: runs once when this object starts touching another, just before Every frame. `other` is the object it touched. |
-| When no longer touching | `public override void OnTouchEnd(GameObject other)` | Runs once when they stop touching. |
+| When I touch something | `public override void OnTouch(GameObject other)` | An event: runs once when this object starts touching another, just before Forever. `other` is the object it touched. |
+| When I stop touching something | `public override void OnTouchEnd(GameObject other)` | Runs once when they stop touching. |
 | if the touched object is "Coin" | `if (other.Is("Coin")) { }` | Inside a touch event, asks which object was touched. |
 | remove the touched object | `other.Destroy();` | Inside a touch event, removes the object that was touched. |
 | if touching "Lava" | `if (IsTouching("Lava")) { }` | Anywhere: asks whether this object touches that one right now. |
@@ -250,7 +250,7 @@ with one block:
 
 The name is the scene file's name without its ending, or the scene id
 (`level-2.scene`). The switch happens when the frame's update is done, so the
-rest of the code still runs in the old scene. Then "When removed" runs for
+rest of the code still runs in the old scene. Then "When I am removed" runs for
 every behavior, the old scene's objects go away, and the new scene starts from
 the beginning. Naming the scene that is running starts it again.
 
@@ -279,7 +279,7 @@ enemy should walk instead:
 | walk with the move keys at 5 and jump 1.2 | `WalkWithInput(5, 1.2f);` | Walks with the `Move` input at 5 meters each second (up is forward), jumps 1.2 meters when `Jump` is pressed on the ground, and falls when nothing holds it up. |
 | walk 0 -2 meters each second | `Walk(0, -2);` | Walks along the ground at that speed, with gravity. |
 
-Put either block in "Every frame". Walls stop a walking object and it slides
+Put either block in "Forever". Walls stop a walking object and it slides
 along them, it climbs gentle slopes and small steps, stops at steep ones and
 stays on the ground going down; triggers do not stop it. It uses the
 object's own collider (a capsule fits a character best), or a person-sized
@@ -337,9 +337,9 @@ High-level scripting contracts are the default authoring surface. Low-level life
 The production `Code Box` has three tabs: `C#`, `Blocks` and `Values`.
 
 **Blocks** shows each behavior class as its variables (fields) and its event
-methods (`OnStart` reads "When the game starts", `OnUpdate` "Every frame",
-`OnCreate` "When created", `OnDestroy` "When removed", `OnTouch` "When
-touching something", `OnTouchEnd` "When no longer touching", a `[SagaAction("Jump")]`
+methods (`OnStart` reads "When the game starts", `OnUpdate` "Forever" (it runs every frame),
+`OnCreate` "When I appear", `OnDestroy` "When I am removed", `OnTouch` "When I
+touch something", `OnTouchEnd` "When I stop touching something", a `[SagaAction("Jump")]`
 method "When Jump happens", and each of the behavior's own methods as
 "Function Name()"). Every statement becomes a block:
 
@@ -368,7 +368,7 @@ method "When Jump happens", and each of the behavior's own methods as
   `Self.Rotate(0, 90 * Time.Delta, 0);`, so a behavior moves at the same speed
   at any frame rate. Their boxes show the amount per second; C# written as
   `N * deltaTime` shows as the same block. Picking "once" instead moves or
-  turns once each time the block runs, which in "Every frame" is every frame.
+  turns once each time the block runs, which in "Forever" is every frame.
 - One block for one job: blocks that do the same job in slightly different
   ways are one block, and a word on it picks the way. "when Jump is pressed"
   becomes held or released, "move ... once" becomes each second, "if a is
@@ -442,6 +442,10 @@ the source is unchanged since the plan and the candidate adds no new compile
 error, and the result is one `Edit Blocks` undo step in the C# document. Blocks
 are never stored or run on their own; the C# file is the only source.
 
+The palette groups blocks by what they do:
+Events, Control, Motion, Looks, Sensing (the `Detect` blocks), Operators (the
+`Math` blocks), Game, Variables and Lists. The ids in the JSON stay as they were.
+
 The block level picks what a block says. High and Mixed show every block as
 its sentence (`Move forward 2 meters`), Low shows it as its line of C#
 (`Self.Position += Self.Forward * 2;`) and names each stack by its method
@@ -456,7 +460,7 @@ A sentence never shows C#: a row of numbers says which way each one goes
 (`Move right 0 up 1 back 0 meters`, `Tip 0 turn 90 roll 0 degrees`, `back` being
 +Z since forward is -Z), a yes or no box reads yes or no, and a block has a
 small picture before its words, such as a flag for When the game starts, a
-loop for Every frame, an arrow for a turn, and the way a move goes. Blocks that
+loop for Forever, an arrow for a turn, and the way a move goes. Blocks that
 take a `Vector3`, and the console, seed and torque calls, are Low blocks: at
 High they wait under More control. Low shows the C# itself, with no pictures. Category chips above the palette
 show one category at a time, and the search box above the palette keeps
