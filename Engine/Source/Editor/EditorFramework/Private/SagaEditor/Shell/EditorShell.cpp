@@ -56,8 +56,10 @@
 #include "SagaEditor/SceneEditing/GameplayPieces.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
+#include <string>
 
 namespace SagaEditor
 {
@@ -71,6 +73,19 @@ constexpr const char* kWorkModeLayoutSettingPrefix = "Editor/WorkModeLayout/";
 constexpr const char* kWorkModeLayoutVersion = "4";
 /// Player windows a server Play opens on this computer.
 constexpr std::uint32_t kLocalTestPlayers = 2;
+
+/// The ranges a server Play can send its players, in metres; 0 is everything.
+struct PlayerRangeChoice
+{
+    const char* commandId;
+    const char* label;
+    std::uint32_t metres;
+};
+constexpr std::array<PlayerRangeChoice, 3> kPlayerRanges{{
+    {"saga.command.world.range_all", "Players Get Everything", 0},
+    {"saga.command.world.range_50", "Players Get What Is Within 50 m", 50},
+    {"saga.command.world.range_150", "Players Get What Is Within 150 m", 150},
+}};
 std::optional<std::vector<std::uint8_t>> DecodeHex(const std::string& text)
 {
     if (text.size() % 2 != 0) return std::nullopt;
@@ -241,7 +256,11 @@ bool EditorShell::Init(EditorHost&                    host,
             RuntimeProcessLaunchRequest request;
             request.playSessionId = "editor-play-" + std::to_string(ticks);
             request.runtimeExecutable = runtimeExecutable;
-            if (m_playWithPlayers) request.networkPlayers = kLocalTestPlayers;
+            if (m_playWithPlayers)
+            {
+                request.networkPlayers = kLocalTestPlayers;
+                request.playerRange = m_playerRange;
+            }
             const bool started = m_runtimeProcessController->Start(
                 host.GetDocumentWorkspace(), std::move(request));
             m_window->SetStatusMessage(!started ? "Play is already running." :
@@ -267,6 +286,19 @@ bool EditorShell::Init(EditorHost&                    host,
             m_window->SetStatusMessage(
                 "Play starts a server on this computer and opens 2 player windows that join it.");
         }});
+    // How much of the world the server sends each player, as a game with
+    // many players would set it.
+    for (const PlayerRangeChoice& choice : kPlayerRanges)
+        host.GetCommandRegistry().Register({choice.commandId, choice.label, "World",
+            [this, choice]
+            {
+                m_playerRange = choice.metres;
+                SyncPlayChoice();
+                m_window->SetStatusMessage(choice.metres == 0
+                    ? "A server Play sends each player every object."
+                    : "A server Play sends each player only the objects within " +
+                          std::to_string(choice.metres) + " m of their character.");
+            }});
     // Restart beside Stop: stop the game, then start it again once it has stopped.
     host.GetCommandRegistry().Register({"saga.command.world.restart", "Restart", "World",
         [this]
@@ -1085,6 +1117,8 @@ void EditorShell::SyncWorkflowCommandState()
     // The choice applies to the next Play, so it waits while a game runs.
     setEnabled("saga.command.world.play_single", !playActive);
     setEnabled("saga.command.world.play_server", !playActive);
+    for (const PlayerRangeChoice& choice : kPlayerRanges)
+        setEnabled(choice.commandId, !playActive);
     SyncPlayChoice();
     setEnabled("saga.command.world.stop",
         runtimeState == RuntimePlayState::Preparing ||
@@ -1132,6 +1166,8 @@ void EditorShell::SyncPlayChoice()
     if (!m_window) return;
     m_window->SetCommandChecked("saga.command.world.play_single", !m_playWithPlayers);
     m_window->SetCommandChecked("saga.command.world.play_server", m_playWithPlayers);
+    for (const PlayerRangeChoice& choice : kPlayerRanges)
+        m_window->SetCommandChecked(choice.commandId, m_playerRange == choice.metres);
 }
 
 void EditorShell::ReportPlayFailure()
@@ -1787,7 +1823,10 @@ void EditorShell::BuildDefaultLayout()
         { "", "", "", true },
         { "Single Player",      "saga.command.world.play_single", "",           false },
         { "Server + 2 Players", "saga.command.world.play_server", "",           false },
+        { "", "", "", true },
     };
+    for (const PlayerRangeChoice& choice : kPlayerRanges)
+        play.items.push_back({choice.label, choice.commandId, "", false});
     MenuDescriptor authoring;
     authoring.title = "Mode";
     authoring.items = {

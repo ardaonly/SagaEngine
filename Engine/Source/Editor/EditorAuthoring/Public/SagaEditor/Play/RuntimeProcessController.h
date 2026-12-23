@@ -33,6 +33,9 @@ struct RuntimeProcessLaunchRequest
     /// computer and launches this many clients to join it.
     /// At most 8; smoke runs stay single player.
     std::uint32_t networkPlayers = 0;
+    /// With networkPlayers: the server sends each player only the objects
+    /// within this many metres of their character. 0 sends everything.
+    std::uint32_t playerRange = 0;
     /// The server's UDP port. 0 picks one from 27100 to 27999 by session.
     std::uint16_t networkPort = 0;
     std::chrono::milliseconds startupTimeout{30000};

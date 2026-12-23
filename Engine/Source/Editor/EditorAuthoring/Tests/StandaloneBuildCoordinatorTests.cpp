@@ -183,6 +183,10 @@ TEST_F(StandaloneBuildCoordinatorTests, CapturesMaterializesAndPublishesOneImmut
     const auto serverText = Read(server);
     const auto joinText = Read(join);
     EXPECT_NE(serverText.find("--headless --net-server"), std::string::npos);
+    // The range each player is sent is a server setting, everything by default.
+    EXPECT_NE(serverText.find("--net-interest"), std::string::npos);
+    EXPECT_NE(Read(request.outputDirectory / "Server/server-settings.txt").find("player-range=0"),
+              std::string::npos);
 #ifdef _WIN32
     EXPECT_NE(serverText.find("standalone-test\\stop-request-v1.json"), std::string::npos);
 #else

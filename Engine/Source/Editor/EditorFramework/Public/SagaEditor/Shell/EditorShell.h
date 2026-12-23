@@ -184,6 +184,9 @@ private:
     std::string m_controlsSession;
     /// Play runs a server on this computer and opens player windows that join it.
     bool m_playWithPlayers = false;
+    /// What a server Play sends each player: only the objects this many
+    /// metres from their character, or everything at 0.
+    std::uint32_t m_playerRange = 0;
     CodeBoxPanel* m_codeBoxPanel = nullptr; ///< Owned by the panel registry.
     std::filesystem::path m_runtimeExecutable;
     std::future<StandaloneBuildResult> m_gameExport; ///< Valid while an export runs.

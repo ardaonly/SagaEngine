@@ -45,7 +45,9 @@ host it on their own computer without an account or a company server.
 `Server/start-server.cmd` (or `start-server.sh`) runs the same runtime headless
 as the server, which owns the rules and the score; `stop-server.cmd` (or
 `stop-server.sh`) asks it to stop cleanly. `server-settings.txt` holds the port
-(27015 by default) and the player limit. Players double-click `Join.cmd` (or
+(27015 by default), the player limit and `player-range`: with a number of
+metres, each player is sent only the objects that near their character (0, the
+default, sends everything). Players double-click `Join.cmd` (or
 `join`) next to `Play.cmd` and type the host's address. Players outside the
 host's network need that port forwarded on the host's router.
 

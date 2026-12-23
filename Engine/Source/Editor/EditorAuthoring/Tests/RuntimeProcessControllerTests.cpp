@@ -1434,6 +1434,8 @@ TEST(RuntimeProcessControllerTests, ServerPlayOpensTwoPlayerWindowsThatJoinIt)
     ASSERT_FALSE(launchPath.empty());
     EXPECT_TRUE(HasPair(server, "--net-server", "27123"));
     EXPECT_TRUE(HasPair(server, "--net-max-players", "2"));
+    // Without a range, every player is sent every object.
+    EXPECT_EQ(std::find(server.begin(), server.end(), "--net-interest"), server.end());
     // Every process measures what it sends, for the editor to show.
     EXPECT_NE(std::find(server.begin(), server.end(), "--net-cost"), server.end());
     ASSERT_EQ(running.networkCostPaths.size(), 3U);
@@ -1460,8 +1462,10 @@ TEST(RuntimeProcessControllerTests, OnlyPlayersReadyForThisSessionCountAsJoined)
     const auto root = RuntimeTestHelper("net-partial").parent_path();
     const auto arguments = root / "net-partial.player-3.args";
     std::filesystem::remove(arguments);
+    std::filesystem::remove(root / "net-partial.server.args");
     auto request = HelperRequest("players-partial", "net-partial");
     request.networkPlayers = 3;
+    request.playerRange = 50;
     request.gracefulStopTimeout = std::chrono::seconds(2);
     ASSERT_TRUE(controller.Start(workspace, request));
     const auto snapshot = WaitForTerminal(controller);
@@ -1473,6 +1477,9 @@ TEST(RuntimeProcessControllerTests, OnlyPlayersReadyForThisSessionCountAsJoined)
     EXPECT_EQ(snapshot.playersJoined, 1U);
     const auto player = RecordedArguments(arguments);
     EXPECT_NE(std::find(player.begin(), player.end(), "--headless"), player.end());
+    // The server sends each player only what is within the chosen range.
+    EXPECT_TRUE(
+        HasPair(RecordedArguments(root / "net-partial.server.args"), "--net-interest", "50"));
 }
 
 TEST(RuntimeProcessControllerTests, ServerStopsWhenEveryPlayerWindowCloses)

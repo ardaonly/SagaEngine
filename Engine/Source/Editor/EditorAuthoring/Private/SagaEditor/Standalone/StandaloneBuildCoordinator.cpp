@@ -496,20 +496,23 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
     files.push_back({"Server/start-server.cmd", lines({
         "@echo off",
         "rem Hosts this game on this computer. Players join with Join.cmd and its address.",
-        "rem The port and the player limit are in server-settings.txt.",
+        "rem The port, the player limit and the player range are in server-settings.txt.",
         "setlocal",
         "set \"root=%~dp0..\"",
         "set \"port=27015\"",
         "set \"players=8\"",
+        "set \"range=0\"",
         "for /f \"usebackq eol=# tokens=1,* delims==\" %%a in (\"%~dp0server-settings.txt\") do (",
         "    if /i \"%%a\"==\"port\" set \"port=%%b\"",
         "    if /i \"%%a\"==\"max-players\" set \"players=%%b\"",
+        "    if /i \"%%a\"==\"player-range\" set \"range=%%b\"",
         ")",
         "if exist " + stop + " del " + stop,
         "echo Server running on UDP port %port% for up to %players% players.",
         "echo Close this window, or run stop-server.cmd, to stop it.",
         runtime + " --play-envelope " + envelope +
-            " --headless --net-server %port% --net-max-players %players% --net-output-tag server %*",
+            " --headless --net-server %port% --net-max-players %players%"
+            " --net-interest %range% --net-output-tag server %*",
         "set \"code=%errorlevel%\"",
         "if exist " + stop + " del " + stop,
         "rem Keep the window open when the server could not start, so its message can be read.",
@@ -539,7 +542,10 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
         "# The UDP port players connect to. Forward it on your router to host over the internet.",
         "port=27015",
         "# How many players may join at once (1 to 64).",
-        "max-players=8"})});
+        "max-players=8",
+        "# Each player is sent only the objects this many metres from their character,",
+        "# which lets more players share a large world. 0 sends every object to everyone.",
+        "player-range=0"})});
     files.push_back({"Server/README.txt", lines({
         "Host this game yourself",
         "",
@@ -555,7 +561,8 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
         "",
         "The server runs the rules and keeps the score, so a player cannot change them.",
         "Windows may ask whether the game may use the network the first time; allow it.",
-        "The port and the player limit are in server-settings.txt."})});
+        "The port, the player limit and how far each player is sent the world",
+        "are in server-settings.txt."})});
 #else
     const std::string locate =
         "case \"$0\" in */*) here=\"${0%/*}\" ;; *) here=. ;; esac\n"
@@ -563,16 +570,19 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
     files.push_back({"Server/start-server.sh",
         "#!/bin/sh\n"
         "# Hosts this game on this computer. Players join with ./join and its address.\n"
-        "# The port and the player limit are in server-settings.txt.\n" + locate +
+        "# The port, the player limit and the player range are in server-settings.txt.\n" +
+        locate +
         "root=\"$(dirname \"$here\")\"\n"
         "port=27015\n"
         "players=8\n"
+        "range=0\n"
         "if [ -f \"$here/server-settings.txt\" ]; then\n"
         "    while IFS='=' read -r key value || [ -n \"$key\" ]; do\n"
         "        value=$(printf '%s' \"$value\" | tr -d '\\r ')\n"
         "        case \"$key\" in\n"
         "            port) port=\"$value\" ;;\n"
         "            max-players) players=\"$value\" ;;\n"
+        "            player-range) range=\"$value\" ;;\n"
         "        esac\n"
         "    done < \"$here/server-settings.txt\"\n"
         "fi\n"
@@ -582,7 +592,7 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
         "echo \"Press Ctrl+C, or run stop-server.sh, to stop it.\"\n"
         "\"$root/bin/" + runtimeName.string() + "\" --play-envelope \"$root/" + envelopeFromRoot +
             "\" --headless --net-server \"$port\" --net-max-players \"$players\""
-            " --net-output-tag server \"$@\"\n"
+            " --net-interest \"$range\" --net-output-tag server \"$@\"\n"
         "code=$?\n"
         "rm -f \"$stop\"\n"
         "exit $code\n", true});
@@ -610,7 +620,10 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
         "# The UDP port players connect to. Forward it on your router to host over the internet.\n"
         "port=27015\n"
         "# How many players may join at once (1 to 64).\n"
-        "max-players=8\n"});
+        "max-players=8\n"
+        "# Each player is sent only the objects this many metres from their character,\n"
+        "# which lets more players share a large world. 0 sends every object to everyone.\n"
+        "player-range=0\n"});
     files.push_back({"Server/README.txt",
         "Host this game yourself\n"
         "\n"
@@ -626,7 +639,8 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
         "3. Press Ctrl+C, or run ./stop-server.sh, to stop the game.\n"
         "\n"
         "The server runs the rules and keeps the score, so a player cannot change them.\n"
-        "The port and the player limit are in server-settings.txt.\n"});
+        "The port, the player limit and how far each player is sent the world\n"
+        "are in server-settings.txt.\n"});
 #endif
     return files;
 }

@@ -872,7 +872,9 @@ TEST(EditorCommandStateShellTest, PlayMenuChoosesSinglePlayerOrServerWithTwoPlay
             for (const MenuItemDescriptor& item : menu.items)
                 if (!item.separator) playMenu.push_back(item.commandId);
     EXPECT_EQ(playMenu, (std::vector<std::string>{"saga.command.world.play",
-        "saga.command.world.play_single", "saga.command.world.play_server"}));
+        "saga.command.world.play_single", "saga.command.world.play_server",
+        "saga.command.world.range_all", "saga.command.world.range_50",
+        "saga.command.world.range_150"}));
 
     // Single player is the default; the choice is shown as a tick.
     ASSERT_TRUE(host.GetCommandDispatcher().Dispatch("saga.command.world.play_server"));
@@ -881,6 +883,13 @@ TEST(EditorCommandStateShellTest, PlayMenuChoosesSinglePlayerOrServerWithTwoPlay
     ASSERT_TRUE(host.GetCommandDispatcher().Dispatch("saga.command.world.play_single"));
     EXPECT_TRUE(windowRaw->commandChecked["saga.command.world.play_single"]);
     EXPECT_FALSE(windowRaw->commandChecked["saga.command.world.play_server"]);
+
+    // A server Play sends every object until a range is picked; one is ticked.
+    EXPECT_TRUE(windowRaw->commandChecked["saga.command.world.range_all"]);
+    ASSERT_TRUE(host.GetCommandDispatcher().Dispatch("saga.command.world.range_50"));
+    EXPECT_TRUE(windowRaw->commandChecked["saga.command.world.range_50"]);
+    EXPECT_FALSE(windowRaw->commandChecked["saga.command.world.range_all"]);
+    EXPECT_FALSE(windowRaw->commandChecked["saga.command.world.range_150"]);
 
     shell.Shutdown();
     host.Shutdown();

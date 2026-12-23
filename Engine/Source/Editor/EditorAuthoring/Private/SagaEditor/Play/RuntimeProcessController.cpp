@@ -366,6 +366,9 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
         process.arguments.insert(process.arguments.end(),
             {"--headless", "--net-server", std::to_string(port),
              "--net-max-players", std::to_string(playerCount), "--net-cost"});
+        if (request.playerRange > 0)
+            process.arguments.insert(process.arguments.end(),
+                                     {"--net-interest", std::to_string(request.playerRange)});
     }
     else
     {
