@@ -432,6 +432,52 @@ struct ShadowDraw
     return mask;
 }
 
+/// What layer `view` of `views` is drawn from: the view and, in order,
+/// every caster that reaches it with its pipeline, set, geometry, constants
+/// and bones. Two equal signatures draw the same layer.
+[[nodiscard]] std::vector<std::uint32_t> LayerSignature(const ShadowView& view,
+                                                        std::size_t index,
+                                                        const std::vector<ShadowDraw>& draws)
+{
+    std::vector<std::uint32_t> words;
+    const auto add = [&words](const void* data, std::size_t bytes) {
+        const std::size_t at = words.size();
+        words.resize(at + bytes / sizeof(std::uint32_t));
+        std::memcpy(words.data() + at, data, bytes);
+    };
+    add(view.viewProj.Data(), 16u * sizeof(float));
+    add(&view.scale, sizeof(view.scale));
+    const std::uint64_t bit = std::uint64_t{1} << index;
+    for (const auto& draw : draws)
+    {
+        if ((draw.viewMask & bit) == 0u)
+            continue;
+        const auto& mesh = draw.record->Geometry();
+        const std::uint32_t handles[] = {draw.pipeline.index,
+                                         draw.pipeline.generation,
+                                         draw.bindingSet.index,
+                                         draw.bindingSet.generation,
+                                         mesh.vertexBuffer.index,
+                                         mesh.vertexBuffer.generation,
+                                         mesh.indexBuffer.index,
+                                         mesh.indexBuffer.generation,
+                                         mesh.indexCount,
+                                         mesh.vertexCount};
+        add(handles, sizeof(handles));
+        add(&draw.constants, sizeof(draw.constants));
+        if (draw.record->skinned)
+        {
+            const auto& item = *draw.record->item;
+            const std::uint32_t boneCount = std::min<std::uint32_t>(item.boneCount, kSceneMaxBones);
+            add(&boneCount, sizeof(boneCount));
+            add(item.boneMatrices, boneCount * sizeof(GpuFloat4x4));
+        }
+    }
+    return words;
+}
+
+static_assert(sizeof(CasterConstants) % sizeof(std::uint32_t) == 0u);
+
 } // namespace
 
 bool DrawShadowViews(Impl& impl,
@@ -441,11 +487,17 @@ bool DrawShadowViews(Impl& impl,
                      const std::vector<ShadowView>& views,
                      bool cullDepth,
                      const char* passName,
-                     std::uint32_t& drawCalls)
+                     std::uint32_t& drawCalls,
+                     ShadowLayerCache* cache,
+                     std::uint32_t* reused)
 {
     if (!impl.graphics || !mapTexture.IsValid() || views.empty() || views.size() > 64u ||
         !EnsureShared(impl))
+    {
+        if (cache)
+            *cache = {};
         return false;
+    }
 
     const bool instancing = impl.quality.applied.geometry.instancing;
     std::vector<ShadowDraw> draws;
@@ -492,26 +544,53 @@ bool DrawShadowViews(Impl& impl,
     if (instancing)
         std::stable_sort(draws.begin(), draws.end(), BatchBefore);
 
+    // The views whose layer must be drawn: all of them, or with a cache, the
+    // ones not last drawn just the same into this map.
+    std::vector<std::size_t> drawn;
+    std::vector<std::vector<std::uint32_t>> signatures(views.size());
+    if (cache &&
+        !(cache->map.index == mapTexture.index && cache->map.generation == mapTexture.generation))
+        *cache = {mapTexture, {}};
+    for (std::size_t view = 0; view < views.size(); ++view)
+    {
+        if (cache)
+        {
+            signatures[view] = LayerSignature(views[view], view, draws);
+            const auto layer = views[view].layer;
+            if (layer < cache->layers.size() && cache->layers[layer] == signatures[view])
+            {
+                if (reused)
+                    ++*reused;
+                continue;
+            }
+        }
+        drawn.push_back(view);
+    }
+    if (drawn.empty())
+        return true;
+
     auto& graph = impl.frameGraph;
     graph.Clear();
     const auto map = graph.ImportTexture(std::string(passName) + "Map", mapTexture);
     bool recorded = false;
     graph.AddPass(passName, {}, {{map, RG::RGAccess::Write}}, [&](RG::RGPassContext& context) {
-        Gfx::GraphicsViewport viewport{};
-        viewport.width = static_cast<float>(size);
-        viewport.height = static_cast<float>(size);
 
         auto& commands = context.Commands();
         auto bones = std::make_unique<BoneConstants>();
         auto instances = std::make_unique<CasterInstances>();
         auto& diag = impl.currentFrameDiagnostics;
-        for (std::size_t view = 0; view < views.size(); ++view)
+        for (const std::size_t view : drawn)
         {
             Gfx::GraphicsRenderPassDesc pass{};
             pass.depth.target = context.Texture(map);
             pass.depth.arrayLayer = static_cast<std::uint16_t>(views[view].layer);
             pass.depth.load = Gfx::GraphicsLoadOp::Clear;
             pass.depth.clearDepth = 1.0f;
+            // A view drawn smaller takes the top left of its layer; the rest
+            // stays clear.
+            Gfx::GraphicsViewport viewport{};
+            viewport.width = static_cast<float>(size) * views[view].scale;
+            viewport.height = viewport.width;
             if (!commands.BeginRenderPass(pass) || !commands.SetViewport(viewport))
                 return;
 
@@ -608,7 +687,21 @@ bool DrawShadowViews(Impl& impl,
     }
     // The pass reads this function's locals; nothing may run it later.
     graph.Clear();
-    return submitted && recorded;
+    if (!cache)
+        return submitted && recorded;
+    if (!submitted || !recorded)
+    {
+        *cache = {};
+        return false;
+    }
+    for (const std::size_t view : drawn)
+    {
+        const auto layer = views[view].layer;
+        if (cache->layers.size() <= layer)
+            cache->layers.resize(layer + 1u);
+        cache->layers[layer] = std::move(signatures[view]);
+    }
+    return true;
 }
 
 bool RenderShadowGraph(Impl& impl, const DrawList& list, const ShadowCascades& cascades)

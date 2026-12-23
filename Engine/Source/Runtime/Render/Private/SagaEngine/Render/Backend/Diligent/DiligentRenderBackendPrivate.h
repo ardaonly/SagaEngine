@@ -610,6 +610,15 @@ struct IrradianceVolumeResources
 /// The local shadow map, a Depth32Float 2D array on the graphics adapter:
 /// one layer for each spot light that casts shadows and six for each such
 /// point light. Only the first Submit of a frame draws it.
+/// What a shadow map's layers were last drawn with, so a layer drawn just
+/// as before can be kept. Each layer holds the words of its view and of
+/// every caster drawn into it; an empty one is drawn again.
+struct ShadowLayerCache
+{
+    Gfx::TextureHandle map{};
+    std::vector<std::vector<std::uint32_t>> layers;
+};
+
 struct LocalShadowResources
 {
     Gfx::TextureHandle texture{};
@@ -618,6 +627,16 @@ struct LocalShadowResources
     /// This frame's layers: the light's view-projection of each, as handed
     /// out by PrepareLocalShadows.
     std::array<::SagaEngine::Math::Mat4, kSceneMaxLocalShadowLayers> viewProj{};
+    /// The share of each layer's side its light draws into this frame.
+    std::array<float, kSceneMaxLocalShadowLayers> scale{};
+    /// The light that each layer was last given to, as one past its place
+    /// in the view's local lights (0 when none), and how many layers it took
+    /// from there. A light keeps its layers from frame to frame where it can.
+    std::array<std::uint32_t, kSceneMaxLocalShadowLayers> owner{};
+    std::array<std::uint32_t, kSceneMaxLocalShadowLayers> ownerSides{};
+    /// Bit i: layer i is given out this frame.
+    std::uint64_t layersThisFrame = 0u;
+    ShadowLayerCache cache{};
     bool drawnThisFrame = false;
 };
 

@@ -4,7 +4,9 @@
 ///        shades the floor below it, a point light shades every side, an
 ///        open floor keeps its light, the lights nearest the camera get the
 ///        layers when there are too few, and with the shadows off nothing
-///        changes.
+///        changes. A layer whose light and casters are as they were is kept
+///        instead of drawn again, a light keeps its layers when another
+///        joins, and a light the view shows small draws a smaller layer.
 
 #include "DiligentGpuTestFixture.h"
 
@@ -307,4 +309,179 @@ TEST_F(DiligentLocalShadowGPU, WithTheShadowsOffNothingChanges)
     EXPECT_TRUE(SameFrame(RenderLights(camera, view, true), without));
     EXPECT_EQ(m_Backend.LastFrameDiagnostics().localShadowPassExecuted, 0u);
     EXPECT_EQ(m_Backend.LastFrameDiagnostics().localShadowLightsDrawn, 0u);
+}
+
+// ─── Kept and smaller layers ────────────────────────────────────────
+
+class DiligentLocalShadowReuseGPU : public DiligentLocalShadowGPU
+{
+protected:
+    void UseQuality(bool reuse, bool scaleWithDistance = true)
+    {
+        auto settings = Quality::MakeRenderQualitySettings(Quality::RenderQualityPreset::High);
+        // One frame stands alone, so frames can be compared byte for byte.
+        settings.antiAliasing.mode = Quality::AntiAliasingMode::Smaa;
+        settings.localShadows.reuse = reuse;
+        settings.localShadows.scaleWithDistance = scaleWithDistance;
+        m_Backend.SetQualitySettings(settings);
+    }
+
+    [[nodiscard]] static LocalLightData Spot(Math::Vec3 position, float range)
+    {
+        LocalLightData spot = PointLight(position, range, 12.0f);
+        spot.type = LocalLightType::Spot;
+        spot.direction = {0.0f, -1.0f, 0.0f};
+        spot.innerConeCos = 0.85f;
+        spot.outerConeCos = 0.75f;
+        return spot;
+    }
+};
+
+TEST_F(DiligentLocalShadowReuseGPU, AStillLightIsNotDrawnAgain)
+{
+    auto view = FloorView();
+    AddBox(view, {0.0f, 2.0f, 0.0f}, {0.8f, 0.2f, 0.8f});
+    view.lighting.localLights.push_back(Spot({0.0f, 4.0f, 0.0f}, 10.0f));
+    const auto camera = CameraAt({0.0f, 7.0f, 7.0f}, {0.0f, 0.0f, 0.0f});
+
+    UseQuality(true);
+    const auto first = RenderAndCapture(camera, view);
+    const auto drawn = m_Backend.LastFrameDiagnostics();
+    EXPECT_EQ(drawn.localShadowLayersDrawn, 1u);
+    EXPECT_EQ(drawn.localShadowLayersReused, 0u);
+    EXPECT_GT(drawn.localShadowDrawCalls, 0u);
+
+    const auto second = RenderAndCapture(camera, view);
+    const auto kept = m_Backend.LastFrameDiagnostics();
+    EXPECT_EQ(kept.localShadowLayersDrawn, 1u);
+    EXPECT_EQ(kept.localShadowLayersReused, 1u);
+    EXPECT_EQ(kept.localShadowDrawCalls, 0u);
+    EXPECT_EQ(kept.localShadowPassExecuted, 1u);
+    EXPECT_TRUE(SameFrame(first, second));
+
+    // A camera that moves keeps the layer too: it is the light's view.
+    const auto turned = CameraAt({1.0f, 7.0f, 7.0f}, {0.0f, 0.0f, 0.0f});
+    (void)RenderAndCapture(turned, view);
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().localShadowLayersReused, 1u);
+
+    // A light that moves draws its layer again.
+    auto shifted = view;
+    shifted.lighting.localLights[0].position = {0.3f, 4.0f, 0.0f};
+    const auto lightMoved = RenderAndCapture(camera, shifted);
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().localShadowLayersReused, 0u);
+    EXPECT_FALSE(SameFrame(first, lightMoved));
+    (void)RenderAndCapture(camera, view);
+
+    UseQuality(false);
+    const auto redrawn = RenderAndCapture(camera, view);
+    const auto off = m_Backend.LastFrameDiagnostics();
+    EXPECT_EQ(off.localShadowLayersReused, 0u);
+    EXPECT_GT(off.localShadowDrawCalls, 0u);
+    EXPECT_TRUE(SameFrame(first, redrawn));
+}
+
+TEST_F(DiligentLocalShadowReuseGPU, AMovedCasterDrawsTheSidesThatSeeItAgain)
+{
+    // A post beside a point light moves: the sides that see it are drawn
+    // again, the others kept, and the frame is the one drawn from scratch.
+    auto view = FloorView();
+    AddBox(view, {1.2f, 0.4f, 0.0f}, {0.3f, 0.8f, 0.3f});
+    view.lighting.localLights.push_back(PointLight({0.0f, 1.0f, 0.0f}, 6.0f, 10.0f));
+    const auto camera = CameraAt({0.0f, 9.0f, 4.5f}, {0.0f, 0.0f, 0.0f});
+
+    UseQuality(true);
+    (void)RenderAndCapture(camera, view);
+    view.drawItems.back().model = Math::Mat4::FromTranslation({1.6f, 0.4f, 0.0f}) *
+                                  Math::Mat4::FromScale({0.3f, 0.8f, 0.3f});
+    const auto moved = RenderAndCapture(camera, view);
+    const auto diag = m_Backend.LastFrameDiagnostics();
+    EXPECT_EQ(diag.localShadowLayersDrawn, 6u);
+    EXPECT_GT(diag.localShadowLayersReused, 0u);
+    EXPECT_LT(diag.localShadowLayersReused, 6u);
+    EXPECT_GT(diag.localShadowDrawCalls, 0u);
+
+    UseQuality(false);
+    EXPECT_TRUE(SameFrame(moved, RenderAndCapture(camera, view)));
+}
+
+TEST_F(DiligentLocalShadowReuseGPU, ALightKeepsItsLayersWhenANearerOneJoins)
+{
+    auto view = FloorView();
+    AddBox(view, {-3.0f, 0.4f, -2.0f}, {0.3f, 0.8f, 0.3f});
+    AddBox(view, {3.0f, 2.0f, 2.0f}, {0.8f, 0.2f, 0.8f});
+    view.lighting.localLights.push_back(PointLight({-3.0f, 1.0f, -3.0f}, 6.0f, 10.0f));
+    const auto camera = CameraAt({0.0f, 8.0f, 9.0f}, {0.0f, 0.0f, 0.0f});
+
+    UseQuality(true);
+    (void)RenderAndCapture(camera, view);
+    // The spot light is nearer the camera, so it comes first; the point
+    // light still keeps its six layers.
+    view.lighting.localLights.insert(view.lighting.localLights.begin(),
+                                     Spot({3.0f, 4.0f, 2.0f}, 10.0f));
+    const auto joined = RenderAndCapture(camera, view);
+    const auto diag = m_Backend.LastFrameDiagnostics();
+    EXPECT_EQ(diag.localShadowLightsDrawn, 2u);
+    EXPECT_EQ(diag.localShadowLayersDrawn, 7u);
+    EXPECT_EQ(diag.localShadowLayersReused, 0u);
+
+    // The point light moved to the second place in the view's lights, so it
+    // is a light of its own to the layers: they are drawn again, once.
+    const auto again = RenderAndCapture(camera, view);
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().localShadowLayersReused, 7u);
+    EXPECT_TRUE(SameFrame(joined, again));
+
+    // With the spot light added after it, the point light keeps its place
+    // and its layers.
+    auto appended = FloorView();
+    AddBox(appended, {-3.0f, 0.4f, -2.0f}, {0.3f, 0.8f, 0.3f});
+    AddBox(appended, {3.0f, 2.0f, 2.0f}, {0.8f, 0.2f, 0.8f});
+    appended.lighting.localLights.push_back(PointLight({-3.0f, 1.0f, -3.0f}, 6.0f, 10.0f));
+    (void)RenderAndCapture(camera, appended);
+    appended.lighting.localLights.push_back(Spot({3.0f, 4.0f, 2.0f}, 10.0f));
+    const auto kept = RenderAndCapture(camera, appended);
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().localShadowLayersReused, 6u);
+
+    UseQuality(false);
+    EXPECT_TRUE(SameFrame(kept, RenderAndCapture(camera, appended)));
+}
+
+TEST_F(DiligentLocalShadowReuseGPU, AFarLightDrawsASmallerLayerWithTheSameShadow)
+{
+    // Seen from 30 m, the spot light's 3 m reach covers a sixth of the
+    // view's height, so it draws a quarter of its layer's side.
+    auto view = FloorView();
+    AddBox(view, {0.0f, 1.0f, 0.0f}, {0.8f, 0.1f, 0.8f});
+    view.lighting.localLights.push_back(Spot({0.0f, 2.0f, 0.0f}, 3.0f));
+    const auto camera = CameraAt({0.0f, 21.0f, 21.0f}, {0.0f, 0.0f, 0.0f});
+
+    UseQuality(false, true);
+    const auto lit = RenderLights(camera, view, false);
+    const auto small = RenderLights(camera, view, true);
+    const auto diag = m_Backend.LastFrameDiagnostics();
+    EXPECT_EQ(diag.localShadowLayersDrawn, 1u);
+    EXPECT_EQ(diag.localShadowLayersScaled, 1u);
+    UseQuality(false, false);
+    const auto full = RenderLights(camera, view, true);
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().localShadowLayersScaled, 0u);
+
+    const float open = LuminanceAt(lit, camera, {0.0f, 0.0f, 0.0f});
+    ASSERT_GT(open, 30.0f);
+    EXPECT_LT(LuminanceAt(small, camera, {0.0f, 0.0f, 0.0f}), 0.2f * open);
+    EXPECT_NEAR(LuminanceAt(small, camera, {0.0f, 0.0f, 0.0f}),
+                LuminanceAt(full, camera, {0.0f, 0.0f, 0.0f}),
+                0.05f * open);
+    // Inside the cone, past the shadow, the floor keeps its light as with
+    // the whole layer.
+    for (const Math::Vec3 at : {Math::Vec3{1.0f, 0.0f, 0.0f}, Math::Vec3{-1.0f, 0.0f, 0.0f}})
+    {
+        EXPECT_NEAR(LuminanceAt(small, camera, at), LuminanceAt(full, camera, at), 0.05f * open)
+            << at.x;
+        EXPECT_GT(LuminanceAt(small, camera, at), 0.5f * LuminanceAt(lit, camera, at)) << at.x;
+    }
+
+    // Moved nearer, so its reach covers the view, it draws the whole layer.
+    const auto near = CameraAt({0.0f, 3.0f, 3.0f}, {0.0f, 0.0f, 0.0f});
+    UseQuality(false, true);
+    (void)RenderLights(near, view, true);
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().localShadowLayersScaled, 0u);
 }

@@ -47,11 +47,19 @@ struct ShadowQuality
 /// Shadows of the local lights that cast them. Each spot light takes one
 /// layer of the map and each point light six, one a side; the lights
 /// nearest the camera that the view can see get layers first.
+/// With `reuse`, a layer whose light, casters and their places are just as
+/// they were the frame before is kept as it was drawn then; turned off,
+/// every layer is drawn again each frame, which is useful to compare. With
+/// `scaleWithDistance`, a light whose reach covers less than the view's
+/// height draws its layers at half their size, and one under half the
+/// view's height at a quarter.
 struct LocalShadowQuality
 {
     bool enabled = true;
     std::uint32_t resolution = 1024; ///< Square size of each layer in texels.
     std::uint32_t layers = 24;       ///< Layers of the map, 6 to 36.
+    bool reuse = true;
+    bool scaleWithDistance = true;
 };
 
 /// Indirect light from the view's irradiance volume. `probes` is how many

@@ -200,14 +200,18 @@ struct ShadowView
 {
     ::SagaEngine::Math::Mat4 viewProj{};
     std::uint32_t layer = 0;
+    /// The share of the layer's side drawn, from its top left corner.
+    float scale = 1.0f;
 };
 
 /// Draws the casters of `list` into each of `views` of `map`, whose layers
 /// are `size` texels square, as one pass named `passName` of a render graph
 /// of its own. With `cullDepth`, casters before the near plane or past the
 /// far plane of a view are left out of it; otherwise only those beside the
-/// view's square. Adds each draw to `drawCalls`. Returns false when the
-/// graph could not run.
+/// view's square. Adds each draw to `drawCalls`. With `cache`, a view whose
+/// layer was last drawn with the same view and casters is left as it is and
+/// counted in `reused`. Returns false when the graph could not run, which
+/// also empties the cache.
 [[nodiscard]] bool DrawShadowViews(DiligentBackendState& impl,
                                    const DrawList& list,
                                    Gfx::TextureHandle map,
@@ -215,7 +219,9 @@ struct ShadowView
                                    const std::vector<ShadowView>& views,
                                    bool cullDepth,
                                    const char* passName,
-                                   std::uint32_t& drawCalls);
+                                   std::uint32_t& drawCalls,
+                                   ShadowLayerCache* cache = nullptr,
+                                   std::uint32_t* reused = nullptr);
 
 // ─── Local shadows (DiligentLocalShadowPass.cpp) ───────────────────────
 
@@ -223,13 +229,15 @@ struct ShadowView
 /// of the local shadow map, nearest to the camera first, and works out each
 /// layer's light view-projection. Only lights whose reach `cameraViewProj`
 /// sees take layers; the others, and those past `quality.layers`, are drawn
-/// without shadows. Call after PrepareLocalLights, before
+/// without shadows. A light that `cameraProjection` shows small draws into
+/// part of its layers. Call after PrepareLocalLights, before
 /// RenderLocalLightGraph.
 void PrepareLocalShadows(DiligentBackendState& impl,
                          const Scene::RenderLightingData& lighting,
                          const Quality::LocalShadowQuality& quality,
                          const ::SagaEngine::Math::Mat4& cameraViewProj,
-                         const ::SagaEngine::Math::Vec3& cameraPosition);
+                         const ::SagaEngine::Math::Vec3& cameraPosition,
+                         const ::SagaEngine::Math::Mat4& cameraProjection);
 
 /// Draws the layers PrepareLocalShadows gave out. When they cannot be
 /// drawn, the lights lose their shadows for the frame.

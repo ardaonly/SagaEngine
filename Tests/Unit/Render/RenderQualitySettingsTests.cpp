@@ -709,6 +709,27 @@ TEST(RenderQualitySettings, LodDistancesGrowWithThePresetAndAreClamped)
     EXPECT_EQ(adjustments & Quality::kGeometryClamped, 0u);
 }
 
+TEST(RenderQualitySettings, EveryPresetKeepsStillShadowLayersAndShrinksFarOnes)
+{
+    for (const auto preset : {RenderQualityPreset::Low,
+                              RenderQualityPreset::Medium,
+                              RenderQualityPreset::High,
+                              RenderQualityPreset::Ultra})
+    {
+        const auto settings = Quality::MakeRenderQualitySettings(preset);
+        EXPECT_TRUE(settings.localShadows.reuse);
+        EXPECT_TRUE(settings.localShadows.scaleWithDistance);
+    }
+    auto settings = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    settings.localShadows.reuse = false;
+    settings.localShadows.scaleWithDistance = false;
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    const auto applied = Quality::ClampRenderQualitySettings(settings, {}, adjustments);
+    EXPECT_FALSE(applied.localShadows.reuse);
+    EXPECT_FALSE(applied.localShadows.scaleWithDistance);
+    EXPECT_EQ(adjustments & Quality::kLocalShadowClamped, 0u);
+}
+
 TEST(RenderQualitySettings, EveryPresetDrawsTheSameMeshInstanced)
 {
     for (const auto preset : {RenderQualityPreset::Low,

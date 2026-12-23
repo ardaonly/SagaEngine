@@ -139,6 +139,21 @@ constexpr std::array<Vec3, kPointSides> kSides{{
     return true;
 }
 
+/// The share of a layer's side a light draws: all of it while its reach
+/// covers the view's height or more, half while it covers half, a quarter
+/// below that. A light the camera is inside of, or an orthographic view,
+/// keeps it all.
+[[nodiscard]] float LayerScale(const Mat4& projection, float distance, float range) noexcept
+{
+    const float* p = projection.Data();
+    // p[5] is the cotangent of half the view's height, p[11] -1 for a
+    // perspective projection and 0 for an orthographic one.
+    if (p[11] == 0.0f || distance <= range)
+        return 1.0f;
+    const float cover = std::abs(p[5]) * range / distance;
+    return cover >= 1.0f ? 1.0f : cover >= 0.5f ? 0.5f : 0.25f;
+}
+
 void ForgetLocalShadows(LocalLightResources& lights) noexcept
 {
     std::fill(lights.shadows.begin(), lights.shadows.end(), NoShadow());
@@ -151,7 +166,8 @@ void PrepareLocalShadows(DiligentBackendState& impl,
                          const Scene::RenderLightingData& lighting,
                          const Quality::LocalShadowQuality& quality,
                          const Mat4& cameraViewProj,
-                         const Vec3& cameraPosition)
+                         const Vec3& cameraPosition,
+                         const Mat4& cameraProjection)
 {
     auto& lights = impl.localLights;
     ForgetLocalShadows(lights);
@@ -188,24 +204,107 @@ void PrepareLocalShadows(DiligentBackendState& impl,
 
     auto& diag = impl.currentFrameDiagnostics;
     const float size = static_cast<float>(map.size);
-    const float margin = 1.0f + 2.0f * kEdgeTexels / size;
-    std::uint32_t used = 0;
+
+    // The nearest lights that fit take layers, as many as each needs.
+    struct Winner
+    {
+        std::uint32_t slot = 0;
+        std::uint32_t sides = 1;
+        std::uint32_t owner = 0; ///< One past the light's place in the view.
+        std::uint32_t first = kSceneMaxLocalShadowLayers;
+    };
+    std::vector<Winner> winners;
+    std::uint32_t needed = 0;
     for (const auto& candidate : candidates)
     {
-        const auto& light = lighting.localLights[lights.sources[candidate.slot]];
-        const bool spot = light.type == Scene::LocalLightType::Spot;
+        const auto source = lights.sources[candidate.slot];
+        const bool spot = lighting.localLights[source].type == Scene::LocalLightType::Spot;
         const std::uint32_t sides = spot ? 1u : kPointSides;
-        if (used + sides > budget)
+        if (needed + sides > budget)
         {
             ++diag.localShadowLightsDropped;
             continue;
         }
+        winners.push_back({candidate.slot, sides, static_cast<std::uint32_t>(source) + 1u});
+        needed += sides;
+    }
+
+    // Each keeps the layers it had last frame where it still can, so a layer
+    // drawn just as before is kept; the others take the first free run.
+    std::uint64_t taken = 0u;
+    const auto isFree = [&taken](std::uint32_t first, std::uint32_t sides) {
+        const std::uint64_t run = ((std::uint64_t{1} << sides) - 1u) << first;
+        return (taken & run) == 0u;
+    };
+    const auto take = [&taken](Winner& winner, std::uint32_t first) {
+        winner.first = first;
+        taken |= ((std::uint64_t{1} << winner.sides) - 1u) << first;
+    };
+    for (auto& winner : winners)
+    {
+        for (std::uint32_t first = 0; first + winner.sides <= budget; ++first)
+        {
+            const bool owned = std::all_of(map.owner.begin() + first,
+                                           map.owner.begin() + first + winner.sides,
+                                           [&](std::uint32_t owner) {
+                                               return owner == winner.owner;
+                                           }) &&
+                               map.ownerSides[first] == winner.sides;
+            if (owned)
+            {
+                if (isFree(first, winner.sides))
+                    take(winner, first);
+                break;
+            }
+        }
+    }
+    bool placed = true;
+    for (auto& winner : winners)
+    {
+        if (winner.first != kSceneMaxLocalShadowLayers)
+            continue;
+        std::uint32_t first = 0;
+        while (first + winner.sides <= budget && !isFree(first, winner.sides))
+            ++first;
+        if (first + winner.sides > budget)
+        {
+            placed = false;
+            break;
+        }
+        take(winner, first);
+    }
+    // Too broken up to fit: the layers are given out afresh, in order.
+    if (!placed)
+    {
+        taken = 0u;
+        std::uint32_t first = 0;
+        for (auto& winner : winners)
+        {
+            take(winner, first);
+            first += winner.sides;
+        }
+    }
+
+    std::uint32_t end = 0;
+    for (const auto& winner : winners)
+    {
+        const auto& light = lighting.localLights[lights.sources[winner.slot]];
+        const bool spot = winner.sides == 1u;
         const Vec3 position = light.position;
         const float range = light.range;
+        const std::uint32_t used = winner.first;
+        const float scale = quality.scaleWithDistance
+                                ? LayerScale(cameraProjection,
+                                             (position - cameraPosition).Length(),
+                                             range)
+                                : 1.0f;
+        // The margin is in the texels the light draws.
+        const float drawn = size * scale;
+        const float margin = 1.0f + 2.0f * kEdgeTexels / drawn;
         float tanHalf = margin;
         if (spot)
         {
-            const auto& packedDirection = lights.packed[3u * candidate.slot + 2u];
+            const auto& packedDirection = lights.packed[3u * winner.slot + 2u];
             const Vec3 direction{packedDirection.x, packedDirection.y, packedDirection.z};
             const float halfAngle = std::min(std::acos(std::clamp(light.outerConeCos, -1.0f, 1.0f)),
                                              kMaxSpotHalfAngle);
@@ -217,35 +316,56 @@ void PrepareLocalShadows(DiligentBackendState& impl,
             for (std::uint32_t side = 0; side < kPointSides; ++side)
                 map.viewProj[used + side] = LightViewProj(position, kSides[side], tanHalf, range);
         }
-        for (std::uint32_t layer = used; layer < used + sides; ++layer)
+        // The scene reads the layer through the same view squeezed into its
+        // top left corner: x' = s x + (s - 1) w and y' = s y + (1 - s) w.
+        Mat4 corner = Mat4::Identity();
+        float* c = corner.Data();
+        c[0] = scale;
+        c[5] = scale;
+        c[12] = scale - 1.0f;
+        c[13] = 1.0f - scale;
+        for (std::uint32_t layer = used; layer < used + winner.sides; ++layer)
         {
-            const float* m = map.viewProj[layer].Data();
+            map.scale[layer] = scale;
+            const auto read = corner * map.viewProj[layer];
+            const float* m = read.Data();
             for (std::uint32_t column = 0; column < 4u; ++column)
                 lights.shadowMatrices[4u * layer + column] = {
                     m[4u * column], m[4u * column + 1u], m[4u * column + 2u], m[4u * column + 3u]};
+            map.owner[layer] = winner.owner;
+            map.ownerSides[layer] = winner.sides;
         }
-        lights.shadows[candidate.slot] = {static_cast<float>(used),
-                                          static_cast<float>(sides),
-                                          2.0f * tanHalf / size,
-                                          1.0f / size};
-        used += sides;
+        lights.shadows[winner.slot] = {static_cast<float>(used),
+                                       static_cast<float>(winner.sides),
+                                       2.0f * tanHalf / drawn,
+                                       1.0f / size};
+        end = std::max(end, used + winner.sides);
         ++diag.localShadowLightsDrawn;
+        if (scale < 1.0f)
+            diag.localShadowLayersScaled += winner.sides;
     }
-    lights.shadowLayers = used;
+    map.layersThisFrame = taken;
+    lights.shadowLayers = end;
 }
 
 void RenderLocalShadowGraph(DiligentBackendState& impl, const DrawList& list)
 {
     SAGA_PROFILE_BLOCK("Render::LocalShadows");
     auto& lights = impl.localLights;
-    const auto& map = impl.localShadows;
+    auto& map = impl.localShadows;
     if (lights.shadowLayers == 0u)
         return;
 
-    std::vector<ShadowView> views(lights.shadowLayers);
+    std::vector<ShadowView> views;
     for (std::uint32_t layer = 0; layer < lights.shadowLayers; ++layer)
-        views[layer] = {map.viewProj[layer], layer};
+    {
+        if ((map.layersThisFrame >> layer) & 1u)
+            views.push_back({map.viewProj[layer], layer, map.scale[layer]});
+    }
     auto& diag = impl.currentFrameDiagnostics;
+    const bool reuse = impl.quality.applied.localShadows.reuse;
+    if (!reuse)
+        map.cache = {};
     if (!DrawShadowViews(impl,
                          list,
                          map.texture,
@@ -253,7 +373,9 @@ void RenderLocalShadowGraph(DiligentBackendState& impl, const DrawList& list)
                          views,
                          true,
                          "LocalShadows",
-                         diag.localShadowDrawCalls))
+                         diag.localShadowDrawCalls,
+                         reuse ? &map.cache : nullptr,
+                         &diag.localShadowLayersReused))
     {
         LOG_CAT_ERROR(Render, "Submit: local shadow graph was not submitted");
         diag.localShadowLightsDrawn = 0;
@@ -261,7 +383,7 @@ void RenderLocalShadowGraph(DiligentBackendState& impl, const DrawList& list)
         return;
     }
     ++diag.localShadowPassExecuted;
-    diag.localShadowLayersDrawn += lights.shadowLayers;
+    diag.localShadowLayersDrawn += static_cast<std::uint32_t>(views.size());
 }
 
 Gfx::TextureHandle LocalShadowInput(const DiligentBackendState& impl) noexcept

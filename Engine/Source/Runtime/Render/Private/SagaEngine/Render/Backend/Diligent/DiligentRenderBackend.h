@@ -94,6 +94,12 @@ struct RenderFrameDiagnostics
     std::uint32_t localShadowLightsDrawn = 0;
     std::uint32_t localShadowLightsDropped = 0;
     std::uint32_t localShadowLayersDrawn = 0;
+    /// Of those layers, the ones kept as they were drawn the frame before,
+    /// since their light and casters had not changed.
+    std::uint32_t localShadowLayersReused = 0;
+    /// Layers given out this frame at half or a quarter of their size, for
+    /// lights that the view shows small.
+    std::uint32_t localShadowLayersScaled = 0;
     std::uint32_t localShadowDrawCalls = 0;
     std::uint32_t localShadowPassExecuted = 0;
     std::uint32_t localShadowMapCreations = 0;
