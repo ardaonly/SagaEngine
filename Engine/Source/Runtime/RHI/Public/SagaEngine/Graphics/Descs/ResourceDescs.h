@@ -167,6 +167,8 @@ struct PipelineDesc
     CullMode          cullMode         = CullMode::Back;
     bool              frontCounterClockwise = true;
     bool              alphaBlend       = false;
+    /// How alphaBlend mixes the colour into the target.
+    BlendMode blendMode = BlendMode::Alpha;
     /// Depth bias that grows with the triangle's depth slope, applied by the
     /// rasterizer. Shadow casters use it; every other pipeline leaves it 0.
     float             slopeScaledDepthBias = 0.0f;
@@ -205,8 +207,9 @@ struct PipelineDesc
     return desc.computeShader.IsValid() && !desc.vertexShader.IsValid() &&
            !desc.fragmentShader.IsValid() && desc.vertexLayout.empty() &&
            desc.colorTargetCount == 0u && desc.colorFormat == ResourceFormat::Unknown &&
-           desc.depthFormat == ResourceFormat::Unknown && !desc.depthTest &&
-           !desc.depthWrite && !desc.alphaBlend && desc.slopeScaledDepthBias == 0.0f;
+           desc.depthFormat == ResourceFormat::Unknown && !desc.depthTest && !desc.depthWrite &&
+           !desc.alphaBlend && desc.blendMode == BlendMode::Alpha &&
+           desc.slopeScaledDepthBias == 0.0f;
 }
 
 /// Records whether a queried pipeline is a compute pipeline.

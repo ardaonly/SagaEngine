@@ -85,6 +85,11 @@ bool CreateSceneShaders(DiligentBackendState& impl)
            draws.fullscreenVS.IsValid() && draws.skyPS.IsValid();
 }
 
+std::string SceneFogShaderSource(std::uint32_t slot)
+{
+    return FogVolumeSource(slot);
+}
+
 Gfx::ShaderHandle CreateSceneReflectionInputsShader(DiligentBackendState& impl)
 {
     if (!impl.graphics)

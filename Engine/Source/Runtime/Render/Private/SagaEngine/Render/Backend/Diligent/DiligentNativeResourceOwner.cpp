@@ -841,8 +841,11 @@ std::uint64_t DiligentNativeResourceOwner::CreatePipelineForToken(
     {
         auto& rt0 = ci.GraphicsPipeline.BlendDesc.RenderTargets[0];
         rt0.BlendEnable = Diligent::True;
-        rt0.SrcBlend = Diligent::BLEND_FACTOR_SRC_ALPHA;
-        rt0.DestBlend = Diligent::BLEND_FACTOR_INV_SRC_ALPHA;
+        rt0.SrcBlend = desc.blendMode == Gfx::BlendMode::Alpha ? Diligent::BLEND_FACTOR_SRC_ALPHA
+                                                               : Diligent::BLEND_FACTOR_ONE;
+        rt0.DestBlend = desc.blendMode == Gfx::BlendMode::Additive
+                            ? Diligent::BLEND_FACTOR_ONE
+                            : Diligent::BLEND_FACTOR_INV_SRC_ALPHA;
         rt0.BlendOp = Diligent::BLEND_OPERATION_ADD;
         rt0.SrcBlendAlpha = Diligent::BLEND_FACTOR_ONE;
         rt0.DestBlendAlpha = Diligent::BLEND_FACTOR_INV_SRC_ALPHA;

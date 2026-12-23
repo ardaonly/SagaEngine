@@ -258,6 +258,9 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     if (temporalAA.active)
         ambientOcclusion.noiseIndex = temporalAA.noiseIndex;
 
+    // Where each particle was born, before the transparent pass draws them.
+    PrepareParticles(impl, view.particleEmitters, drawCamera);
+
     // ── Passes ──────────────────────────────────────────────────────
     // A map that could not be drawn would hold stale depth.
     if (shadowActive)

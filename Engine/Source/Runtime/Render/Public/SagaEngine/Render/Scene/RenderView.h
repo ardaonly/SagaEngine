@@ -345,6 +345,59 @@ struct DrawItem
     std::uint8_t boneCount    = 0;
 };
 
+// ─── Particles ────────────────────────────────────────────────────────
+
+/// How an emitter's particles land on what is behind them.
+enum class ParticleBlend : std::uint8_t
+{
+    Alpha = 0, ///< Cover it by their alpha, like smoke or dust.
+    Additive,  ///< Add their light to it, like sparks or fire.
+};
+
+/// A source of particles, worked out on the GPU. Each particle is born at
+/// the emitter, flies out in its cone, slows by `drag` and turns by
+/// `acceleration`, and grows from `startSize` to `endSize` while its colour
+/// goes from `startColor` to `endColor` over its life. Where a particle is
+/// follows from `time` alone, so the same time draws the same particles;
+/// only where each one was born is kept on the GPU, so particles stay where
+/// the emitter left them when it moves.
+struct ParticleEmitterData
+{
+    /// Keeps the emitter's particles from frame to frame. Two emitters of a
+    /// view must not share one; 0 is not an emitter.
+    std::uint64_t id = 0;
+    ::SagaEngine::Math::Vec3 position{0.0f, 0.0f, 0.0f};
+    ::SagaEngine::Math::Vec3 direction{0.0f, 1.0f, 0.0f};
+    /// Half the angle of the cone the particles leave in, in radians; 0
+    /// sends every one along `direction`, pi all around.
+    float coneAngle = 0.35f;
+    /// Seconds since the emitter started. Advance it by the frame's time.
+    float time = 0.0f;
+    /// Seconds the emitter makes new particles for; 0 is for ever.
+    float duration = 0.0f;
+    float rate = 20.0f;                ///< Particles born a second.
+    std::uint32_t maxParticles = 256u; ///< Alive at once, 1 to 16384.
+    float lifetime = 2.0f;             ///< Seconds a particle lives.
+    /// How much each particle's life, speed and size may differ, as a share
+    /// of the value, 0 to 1.
+    float variance = 0.25f;
+    float speed = 1.0f; ///< Metres a second at birth.
+    ::SagaEngine::Math::Vec3 acceleration{0.0f, 0.0f, 0.0f};
+    float drag = 0.0f; ///< Share of the speed lost a second.
+    float startSize = 0.2f;
+    float endSize = 0.5f;
+    float startColor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    float endColor[4] = {1.0f, 1.0f, 1.0f, 0.0f};
+    ParticleBlend blend = ParticleBlend::Alpha;
+    /// Lit by the sun and the ambient light; otherwise the colour is the
+    /// light it gives.
+    bool lit = true;
+    /// Its alpha shapes each particle; none draws a soft round spot.
+    ::SagaEngine::Render::TextureHandle texture = static_cast<::SagaEngine::Render::TextureHandle>(
+        0xFFFFFFFFu);
+    std::uint32_t seed = 0u;
+};
+
 // ─── RenderView ───────────────────────────────────────────────────────
 
 /// The draw list + per-view statistics for a single camera.
@@ -353,6 +406,8 @@ struct RenderView
     std::vector<DrawItem> drawItems;
     RenderLightingData lighting{};
     RenderEnvironmentData environment{};
+    /// Drawn after the transparent draws, farthest emitter first.
+    std::vector<ParticleEmitterData> particleEmitters;
 
     /// What the reflection probe and the irradiance volume see, not culled
     /// to the camera; see
@@ -389,6 +444,7 @@ struct RenderView
     {
         drawItems.clear();
         probeDrawItems.clear();
+        particleEmitters.clear();
         debugDraw.reset();
         debugFont.reset();
         lighting = {};

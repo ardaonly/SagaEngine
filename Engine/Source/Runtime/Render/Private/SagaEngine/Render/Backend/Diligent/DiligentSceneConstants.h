@@ -129,6 +129,27 @@ struct GpuInstanceConstants
     GpuFloat4 normalRow2;
 };
 
+/// One particle emitter's constants, the same for its update and its draw
+/// (cbuffer SagaConstants1 of DiligentParticleShaders.inl).
+struct GpuParticleConstants
+{
+    GpuFloat4 position;     ///< xyz, w time
+    GpuFloat4 direction;    ///< xyz, w cone half angle
+    GpuFloat4 timing;       ///< x rate, y slots, z lifetime, w variance
+    GpuFloat4 motion;       ///< x speed, y drag, z start size, w end size
+    GpuFloat4 acceleration; ///< xyz, w lit
+    GpuFloat4 startColor;
+    GpuFloat4 endColor;
+    GpuFloat4 slots; ///< x first slot, y reset, z seed, w duration
+    GpuFloat4 blend; ///< x additive, y has a texture
+    GpuFloat4 cameraRight;
+    GpuFloat4 cameraUp;
+};
+static_assert(sizeof(GpuParticleConstants) == 11 * 16);
+
+/// The most particles one emitter keeps.
+inline constexpr std::uint32_t kSceneMaxParticlesPerEmitter = 16384u;
+
 /// The most draws a scene call draws at once.
 inline constexpr std::uint32_t kSceneInstancesPerDraw = 40u;
 

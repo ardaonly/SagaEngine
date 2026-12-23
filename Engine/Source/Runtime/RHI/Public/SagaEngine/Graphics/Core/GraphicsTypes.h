@@ -105,6 +105,18 @@ enum class CullMode : std::uint8_t
     Front,
 };
 
+/// How a blended pipeline mixes its colour into the target. Alpha takes the
+/// colour by its alpha over what the alpha leaves; Premultiplied takes a
+/// colour already multiplied by its alpha; Additive adds the colour, already
+/// multiplied, to the target. Each lays its alpha over the target's alpha,
+/// so the target keeps how much of it is covered.
+enum class BlendMode : std::uint8_t
+{
+    Alpha = 0,
+    Premultiplied,
+    Additive,
+};
+
 enum class BufferUsage : std::uint8_t
 {
     Vertex = 0,

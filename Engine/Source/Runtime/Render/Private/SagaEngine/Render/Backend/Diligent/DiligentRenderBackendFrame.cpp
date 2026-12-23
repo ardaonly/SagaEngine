@@ -24,6 +24,7 @@ void DiligentRenderBackend::BeginFrame()
     m_Impl->temporalAA.usedThisFrame = false;
     m_Impl->localShadows.drawnThisFrame = false;
     m_Impl->irradiance.drawnThisFrame = false;
+    ++m_Impl->particles.frame;
     auto frame = m_Impl->runtime->BeginFrame(0u);
     if (!frame.token.IsValid())
     {

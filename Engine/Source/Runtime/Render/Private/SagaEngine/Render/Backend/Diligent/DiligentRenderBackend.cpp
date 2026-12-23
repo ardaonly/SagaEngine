@@ -44,6 +44,8 @@ void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettin
         DestroyShadowMap(impl);
     if (!report.applied.localShadows.enabled)
         DestroyLocalShadowMap(impl);
+    if (!report.applied.particles.enabled)
+        DestroyParticleResources(impl);
     if (!report.applied.indirectLight.enabled)
         DestroyIrradianceVolume(impl, false);
     if (!report.applied.depthOfField.enabled)
@@ -186,6 +188,7 @@ void DiligentRenderBackend::Shutdown()
     if (m_Impl->graphics)
     {
         DestroyDepthPrepassResources(*m_Impl);
+        DestroyParticleResources(*m_Impl);
         DestroySceneDrawResources(*m_Impl);
         DestroyShadowPassResources(*m_Impl);
         DestroyShadowMap(*m_Impl);

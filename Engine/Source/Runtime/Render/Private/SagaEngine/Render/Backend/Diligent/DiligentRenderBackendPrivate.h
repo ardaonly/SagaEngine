@@ -235,6 +235,65 @@ struct ShadowPassResources
     bool failed = false;
 };
 
+/// The GPU particles: where each slot's particle was born, in one Rgba32Float
+/// texture of `capacity` slots, 256 across, split among the emitters by
+/// their ids; the compute pass that updates it; and this view's draws,
+/// farthest first. Made the first time a view has emitters.
+struct ParticleResources
+{
+    /// An emitter's run of slots, and the frame that last drew it.
+    struct Allocation
+    {
+        std::uint32_t first = 0;
+        std::uint32_t count = 0;
+        std::uint64_t lastFrame = 0;
+    };
+
+    struct Draw
+    {
+        GpuParticleConstants constants{};
+        Gfx::TextureHandle shape{};
+        float distanceSq = 0.0f;
+    };
+
+    /// A set binds the state, the shape and the fog's grid.
+    struct DrawSet
+    {
+        Gfx::TextureHandle shape{};
+        Gfx::TextureHandle fog{};
+        Gfx::TextureHandle state{};
+        Gfx::BindingSetHandle set{};
+    };
+
+    struct Pipeline
+    {
+        Gfx::ResourceFormat color = Gfx::ResourceFormat::Unknown;
+        Gfx::ResourceFormat depth = Gfx::ResourceFormat::Unknown;
+        bool additive = false;
+        Gfx::PipelineHandle handle{};
+    };
+
+    Gfx::ShaderHandle updateCS{};
+    Gfx::ShaderHandle drawVS{};
+    Gfx::ShaderHandle drawPS{};
+    Gfx::BindingLayoutHandle updateLayout{};
+    Gfx::BindingLayoutHandle drawLayout{};
+    Gfx::PipelineHandle updatePipeline{};
+    Gfx::BindingSetHandle updateSet{};
+    Gfx::SamplerHandle sampler{};
+    Gfx::TextureHandle state{};
+    std::uint32_t capacity = 0;
+    std::unordered_map<std::uint64_t, Allocation> allocations;
+    std::vector<Draw> draws;
+    std::vector<DrawSet> sets;
+    std::vector<Pipeline> pipelines;
+    /// Counts the frames, so an emitter missing from two frames gives its
+    /// slots back.
+    std::uint64_t frame = 0;
+    bool ready = false;
+    bool failed = false;
+};
+
 /// Graphics adapter objects of the depth prepass. Its draws use the scene's
 /// vertex shaders; the six variants are static or skinned, each opaque or
 /// alpha tested, as in the shadow pass, and the opaque pass's batches of
@@ -1085,6 +1144,7 @@ struct DiligentBackendState
     ContactShadowResources contactShadows{};
     LocalLightResources localLights{};
     LocalShadowResources localShadows{};
+    ParticleResources particles{};
     IrradianceVolumeResources irradiance{};
     DepthOfFieldResources depthOfField{};
     MotionBlurResources motionBlur{};
@@ -1384,6 +1444,13 @@ void DestroyLocalLightResources(DiligentBackendState& impl) noexcept;
 /// Destroys the local shadow map.
 void DestroyLocalShadowMap(DiligentBackendState& impl) noexcept;
 
+/// Drops the particle sets that read `texture`, before it is destroyed
+/// (DiligentParticlePass.cpp).
+void ForgetParticleTexture(DiligentBackendState& impl, Gfx::TextureHandle texture) noexcept;
+
+/// Frees the particles' shaders, pipelines, sets and state.
+void DestroyParticleResources(DiligentBackendState& impl) noexcept;
+
 // ─── Depth of field (DiligentDepthOfFieldPass.cpp) ──────────────────────
 
 /// Sets this frame's depth of field from the view's lens and the quality,
@@ -1592,5 +1659,10 @@ void DestroyEnvironmentResources(DiligentBackendState& impl, bool everything) no
 /// HLSL every scene shader starts with: the sky functions, the constants and
 /// the vertex and pixel inputs (DiligentSceneShaders.cpp).
 [[nodiscard]] std::string SceneCommonShaderSource();
+
+/// HLSL of the volumetric fog's reads for a shader that binds the fog's grid
+/// at texture `slot` with its sampler in the next one: ApplyFog and
+/// FogVisibility (DiligentSceneShaders.cpp).
+[[nodiscard]] std::string SceneFogShaderSource(std::uint32_t slot);
 
 } // namespace SagaEngine::Render::Backend

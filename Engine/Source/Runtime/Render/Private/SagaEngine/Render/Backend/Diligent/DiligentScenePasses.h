@@ -243,6 +243,23 @@ void PrepareLocalShadows(DiligentBackendState& impl,
 /// drawn, the lights lose their shadows for the frame.
 void RenderLocalShadowGraph(DiligentBackendState& impl, const DrawList& list);
 
+// ─── Particles (DiligentParticlePass.cpp) ─────────────────────────────
+
+/// Gives this view's particle emitters their slots, nearest to the camera
+/// first within the quality's budget, drops those the camera cannot see,
+/// and updates where each slot's particle was born, as a render graph of its
+/// own. Call once a Submit, before the scene's graph.
+void PrepareParticles(DiligentBackendState& impl,
+                      const std::vector<Scene::ParticleEmitterData>& emitters,
+                      const Scene::Camera& camera);
+
+/// Draws the emitters PrepareParticles readied, farthest first, into the
+/// open render pass of `target`, over its depth without writing it.
+void RecordParticleDraws(DiligentBackendState& impl,
+                         Gfx::GraphicsCommandList& commands,
+                         const SceneTarget& target,
+                         const GpuFrameConstants& frame);
+
 // ─── Scene draws (DiligentSceneDraws.cpp) ───────────────────────────
 
 /// The 76-byte mesh vertex as the scene's vertex shaders read it.

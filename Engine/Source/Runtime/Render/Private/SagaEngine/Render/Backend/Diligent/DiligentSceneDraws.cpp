@@ -1088,6 +1088,7 @@ bool RenderSceneGraph(Impl& impl,
         if (!beginPass(context, false, false))
             return;
         RecordSceneDraws(impl, context.Commands(), list.transparent, target, frame, shadowActive);
+        RecordParticleDraws(impl, context.Commands(), target, frame);
         (void)context.Commands().EndRenderPass();
     });
     // The finished scene is blended into the history before it is tone

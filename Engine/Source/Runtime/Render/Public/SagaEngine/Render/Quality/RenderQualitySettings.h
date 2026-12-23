@@ -220,6 +220,16 @@ struct GeometryQuality
     bool instancing = true;
 };
 
+/// GPU particles: on or off, and the most particles of all the view's
+/// emitters alive at once (1024 to 262144). The emitters nearest the camera
+/// keep their particles first; one past the budget is drawn with what is
+/// left, or not at all.
+struct ParticleQuality
+{
+    bool enabled = true;
+    std::uint32_t budget = 65536;
+};
+
 struct RenderQualitySettings
 {
     RenderQualityPreset preset = RenderQualityPreset::High;
@@ -237,6 +247,7 @@ struct RenderQualitySettings
     ContactShadowQuality contactShadows{};
     VolumetricFogQuality volumetricFog{};
     GeometryQuality geometry{};
+    ParticleQuality particles{};
 };
 
 /// Hard ranges. Values outside them are clamped, never rejected.
@@ -290,6 +301,8 @@ inline constexpr std::uint32_t kMinVolumetricFogSlices = 16;
 inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
 inline constexpr float kMinLodDistanceScale = 0.25f;
 inline constexpr float kMaxLodDistanceScale = 4.0f;
+inline constexpr std::uint32_t kMinParticleBudget = 1024;
+inline constexpr std::uint32_t kMaxParticleBudget = 262144;
 
 /// Fills every group for one level. High matches the game defaults that
 /// shipped before presets existed.
@@ -335,6 +348,7 @@ inline constexpr float kMaxLodDistanceScale = 4.0f;
         settings.volumetricFog.height = 45;
         settings.volumetricFog.slices = 32;
         settings.geometry.lodDistanceScale = 0.5f;
+        settings.particles.budget = 16384;
         break;
     case RenderQualityPreset::Medium:
         settings.shadows.resolution = 1024;
@@ -360,6 +374,7 @@ inline constexpr float kMaxLodDistanceScale = 4.0f;
         settings.volumetricFog.height = 45;
         settings.volumetricFog.slices = 32;
         settings.geometry.lodDistanceScale = 0.75f;
+        settings.particles.budget = 32768;
         break;
     case RenderQualityPreset::High:
         break;
@@ -381,6 +396,7 @@ inline constexpr float kMaxLodDistanceScale = 4.0f;
         settings.contactShadows.steps = 24;
         settings.volumetricFog.slices = 128;
         settings.geometry.lodDistanceScale = 1.5f;
+        settings.particles.budget = 131072;
         break;
     }
     return settings;
@@ -440,6 +456,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kDepthOfFieldClamped = 1u << 16,
     kMotionBlurClamped = 1u << 17,
     kGeometryClamped = 1u << 18,
+    kParticlesClamped = 1u << 19,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -674,6 +691,14 @@ struct RenderQualityReport
     if (clampedLodScale != lodScale)
         adjustments |= kGeometryClamped;
     lodScale = clampedLodScale;
+
+    auto& particleBudget = out.particles.budget;
+    const std::uint32_t clampedBudget = std::clamp(particleBudget,
+                                                   kMinParticleBudget,
+                                                   kMaxParticleBudget);
+    if (clampedBudget != particleBudget)
+        adjustments |= kParticlesClamped;
+    particleBudget = clampedBudget;
     return out;
 }
 

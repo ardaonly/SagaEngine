@@ -62,6 +62,14 @@ struct RenderFrameDiagnostics
     /// in its own draw calls.
     std::uint32_t instancedDrawCalls = 0;
     std::uint32_t instancedDrawItems = 0;
+    /// Particle emitters drawn this frame and their draw calls, the slots
+    /// they drew, emitters left out for a missing id, rate or lifetime or
+    /// past the quality's budget, and the update passes that ran.
+    std::uint32_t particleEmittersDrawn = 0;
+    std::uint32_t particleDrawCalls = 0;
+    std::uint32_t particleSlotsDrawn = 0;
+    std::uint32_t particleEmittersDropped = 0;
+    std::uint32_t particleUpdatePassExecuted = 0;
     std::uint32_t indexedDrawCalls      = 0;
     std::uint32_t nonIndexedDrawCalls   = 0;
     std::uint32_t lastIndexedIndexCount = 0;

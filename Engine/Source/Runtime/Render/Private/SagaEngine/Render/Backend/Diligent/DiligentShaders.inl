@@ -12,6 +12,8 @@
 ///
 /// Variants come from macros instead of copied sources:
 ///   SAGA_SKINNED    — vertex shader applies the bone palette.
+///   SAGA_PARTICLES  — the particles' shaders, which bind their emitter's
+///                     constants in place of the object's.
 ///   SAGA_INSTANCED  — vertex shader reads where each draw is from
 ///                     SagaConstants40 by its instance, SAGA_INSTANCES of
 ///                     them, and leaves the object constants to the pixel
@@ -92,7 +94,7 @@ cbuffer SagaConstants0 // frame
     float4   g_IrradianceGrid;   // xyz probes along each side, w lookup offset (m)
 };
 
-#ifndef SAGA_INSTANCED
+#if !defined(SAGA_INSTANCED) && !defined(SAGA_PARTICLES)
 cbuffer SagaConstants1 // object
 {
     float4x4 g_Model;

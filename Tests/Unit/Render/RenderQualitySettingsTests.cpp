@@ -801,3 +801,38 @@ TEST(RenderQualitySettings, BackendsWithoutQualitySupportSaySo)
     backend.SetQualitySettings(Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra));
     EXPECT_FALSE(backend.QualityReport().supported);
 }
+
+TEST(RenderQualitySettings, ParticleBudgetsGrowWithThePresetAndStayInRange)
+{
+    std::uint32_t last = 0u;
+    for (const auto preset : {RenderQualityPreset::Low,
+                              RenderQualityPreset::Medium,
+                              RenderQualityPreset::High,
+                              RenderQualityPreset::Ultra})
+    {
+        const auto settings = Quality::MakeRenderQualitySettings(preset);
+        EXPECT_TRUE(settings.particles.enabled);
+        EXPECT_GT(settings.particles.budget, last);
+        last = settings.particles.budget;
+    }
+    EXPECT_EQ(Quality::MakeRenderQualitySettings(RenderQualityPreset::High).particles.budget,
+              65536u);
+
+    for (const auto [asked, kept] : {std::pair{0u, Quality::kMinParticleBudget},
+                                     std::pair{100u, Quality::kMinParticleBudget},
+                                     std::pair{4000000u, Quality::kMaxParticleBudget}})
+    {
+        auto settings = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+        settings.particles.budget = asked;
+        std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+        const auto applied = Quality::ClampRenderQualitySettings(settings, {}, adjustments);
+        EXPECT_EQ(applied.particles.budget, kept);
+        EXPECT_NE(adjustments & Quality::kParticlesClamped, 0u);
+    }
+    auto settings = Quality::MakeRenderQualitySettings(RenderQualityPreset::Low);
+    settings.particles.enabled = false;
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    const auto applied = Quality::ClampRenderQualitySettings(settings, {}, adjustments);
+    EXPECT_FALSE(applied.particles.enabled);
+    EXPECT_EQ(adjustments & Quality::kParticlesClamped, 0u);
+}

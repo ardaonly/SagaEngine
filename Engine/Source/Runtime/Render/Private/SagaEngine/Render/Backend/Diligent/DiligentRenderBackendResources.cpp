@@ -263,6 +263,7 @@ void DiligentRenderBackend::DestroyTexture(TextureHandle tex)
     {
         ForgetShadowAlbedo(*m_Impl, it->second.texture);
         ForgetDepthPrepassAlbedo(*m_Impl, it->second.texture);
+        ForgetParticleTexture(*m_Impl, it->second.texture);
         if (m_Impl->graphics)
             m_Impl->graphics->DestroyTexture(it->second.texture);
         m_Impl->textureCache.erase(it);
