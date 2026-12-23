@@ -101,6 +101,9 @@ public:
     /// from the object's ("Player Script", then "Player Script 2"...), so
     /// each script of an object is a new C# file. Empty on success.
     std::string AddNewScript();
+    /// Told the scripts the selected object runs, in its order, whenever
+    /// the selection or the object changes; empty when nothing is selected.
+    void SetObjectScriptsHandler(std::function<void(std::vector<CSharpSourceDocument*>)> handler);
     void SetDetail(InspectorDetail detail);
     [[nodiscard]] InspectorDetail GetDetail() const noexcept;
 

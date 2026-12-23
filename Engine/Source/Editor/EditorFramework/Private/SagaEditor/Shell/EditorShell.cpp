@@ -748,6 +748,9 @@ void EditorShell::RegisterDefaultPanels()
     });
     // The blocks' "+ New script" gives the selected object another C# file.
     codeBoxPanel->SetOnNewScript([inspectorPanel] { return inspectorPanel->AddNewScript(); });
+    // The selected object's scripts are listed above its blocks.
+    inspectorPanel->SetObjectScriptsHandler([codeBoxPanel](std::vector<CSharpSourceDocument*> scripts)
+    { codeBoxPanel->SetObjectScripts(std::move(scripts)); });
     // The link under a behavior's settings opens its C# at the setting's line.
     inspectorPanel->SetOpenScriptLineHandler([this, codeBoxPanel](CSharpSourceDocument& script, std::uint32_t line)
     {

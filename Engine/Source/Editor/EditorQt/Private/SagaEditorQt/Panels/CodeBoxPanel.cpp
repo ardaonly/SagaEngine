@@ -465,6 +465,41 @@ struct CodeBoxPanel::Impl
     EditorDocumentWorkspace::ChangeSubscription workspaceSubscription =
         EditorDocumentWorkspace::InvalidChangeSubscription;
     CSharpSourceDocument* document = nullptr;
+    /// The selected object's scripts, listed above its blocks.
+    std::vector<CSharpSourceDocument*> objectScripts;
+
+    void ShowObjectScripts()
+    {
+        std::vector<std::string> names;
+        int current = -1;
+        // A script taken out of the project since is no longer listed.
+        if (workspace)
+            std::erase_if(objectScripts, [this](CSharpSourceDocument* listed)
+            {
+                return std::none_of(workspace->Scripts().begin(), workspace->Scripts().end(),
+                    [listed](const auto& script) { return script.get() == listed; });
+            });
+        else objectScripts.clear();
+        for (std::size_t index = 0; index < objectScripts.size(); ++index)
+        {
+            names.push_back(objectScripts[index]->Snapshot().canonicalSourcePath.stem().string());
+            if (objectScripts[index] == document) current = static_cast<int>(index);
+        }
+        // One script needs no list, unless the open C# is not the object's.
+        if (names.size() < 2 && current == 0) names.clear();
+        blockCanvas->SetObjectScripts(std::move(names), current, [this](std::size_t index)
+        {
+            if (index >= objectScripts.size() || !workspace) return;
+            for (const auto& script : workspace->Scripts())
+                if (script.get() == objectScripts[index])
+                {
+                    AttachDocument(script.get());
+                    RefreshWorkspace();
+                    ShowObjectScripts();
+                    return;
+                }
+        });
+    }
     CSharpSourceDocument::ChangeSubscription documentSubscription =
         CSharpSourceDocument::InvalidChangeSubscription;
     bool synchronizing = false;
@@ -1936,6 +1971,7 @@ void CodeBoxPanel::OpenScript(const CSharpSourceDocument& document)
         // RefreshWorkspace keeps the attached document selected.
         impl_->AttachDocument(script.get());
         impl_->RefreshWorkspace();
+        impl_->ShowObjectScripts();
         return;
     }
 }
@@ -1997,6 +2033,11 @@ void CodeBoxPanel::SetOpenPackages(std::function<void()> open) { impl_->blockCan
 void CodeBoxPanel::SetOnNewScript(std::function<std::string()> newScript)
 {
     impl_->blockCanvas->SetNewScriptHandler(std::move(newScript));
+}
+void CodeBoxPanel::SetObjectScripts(std::vector<CSharpSourceDocument*> scripts)
+{
+    impl_->objectScripts = std::move(scripts);
+    impl_->ShowObjectScripts();
 }
 
 void CodeBoxPanel::SetOnBlockDepthChosen(std::function<void(const std::string&)> chosen)

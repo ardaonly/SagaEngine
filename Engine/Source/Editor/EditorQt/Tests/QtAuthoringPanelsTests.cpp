@@ -824,6 +824,9 @@ TEST(QtAuthoringPanelsTests, NewScriptGivesTheObjectAnotherCSharpFileEachTime)
     inspector.SetSelectionManager(&selection);
     inspector.SetUndoRedoStack(&journal);
     inspector.OnInit();
+    std::vector<std::vector<SagaEditor::CSharpSourceDocument*>> told;
+    inspector.SetObjectScriptsHandler([&told](std::vector<SagaEditor::CSharpSourceDocument*> scripts)
+    { told.push_back(std::move(scripts)); });
     EXPECT_NE(inspector.AddNewScript(), "") << "a new script needs an object";
     selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
     ASSERT_EQ(inspector.AddNewScript(), "");
@@ -840,6 +843,8 @@ TEST(QtAuthoringPanelsTests, NewScriptGivesTheObjectAnotherCSharpFileEachTime)
     EXPECT_EQ(std::count_if(door->components.begin(), door->components.end(),
                   [](const auto& component) { return component.type == "BehaviorAttachment"; }), 2)
         << "the object runs both scripts";
+    ASSERT_FALSE(told.empty());
+    EXPECT_EQ(told.back().size(), 2u) << "the blocks are told both scripts, to list them";
     inspector.OnShutdown();
 }
 

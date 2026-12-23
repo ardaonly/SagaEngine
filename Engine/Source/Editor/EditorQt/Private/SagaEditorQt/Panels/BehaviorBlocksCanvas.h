@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 class QComboBox;
 class QFrame;
@@ -128,6 +129,10 @@ public:
     /// "+ New script": gives the object another script, a C# file of its
     /// own. Returns why it could not, or empty. No handler, no button.
     void SetNewScriptHandler(std::function<std::string()> handler);
+    /// The scripts of the selected object, shown above the blocks: picking
+    /// one opens it. The open one is marked; with none, nothing is shown.
+    void SetObjectScripts(std::vector<std::string> names, int current,
+        std::function<void(std::size_t)> open);
     /// Whether a chosen measure in the side list opens its value panel.
     void SetValuePanelEnabled(bool enabled);
     /// A 2D scene: the angle dial is drawn as on the screen, not from above.
@@ -198,6 +203,10 @@ private:
     void FollowEventPicker();
     std::function<void()> openPackages_;
     std::function<std::string()> newScript_;
+    std::vector<std::string> objectScripts_;
+    int currentObjectScript_ = -1;
+    std::function<void(std::size_t)> openObjectScript_;
+    void BuildObjectScripts();
     QWidget* paletteColumn_ = nullptr;
     QLabel* paletteTitle_ = nullptr;
     QWidget* categoryList_ = nullptr;

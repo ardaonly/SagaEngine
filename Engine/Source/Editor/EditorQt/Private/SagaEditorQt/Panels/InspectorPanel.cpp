@@ -388,6 +388,8 @@ struct InspectorPanel::Impl
         EditorDocumentWorkspace::InvalidChangeSubscription;
     UndoRedoStack* journal = nullptr;
     std::function<void(CSharpSourceDocument&)> openScript;
+    std::function<void(std::vector<CSharpSourceDocument*>)> objectScripts;
+    std::vector<CSharpSourceDocument*> lastObjectScripts;
     std::function<void(CSharpSourceDocument&, std::uint32_t)> openScriptLine;
     std::function<void(CSharpSourceDocument&, const std::string&)> findReferences;
     SelectionSubscription selectionSubscription = kInvalidSelectionSubscription;
@@ -1837,6 +1839,32 @@ struct InspectorPanel::Impl
 
     void RebuildSceneEntity(SelectableId selected)
     {
+        RebuildSceneEntityForm(selected);
+        TellObjectScripts(selected);
+    }
+
+    /// The scripts the selected object runs, for the blocks to list.
+    void TellObjectScripts(SelectableId selected)
+    {
+        if (!objectScripts) return;
+        std::vector<CSharpSourceDocument*> scripts;
+        if (const auto* entity = ResolveEntity(selected))
+            for (const auto& component : entity->components)
+            {
+                if (component.type != "BehaviorAttachment") continue;
+                const auto moduleId = ParseComponent(component).value(QStringLiteral("behaviorModuleId"))
+                                          .toString().toStdString();
+                auto* script = FindBehaviorScript(moduleId);
+                if (script && std::find(scripts.begin(), scripts.end(), script) == scripts.end())
+                    scripts.push_back(script);
+            }
+        if (scripts == lastObjectScripts) return;
+        lastObjectScripts = scripts;
+        objectScripts(std::move(scripts));
+    }
+
+    void RebuildSceneEntityForm(SelectableId selected)
+    {
         if (UpdateSceneEntityInPlace(selected)) return;
         ClearSceneForm();
         const auto* entity = ResolveEntity(selected);
@@ -2070,6 +2098,13 @@ std::string InspectorPanel::AddBehavior(std::string_view typedName)
 std::string InspectorPanel::AddNewScript()
 {
     return m_impl->AddNewScript();
+}
+
+void InspectorPanel::SetObjectScriptsHandler(std::function<void(std::vector<CSharpSourceDocument*>)> handler)
+{
+    m_impl->objectScripts = std::move(handler);
+    m_impl->lastObjectScripts.clear();
+    m_impl->TellObjectScripts(m_impl->selectionMgr ? m_impl->selectionMgr->GetPrimary() : kInvalidSelectableId);
 }
 
 void InspectorPanel::SetDetail(InspectorDetail detail)

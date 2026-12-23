@@ -2897,6 +2897,57 @@ void BehaviorBlocksCanvas::SetCodePlacement(BlockCodePlacement placement)
     }
 }
 
+void BehaviorBlocksCanvas::SetObjectScripts(std::vector<std::string> names, int current,
+    std::function<void(std::size_t)> open)
+{
+    if (names == objectScripts_ && current == currentObjectScript_)
+    {
+        openObjectScript_ = std::move(open);
+        return;
+    }
+    objectScripts_ = std::move(names);
+    currentObjectScript_ = current;
+    openObjectScript_ = std::move(open);
+    Rebuild();
+}
+
+void BehaviorBlocksCanvas::BuildObjectScripts()
+{
+    // One row of the object's scripts, each a C# file of its own: the one
+    // shown is marked, a click opens another.
+    if (objectScripts_.empty()) return;
+    const auto chrome = ChromeFor(theme_);
+    auto* row = new QWidget(events_);
+    row->setObjectName(QStringLiteral("saga.blocks.object-scripts"));
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 4);
+    layout->setSpacing(6);
+    auto* heading = new QLabel(QStringLiteral("SCRIPTS"), row);
+    heading->setObjectName(QStringLiteral("SagaBlocksMuted"));
+    layout->addWidget(heading);
+    for (std::size_t index = 0; index < objectScripts_.size(); ++index)
+    {
+        auto* chip = new QToolButton(row);
+        chip->setObjectName(QString::fromStdString("saga.blocks.object-script." + std::to_string(index)));
+        chip->setText(ReadableName(objectScripts_[index]));
+        chip->setToolTip(QStringLiteral("In C#: %1.cs").arg(QString::fromStdString(objectScripts_[index])));
+        chip->setCheckable(true);
+        chip->setChecked(static_cast<int>(index) == currentObjectScript_);
+        chip->setFont(SansFont(12, chip->isChecked() ? 700 : 500));
+        chip->setStyleSheet(QStringLiteral("QToolButton { color: %1; background: transparent; border: 1px solid %2;"
+            " padding: 3px 9px; } QToolButton:checked { color: %3; border-color: %3; }")
+            .arg(chrome.muted.name(), chrome.panel.name(), chrome.text.name()));
+        QObject::connect(chip, &QToolButton::clicked, this, [this, index]
+        {
+            // Opening the script draws this canvas again.
+            QTimer::singleShot(0, this, [this, index] { if (openObjectScript_) openObjectScript_(index); });
+        });
+        layout->addWidget(chip);
+    }
+    layout->addStretch(1);
+    eventsLayout_->addWidget(row);
+}
+
 void BehaviorBlocksCanvas::SetNewScriptHandler(std::function<std::string()> handler)
 {
     newScript_ = std::move(handler);
@@ -3041,6 +3092,7 @@ void BehaviorBlocksCanvas::Rebuild()
     FillEventPicker();
     ClearLayout(eventsLayout_);
     const auto chrome = ChromeFor(theme_);
+    BuildObjectScripts();
     for (const auto& type : projection_.behaviors)
     {
         const bool words = !ShowsCode();

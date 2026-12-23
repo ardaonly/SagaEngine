@@ -515,6 +515,33 @@ TEST(BehaviorBlocksCanvasTests, NewScriptAsksForAnotherScriptAndSaysWhyNot)
               QStringLiteral("Select an object in an open scene first."));
 }
 
+TEST(BehaviorBlocksCanvasTests, TheObjectsScriptsAreListedAboveItsBlocks)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetSource(QStringLiteral("Door.cs"), QString::fromLatin1(kSource));
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.show();
+    QApplication::processEvents();
+    EXPECT_EQ(Find<QWidget>(canvas, QStringLiteral("saga.blocks.object-scripts")), nullptr);
+
+    std::vector<std::size_t> opened;
+    canvas.SetObjectScripts({"Door", "DoorScript2"}, 0, [&](std::size_t index) { opened.push_back(index); });
+    auto* first = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.object-script.0"));
+    auto* second = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.object-script.1"));
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    EXPECT_TRUE(first->isChecked()) << "the open script is marked";
+    EXPECT_FALSE(second->isChecked());
+    EXPECT_EQ(second->text(), QStringLiteral("Door Script 2"));
+    second->click();
+    QApplication::processEvents();
+    EXPECT_EQ(opened, (std::vector<std::size_t>{1}));
+
+    canvas.SetObjectScripts({}, -1, {});
+    EXPECT_EQ(Find<QWidget>(canvas, QStringLiteral("saga.blocks.object-scripts")), nullptr);
+}
+
 TEST(BehaviorBlocksCanvasTests, WorkModeDepthAndCodePlacementShapeTheCanvas)
 {
     (void)Application();

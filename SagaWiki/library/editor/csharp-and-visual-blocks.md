@@ -41,7 +41,8 @@ uses.
 Each script is a new C# file named after the object (`Door Script` makes
 `DoorScript.cs`, the next one `DoorScript2.cs`), attached the same way and opened
 in the blocks. So two "When the game starts" stacks can live in two files and
-never get in each other's way.
+never get in each other's way. Above the blocks, `SCRIPTS` lists every script
+the selected object runs, the open one marked; clicking another opens it.
 
 Inspector > Add Component > New Behavior... asks for a name, turns it into a
 class name (`door opener` becomes `DoorOpener`; accented letters lose their

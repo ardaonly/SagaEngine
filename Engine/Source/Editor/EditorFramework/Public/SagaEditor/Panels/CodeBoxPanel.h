@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace SagaEditor
 {
@@ -89,6 +90,9 @@ public:
     /// What the blocks' "+ New script" does: gives the selected object
     /// another script and opens it. Returns why it could not, or empty.
     void SetOnNewScript(std::function<std::string()> newScript);
+    /// The scripts the selected object runs, listed above its blocks so
+    /// a click opens another one. Empty hides the list.
+    void SetObjectScripts(std::vector<CSharpSourceDocument*> scripts);
     /// Whether a chosen turn, distance or time in Quick's blocks opens its panel.
     void SetBlockValuePanel(bool shown);
     /// The open scene is 2D: a turn is drawn as on the screen, not from above.
