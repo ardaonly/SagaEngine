@@ -4,6 +4,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <string>
 #include <utility>
@@ -229,6 +230,25 @@ std::vector<std::string> BehaviorIdsDeclaredIn(std::string_view source)
         if (auto id = BehaviorIdFromClassName(fullName); !id.empty())
             ids.push_back(std::move(id));
     }
+    return ids;
+}
+
+std::vector<std::string> BehaviorIdsOfScript(std::string_view source, std::string_view fileStem)
+{
+    std::vector<std::string> ids;
+    const auto add = [&ids](std::string id)
+    {
+        if (!id.empty() && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(std::move(id));
+    };
+    constexpr std::string_view kAttribute = "SagaBehaviorModule(\"";
+    for (auto at = source.find(kAttribute); at != std::string_view::npos; at = source.find(kAttribute, at + 1))
+    {
+        const auto start = at + kAttribute.size();
+        const auto end = source.find('"', start);
+        if (end != std::string_view::npos) add(std::string(source.substr(start, end - start)));
+    }
+    for (auto& id : BehaviorIdsDeclaredIn(source)) add(std::move(id));
+    add(BehaviorIdFromClassName(fileStem));
     return ids;
 }
 

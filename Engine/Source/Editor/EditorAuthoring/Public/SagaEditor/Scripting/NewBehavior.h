@@ -37,6 +37,12 @@ struct NewBehaviorPlan
 /// when no [SagaBehaviorModule] attribute is given. Comments are skipped.
 [[nodiscard]] std::vector<std::string> BehaviorIdsDeclaredIn(std::string_view source);
 
+/// Every behavior id a C# file answers to: those its [SagaBehaviorModule]
+/// attributes name, those its SagaBehavior classes get without one, and the
+/// one New Behavior gives a file of its name. A BehaviorAttachment runs the
+/// file when its behaviorModuleId is one of them. No id is listed twice.
+[[nodiscard]] std::vector<std::string> BehaviorIdsOfScript(std::string_view source, std::string_view fileStem);
+
 /// Empty className when the typed text has no usable name.
 [[nodiscard]] NewBehaviorPlan PlanNewBehavior(std::string_view typed, std::string_view entityId);
 

@@ -7,6 +7,7 @@
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Documents/SourceDocumentTransaction.h"
 #include "SagaEditor/Scripting/CSharpOutline.h"
+#include "SagaEditor/Scripting/NewBehavior.h"
 #include "SagaEditor/Scripting/ScriptAnalysisCoordinator.h"
 #include "SagaEditor/Scripting/ScriptProjectionSession.h"
 #include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
@@ -406,6 +407,13 @@ struct CodeBoxPanel::Impl
     QLineEdit* symbolFilter = nullptr;
     QListWidget* symbolList = nullptr;
     QTimer* symbolTimer = nullptr;
+    /// Under the Symbols, the file's source card from the editor design:
+    /// what it is, how many objects in the scene run it, Find references.
+    QLabel* sourceKind = nullptr;
+    QLabel* sourceUsers = nullptr;
+    QPushButton* sourceReferences = nullptr;
+    std::string sourceType; ///< The file's first type, which Find references looks for.
+    std::function<void(const std::string&)> findReferencesOf;
     QListWidget* diagnostics = nullptr;
     QListWidget* languageResults = nullptr;
     QLabel* languageResultTitle = nullptr;
@@ -607,6 +615,7 @@ struct CodeBoxPanel::Impl
         symbolList->setMouseTracking(true);
         symbolList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         symbolsLayout->addWidget(symbolList, 1);
+        BuildSourceCard(symbolsLayout);
         symbols->setVisible(false);
         codeRowLayout->addWidget(symbols);
         codeRowLayout->addWidget(editor, 1);
@@ -1145,10 +1154,78 @@ struct CodeBoxPanel::Impl
         if (appearing || (shown && symbolList->count() == 0)) ReadSymbols();
     }
 
+    void BuildSourceCard(QVBoxLayout* column)
+    {
+        auto* card = new QWidget(symbols);
+        card->setObjectName(QStringLiteral("CodeBoxSource"));
+        card->setAttribute(Qt::WA_StyledBackground, true);
+        auto* rows = new QVBoxLayout(card);
+        rows->setContentsMargins(12, 10, 12, 12);
+        rows->setSpacing(4);
+        rows->addWidget(MakeKickerLabel(QStringLiteral("Source"), card));
+        sourceKind = new QLabel(QStringLiteral("C#  /  Project"), card);
+        sourceKind->setObjectName(QStringLiteral("CodeBoxSourceKind"));
+        rows->addWidget(sourceKind);
+        sourceUsers = new QLabel(card);
+        sourceUsers->setObjectName(QStringLiteral("CodeBoxSourceUsers"));
+        SetStyleRole(sourceUsers, "muted");
+        sourceUsers->setWordWrap(true);
+        rows->addWidget(sourceUsers);
+        rows->addSpacing(4);
+        sourceReferences = new QPushButton(QStringLiteral("Find references"), card);
+        sourceReferences->setObjectName(QStringLiteral("CodeBoxSourceFindReferences"));
+        sourceReferences->setIcon(MakeEditorIcon(EditorIcon::Search, EditorIconSurface::Theme, EditorIconColor::Mono));
+        rows->addWidget(sourceReferences);
+        column->addWidget(card);
+        QObject::connect(sourceReferences, &QPushButton::clicked, card, [this]
+        { if (findReferencesOf && !sourceType.empty()) findReferencesOf(sourceType); });
+    }
+
+    /// The objects in the open scene that run this file, by name.
+    [[nodiscard]] QStringList ObjectsRunningScript() const
+    {
+        QStringList names;
+        const auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+        if (!scene || !document) return names;
+        const auto ids = BehaviorIdsOfScript(editor->toPlainText().toStdString(),
+                                             document->Snapshot().canonicalSourcePath.stem().string());
+        for (const auto& entity : scene->Entities())
+            for (const auto& component : entity.components)
+            {
+                if (component.type != "BehaviorAttachment") continue;
+                const auto moduleId = QJsonDocument::fromJson(QByteArray::fromStdString(component.canonicalProperties))
+                                          .object().value(QStringLiteral("behaviorModuleId")).toString().toStdString();
+                if (std::find(ids.begin(), ids.end(), moduleId) == ids.end()) continue;
+                names << QString::fromStdString(entity.name.empty() ? entity.entityId : entity.name);
+                break;
+            }
+        return names;
+    }
+
+    void ShowSource(const std::vector<CSharpSymbol>& outline)
+    {
+        sourceType.clear();
+        for (const auto& symbol : outline)
+            if (symbol.kind == CSharpSymbolKind::Type)
+            {
+                sourceType = symbol.name;
+                break;
+            }
+        sourceReferences->setEnabled(!sourceType.empty());
+        const auto names = ObjectsRunningScript();
+        const bool scene = workspace && workspace->ActiveScene();
+        sourceUsers->setText(!scene ? QStringLiteral("Open a scene to see which objects run it.")
+                             : names.isEmpty() ? QStringLiteral("No object in this scene runs it.")
+                             : names.size() == 1 ? QStringLiteral("Attached to 1 object")
+                                                 : QStringLiteral("Attached to %1 objects").arg(names.size()));
+        sourceUsers->setToolTip(names.join('\n'));
+    }
+
     void ReadSymbols()
     {
         if (!technical || !document) { symbolList->clear(); return; }
         const auto outline = ReadCSharpOutline(editor->toPlainText().toStdString());
+        ShowSource(outline);
         const QSignalBlocker blocker(symbolList);
         symbolList->clear();
         for (const auto& symbol : outline)
@@ -1819,7 +1896,10 @@ struct CodeBoxPanel::Impl
     }
 };
 
-CodeBoxPanel::CodeBoxPanel() : impl_(std::make_unique<Impl>()) {}
+CodeBoxPanel::CodeBoxPanel() : impl_(std::make_unique<Impl>())
+{
+    impl_->findReferencesOf = [this](const std::string& symbol) { (void)FindReferences(symbol); };
+}
 CodeBoxPanel::~CodeBoxPanel()
 { impl_->StopAndWait(); impl_->DetachLanguageSession(); impl_->DetachProjectionSession(); impl_->DetachWorkspace(); }
 PanelId CodeBoxPanel::GetPanelId() const { return "saga.panel.code_box"; }

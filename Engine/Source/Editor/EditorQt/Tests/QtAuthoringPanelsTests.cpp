@@ -2810,6 +2810,61 @@ TEST(QtAuthoringPanelsTests, FullControlsCodeBoxTabPutsTheCodeInTheMiddle)
     EXPECT_EQ(codeDock->widget(), code);
 }
 
+TEST(QtAuthoringPanelsTests, FullControlsSourceCardCountsTheObjectsThatRunTheScript)
+{
+    (void)Application();
+    Fixture fixture;
+    // The door runs the script by its class and the root by its file name.
+    const std::string behavior = R"(,{"type":"BehaviorAttachment","attachmentId":"attachment://%1","behaviorModuleId":"%2","instanceConfiguration":{},"requiredCapabilities":[],"enabled":true})";
+    const auto attach = [&](const std::string& entity, const std::string& module)
+    {
+        auto text = behavior;
+        text.replace(text.find("%1"), 2, entity);
+        text.replace(text.find("%2"), 2, module);
+        return text;
+    };
+    const std::string transform = R"({"type":"Transform","position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]})";
+    Write(fixture.root / "Scene.sagascene",
+        R"({"schemaVersion":1,"sceneId":"main","entities":[{"entityId":"root","name":"Root","components":[)" + transform +
+        attach("root/door", "behavior://project/door") +
+        R"(]},{"entityId":"door","parentEntityId":"root","name":"Door","components":[)" + transform +
+        attach("door/opening-door", "behavior://project/opening-door") +
+        R"(]},{"entityId":"lamp","name":"Lamp","components":[)" + transform + R"(]}]})");
+    Write(fixture.root / "Scripts/Door.cs",
+        "using SagaEngine.Scripting;\n\npublic sealed class OpeningDoor : SagaBehavior\n{\n}\n");
+    ASSERT_TRUE(fixture.workspace.OpenProject(fixture.root));
+    ASSERT_NE(fixture.workspace.ActiveScene(), nullptr);
+    ASSERT_EQ(fixture.workspace.Scripts().size(), 1U);
+
+    SagaEditor::CodeBoxPanel codeBox;
+    codeBox.SetDocumentWorkspace(&fixture.workspace);
+    codeBox.OnInit();
+    codeBox.SetWorkModePresentation("code", "low", true);
+    codeBox.OpenScript(*fixture.workspace.Scripts().front());
+    auto* widget = codeBox.Widget();
+    widget->resize(900, 480);
+    widget->show();
+    QApplication::processEvents();
+    auto* card = widget->findChild<QWidget*>(QStringLiteral("CodeBoxSource"));
+    auto* kind = widget->findChild<QLabel*>(QStringLiteral("CodeBoxSourceKind"));
+    auto* users = widget->findChild<QLabel*>(QStringLiteral("CodeBoxSourceUsers"));
+    auto* references = widget->findChild<QPushButton*>(QStringLiteral("CodeBoxSourceFindReferences"));
+    auto* editor = widget->findChild<QPlainTextEdit*>(QStringLiteral("CodeBoxCSharpEditor"));
+    ASSERT_TRUE(card && kind && users && references && editor);
+    EXPECT_TRUE(card->isVisible()) << "Full Control shows it under the Symbols";
+    EXPECT_EQ(kind->text(), QStringLiteral("C#  /  Project"));
+    EXPECT_EQ(users->text(), QStringLiteral("Attached to 2 objects"));
+    EXPECT_TRUE(users->toolTip().contains(QStringLiteral("Door")));
+    EXPECT_TRUE(users->toolTip().contains(QStringLiteral("Root")));
+    EXPECT_FALSE(users->toolTip().contains(QStringLiteral("Lamp")));
+
+    ASSERT_TRUE(references->isEnabled());
+    references->click();
+    QApplication::processEvents();
+    EXPECT_EQ(editor->textCursor().blockNumber(), 2) << "the class it looks for";
+    codeBox.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
 {
     (void)Application();

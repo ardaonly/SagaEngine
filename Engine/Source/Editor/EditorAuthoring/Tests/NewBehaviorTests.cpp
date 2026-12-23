@@ -76,3 +76,16 @@ TEST(NewBehaviorTests, BehaviorIdsDeclaredInASourceFileIncludeTheNamespace)
               std::vector<std::string>{"behavior://project/lift"});
     EXPECT_TRUE(BehaviorIdsDeclaredIn("public class Plain {}").empty());
 }
+
+// The Code Box counts the objects a script runs on, whichever way the
+// scene names it.
+TEST(NewBehaviorTests, AScriptAnswersToItsAttributeItsClassesAndItsFileName)
+{
+    const std::string source =
+        "[SagaBehaviorModule(\"behavior://project/lift-v2\")]\n"
+        "public sealed class OpeningDoor : SagaBehavior\n{\n}\n";
+    EXPECT_EQ(BehaviorIdsOfScript(source, "OpeningDoor"),
+              (std::vector<std::string>{"behavior://project/lift-v2", "behavior://project/opening-door"}));
+    EXPECT_EQ(BehaviorIdsOfScript("public class Plain {}", "Helpers"),
+              std::vector<std::string>{"behavior://project/helpers"});
+}
