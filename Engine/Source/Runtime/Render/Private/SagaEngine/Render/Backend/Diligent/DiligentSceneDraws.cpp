@@ -32,8 +32,9 @@ constexpr std::uint32_t kFirstTextureSlot = 3u;
 
 /// The material's own textures come first and may be missing: the adapter
 /// binds its white texture in their place. The shadow map, the environment
-/// cubes, the two visibilities, the fog's grid and the local lights with
-/// their clusters are always bound, as real maps or fallbacks. The
+/// cubes, the two visibilities, the fog's grid, the local lights with their
+/// clusters and the decals' pictures are always bound, as real maps or
+/// fallbacks. The
 /// visibilities and the lights are read texel by texel, without a sampler.
 constexpr std::size_t kMaterialTextureCount = 4u;
 constexpr std::size_t kShadowInput = 4u;
@@ -44,7 +45,9 @@ constexpr std::size_t kLocalLightDataInput = 12u;
 constexpr std::size_t kLocalLightClusterInput = 13u;
 constexpr std::size_t kLocalShadowInput = 14u;
 constexpr std::size_t kIrradianceInput = 15u; // red, green and blue
-static_assert(kIrradianceInput + 3u == kSceneTextureCount);
+constexpr std::size_t kDecalPictureInput = 18u;
+static_assert(kIrradianceInput + 3u == kDecalPictureInput &&
+              kDecalPictureInput + 1u == kSceneTextureCount);
 
 [[nodiscard]] constexpr bool ReadWithoutSampler(std::size_t input) noexcept
 {
@@ -62,14 +65,14 @@ constexpr std::uint32_t kSkyFogSamplerSlot = 2u;
 }
 
 // Last frame's bones follow the textures; the skinned motion vertex shader
-// reads them as SagaConstants39.
+// reads them as SagaConstants41.
 constexpr std::uint32_t kPrevBonesSlot = TextureSlot(kSceneTextureCount);
-static_assert(kPrevBonesSlot == 39u);
+static_assert(kPrevBonesSlot == 41u);
 
 // A batch's instances come next; the instanced vertex shaders read them as
-// SagaConstants40.
+// SagaConstants42.
 constexpr std::uint32_t kInstancesSlot = kPrevBonesSlot + 1u;
-static_assert(kInstancesSlot == 40u);
+static_assert(kInstancesSlot == 42u);
 static_assert(sizeof(GpuInstanceBatch) <= Gfx::kMaxGraphicsInlineConstantBytes);
 
 /// Which of SceneDrawResources::layouts, and of a material's sets, a draw
@@ -275,6 +278,7 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
                                                        : impl.sceneDraws.shadowFallback;
     const auto irradiance = IrradianceVolumeInputs(impl);
     std::copy(irradiance.begin(), irradiance.end(), inputs.begin() + kIrradianceInput);
+    inputs[kDecalPictureInput] = DecalPictureInput(impl);
     return std::all_of(inputs.begin() + kShadowInput,
                        inputs.end(),
                        [](const Gfx::TextureHandle& t) { return t.IsValid(); });
@@ -499,9 +503,12 @@ GpuObjectConstants SceneObjectConstants(const DrawRecord& record, bool sampleSha
     object.material = F4(mat.metallic, mat.roughness, mat.normalScale, mat.alphaCutoff);
     if (mat.shadingModel == OpaqueShadingModel::LitPBR)
         object.clearCoat = F4(mat.clearCoat, mat.clearCoatRoughness, 0.0f, 0.0f);
-    const std::uint32_t bits = TextureBits(mat) | (IsLit(mat.shadingModel) && mat.receivesShadows
-                                                       ? kObjectReceivesLocalShadows
-                                                       : 0u);
+    const bool decals = mat.receivesDecals && mat.renderQueue < MaterialRenderQueue::Transparent;
+    const std::uint32_t bits = TextureBits(mat) |
+                               (IsLit(mat.shadingModel) && mat.receivesShadows
+                                    ? kObjectReceivesLocalShadows
+                                    : 0u) |
+                               (decals ? kObjectReceivesDecals : 0u);
     object.flags = F4(ShadingModelId(mat.shadingModel),
                       sampleShadows ? 1.0f : 0.0f,
                       static_cast<float>(mat.renderQueue),
@@ -630,12 +637,23 @@ bool CreateSceneDrawResources(Impl& impl)
     noFog.usage = Gfx::TextureUsageFlags::Storage | Gfx::TextureUsageFlags::Sampled;
     draws.volumetricFogFallback = gfx.CreateTexture(noFog);
 
+    // Bound only while no decal has a picture, so nothing reads it; a
+    // texture array with data cannot be made, and one that is never written
+    // must be one that could be.
+    Gfx::TextureDesc noDecals{};
+    noDecals.debugName = "DecalPictureFallback";
+    noDecals.dimension = Gfx::TextureDimension::Texture2DArray;
+    noDecals.format = Gfx::ResourceFormat::Rgba8Unorm;
+    noDecals.usage = Gfx::TextureUsageFlags::RenderTarget | Gfx::TextureUsageFlags::Sampled;
+    draws.decalFallback = gfx.CreateTexture(noDecals);
+
     const bool ok = draws.layouts[0].IsValid() && draws.layouts[1].IsValid() &&
                     draws.layouts[2].IsValid() && draws.layouts[3].IsValid() &&
                     draws.skyLayout.IsValid() && draws.materialSampler.IsValid() &&
                     draws.shadowSampler.IsValid() && draws.environmentSampler.IsValid() &&
                     draws.shadowFallback.IsValid() && draws.ambientOcclusionFallback.IsValid() &&
-                    draws.contactShadowFallback.IsValid() && draws.volumetricFogFallback.IsValid();
+                    draws.contactShadowFallback.IsValid() &&
+                    draws.volumetricFogFallback.IsValid() && draws.decalFallback.IsValid();
     if (!ok)
     {
         LOG_CAT_ERROR(Render, "Scene draws: failed to create layouts, samplers or fallbacks");
@@ -690,7 +708,8 @@ void DestroySceneDrawResources(Impl& impl) noexcept
         for (const auto texture : {draws.shadowFallback,
                                    draws.ambientOcclusionFallback,
                                    draws.contactShadowFallback,
-                                   draws.volumetricFogFallback})
+                                   draws.volumetricFogFallback,
+                                   draws.decalFallback})
         {
             if (texture.IsValid())
                 gfx.DestroyTexture(texture);

@@ -70,6 +70,12 @@ struct RenderFrameDiagnostics
     std::uint32_t particleSlotsDrawn = 0;
     std::uint32_t particleEmittersDropped = 0;
     std::uint32_t particleUpdatePassExecuted = 0;
+    /// Decals laid over the scene this frame, decals left out (past the
+    /// quality's limit, without a picture slot, or that cannot be placed),
+    /// and pictures copied into the decals' texture array.
+    std::uint32_t decalsDrawn = 0;
+    std::uint32_t decalsDropped = 0;
+    std::uint32_t decalPicturesCopied = 0;
     std::uint32_t indexedDrawCalls      = 0;
     std::uint32_t nonIndexedDrawCalls   = 0;
     std::uint32_t lastIndexedIndexCount = 0;

@@ -186,6 +186,9 @@ struct MaterialAsset
     bool                writesDepth = true;
     bool                receivesShadows = true;
     bool                castsShadows    = true;
+    /// Opaque surfaces take the view's decals unless this is off, as for
+    /// a character walking through a decal's box.
+    bool receivesDecals = true;
     float               alphaTestThreshold = 0.5f;
 
     std::vector<MaterialScalarParam> scalarParams;
@@ -215,6 +218,7 @@ struct MaterialRuntime
     bool                  writesDepth      = true;
     bool                  receivesShadows  = true;
     bool                  castsShadows     = true;
+    bool receivesDecals = true;
     float                 alphaTestThreshold = 0.5f;
     /// Multiplies the albedo texture. White keeps the texture as it is.
     MaterialVec4          baseColor{1.0f, 1.0f, 1.0f, 1.0f};

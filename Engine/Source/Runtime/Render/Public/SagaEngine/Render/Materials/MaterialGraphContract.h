@@ -57,6 +57,7 @@ struct MaterialGraphOutputSchema
     bool writesDepth = true;
     bool receivesShadows = true;
     bool castsShadows = true;
+    bool receivesDecals = true;
     float alphaTestThreshold = 0.5f;
     std::vector<MaterialGraphNode> nodes;
     std::vector<ShaderVariantFeature> requestedFeatures;

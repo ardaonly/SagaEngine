@@ -30,8 +30,8 @@ constexpr std::uint32_t kBonesSlot = 2u;
 constexpr std::uint32_t kAlbedoSlot = 3u;
 constexpr std::uint32_t kAlbedoSamplerSlot = 4u;
 // A batch's instances, read by the scene's instanced vertex shader as
-// SagaConstants40.
-constexpr std::uint32_t kInstancesSlot = 40u;
+// SagaConstants42.
+constexpr std::uint32_t kInstancesSlot = 42u;
 
 /// Alpha-tested draws only: drops the texels the scene's pixel shader drops,
 /// with the same albedo, sampler and cutoff.

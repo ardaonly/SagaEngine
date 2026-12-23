@@ -27,15 +27,18 @@ constexpr std::uint32_t kConstantsSlot = 0u;
 constexpr std::uint32_t kDataSlot = 1u;
 constexpr std::uint32_t kClustersSlot = 2u;
 constexpr std::uint32_t kShadowConstantsSlot = 3u;
+constexpr std::uint32_t kDecalBoxesSlot = 4u;
+constexpr std::uint32_t kDecalLooksSlot = 5u;
 
 /// Where the draws find each part in the lights' texture: three texels a
 /// light, then a texel for each light's shadow, then four for each layer of
-/// the local shadow map.
+/// the local shadow map, then five for each decal.
 constexpr std::uint32_t kShadowTexel = 3u * kSceneMaxLocalLights;
 constexpr std::uint32_t kMatrixTexel = kShadowTexel + kSceneMaxLocalLights;
-constexpr std::uint32_t kDataTexels = kMatrixTexel + 4u * kSceneMaxLocalShadowLayers;
-static_assert(kShadowTexel == 384u && kMatrixTexel == 512u,
-              "the scene shaders read the shadows and their matrices there");
+constexpr std::uint32_t kDecalTexel = kMatrixTexel + 4u * kSceneMaxLocalShadowLayers;
+constexpr std::uint32_t kDataTexels = kDecalTexel + 5u * kSceneMaxDecals;
+static_assert(kShadowTexel == 384u && kMatrixTexel == 512u && kDecalTexel == 656u,
+              "the scene shaders read the shadows, their matrices and the decals there");
 
 /// The grid: tiles across and down the screen, slices along the view
 /// depth, and where the slices end; the last one reaches on without end.
@@ -43,9 +46,11 @@ constexpr std::uint32_t kTilesAcross = 16u;
 constexpr std::uint32_t kTilesDown = 9u;
 constexpr std::uint32_t kSlices = 24u;
 constexpr float kSlicesEnd = 300.0f;
-/// Light bits a cluster keeps, in 32-bit words.
+/// Light bits a cluster keeps, in 32-bit words, and as many after them for
+/// the decals.
 constexpr std::uint32_t kWords = (kSceneMaxLocalLights + 31u) / 32u;
-static_assert(kWords == 4u, "the shaders read four words a cluster");
+static_assert(kWords == 4u && kSceneMaxDecals == 32u * kWords,
+              "the shaders read four words of lights and four of decals a cluster");
 
 /// Mirrors cbuffer SagaConstants0 of the cluster shader.
 struct ClusterConstants
@@ -65,6 +70,8 @@ struct ShadowConstants
     std::array<GpuFloat4, 4u * kSceneMaxLocalShadowLayers> matrices{};
 };
 static_assert(sizeof(ShadowConstants) <= Gfx::kMaxGraphicsInlineConstantBytes);
+static_assert(sizeof(DecalResources::boxes) <= Gfx::kMaxGraphicsInlineConstantBytes &&
+              sizeof(DecalResources::looks) <= Gfx::kMaxGraphicsInlineConstantBytes);
 
 void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
 {
@@ -132,8 +139,9 @@ bool CreateLocalLightResources(DiligentBackendState& impl)
                     "\n#define SAGA_MATRIX_TEXEL " + std::to_string(kMatrixTexel) +
                     "\n#define SAGA_MAX_LIGHTS " + std::to_string(kSceneMaxLocalLights) +
                     "\n#define SAGA_MAX_SHADOW_LAYERS " +
-                    std::to_string(kSceneMaxLocalShadowLayers) + "\n" +
-                    LocalLightShaders::kClusterCS;
+                    std::to_string(kSceneMaxLocalShadowLayers) + "\n#define SAGA_DECAL_TEXEL " +
+                    std::to_string(kDecalTexel) + "\n#define SAGA_MAX_DECALS " +
+                    std::to_string(kSceneMaxDecals) + "\n" + LocalLightShaders::kClusterCS;
     lights.shader = gfx.CreateShader(shader);
 
     Gfx::GraphicsBindingLayoutDesc layout{};
@@ -144,6 +152,10 @@ bool CreateLocalLightResources(DiligentBackendState& impl)
     layout.slots.push_back(Slot(kClustersSlot, Gfx::GraphicsBindingType::StorageTexture));
     layout.slots.push_back(Slot(
         kShadowConstantsSlot, Gfx::GraphicsBindingType::InlineConstants, sizeof(ShadowConstants)));
+    layout.slots.push_back(Slot(
+        kDecalBoxesSlot, Gfx::GraphicsBindingType::InlineConstants, sizeof(DecalResources::boxes)));
+    layout.slots.push_back(Slot(
+        kDecalLooksSlot, Gfx::GraphicsBindingType::InlineConstants, sizeof(DecalResources::looks)));
     lights.layout = gfx.CreateBindingLayout(layout);
     if (lights.shader.IsValid() && lights.layout.IsValid())
         lights.pipeline = gfx.CreatePipeline(
@@ -160,7 +172,7 @@ bool CreateLocalLightResources(DiligentBackendState& impl)
     clusters.debugName = "LocalLightClusters";
     clusters.width = kTilesAcross;
     clusters.height = kTilesDown;
-    clusters.depth = kSlices * kWords;
+    clusters.depth = kSlices * kWords * 2u;
     clusters.dimension = Gfx::TextureDimension::Texture3D;
     clusters.format = Gfx::ResourceFormat::R32Uint;
     clusters.usage = Gfx::TextureUsageFlags::Storage | Gfx::TextureUsageFlags::Sampled;
@@ -252,8 +264,12 @@ void RenderLocalLightGraph(DiligentBackendState& impl,
     grid = {};
     depth = {};
     auto& lights = impl.localLights;
-    if (!lights.ready || lights.count == 0u || width == 0u || height == 0u)
+    auto& decals = impl.decals;
+    if (!lights.ready || (lights.count == 0u && decals.count == 0u) || width == 0u || height == 0u)
+    {
+        decals.count = 0;
         return;
+    }
 
     ClusterConstants constants{};
     Store(constants.view, camera.view);
@@ -268,8 +284,10 @@ void RenderLocalLightGraph(DiligentBackendState& impl,
                       static_cast<float>(kTilesDown),
                       static_cast<float>(kSlices),
                       static_cast<float>(lights.count)};
-    constants.depth = {
-        clustered ? nearPlane : 1.0f, kSlicesEnd, static_cast<float>(lights.shadowLayers), 0.0f};
+    constants.depth = {clustered ? nearPlane : 1.0f,
+                       kSlicesEnd,
+                       static_cast<float>(lights.shadowLayers),
+                       static_cast<float>(decals.count)};
     std::copy(lights.packed.begin(),
               lights.packed.begin() + 3u * lights.count,
               constants.lights.begin());
@@ -285,7 +303,7 @@ void RenderLocalLightGraph(DiligentBackendState& impl,
     graph.AddPass("LocalLights",
                   {},
                   {{data, RG::RGAccess::Write}, {clusters, RG::RGAccess::Write}},
-                  [&lights, &ran, &constants, &shadows](RG::RGPassContext& context) {
+                  [&lights, &decals, &ran, &constants, &shadows](RG::RGPassContext& context) {
                       auto& commands = context.Commands();
                       if (!commands.BeginComputePass())
                           return;
@@ -295,6 +313,8 @@ void RenderLocalLightGraph(DiligentBackendState& impl,
                                       commands.SetBindingSet(lights.inputs) &&
                                       commands.SetConstants(kConstantsSlot, constants) &&
                                       commands.SetConstants(kShadowConstantsSlot, *shadows) &&
+                                      commands.SetConstants(kDecalBoxesSlot, decals.boxes) &&
+                                      commands.SetConstants(kDecalLooksSlot, decals.looks) &&
                                       commands.Dispatch((kThreads + 63u) / 64u, 1u, 1u);
                       ran = commands.EndComputePass() && ok;
                   });
@@ -310,6 +330,7 @@ void RenderLocalLightGraph(DiligentBackendState& impl,
     {
         LOG_CAT_ERROR(Render, "Submit: local light pass did not run");
         lights.count = 0;
+        decals.count = 0;
         return;
     }
     ++impl.currentFrameDiagnostics.localLightPassExecuted;

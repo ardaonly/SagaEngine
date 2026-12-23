@@ -145,6 +145,7 @@ MaterialRuntimeBuildResult BuildMaterialRuntime(
     result.runtime.writesDepth = asset.writesDepth;
     result.runtime.receivesShadows = asset.receivesShadows;
     result.runtime.castsShadows = asset.castsShadows;
+    result.runtime.receivesDecals = asset.receivesDecals;
     result.runtime.alphaTestThreshold = asset.alphaTestThreshold;
 
     ShaderValidationResult validation = ValidateMaterialAssetContract(asset);

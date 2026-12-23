@@ -15,7 +15,7 @@
 ///   SAGA_PARTICLES  — the particles' shaders, which bind their emitter's
 ///                     constants in place of the object's.
 ///   SAGA_INSTANCED  — vertex shader reads where each draw is from
-///                     SagaConstants40 by its instance, SAGA_INSTANCES of
+///                     SagaConstants42 by its instance, SAGA_INSTANCES of
 ///                     them, and leaves the object constants to the pixel
 ///                     shader.
 /// The shadow pass has its own shaders in DiligentShadowShaders.inl.
@@ -92,6 +92,7 @@ cbuffer SagaConstants0 // frame
     float4   g_IrradianceBoxMin; // xyz, w = probes read
     float4   g_IrradianceBoxMax; // xyz, w = blend distance past the box
     float4   g_IrradianceGrid;   // xyz probes along each side, w lookup offset (m)
+    float4   g_Decals;           // x decals, y 1 when their pictures are bound
 };
 
 #if !defined(SAGA_INSTANCED) && !defined(SAGA_PARTICLES)
@@ -193,7 +194,7 @@ cbuffer SagaConstants2 // bones
     float4x4 g_BonePalette[SAGA_MAX_BONES];
 };
 #ifdef SAGA_MOTION_VECTORS
-cbuffer SagaConstants39 // last frame's bones
+cbuffer SagaConstants41 // last frame's bones
 {
     float4x4 g_PrevBonePalette[SAGA_MAX_BONES];
 };
@@ -210,7 +211,7 @@ struct SceneInstance
     float4   normalRow2;
 };
 
-cbuffer SagaConstants40 // where each draw is
+cbuffer SagaConstants42 // where each draw is
 {
     SceneInstance g_Instances[SAGA_INSTANCES];
 };
@@ -397,8 +398,8 @@ Texture2D<uint>        g_AmbientOcclusion;
 Texture2D<float>       g_ContactShadow;
 // The local lights, three texels each (position and range, colour times
 // intensity and the outer cone, direction and the inner cone), and for
-// each cluster of the view four words with a bit for each light that
-// reaches it.
+// each cluster of the view eight words: four with a bit for each light
+// that reaches it, then four with a bit for each decal.
 #define g_LocalLightData     SagaTexture27
 #define g_LocalLightClusters SagaTexture29
 Texture2D<float4>      g_LocalLightData;
@@ -409,6 +410,14 @@ Texture3D<uint>        g_LocalLightClusters;
 // (DiligentLocalLightPass.cpp writes them there).
 #define SAGA_LIGHT_SHADOW_TEXEL 384
 #define SAGA_LIGHT_MATRIX_TEXEL 512
+// After the matrices, five texels for each decal: its world to box rows,
+// its colour, and its picture's layer (or -1), roughness, metalness and
+// angle fade.
+#define SAGA_DECAL_TEXEL 656
+#define g_DecalPictures         SagaTexture39
+#define g_DecalPictures_sampler SagaTexture39_sampler
+Texture2DArray         g_DecalPictures;
+SamplerState           g_DecalPictures_sampler;
 #define g_LocalShadowMap         SagaTexture31
 #define g_LocalShadowMap_sampler SagaTexture31_sampler
 Texture2DArray         g_LocalShadowMap;
@@ -697,6 +706,45 @@ uint3 LocalLightCluster(float2 pixel, float3 worldPos)
     return uint3(clamp(tile, 0.0, g_ClusterGrid.xy - 1.0), clamp(slice, 0.0, g_ClusterGrid.z - 1.0));
 }
 
+// Lays decal `index` over the surface at `worldPos` when it is inside the
+// decal's box: its colour over `albedo`, and its roughness and metalness,
+// where it sets them, kept as how much of the surface's own is left (x) and
+// what the decals add (y), since the surface works them out later.
+void ApplyDecal(int index, float3 worldPos, float3 dpdx, float3 dpdy, float3 geomNormal,
+                inout float3 albedo, inout float2 roughness, inout float2 metallic)
+{
+    int texel = SAGA_DECAL_TEXEL + index * 5;
+    float4 row0 = g_LocalLightData.Load(int3(texel, 0, 0));
+    float4 row1 = g_LocalLightData.Load(int3(texel + 1, 0, 0));
+    float4 row2 = g_LocalLightData.Load(int3(texel + 2, 0, 0));
+    float4 at = float4(worldPos, 1.0);
+    float3 local = float3(dot(row0, at), dot(row1, at), dot(row2, at));
+    if (any(abs(local) > 0.5))
+        return;
+    float4 color = g_LocalLightData.Load(int3(texel + 3, 0, 0));
+    float4 look = g_LocalLightData.Load(int3(texel + 4, 0, 0));
+    // The box's z row points along its z axis; the decal is cast against it.
+    float facing = dot(geomNormal, normalize(row2.xyz));
+    float weight = color.a * smoothstep(look.w, look.w + 0.2, facing);
+    float3 tint = color.rgb;
+    if (look.x > -0.5)
+    {
+        float2 uv = float2(local.x + 0.5, 0.5 - local.y);
+        float2 du = float2(dot(row0.xyz, dpdx), -dot(row1.xyz, dpdx));
+        float2 dv = float2(dot(row0.xyz, dpdy), -dot(row1.xyz, dpdy));
+        float4 picture = g_DecalPictures.SampleGrad(g_DecalPictures_sampler, float3(uv, look.x), du, dv);
+        tint *= picture.rgb;
+        weight *= picture.a;
+    }
+    if (weight <= 0.0)
+        return;
+    albedo = lerp(albedo, tint, weight);
+    if (look.y >= 0.0)
+        roughness = float2(roughness.x * (1.0 - weight), roughness.y * (1.0 - weight) + look.y * weight);
+    if (look.z >= 0.0)
+        metallic = float2(metallic.x * (1.0 - weight), metallic.y * (1.0 - weight) + look.z * weight);
+}
+
 // How much of local light `index` at `lightPos` reaches `worldPos` past
 // what its layers of the local shadow map saw, 1 for a light without them.
 // A point light's side is the largest axis of the way from the light.
@@ -872,6 +920,43 @@ float4 main(in ScenePSInput PSIn) : SV_Target
     if (queue > 0.5 && queue < 1.5)
         clip(texColor.a - g_Material.w);
 
+    // The decals change the surface before it is lit, in their order: a
+    // cluster's bits go from the first decal to the last.
+    float2 decalRoughness = float2(1.0, 0.0);
+    float2 decalMetallic = float2(1.0, 0.0);
+    float3 dpdx = ddx(PSIn.WorldPos);
+    float3 dpdy = ddy(PSIn.WorldPos);
+    if (HasTexture(16u) && g_Decals.x > 0.5)
+    {
+        float3 geomNormal = normalize(PSIn.Normal);
+        float3 surface = texColor.rgb;
+        if (g_ClusterGrid.w > 0.5)
+        {
+            uint3 cluster = LocalLightCluster(PSIn.Pos.xy, PSIn.WorldPos);
+            [loop]
+            for (uint word = 0; word < 4; ++word)
+            {
+                uint bits = g_LocalLightClusters.Load(int4(cluster.xy, cluster.z * 8 + 4 + word, 0));
+                [loop]
+                while (bits != 0)
+                {
+                    uint bit = firstbitlow(bits);
+                    bits &= bits - 1;
+                    ApplyDecal(int(word * 32 + bit), PSIn.WorldPos, dpdx, dpdy, geomNormal,
+                               surface, decalRoughness, decalMetallic);
+                }
+            }
+        }
+        else
+        {
+            int decalCount = (int)g_Decals.x;
+            for (int i = 0; i < decalCount; ++i)
+                ApplyDecal(i, PSIn.WorldPos, dpdx, dpdy, geomNormal, surface, decalRoughness,
+                           decalMetallic);
+        }
+        texColor.rgb = surface;
+    }
+
     float  shadingModel = g_ObjectFlags.x;
     float3 emissive = g_Emissive.rgb;
     if (HasTexture(4u))
@@ -914,6 +999,8 @@ float4 main(in ScenePSInput PSIn) : SV_Target
                 roughness *= mra.g;
                 occlusion  = mra.b;
             }
+            metallic  = metallic * decalMetallic.x + decalMetallic.y;
+            roughness = roughness * decalRoughness.x + decalRoughness.y;
             metallic  = saturate(metallic);
             roughness = clamp(roughness, 0.04, 1.0);
         }
@@ -1001,7 +1088,7 @@ float4 main(in ScenePSInput PSIn) : SV_Target
             [loop]
             for (uint word = 0; word < 4; ++word)
             {
-                uint bits = g_LocalLightClusters.Load(int4(cluster.xy, cluster.z * 4 + word, 0));
+                uint bits = g_LocalLightClusters.Load(int4(cluster.xy, cluster.z * 8 + word, 0));
                 [loop]
                 while (bits != 0)
                 {

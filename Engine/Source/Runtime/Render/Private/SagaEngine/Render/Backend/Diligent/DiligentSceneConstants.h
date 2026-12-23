@@ -28,6 +28,10 @@ inline constexpr std::uint32_t kSceneMaxShadowCascades = 4;
 /// Layers of the local shadow map: six point lights' six sides.
 inline constexpr std::uint32_t kSceneMaxLocalShadowLayers = 36;
 
+/// Decals a view draws at most, and the pictures kept for them at once.
+inline constexpr std::uint32_t kSceneMaxDecals = 128;
+inline constexpr std::uint32_t kSceneDecalPictures = 16;
+
 struct alignas(16) GpuFloat4
 {
     float x = 0.0f;
@@ -84,6 +88,8 @@ struct GpuFrameConstants
     GpuFloat4 irradianceBoxMin;
     GpuFloat4 irradianceBoxMax;
     GpuFloat4 irradianceGrid;
+    /// x the view's decals, y 1 when their pictures are bound.
+    GpuFloat4 decals;
 };
 
 /// Shading model ids written to ObjectCB::flags.x.
@@ -97,6 +103,8 @@ inline constexpr std::uint32_t kObjectHasMRAMap      = 1u << 1;
 inline constexpr std::uint32_t kObjectHasEmissiveMap = 1u << 2;
 /// Not a texture: the draw takes the shadows of the local lights.
 inline constexpr std::uint32_t kObjectReceivesLocalShadows = 1u << 3;
+/// Not a texture: the view's decals are laid over the draw.
+inline constexpr std::uint32_t kObjectReceivesDecals = 1u << 4;
 
 struct GpuObjectConstants
 {
@@ -153,13 +161,13 @@ inline constexpr std::uint32_t kSceneMaxParticlesPerEmitter = 16384u;
 /// The most draws a scene call draws at once.
 inline constexpr std::uint32_t kSceneInstancesPerDraw = 40u;
 
-/// Mirrors cbuffer SagaConstants40 of the instanced scene vertex shaders.
+/// Mirrors cbuffer SagaConstants42 of the instanced scene vertex shaders.
 struct GpuInstanceBatch
 {
     GpuInstanceConstants instances[kSceneInstancesPerDraw];
 };
 
-static_assert(sizeof(GpuFrameConstants) == (4 + kSceneMaxShadowCascades) * 64 + 27 * 16);
+static_assert(sizeof(GpuFrameConstants) == (4 + kSceneMaxShadowCascades) * 64 + 28 * 16);
 static_assert(sizeof(GpuInstanceConstants) == 2 * 64 + 3 * 16);
 static_assert(sizeof(GpuObjectConstants) == 2 * 64 + 8 * 16);
 static_assert(sizeof(GpuBoneConstants) == kSceneMaxBones * 64);

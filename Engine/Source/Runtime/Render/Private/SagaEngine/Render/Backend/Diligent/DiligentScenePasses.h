@@ -243,6 +243,17 @@ void PrepareLocalShadows(DiligentBackendState& impl,
 /// drawn, the lights lose their shadows for the frame.
 void RenderLocalShadowGraph(DiligentBackendState& impl, const DrawList& list);
 
+// ─── Decals (DiligentDecalPass.cpp) ───────────────────────────────────
+
+/// Keeps the view's decals that the camera can see, nearest first within
+/// the quality's limit and then in the view's order, copies any picture not
+/// yet kept into the decals' texture array, and packs them for the local
+/// light pass, which writes them where the draws read them. Call once a
+/// Submit, before RenderLocalLightGraph.
+void PrepareDecals(DiligentBackendState& impl,
+                   const std::vector<Scene::DecalData>& decals,
+                   const Scene::Camera& camera);
+
 // ─── Particles (DiligentParticlePass.cpp) ─────────────────────────────
 
 /// Gives this view's particle emitters their slots, nearest to the camera

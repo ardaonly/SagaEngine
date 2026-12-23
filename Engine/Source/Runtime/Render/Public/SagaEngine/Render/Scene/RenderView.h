@@ -398,6 +398,34 @@ struct ParticleEmitterData
     std::uint32_t seed = 0u;
 };
 
+/// A picture projected onto the opaque surfaces inside a box, such as a
+/// stain, a crack or a painted sign. The box is the unit cube from -0.5 to
+/// 0.5 that `transform` places in the world; the picture lies across its x
+/// (left to right) and y (bottom to top) and is cast along its -z onto every
+/// surface inside it. It changes the surface's colour, and where set its
+/// roughness and metalness, before the surface is lit, so it is lit and
+/// shadowed as the surface is.
+struct DecalData
+{
+    ::SagaEngine::Math::Mat4 transform = ::SagaEngine::Math::Mat4::Identity();
+    /// Its colour and, in its alpha, how much of the surface it covers;
+    /// none covers the whole box with `color`.
+    ::SagaEngine::Render::TextureHandle texture = static_cast<::SagaEngine::Render::TextureHandle>(
+        0xFFFFFFFFu);
+    /// Multiplies the texture; its alpha is the decal's opacity.
+    float color[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    /// Where it covers, the surface takes this roughness, or keeps its own
+    /// when negative.
+    float roughness = -1.0f;
+    /// Where it covers, the surface takes this metalness, or keeps its own
+    /// when negative.
+    float metallic = -1.0f;
+    /// Surfaces turned away from the way the decal is cast fade out: fully
+    /// covered while the cosine between them is above this plus 0.2, gone
+    /// below it.
+    float angleFade = 0.1f;
+};
+
 // ─── RenderView ───────────────────────────────────────────────────────
 
 /// The draw list + per-view statistics for a single camera.
@@ -408,6 +436,9 @@ struct RenderView
     RenderEnvironmentData environment{};
     /// Drawn after the transparent draws, farthest emitter first.
     std::vector<ParticleEmitterData> particleEmitters;
+    /// Laid over the opaque surfaces in order, a later decal over an
+    /// earlier one.
+    std::vector<DecalData> decals;
 
     /// What the reflection probe and the irradiance volume see, not culled
     /// to the camera; see
@@ -445,6 +476,7 @@ struct RenderView
         drawItems.clear();
         probeDrawItems.clear();
         particleEmitters.clear();
+        decals.clear();
         debugDraw.reset();
         debugFont.reset();
         lighting = {};

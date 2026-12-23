@@ -179,6 +179,7 @@ CookedMaterialGraphOutput CookMaterialGraphToMaterialAsset(
     output.material.writesDepth = graph.writesDepth;
     output.material.receivesShadows = graph.receivesShadows;
     output.material.castsShadows = graph.castsShadows;
+    output.material.receivesDecals = graph.receivesDecals;
     output.material.alphaTestThreshold = graph.alphaTestThreshold;
 
     output.variant.shaderId = graph.shaderTemplateName;

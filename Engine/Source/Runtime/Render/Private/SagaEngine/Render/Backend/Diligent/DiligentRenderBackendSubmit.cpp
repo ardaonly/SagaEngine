@@ -199,6 +199,8 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     PrepareLocalShadows(
         impl, lighting, quality.localShadows, camera.viewProj, camera.position, camera.projection);
     RenderLocalShadowGraph(impl, list);
+    // The decals go into the lights' texture and clusters with them.
+    PrepareDecals(impl, view.decals, drawCamera);
     GpuFloat4 clusterGrid{};
     GpuFloat4 clusterDepth{};
     RenderLocalLightGraph(impl,
@@ -216,6 +218,10 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     GpuFrameConstants frame = BuildFrameConstants(impl, drawCamera, lighting, env, setup);
     frame.clusterGrid = clusterGrid;
     frame.clusterDepth = clusterDepth;
+    frame.decals = {static_cast<float>(impl.decals.count),
+                    impl.decals.pictures.IsValid() ? 1.0f : 0.0f,
+                    0.0f,
+                    0.0f};
     FillIrradianceConstants(impl, view, frame);
     if (temporalAA.active)
     {

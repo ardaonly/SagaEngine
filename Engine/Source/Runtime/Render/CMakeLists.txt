@@ -113,6 +113,7 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentBloomPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentContactShadowPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentDecalPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentDepthOfFieldPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentDepthPrepass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.h

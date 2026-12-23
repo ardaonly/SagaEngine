@@ -158,6 +158,7 @@ World::MaterialId DiligentRenderBackend::CreateMaterial(const MaterialRuntime& r
     gpu.writesDepth     = runtime.writesDepth;
     gpu.receivesShadows = runtime.receivesShadows;
     gpu.castsShadows    = runtime.castsShadows;
+    gpu.receivesDecals = runtime.receivesDecals;
     gpu.alphaCutoff     = runtime.alphaTestThreshold;
     gpu.albedoTex       = texture(MaterialTextureSlot::Albedo);
     gpu.normalTex       = texture(MaterialTextureSlot::Normal);
@@ -264,6 +265,7 @@ void DiligentRenderBackend::DestroyTexture(TextureHandle tex)
         ForgetShadowAlbedo(*m_Impl, it->second.texture);
         ForgetDepthPrepassAlbedo(*m_Impl, it->second.texture);
         ForgetParticleTexture(*m_Impl, it->second.texture);
+        ForgetDecalTexture(*m_Impl, tex);
         if (m_Impl->graphics)
             m_Impl->graphics->DestroyTexture(it->second.texture);
         m_Impl->textureCache.erase(it);

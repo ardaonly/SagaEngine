@@ -836,3 +836,44 @@ TEST(RenderQualitySettings, ParticleBudgetsGrowWithThePresetAndStayInRange)
     EXPECT_FALSE(applied.particles.enabled);
     EXPECT_EQ(adjustments & Quality::kParticlesClamped, 0u);
 }
+
+TEST(RenderQualitySettings, DecalLimitsGrowWithThePresetAndStayInRange)
+{
+    const auto low = Quality::MakeRenderQualitySettings(RenderQualityPreset::Low);
+    const auto medium = Quality::MakeRenderQualitySettings(RenderQualityPreset::Medium);
+    const auto high = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    const auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
+    for (const auto* settings : {&low, &medium, &high, &ultra})
+        EXPECT_TRUE(settings->decals.enabled);
+    EXPECT_LT(low.decals.maxDecals, medium.decals.maxDecals);
+    EXPECT_LT(medium.decals.maxDecals, high.decals.maxDecals);
+    EXPECT_EQ(high.decals.maxDecals, Quality::kMaxDecals);
+    EXPECT_LT(low.decals.textureSize, high.decals.textureSize);
+    EXPECT_LT(high.decals.textureSize, ultra.decals.textureSize);
+
+    struct Case
+    {
+        std::uint32_t decals, size, keptDecals, keptSize;
+    };
+    for (const auto c : {Case{0u, 512u, 1u, 512u},
+                         Case{500u, 512u, Quality::kMaxDecals, 512u},
+                         Case{16u, 700u, 16u, 512u},
+                         Case{16u, 50u, 16u, Quality::kMinDecalTextureSize},
+                         Case{16u, 9000u, 16u, Quality::kMaxDecalTextureSize}})
+    {
+        auto settings = high;
+        settings.decals.maxDecals = c.decals;
+        settings.decals.textureSize = c.size;
+        std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+        const auto applied = Quality::ClampRenderQualitySettings(settings, {}, adjustments);
+        EXPECT_EQ(applied.decals.maxDecals, c.keptDecals);
+        EXPECT_EQ(applied.decals.textureSize, c.keptSize);
+        EXPECT_NE(adjustments & Quality::kDecalsClamped, 0u);
+    }
+    auto settings = low;
+    settings.decals.enabled = false;
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    const auto applied = Quality::ClampRenderQualitySettings(settings, {}, adjustments);
+    EXPECT_FALSE(applied.decals.enabled);
+    EXPECT_EQ(adjustments & Quality::kDecalsClamped, 0u);
+}

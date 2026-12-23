@@ -230,6 +230,17 @@ struct ParticleQuality
     std::uint32_t budget = 65536;
 };
 
+/// Decals: on or off, the most a view draws (1 to 128; those nearest the
+/// camera are kept), and the size their pictures are kept at on the GPU
+/// (128 to 1024 texels square, rounded down to a power of two). Up to 16
+/// pictures are kept at once.
+struct DecalQuality
+{
+    bool enabled = true;
+    std::uint32_t maxDecals = 128;
+    std::uint32_t textureSize = 512;
+};
+
 struct RenderQualitySettings
 {
     RenderQualityPreset preset = RenderQualityPreset::High;
@@ -248,6 +259,7 @@ struct RenderQualitySettings
     VolumetricFogQuality volumetricFog{};
     GeometryQuality geometry{};
     ParticleQuality particles{};
+    DecalQuality decals{};
 };
 
 /// Hard ranges. Values outside them are clamped, never rejected.
@@ -303,6 +315,9 @@ inline constexpr float kMinLodDistanceScale = 0.25f;
 inline constexpr float kMaxLodDistanceScale = 4.0f;
 inline constexpr std::uint32_t kMinParticleBudget = 1024;
 inline constexpr std::uint32_t kMaxParticleBudget = 262144;
+inline constexpr std::uint32_t kMaxDecals = 128;
+inline constexpr std::uint32_t kMinDecalTextureSize = 128;
+inline constexpr std::uint32_t kMaxDecalTextureSize = 1024;
 
 /// Fills every group for one level. High matches the game defaults that
 /// shipped before presets existed.
@@ -349,6 +364,8 @@ inline constexpr std::uint32_t kMaxParticleBudget = 262144;
         settings.volumetricFog.slices = 32;
         settings.geometry.lodDistanceScale = 0.5f;
         settings.particles.budget = 16384;
+        settings.decals.maxDecals = 32;
+        settings.decals.textureSize = 256;
         break;
     case RenderQualityPreset::Medium:
         settings.shadows.resolution = 1024;
@@ -375,6 +392,7 @@ inline constexpr std::uint32_t kMaxParticleBudget = 262144;
         settings.volumetricFog.slices = 32;
         settings.geometry.lodDistanceScale = 0.75f;
         settings.particles.budget = 32768;
+        settings.decals.maxDecals = 64;
         break;
     case RenderQualityPreset::High:
         break;
@@ -397,6 +415,7 @@ inline constexpr std::uint32_t kMaxParticleBudget = 262144;
         settings.volumetricFog.slices = 128;
         settings.geometry.lodDistanceScale = 1.5f;
         settings.particles.budget = 131072;
+        settings.decals.textureSize = 1024;
         break;
     }
     return settings;
@@ -457,6 +476,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kMotionBlurClamped = 1u << 17,
     kGeometryClamped = 1u << 18,
     kParticlesClamped = 1u << 19,
+    kDecalsClamped = 1u << 20,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -699,6 +719,16 @@ struct RenderQualityReport
     if (clampedBudget != particleBudget)
         adjustments |= kParticlesClamped;
     particleBudget = clampedBudget;
+
+    auto& decals = out.decals;
+    const std::uint32_t maxDecals = std::clamp(decals.maxDecals, 1u, kMaxDecals);
+    std::uint32_t decalSize = kMinDecalTextureSize;
+    while (decalSize * 2u <= std::min(decals.textureSize, kMaxDecalTextureSize))
+        decalSize *= 2u;
+    if (maxDecals != decals.maxDecals || decalSize != decals.textureSize)
+        adjustments |= kDecalsClamped;
+    decals.maxDecals = maxDecals;
+    decals.textureSize = decalSize;
     return out;
 }
 

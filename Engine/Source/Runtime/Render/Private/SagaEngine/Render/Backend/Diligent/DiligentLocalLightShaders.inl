@@ -16,7 +16,7 @@ cbuffer SagaConstants0
     float4x4 g_View;    // world to view
     float4x4 g_InvProj; // clip to view
     float4   g_Grid;    // x tiles across, y tiles down, z slices, w lights
-    float4   g_Depth;   // x near plane, y far end of the slices (the last one reaches on), z shadow layers
+    float4   g_Depth;   // x near plane, y far end of the slices (the last one reaches on), z shadow layers, w decals
     float4   g_Lights[SAGA_LIGHT_TEXELS];
 };
 
@@ -29,10 +29,23 @@ cbuffer SagaConstants3
     float4 g_ShadowMatrices[SAGA_MAX_SHADOW_LAYERS * 4];
 };
 
+// Each decal's world to box rows and bounding sphere, then its colour and
+// its look (picture layer, roughness, metalness, angle fade).
+cbuffer SagaConstants4
+{
+    float4 g_DecalBoxes[SAGA_MAX_DECALS * 4];
+};
+cbuffer SagaConstants5
+{
+    float4 g_DecalLooks[SAGA_MAX_DECALS * 2];
+};
+
 // Three texels a light, then a texel for each light's shadow, then four
-// for each layer of the local shadow map.
+// for each layer of the local shadow map, then five for each decal.
 RWTexture2D<float4> SagaStorage1;
-RWTexture3D<uint>   SagaStorage2; // four words a cluster, one after another in depth
+// Eight words a cluster, one after another in depth: four for the lights,
+// then four for the decals.
+RWTexture3D<uint>   SagaStorage2;
 
 float SliceStart(uint slice)
 {
@@ -50,6 +63,14 @@ void main(uint3 id : SV_DispatchThreadID)
         SagaStorage1[uint2(SAGA_SHADOW_TEXEL + index, 0)] = g_Shadows[index];
     if (index < (uint)g_Depth.z * 4u)
         SagaStorage1[uint2(SAGA_MATRIX_TEXEL + index, 0)] = g_ShadowMatrices[index];
+    const uint decals = (uint)g_Depth.w;
+    if (index < decals * 5u)
+    {
+        const uint decal = index / 5u;
+        const uint part = index % 5u;
+        SagaStorage1[uint2(SAGA_DECAL_TEXEL + index, 0)] =
+            part < 3u ? g_DecalBoxes[decal * 4u + part] : g_DecalLooks[decal * 2u + part - 3u];
+    }
 
     const uint across = (uint)g_Grid.x;
     const uint down = (uint)g_Grid.y;
@@ -86,9 +107,21 @@ void main(uint3 id : SV_DispatchThreadID)
         if (dot(outside, outside) <= positionRange.w * positionRange.w)
             words[light >> 5u] |= 1u << (light & 31u);
     }
+    uint decalWords[4] = {0u, 0u, 0u, 0u};
+    for (uint decal = 0; decal < decals; ++decal)
+    {
+        const float4 sphere = g_DecalBoxes[decal * 4u + 3u];
+        const float3 center = mul(g_View, float4(sphere.xyz, 1.0)).xyz;
+        const float3 outside = center - clamp(center, low, high);
+        if (dot(outside, outside) <= sphere.w * sphere.w)
+            decalWords[decal >> 5u] |= 1u << (decal & 31u);
+    }
     [unroll]
     for (uint word = 0; word < 4u; ++word)
-        SagaStorage2[uint3(x, y, slice * 4u + word)] = words[word];
+    {
+        SagaStorage2[uint3(x, y, slice * 8u + word)] = words[word];
+        SagaStorage2[uint3(x, y, slice * 8u + 4u + word)] = decalWords[word];
+    }
 }
 )";
 

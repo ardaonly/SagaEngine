@@ -122,7 +122,7 @@ struct TextureHandleHash
 /// visibility, the volumetric fog's grid, the local lights with their
 /// clusters, the local shadow map and the irradiance volume's three
 /// textures (DiligentSceneDraws.cpp names the slots).
-inline constexpr std::size_t kSceneTextureCount = 18u;
+inline constexpr std::size_t kSceneTextureCount = 19u;
 using SceneTextureInputs = std::array<Gfx::TextureHandle, kSceneTextureCount>;
 
 /// A material's binding set for one vertex shader and the textures it was
@@ -145,6 +145,7 @@ struct MaterialGPU
     bool                writesDepth = true;
     bool                receivesShadows = true;
     bool                castsShadows = true;
+    bool receivesDecals = true;
     float               alphaCutoff = 0.5f;
     TextureHandle       albedoTex   = TextureHandle::kInvalid;
     TextureHandle       normalTex   = TextureHandle::kInvalid;
@@ -239,6 +240,40 @@ struct ShadowPassResources
 /// texture of `capacity` slots, 256 across, split among the emitters by
 /// their ids; the compute pass that updates it; and this view's draws,
 /// farthest first. Made the first time a view has emitters.
+/// Decals: their pictures, copied into the layers of one texture array
+/// with its mips, and the view's decals of this frame, which the local
+/// light pass writes into the lights' texture and sorts into the clusters.
+struct DecalResources
+{
+    struct Picture
+    {
+        /// The texture it was copied from; invalid while the layer is free.
+        TextureHandle source = TextureHandle::kInvalid;
+        Gfx::TextureHandle copiedFrom{};
+        /// What the copy read it through.
+        Gfx::BindingSetHandle set{};
+        std::uint64_t lastFrame = 0;
+    };
+
+    Gfx::ShaderHandle copyPS{};
+    Gfx::BindingLayoutHandle copyLayout{};
+    Gfx::PipelineHandle copyPipeline{};
+    Gfx::SamplerHandle copySampler{};
+    /// Rgba8UnormSrgb, kSceneDecalPictures layers of `size` texels square.
+    Gfx::TextureHandle pictures{};
+    std::uint32_t size = 0;
+    std::array<Picture, kSceneDecalPictures> layers{};
+    std::uint64_t frame = 0;
+    bool failed = false;
+
+    /// This frame's decals, in the view's order: each one's world to box
+    /// rows and its bounding sphere, then its colour and its picture's layer
+    /// (or -1), roughness, metalness and angle fade.
+    std::uint32_t count = 0;
+    std::array<GpuFloat4, 4u * kSceneMaxDecals> boxes{};
+    std::array<GpuFloat4, 2u * kSceneMaxDecals> looks{};
+};
+
 struct ParticleResources
 {
     /// An emitter's run of slots, and the frame that last drew it.
@@ -1108,6 +1143,9 @@ struct SceneDrawResources
     /// 1x1x1 volume bound in place of the volumetric fog's grid when the fog
     /// does not run; nothing reads it then.
     Gfx::TextureHandle volumetricFogFallback{};
+    /// One layer, bound where a draw reads decal pictures and there are
+    /// none; no decal reads it then.
+    Gfx::TextureHandle decalFallback{};
     /// The grid the sky's set binds.
     Gfx::TextureHandle skyFogVolume{};
     std::vector<Pipeline> pipelines;
@@ -1145,6 +1183,7 @@ struct DiligentBackendState
     LocalLightResources localLights{};
     LocalShadowResources localShadows{};
     ParticleResources particles{};
+    DecalResources decals{};
     IrradianceVolumeResources irradiance{};
     DepthOfFieldResources depthOfField{};
     MotionBlurResources motionBlur{};
@@ -1450,6 +1489,15 @@ void ForgetParticleTexture(DiligentBackendState& impl, Gfx::TextureHandle textur
 
 /// Frees the particles' shaders, pipelines, sets and state.
 void DestroyParticleResources(DiligentBackendState& impl) noexcept;
+
+/// Forgets the decal pictures copied from `texture`, which is going away.
+void ForgetDecalTexture(DiligentBackendState& impl, TextureHandle texture) noexcept;
+
+/// Frees the decal pictures and the pipeline that copies them.
+void DestroyDecalResources(DiligentBackendState& impl) noexcept;
+
+/// The decal pictures, or the white fallback while there are none.
+[[nodiscard]] Gfx::TextureHandle DecalPictureInput(const DiligentBackendState& impl) noexcept;
 
 // ─── Depth of field (DiligentDepthOfFieldPass.cpp) ──────────────────────
 
