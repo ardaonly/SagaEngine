@@ -219,11 +219,15 @@ TEST(BehaviorBlocksCanvasTests, ShowsBlocksAndTurnsGesturesIntoCSharpOperations)
     QCoreApplication::processEvents();
     EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate")), nullptr);
 
-    // The same blocks in each look; Code line reads as C#.
+    // The same blocks in each look; Low depth reads as C#, in any look.
     canvas.SetTheme(SagaEditor::BlockTheme::CodeLine);
     QCoreApplication::processEvents();
     EXPECT_EQ(Frames(canvas, "SagaBlock").size(), 4u);
+    EXPECT_FALSE(HasLabel(canvas, QStringLiteral("Rotate")));
+    canvas.SetDepth(SagaEditor::BlockDepth::Low);
+    QCoreApplication::processEvents();
     EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Rotate")));
+    canvas.SetDepth(SagaEditor::BlockDepth::Mixed);
     canvas.SetTheme(SagaEditor::BlockTheme::SoftPuzzle);
     QCoreApplication::processEvents();
     EXPECT_EQ(Frames(canvas, "SagaBlock").size(), 4u);
@@ -431,7 +435,43 @@ TEST(BehaviorBlocksCanvasTests, BlocksReadNamesAsWordsAndFullControlKeepsTheCSha
     canvas.SetDepth(SagaEditor::BlockDepth::Mixed);
     canvas.SetTheme(SagaEditor::BlockTheme::CodeLine);
     QCoreApplication::processEvents();
-    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("_maxHP2Value"))) << "Code line reads as C#";
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Max HP 2 Value"))) << "the dark look still reads names as words";
+    EXPECT_FALSE(HasLabel(canvas, QStringLiteral("_maxHP2Value")));
+}
+
+TEST(BehaviorBlocksCanvasTests, HighReadsAsSentencesAndLowAsCSharpInEveryLook)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetSource(QStringLiteral("Door.cs"), QString::fromLatin1(kSource));
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.resize(900, 600);
+    canvas.show();
+    QApplication::processEvents();
+
+    for (const auto theme : {SagaEditor::BlockTheme::SwissLabel, SagaEditor::BlockTheme::CodeLine,
+                             SagaEditor::BlockTheme::SoftPuzzle})
+    {
+        canvas.SetTheme(theme);
+        for (const auto depth : {SagaEditor::BlockDepth::High, SagaEditor::BlockDepth::Mixed})
+        {
+            canvas.SetDepth(depth);
+            QApplication::processEvents();
+            EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Turn by"))) << "a sentence, whatever the look";
+            EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Every frame")));
+            EXPECT_FALSE(HasLabel(canvas, QStringLiteral("Rotate")));
+            EXPECT_FALSE(HasLabel(canvas, QStringLiteral("Self")));
+            EXPECT_FALSE(HasLabel(canvas, QStringLiteral("OnUpdate")));
+            EXPECT_FALSE(canvas.ShowsCode());
+        }
+        canvas.SetDepth(SagaEditor::BlockDepth::Low);
+        QApplication::processEvents();
+        EXPECT_TRUE(canvas.ShowsCode());
+        EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Rotate"))) << "the engine call, whatever the look";
+        EXPECT_TRUE(HasLabel(canvas, QStringLiteral("OnUpdate"))) << "the stack names its C# method";
+        EXPECT_FALSE(HasLabel(canvas, QStringLiteral("Turn by")));
+        EXPECT_FALSE(HasLabel(canvas, QStringLiteral("Every frame")));
+    }
 }
 
 TEST(BehaviorBlocksCanvasTests, WorkModeDepthAndCodePlacementShapeTheCanvas)

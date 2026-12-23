@@ -1166,8 +1166,19 @@ QString ReadableName(const std::string& name)
 }
 
 /// The C# color of a token or value kind in the dark code look.
-QColor CodeTokenColor(const std::string& kind)
+QColor CodeTokenColor(const std::string& kind, bool dark = true)
 {
+    if (!dark)
+    {
+        // The same kinds, dark enough to read on a light block.
+        if (kind == "kw" || kind == "Toggle") return Hex("#7A2E9E");
+        if (kind == "num" || kind == "Number" || kind == "Rate") return Hex("#9A4E00");
+        if (kind == "str" || kind == "Text") return Hex("#2F6B1A");
+        if (kind == "fn") return Hex("#1F5CA8");
+        if (kind == "type" || kind == "Color") return Hex("#7A5600");
+        if (kind == "var" || kind == "Variable" || kind == "Name") return Hex("#A8323F");
+        return Hex("#1F1F1F");
+    }
     if (kind == "kw" || kind == "Toggle") return Hex("#C58AE5");
     if (kind == "num" || kind == "Number" || kind == "Rate") return Hex("#D9A066");
     if (kind == "str" || kind == "Text") return Hex("#9BC57E");
@@ -1948,7 +1959,10 @@ void BehaviorBlocksCanvas::BuildChips()
 void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std::vector<BehaviorBlockToken>& tokens,
     const std::string& ownerId, const std::vector<BehaviorBlockSlot>& inputs, int category, bool hat, bool editable)
 {
-    const bool code = theme_ == BlockTheme::CodeLine;
+    // Low depth reads as C#, every other depth as a sentence, in any look.
+    const bool code = ShowsCode();
+    // Code colors that read on this block: a hat is dark even in a light look.
+    const bool onDark = LookFor(theme_, category, hat ? Part::Hat : Part::Block).text.lightness() > 128;
     // Neighbouring tokens of one kind share a label.
     std::vector<BehaviorBlockToken> pieces;
     for (const auto& token : tokens)
@@ -2017,7 +2031,7 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
         if (code)
         {
             label->setFont(MonoFont(13, piece.kind == "kw" ? 600 : 400));
-            label->setStyleSheet(QStringLiteral("color: %1;").arg(CodeTokenColor(piece.kind).name()));
+            label->setStyleSheet(QStringLiteral("color: %1;").arg(CodeTokenColor(piece.kind, onDark).name()));
         }
         else if (piece.kind == "code")
         {
@@ -2125,7 +2139,7 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
     const bool quoted = slot.kind == "Text" && theme_ != BlockTheme::SoftPuzzle;
     const auto addQuote = [&](const char* open, const char* plain)
     {
-        auto* quote = new QLabel(theme_ == BlockTheme::CodeLine ? QString::fromLatin1(plain) : QString::fromUtf8(open), box);
+        auto* quote = new QLabel(ShowsCode() ? QString::fromLatin1(plain) : QString::fromUtf8(open), box);
         quote->setFont(font);
         quote->setStyleSheet(colorStyle);
         quote->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -2283,7 +2297,7 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
         }
         // A value whose C# is a known value reads as that value block, round
         // for a value and square for a condition; choosing it opens its C#.
-        if (!slot.valueWords.empty() && theme_ != BlockTheme::CodeLine)
+        if (!slot.valueWords.empty() && !ShowsCode())
         {
             boxStyle.replace(QRegularExpression(QStringLiteral("border-radius: \\d+px")),
                 slot.valueCondition ? QStringLiteral("border-radius: 2px") : QStringLiteral("border-radius: 9px"));
@@ -2610,9 +2624,9 @@ void BehaviorBlocksCanvas::BuildPalette()
                 look.glyph ? QString::fromLatin1(kGlyphs[entryCategory]) : QString()));
             row->addSpacing(7);
         }
-        auto tokens = theme_ == BlockTheme::CodeLine ? entry.tokens : entry.words;
+        auto tokens = ShowsCode() ? entry.tokens : entry.words;
         // An if with an else reads differently from a plain if.
-        if (entry.bodies > 1) tokens.push_back({"kw", theme_ == BlockTheme::CodeLine ? " ... else" : "... else", -1});
+        if (entry.bodies > 1) tokens.push_back({"kw", ShowsCode() ? " ... else" : "... else", -1});
         AddTokens(row, button, tokens, entry.templateId, entry.inputs, entryCategory, false, false);
         addPlus(button, row, look.text);
         QObject::connect(button, &QPushButton::clicked, this, [this, id = entry.templateId] { (void)AddFromPalette(id); });
@@ -2647,9 +2661,9 @@ void BehaviorBlocksCanvas::BuildPalette()
         }
         const auto color = CategoryColor(theme_, valueCategory);
         auto* pill = new PaletteValue(palette_,
-            theme_ == BlockTheme::CodeLine ? QString::fromStdString(value.code) : text, QString::fromStdString(value.code));
+            ShowsCode() ? QString::fromStdString(value.code) : text, QString::fromStdString(value.code));
         pill->setObjectName(QString::fromStdString("saga.blocks.palette.value." + value.templateId));
-        pill->setFont(theme_ == BlockTheme::CodeLine ? MonoFont(12) : SansFont(12, value.condition ? 700 : 500));
+        pill->setFont(ShowsCode() ? MonoFont(12) : SansFont(12, value.condition ? 700 : 500));
         pill->setStyleSheet(QStringLiteral(
             "QLabel { color: %1; background: transparent; border: 1px solid %1; border-radius: %2px; padding: 2px 8px; }")
                                 .arg(color.name(), value.condition ? QStringLiteral("2") : QStringLiteral("9")));
@@ -2741,7 +2755,7 @@ void BehaviorBlocksCanvas::SetDepth(BlockDepth depth)
     if (depth == depth_)
         return;
     depth_ = depth;
-    // Names read as words except at low depth, so the blocks are drawn again.
+    // Low depth draws every block as its C#, the others as sentences.
     Rebuild();
 }
 
@@ -2774,7 +2788,7 @@ void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QLayou
             row->addSpacing(7);
         }
         std::vector<BehaviorBlockToken> tokens;
-        if (theme_ == BlockTheme::CodeLine)
+        if (ShowsCode())
         {
             if (variable.constant) tokens.push_back({"kw", "const ", -1});
             tokens.push_back({"type", variable.type + " ", -1});
@@ -2876,7 +2890,7 @@ void BehaviorBlocksCanvas::Rebuild()
     const auto chrome = ChromeFor(theme_);
     for (const auto& type : projection_.behaviors)
     {
-        const bool words = theme_ != BlockTheme::CodeLine && depth_ != BlockDepth::Low;
+        const bool words = !ShowsCode();
         auto* title = new QLabel(words ? ReadableName(type.type) : QString::fromStdString(type.type), events_);
         if (title->text() != QString::fromStdString(type.type))
             title->setToolTip(QStringLiteral("In C#: %1").arg(QString::fromStdString(type.type)));
@@ -2985,7 +2999,9 @@ QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
             look.glyph ? QString::fromLatin1(kGlyphs[kEvents]) : QString()));
         row->addSpacing(7);
     }
-    AddTokens(row, hat, {{event.kind == "function" ? "fn" : "w", event.label, -1}}, event.id, {}, kEvents, true, false);
+    // Low depth names the C# method the stack is, such as OnUpdate.
+    const auto& hatText = ShowsCode() && !event.event.empty() ? event.event : event.label;
+    AddTokens(row, hat, {{ShowsCode() || event.kind == "function" ? "fn" : "w", hatText, -1}}, event.id, {}, kEvents, true, false);
     hat->clicked = [this, id = event.id] { Select(id); };
     hat->hovered = [this, hat](bool entered) { Hover(hat, entered); };
     // Dragging the hat moves the whole stack, as in Scratch.
@@ -3084,7 +3100,7 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
             look.glyph ? QString::fromLatin1(kGlyphs[category]) : QString()));
         row->addSpacing(7);
     }
-    AddTokens(row, frame, theme_ == BlockTheme::CodeLine ? block.tokens : block.words, block.id, block.inputs,
+    AddTokens(row, frame, ShowsCode() ? block.tokens : block.words, block.id, block.inputs,
         category, false, true);
     frame->clicked = [this, id = block.id] { Select(id); };
     frame->hovered = [this, frame](bool entered) { Hover(frame, entered); };

@@ -73,6 +73,9 @@ public:
     [[nodiscard]] BlockCodePlacement CodePlacement() const noexcept { return codePlacement_; }
     void SetDepth(BlockDepth depth);
     [[nodiscard]] BlockDepth Depth() const noexcept { return depth_; }
+    /// Low depth draws each block as its C#; every other depth as its
+    /// sentence. The look (theme) only gives them their colors and shapes.
+    [[nodiscard]] bool ShowsCode() const noexcept { return depth_ == BlockDepth::Low; }
     /// Shows only one palette category; empty shows them all.
     void SetPaletteCategory(const std::string& category);
     /// Selects a block; palette blocks are then added after it (or inside it).

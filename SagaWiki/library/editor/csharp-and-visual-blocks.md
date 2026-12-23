@@ -442,11 +442,15 @@ the source is unchanged since the plan and the candidate adds no new compile
 error, and the result is one `Edit Blocks` undo step in the C# document. Blocks
 are never stored or run on their own; the C# file is the only source.
 
-The `Look` selector switches between three themes of the same blocks, each with
-its own fixed colors: Swiss label (white blocks, thin lines, a small category
-square, the default in the light editor), Code line (dark; each block reads as
-its line of C#, the default in the dark editor) and Soft puzzle (rounded blocks
-with a light category fill and a puzzle tab). Category chips above the palette
+The block level picks what a block says. High and Mixed show every block as
+its sentence (`Move forward 2 meters`), Low shows it as its line of C#
+(`Self.Position += Self.Forward * 2;`) and names each stack by its method
+(`OnUpdate`). The `Look` selector only changes how the same blocks are drawn,
+each look with its own fixed colors: Swiss label (white blocks, thin lines, a
+small category square, the default in the light editor), Code line (dark, the
+default in the dark editor) and Soft puzzle (rounded blocks with a light
+category fill and a puzzle tab). So a dark editor at High still reads as
+sentences, and a light one at Low as C#. Category chips above the palette
 show one category at a time, and the search box above the palette keeps
 only the blocks whose words, description or C# contain what is typed. Under the blocks, the C# file is shown with the
 same colors: clicking a block highlights its lines, and clicking a line selects
