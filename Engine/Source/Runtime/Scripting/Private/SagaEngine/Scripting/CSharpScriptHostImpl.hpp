@@ -31,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 18;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 19;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -236,6 +236,9 @@ struct NativeCallbackTable
     NativeGetEntityActiveCallbackFn getVisibleInHierarchy = nullptr;
     /// Scene id or scene file name to switch the game to after this tick.
     int (*loadScene)(std::int64_t, const char*) = nullptr;
+    /// UTF-8 text for the speech bubble over an entity, and how many seconds
+    /// it stays; zero keeps it until the next line, empty text clears it.
+    int (*setEntitySpeech)(std::int64_t, std::int64_t, const char*, double) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -472,6 +475,8 @@ struct CSharpScriptHost::Impl
         std::int64_t, std::int64_t, int, float*);
     [[nodiscard]] NativeCallbackStatus SetEntityVisibleFromManaged(
         std::int64_t, std::int64_t, int);
+    [[nodiscard]] NativeCallbackStatus SetEntitySpeechFromManaged(
+        std::int64_t, std::int64_t, const char*, double);
     [[nodiscard]] NativeCallbackStatus GetEntityVisibleFromManaged(
         std::int64_t, std::int64_t, int*);
     [[nodiscard]] NativeCallbackStatus GetHierarchyFlagFromManaged(
@@ -583,6 +588,7 @@ struct CSharpScriptHost::Impl
         std::int64_t, std::int64_t, int, float, float, float, float) noexcept;
     static int GetEntityVectorCallback(std::int64_t, std::int64_t, int, float*) noexcept;
     static int SetEntityVisibleCallback(std::int64_t, std::int64_t, int) noexcept;
+    static int SetEntitySpeechCallback(std::int64_t, std::int64_t, const char*, double) noexcept;
     static int GetEntityVisibleCallback(std::int64_t, std::int64_t, int*) noexcept;
     static int GetActiveInHierarchyCallback(std::int64_t, std::int64_t, int*) noexcept;
     static int GetVisibleInHierarchyCallback(std::int64_t, std::int64_t, int*) noexcept;

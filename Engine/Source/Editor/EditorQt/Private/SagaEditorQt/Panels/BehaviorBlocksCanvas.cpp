@@ -189,7 +189,7 @@ const char* ForBlock(std::string_view id, std::string_view way)
     if (is({"control.stop"})) return kStop;
     if (is({"looks.visible", "looks.toggle", "game.object-shown", "detect.if-shown"})) return kEye;
     if (is({"looks.color", "looks.hex", "looks.blend", "looks.opacity", "game.object-color"})) return kColor;
-    if (is({"game.say"})) return kSay;
+    if (is({"looks.say", "looks.say-for", "game.say"})) return kSay;
     if (is({"motion.scale", "looks.grow", "looks.size-percent", "looks.multiply-size"})) return kSize;
     if (is({"game.destroy", "game.destroy-touched", "game.object-remove"})) return kTrash;
     if (is({"game.copy", "game.copy-at"})) return kCopy;

@@ -479,6 +479,17 @@ public sealed class GameObject
     /// <summary>True when the entire chain is active and visible.</summary>
     public bool VisibleInHierarchy => Host?.IsVisibleInHierarchy(Handle) == true;
 
+    /// <summary>Shows the message in a speech bubble over this object until it says
+    /// something else. Saying "" takes the bubble away.</summary>
+    public void Say(object? message) => Say(message, 0f);
+
+    /// <summary>Shows the message in a speech bubble over this object for a number
+    /// of seconds. Zero keeps it until the object says something else.</summary>
+    public void Say(object? message, float seconds) =>
+        Host?.TrySetEntitySpeech(Handle,
+            Convert.ToString(message, System.Globalization.CultureInfo.InvariantCulture) ?? "",
+            float.IsFinite(seconds) && seconds > 0f ? seconds : 0f);
+
     /// <summary>Local activity, preserved when a parent is switched off.</summary>
     public bool Active
     {
@@ -952,9 +963,10 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl]<long, long, int*, int> GetActiveInHierarchy;
     public delegate* unmanaged[Cdecl]<long, long, int*, int> GetVisibleInHierarchy;
     public delegate* unmanaged[Cdecl]<long, byte*, int> LoadScene;
+    public delegate* unmanaged[Cdecl]<long, long, byte*, double, int> SetEntitySpeech;
 
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 18;
+    public const int CurrentVersion = 19;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1355,6 +1367,18 @@ internal unsafe sealed class NativeScriptHost
         Callbacks.SetEntityVisible != null &&
         Callbacks.SetEntityVisible(ContextHandle, entityHandle, visible ? 1 : 0) ==
             NativeCallbackStatus.Ok;
+
+    public bool TrySetEntitySpeech(long entityHandle, string text, double seconds)
+    {
+        if (Callbacks.SetEntitySpeech == null) return false;
+        Span<byte> buffer = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(text, buffer);
+        fixed (byte* pointer = argument.Bytes)
+        {
+            return Callbacks.SetEntitySpeech(ContextHandle, entityHandle, pointer, seconds) ==
+                NativeCallbackStatus.Ok;
+        }
+    }
 
     public bool TryGetEntityVisible(long entityHandle, out bool visible)
     {
