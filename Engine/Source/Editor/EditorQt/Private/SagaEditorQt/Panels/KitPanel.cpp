@@ -1153,6 +1153,8 @@ struct KitPanel::Impl
         }
         if (selection && workspace->ActiveScene())
             selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
+        // The model is now listed in the project file, so the lock follows it.
+        if (runCommand) runCommand("saga.command.package.refresh");
         ShowNotice(placed.note);
     }
 

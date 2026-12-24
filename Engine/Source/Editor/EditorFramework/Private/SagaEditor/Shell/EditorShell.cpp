@@ -473,6 +473,16 @@ bool EditorShell::Init(EditorHost&                    host,
                     FindPanel("saga.panel.packages")))
                 panel->DisableSelected();
         }});
+    // Anything that writes the project file (a model from the Kit, say)
+    // runs this so the package lock follows without a visit to Packages.
+    host.GetCommandRegistry().Register({
+        "saga.command.package.refresh", "Refresh Packages",
+        "Packages", [this]
+        {
+            if (auto* panel = dynamic_cast<PackagesPanel*>(
+                    FindPanel("saga.panel.packages")))
+                panel->OpenOrRefresh();
+        }});
     host.GetCommandRegistry().Register({
         "saga.command.package.retry_refresh", "Retry Package Refresh",
         "Packages", [this]

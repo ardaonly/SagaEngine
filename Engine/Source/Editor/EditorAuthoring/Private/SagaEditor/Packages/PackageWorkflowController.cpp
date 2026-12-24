@@ -230,6 +230,24 @@ PackageWorkflowResult PackageWorkflowController::Prepare(
         Finish(captured);
         return captured;
     }
+    // Saving a scene or a model edits the project file and leaves the lock
+    // one step behind. Catch it up here, as opening the project would,
+    // instead of asking for a refresh first.
+    if (!capture.derivedStateCurrent && workspace_.DirtyDocumentIds().empty() &&
+        !cancellation_->load())
+    {
+        auto refreshed = RefreshDerived(capture);
+        if (!refreshed.passed &&
+            refreshed.code == "editor.packages.generation-refresh-failed" &&
+            !cancellation_->load() && RelockForEngine(capture))
+            refreshed = RefreshDerived(Capture().first);
+        if (refreshed.passed)
+        {
+            auto [current, recaptured] = Capture();
+            if (recaptured.status != PackageWorkflowStatus::Rejected)
+                capture = std::move(current);
+        }
+    }
     if (!capture.derivedStateCurrent)
     {
         auto result = Rejected("editor.packages.tooling-out-of-date",
