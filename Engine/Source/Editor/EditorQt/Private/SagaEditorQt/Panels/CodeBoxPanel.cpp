@@ -23,6 +23,7 @@
 #include <utility>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFutureWatcher>
+#include <QActionGroup>
 #include <QCompleter>
 #include <QAction>
 #include <QFile>
@@ -372,13 +373,16 @@ struct CodeBoxPanel::Impl
     QToolButton* pageViewCode = nullptr;
     std::function<void()> backToScene;
     bool asPage = false;
+    /// Blocks first, as in Saga Studio: the blocks with their list always
+    /// open beside them, and C# one switch away.
     bool presentedBlocksOnly = false;
     QMargins dockMargins;
     QLabel* identity = nullptr;
     QLabel* state = nullptr;
     /// One tab per C# script of the project; a dot on the tab marks unsaved changes.
     QTabBar* scriptTabs = nullptr;
-    /// Blocks | Split | Code on the right of the strip.
+    /// Blocks | Split | C# on the right of the strip; blocks first shows
+    /// only Blocks | C#.
     QWidget* viewSwitch = nullptr;
     QButtonGroup* viewButtons = nullptr;
     /// The view the creator picked last, or the work mode's when it changed.
@@ -392,6 +396,8 @@ struct CodeBoxPanel::Impl
     QButtonGroup* pageLevelButtons = nullptr;
     std::string blockDepth = "mixed";
     std::function<void(const std::string&)> depthChosen;
+    /// The same levels under "⋯", where blocks first keeps them.
+    QActionGroup* levelActions = nullptr;
     /// Check, Definition, References and Symbols as buttons: Full Control only.
     QWidget* technicalTools = nullptr;
     /// Everything else (and the same tools in the simpler modes) under "⋯".
@@ -564,7 +570,7 @@ struct CodeBoxPanel::Impl
         viewButtons = new QButtonGroup(viewSwitch);
         viewButtons->setExclusive(true);
         for (const auto& [name, label] : {std::pair{"blocks", "Blocks"}, std::pair{"split", "Split"},
-                 std::pair{"code", "Code"}})
+                 std::pair{"code", "C#"}})
         {
             auto* button = new QToolButton(viewSwitch);
             button->setObjectName(QStringLiteral("CodeBoxView.%1").arg(QString::fromLatin1(name)));
@@ -806,6 +812,26 @@ struct CodeBoxPanel::Impl
         more->addAction(referencesAction);
         more->addAction(symbolsAction);
         more->addSeparator();
+        auto* detail = more->addMenu(QStringLiteral("Block Detail"));
+        detail->setObjectName(QStringLiteral("CodeBoxLevelMenu"));
+        levelActions = new QActionGroup(detail);
+        levelActions->setExclusive(true);
+        for (const auto& [depth, label] : {std::pair{"high", "High: plain sentences"},
+                 std::pair{"mixed", "Mixed: sentences and engine blocks"},
+                 std::pair{"low", "Low: the exact engine calls"}})
+        {
+            auto* action = detail->addAction(QString::fromLatin1(label));
+            action->setObjectName(QStringLiteral("CodeBoxMenuLevel.%1").arg(QString::fromLatin1(depth)));
+            action->setProperty("depth", QString::fromLatin1(depth));
+            action->setCheckable(true);
+            levelActions->addAction(action);
+        }
+        QObject::connect(levelActions, &QActionGroup::triggered, widget, [this](QAction* action)
+        {
+            const std::string depth = action->property("depth").toString().toStdString();
+            ShowDepth(depth);
+            if (depthChosen) depthChosen(depth);
+        });
         more->addAction(valuesAction);
         more->addSeparator();
         more->addAction(saveAction);
@@ -1114,6 +1140,12 @@ struct CodeBoxPanel::Impl
             for (auto* button : group->buttons())
                 button->setChecked(button->property("depth").toString().toStdString() == depth);
         }
+        if (levelActions)
+        {
+            const QSignalBlocker blocker(levelActions);
+            for (QAction* action : levelActions->actions())
+                action->setChecked(action->property("depth").toString().toStdString() == depth);
+        }
     }
 
     void PresentAsPage(const std::string& objectName, std::function<void()> back)
@@ -1144,8 +1176,14 @@ struct CodeBoxPanel::Impl
         widget->layout()->setContentsMargins(dockMargins);
         pageHeader->setVisible(false);
         strip->setVisible(true);
-        blockCanvas->SetPaletteSideList(false);
-        ShowView(presentedBlocksOnly ? std::string("blocks") : chosenView);
+        blockCanvas->SetPaletteSideList(presentedBlocksOnly);
+        ShowView(PresentedView());
+    }
+
+    /// The view to show: blocks first never opens on Split.
+    [[nodiscard]] std::string PresentedView() const
+    {
+        return presentedBlocksOnly && chosenView == "split" ? std::string("blocks") : chosenView;
     }
 
     void PresentWorkMode(const std::string& view, const std::string& blockDepth,
@@ -1154,13 +1192,17 @@ struct CodeBoxPanel::Impl
         technical = technicalDetails;
         // Saving is automatic in the simpler modes; Ctrl+S still saves.
         save->setVisible(technicalDetails);
-        // Quick shows the blocks alone: no code or value tabs around them.
+        // Blocks first, as in Saga Studio: the blocks with their list always
+        // open beside them, and their C# one switch away. Split, the values
+        // and the block level on the strip stay Full Control's.
         const bool blocksOnly = view == "blocks" && !technicalDetails;
         presentedBlocksOnly = blocksOnly;
-        tabs->setTabVisible(tabs->indexOf(scriptingTab), !blocksOnly);
         tabs->setTabVisible(tabs->indexOf(blocks), !blocksOnly);
-        viewSwitch->setVisible(!blocksOnly);
+        for (auto* button : viewButtons->buttons())
+            if (button->property("view").toString() == QLatin1String("split"))
+                button->setVisible(!blocksOnly);
         valuesAction->setVisible(!blocksOnly);
+        if (!asPage) blockCanvas->SetPaletteSideList(blocksOnly);
         // Full Control keeps the code tools on the strip; the simpler modes
         // find them under "⋯" and in the editor's right-click menu.
         technicalTools->setVisible(technicalDetails);
@@ -1176,7 +1218,7 @@ struct CodeBoxPanel::Impl
         }
         // The Blocks page stays on its blocks, with its code shown as the creator left it.
         if (asPage) return;
-        ShowView(blocksOnly ? std::string("blocks") : chosenView);
+        ShowView(PresentedView());
     }
 
     /// Full Control shows the Symbols list beside an open script's C#.
@@ -1338,7 +1380,8 @@ struct CodeBoxPanel::Impl
     /// Code: the C# editor.
     void ShowView(const std::string& view)
     {
-        if (levelSwitch) levelSwitch->setVisible(view != "code");
+        // Blocks first keeps the level under "⋯", so the strip stays short.
+        if (levelSwitch) levelSwitch->setVisible(view != "code" && technical);
         if (view == "code")
         {
             tabs->setCurrentWidget(scriptingTab);

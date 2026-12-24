@@ -2251,13 +2251,17 @@ TEST(QtAuthoringPanelsTests, EveryModeCanSwitchBetweenHighAndLowBlocks)
     panel.SetWorkModePresentation("blocks", "high", false);
     auto* level = root->findChild<QWidget*>(QStringLiteral("CodeBoxLevel"));
     ASSERT_NE(level, nullptr);
-    EXPECT_TRUE(level->isVisibleTo(root)) << "Quick shows only blocks, and still offers the low level";
+    EXPECT_FALSE(level->isVisibleTo(root)) << "blocks first keeps the level under the more menu";
     const auto button = [root](const char* name)
     { return root->findChild<QToolButton*>(QString::fromLatin1(name)); };
-    EXPECT_TRUE(button("CodeBoxLevel.high")->isChecked());
-    button("CodeBoxLevel.low")->click();
+    const auto menuLevel = [root](const char* depth)
+    { return root->findChild<QAction*>(QStringLiteral("CodeBoxMenuLevel.%1").arg(QString::fromLatin1(depth))); };
+    ASSERT_TRUE(menuLevel("high") && menuLevel("low"));
+    EXPECT_TRUE(menuLevel("high")->isChecked()) << "and still offers the low level there";
+    menuLevel("low")->trigger();
     EXPECT_EQ(chosen, (std::vector<std::string>{"low"}));
     EXPECT_TRUE(button("CodeBoxLevel.low")->isChecked());
+    EXPECT_TRUE(menuLevel("low")->isChecked());
     panel.PresentAsPage("Door", [] {});
     EXPECT_TRUE(button("CodeBoxPageLevel.low")->isChecked()) << "the Blocks page shows the same level";
     button("CodeBoxPageLevel.high")->click();
@@ -2268,6 +2272,43 @@ TEST(QtAuthoringPanelsTests, EveryModeCanSwitchBetweenHighAndLowBlocks)
     EXPECT_FALSE(level->isVisibleTo(root)) << "the C# view has no block level";
     EXPECT_TRUE(button("CodeBoxLevel.low")->isChecked());
     EXPECT_EQ(chosen.size(), 2u) << "a work mode's own level is not a choice the creator made";
+}
+
+TEST(QtAuthoringPanelsTests, BlocksFirstKeepsTheBlockListOpenAndCSharpOneSwitchAway)
+{
+    (void)Application();
+    SagaEditor::CodeBoxPanel panel;
+    panel.OnInit();
+    QWidget* root = panel.Widget();
+    root->resize(1000, 360);
+    root->show();
+    panel.SetWorkModePresentation("blocks", "high", false);
+    QApplication::processEvents();
+    const auto view = [root](const char* name)
+    { return root->findChild<QToolButton*>(QStringLiteral("CodeBoxView.%1").arg(QString::fromLatin1(name))); };
+    ASSERT_TRUE(view("blocks") && view("split") && view("code"));
+    EXPECT_TRUE(view("blocks")->isVisibleTo(root));
+    EXPECT_TRUE(view("code")->isVisibleTo(root));
+    EXPECT_EQ(view("code")->text(), QStringLiteral("C#"));
+    EXPECT_FALSE(view("split")->isVisibleTo(root)) << "Blocks and C#, nothing in between";
+    EXPECT_TRUE(view("blocks")->isChecked());
+    auto* list = root->findChild<QWidget*>(QStringLiteral("SagaBlocksCategoryList"));
+    ASSERT_NE(list, nullptr);
+    EXPECT_TRUE(list->isVisibleTo(root)) << "the block list is always open beside the blocks";
+    auto* toggle = root->findChild<QToolButton*>(QStringLiteral("SagaBlocksPaletteToggle"));
+    ASSERT_NE(toggle, nullptr);
+    EXPECT_FALSE(toggle->isVisibleTo(root)) << "no Add a block button hides the list";
+
+    view("code")->click();
+    auto* tabs = root->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("C#"));
+    // A new look at the same presentation keeps the creator's view.
+    panel.SetWorkModePresentation("blocks", "high", false);
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("C#"));
+    view("blocks")->click();
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("Blocks"));
+    root->hide();
 }
 
 TEST(QtAuthoringPanelsTests, OpeningBlocksGivesAShortDockedCodeBoxRoom)
@@ -3055,6 +3096,9 @@ TEST(QtAuthoringPanelsTests, StudioOpensWithoutAModeSwitchAndCustomizeEditorFoll
     EXPECT_FALSE(owner.tabifiedDockWidgets(objectsDock).contains(propertiesDock))
         << "both are in view at once";
     EXPECT_TRUE(objectTree->isVisibleTo(objectsDock));
+    auto* closedCode = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.code_box"));
+    ASSERT_NE(closedCode, nullptr);
+    EXPECT_FALSE(closedCode->isVisible()) << "the scene has the room until a behavior is opened";
 
     // Until Quick and Full Control are taken out, their commands still work.
     ASSERT_TRUE(host.GetCommandDispatcher().Dispatch("saga.command.authoring.full-control"));
@@ -3166,11 +3210,10 @@ TEST(QtAuthoringPanelsTests, StudioOpensWithoutAModeSwitchAndCustomizeEditorFoll
     QApplication::processEvents();
     EXPECT_EQ(modes.Active().id, "quick-production");
     EXPECT_FALSE(codeDock->isVisible()) << "Quick keeps the Code Box closed";
-    EXPECT_FALSE(tabs->isTabVisible(0)) << "Quick shows blocks without the C# tab";
     EXPECT_FALSE(save->isVisibleTo(codeDock)) << "Quick saves without a Save button";
     EXPECT_FALSE(technicalTools->isVisibleTo(codeDock)) << "Quick finds the code tools under the more menu";
-    EXPECT_FALSE(codeDock->findChild<QWidget*>(QStringLiteral("CodeBoxViewSwitch"))->isVisibleTo(codeDock))
-        << "Quick shows only blocks, so there is no view to switch to";
+    EXPECT_TRUE(tabs->isTabVisible(0)) << "blocks first keeps their C# one switch away";
+    EXPECT_FALSE(splitButton->isVisibleTo(codeDock)) << "blocks first has Blocks and C# only";
 
     shell.Shutdown();
     host.Shutdown();

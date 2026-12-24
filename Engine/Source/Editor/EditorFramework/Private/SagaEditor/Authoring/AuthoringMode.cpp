@@ -88,18 +88,19 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     balanced.displayName = "Balanced";
     balanced.shortName = "Balanced";
     balanced.iconRole = "balanced";
-    balanced.tagline = "Blocks and C# side by side. See the code your blocks make.";
-    balanced.highlights = {"Blocks and C# side by side in the Code Box",
-                           "The C# your blocks write, right beside them",
-                           "Assets and Problems one tab away"};
-    balanced.defaultVisiblePanels = {kHierarchy, kKit, kViewport, kInspector,
-                                     kCodeBox, kAssets, kProblems};
+    balanced.tagline = "Build from the Kit, open a behavior's blocks under the scene, and its C# one switch away.";
+    balanced.highlights = {"The Kit always open beside the scene",
+                           "Blocks with their list under the scene",
+                           "The C# your blocks write, one switch away"};
+    // The scene has the room until a behavior is opened: the Code Box is a
+    // drawer under it that opens on a behavior's Edit or the toolbar button.
+    balanced.defaultVisiblePanels = {kHierarchy, kKit, kViewport, kInspector};
     balanced.defaultCommands = {kPlay, kSave, "saga.command.view.code_box"};
     balanced.densityPolicy = "standard";
     balanced.diagnosticPolicy = "standard";
     balanced.dockingPolicy = "flexible";
-    balanced.codeBoxView = "split";
-    balanced.blockDepth = "mixed";
+    balanced.codeBoxView = "blocks";
+    balanced.blockDepth = "high";
     balanced.technicalDetails = false;
     balanced.toolbarCommands = {kPlay, kStop, kSave, kUndo, kRedo,
                                 "saga.command.view.code_box"};

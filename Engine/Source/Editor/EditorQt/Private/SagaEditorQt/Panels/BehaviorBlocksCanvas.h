@@ -210,6 +210,8 @@ private:
     QWidget* paletteColumn_ = nullptr;
     QLabel* paletteTitle_ = nullptr;
     QWidget* categoryList_ = nullptr;
+    /// Scrolls the side list when the blocks sit in a short drawer.
+    QScrollArea* categoryScroll_ = nullptr;
     QVBoxLayout* categoryListLayout_ = nullptr;
     QToolButton* addPackage_ = nullptr;
     QWidget* chipsRule_ = nullptr;

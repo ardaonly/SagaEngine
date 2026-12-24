@@ -800,10 +800,12 @@ TEST(EditorAuthoringModeShellTest, RuntimeModeSwitchChangesPresentationOnly)
     ASSERT_TRUE(host.GetCommandDispatcher().Dispatch(
         "saga.command.authoring.balanced"));
     EXPECT_EQ(host.GetEditorWorkModeService().Active().id, "balanced");
-    EXPECT_TRUE(window.visiblePanels["saga.panel.code_box"]);
-    // Assets and Problems are tabs in Balanced; Console stays a Full Control tool.
-    EXPECT_TRUE(window.visiblePanels["saga.panel.assetbrowser"]);
-    EXPECT_TRUE(window.visiblePanels["saga.panel.problems"]);
+    // Saga Studio gives the scene the room: the Code Box, Problems and
+    // Assets wait under it until a behavior or the toolbar opens them.
+    EXPECT_TRUE(window.visiblePanels["saga.panel.hierarchy"]);
+    EXPECT_FALSE(window.visiblePanels["saga.panel.code_box"]);
+    EXPECT_FALSE(window.visiblePanels["saga.panel.assetbrowser"]);
+    EXPECT_FALSE(window.visiblePanels["saga.panel.problems"]);
     EXPECT_FALSE(window.visiblePanels["saga.panel.console"]);
     EXPECT_EQ(window.activeWorkMode, "balanced");
     ASSERT_FALSE(window.appliedLayouts.empty());

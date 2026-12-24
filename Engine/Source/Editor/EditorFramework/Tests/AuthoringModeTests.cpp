@@ -176,10 +176,11 @@ TEST(AuthoringModeTests, ModesGoFromSimpleToDeep)
     EXPECT_LT(modes[0].defaultVisiblePanels.size(), modes[1].defaultVisiblePanels.size());
     EXPECT_LT(modes[1].defaultVisiblePanels.size(), modes[2].defaultVisiblePanels.size());
     EXPECT_EQ(modes[0].codeBoxView, "blocks");
-    EXPECT_EQ(modes[1].codeBoxView, "split");
+    // Balanced carries Saga Studio, which opens a behavior on its blocks.
+    EXPECT_EQ(modes[1].codeBoxView, "blocks");
     EXPECT_EQ(modes[2].codeBoxView, "code");
     EXPECT_EQ(modes[0].blockDepth, "high");
-    EXPECT_EQ(modes[1].blockDepth, "mixed");
+    EXPECT_EQ(modes[1].blockDepth, "high");
     EXPECT_EQ(modes[2].blockDepth, "low");
     EXPECT_FALSE(modes[0].technicalDetails);
     EXPECT_FALSE(modes[1].technicalDetails);
@@ -343,13 +344,11 @@ TEST(AuthoringModeTests, DescribesWhatAModeSwitchOpenedAndClosed)
     const auto& quick = service.Modes()[0];
     const auto& balanced = service.Modes()[1];
     const auto& full = service.Modes()[2];
-    EXPECT_EQ(DescribeWorkModeChange(quick, balanced),
-        "Balanced: Hierarchy, Code Box, Assets and Problems opened. "
-        "The Code Box shows blocks and C# side by side.");
+    EXPECT_EQ(DescribeWorkModeChange(quick, balanced), "Balanced: Hierarchy opened.");
     EXPECT_EQ(DescribeWorkModeChange(full, quick),
         "Quick: Hierarchy, Code Box, Assets, Problems and Console closed.");
     EXPECT_EQ(DescribeWorkModeChange(balanced, full),
-        "Full Control: Console opened. "
+        "Full Control: Code Box, Assets, Problems and Console opened. "
         "The Code Box opens on C#.");
     EXPECT_EQ(DescribeWorkModeChange(balanced, balanced), "Balanced is on.");
     EXPECT_EQ(WorkModePanelDisplayName("saga.panel.viewport"), "Scene");

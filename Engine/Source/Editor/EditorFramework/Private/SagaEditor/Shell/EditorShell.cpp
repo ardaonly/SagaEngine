@@ -148,7 +148,7 @@ std::string WorkModeHint(const EditorWorkMode& mode)
     if (mode.id == "quick-production")
         return "Quick: add objects with + Add, change them on the right, then press Play to try your game.";
     if (mode.id == "balanced")
-        return "Balanced: build with blocks and read the C# they write beside them in the Code Box.";
+        return "Add parts from the Kit, change them on the right, and press Edit on a behavior to open its blocks.";
     if (mode.id == "full-control")
         return "Full Control: write C#; Problems and Console sit beside the code.";
     return "Work mode: " + mode.displayName;

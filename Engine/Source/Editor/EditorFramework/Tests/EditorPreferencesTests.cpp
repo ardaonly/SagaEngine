@@ -26,8 +26,9 @@ TEST(EditorPreferencesTests, FollowsTheModeUntilAPersonChoosesOtherwise)
     Fixture fixture;
     const auto& balanced = fixture.modes.Modes()[1];
     const auto effective = fixture.preferences.Effective(balanced);
-    EXPECT_EQ(effective.codeBoxView, "split");
-    EXPECT_EQ(effective.blockDepth, "mixed");
+    // Saga Studio opens a behavior on its blocks, in plain sentences.
+    EXPECT_EQ(effective.codeBoxView, "blocks");
+    EXPECT_EQ(effective.blockDepth, "high");
     EXPECT_FALSE(effective.technicalDetails);
     EXPECT_EQ(effective.toolbarCommands, balanced.toolbarCommands);
     EXPECT_EQ(fixture.preferences.TextScale(), 100);
@@ -56,7 +57,7 @@ TEST(EditorPreferencesTests, PersonalChoicesPersistPerModeAndReset)
         "saga.command.world.play", "saga.command.file.save", "saga.command.edit.redo"}));
     EXPECT_EQ(reloaded.TextScale(), 115);
     const auto balanced = reloaded.Effective(fixture.modes.Modes()[1]);
-    EXPECT_EQ(balanced.codeBoxView, "split");
+    EXPECT_EQ(balanced.codeBoxView, "blocks");
     EXPECT_FALSE(balanced.technicalDetails);
 
     reloaded.ResetMode("quick-production");
@@ -87,7 +88,7 @@ TEST(EditorPreferencesTests, ChoicesStayInsideSagaBounds)
     reloaded.Init(fixture.settings);
     EXPECT_EQ(reloaded.TextScale(), 100);
     const auto balanced = reloaded.Effective(fixture.modes.Modes()[1]);
-    EXPECT_EQ(balanced.codeBoxView, "split");
+    EXPECT_EQ(balanced.codeBoxView, "blocks");
     EXPECT_EQ(balanced.toolbarCommands, (std::vector<std::string>{
         "saga.command.world.play", "saga.command.view.problems"}));
 }

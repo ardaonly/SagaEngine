@@ -1437,7 +1437,16 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     categoryListLayout_->setContentsMargins(0, 8, 0, 8);
     categoryListLayout_->setSpacing(0);
     categoryListLayout_->setAlignment(Qt::AlignTop);
-    categoryList_->setVisible(false);
+    // In a short drawer under the scene the list scrolls rather than
+    // squeezing its rows.
+    categoryScroll_ = new QScrollArea(paletteColumn);
+    categoryScroll_->setObjectName(QStringLiteral("SagaBlocksCategoryScroll"));
+    categoryScroll_->setWidgetResizable(true);
+    categoryScroll_->setFrameShape(QFrame::NoFrame);
+    categoryScroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    categoryScroll_->setFixedWidth(144);
+    categoryScroll_->setWidget(categoryList_);
+    categoryScroll_->setVisible(false);
     addPackage_ = new QToolButton(paletteColumn);
     addPackage_->setObjectName(QStringLiteral("SagaBlocksAddPackage"));
     addPackage_->setText(QStringLiteral("Add package"));
@@ -1467,7 +1476,7 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     auto* paletteRow = new QHBoxLayout;
     paletteRow->setContentsMargins(0, 0, 0, 0);
     paletteRow->setSpacing(0);
-    paletteRow->addWidget(categoryList_);
+    paletteRow->addWidget(categoryScroll_);
     paletteRow->addWidget(paletteScroll_, 1);
     paletteColumnLayout->addLayout(paletteRow, 1);
     paletteColumnLayout->addWidget(addPackage_);
@@ -1640,6 +1649,7 @@ void BehaviorBlocksCanvas::SetPaletteSideList(bool sideList)
     paletteToggle_->setVisible(!sideList && codePlacement_ == BlockCodePlacement::Beside);
     FillEventPicker();
     categoryList_->setVisible(sideList);
+    categoryScroll_->setVisible(sideList);
     paletteTitle_->setVisible(sideList);
     paletteColumn_->setFixedWidth(sideList ? 420 : 300);
     addPackage_->setVisible(sideList && openPackages_);
