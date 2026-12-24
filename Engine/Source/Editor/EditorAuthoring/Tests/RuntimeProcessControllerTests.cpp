@@ -1451,6 +1451,46 @@ TEST(RuntimeProcessControllerTests, ServerPlayOpensTwoPlayerWindowsThatJoinIt)
         EXPECT_TRUE(HasPair(player, "--net-output-tag", "player-" + index)) << index;
         EXPECT_NE(std::find(player.begin(), player.end(), "--net-cost"), player.end()) << index;
         EXPECT_EQ(std::find(player.begin(), player.end(), "--headless"), player.end()) << index;
+        EXPECT_EQ(std::find(player.begin(), player.end(), "--record-net"), player.end()) << index;
+    }
+    // Recording waits until the creator asks for it.
+    EXPECT_EQ(std::find(server.begin(), server.end(), "--record-net"), server.end());
+    EXPECT_TRUE(running.networkRecordingPaths.empty());
+}
+
+TEST(RuntimeProcessControllerTests, ARecordedServerPlayHasEachProcessRecordItself)
+{
+    SagaEditor::EditorDocumentWorkspace workspace;
+    ASSERT_TRUE(workspace.OpenProject(StarterArenaProject()));
+    const auto root = RuntimeTestHelper("net-tape").parent_path();
+    for (const char* role : {"server", "player-1", "player-2"})
+        std::filesystem::remove(root / (std::string("net-tape.") + role + ".args"));
+    SagaEditor::RuntimeProcessController controller;
+    auto request = HelperRequest("server-recorded", "net-tape");
+    request.networkPlayers = 2;
+    request.networkPort = 27124;
+    request.recordNetwork = true;
+    request.gracefulStopTimeout = std::chrono::seconds(2);
+    ASSERT_TRUE(controller.Start(workspace, request));
+    ASSERT_TRUE(WaitForState(controller, SagaEditor::RuntimePlayState::Running));
+    ASSERT_TRUE(WaitForFile(root / "net-tape.player-2.args"));
+    const auto running = controller.Snapshot();
+    controller.Stop();
+    (void)WaitForTerminal(controller);
+    controller.Shutdown();
+
+    // Each process saves its own recording beside its result, server first.
+    ASSERT_EQ(running.networkRecordingPaths.size(), 3U);
+    EXPECT_EQ(running.networkRecordingPaths[0].filename(), "net-record.saganet");
+    EXPECT_EQ(running.networkRecordingPaths[2].filename(), "net-record.player-2.saganet");
+    EXPECT_EQ(running.networkRecordingPaths[0].parent_path(), running.resultPath.parent_path());
+    const auto server = RecordedArguments(root / "net-tape.server.args");
+    EXPECT_TRUE(HasPair(server, "--record-net", running.networkRecordingPaths[0].string()));
+    for (const std::string index : {"1", "2"})
+    {
+        const auto player = RecordedArguments(root / ("net-tape.player-" + index + ".args"));
+        EXPECT_TRUE(HasPair(player, "--record-net", running.networkRecordingPaths[std::stoul(index)].string()))
+            << index;
     }
 }
 

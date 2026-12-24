@@ -62,6 +62,11 @@ struct LocalSessionScreen
     QLabel* summaryLabel = nullptr;
     QTabWidget* tabs = nullptr;
     QTreeWidget* events = nullptr;
+    QLabel* eventsNote = nullptr;
+    QCheckBox* record = nullptr;
+    LocalSessionRecordings recorded;
+    std::string recordedSession;
+    int recordingTries = 0;
     QTreeWidget* network = nullptr;
     QLabel* networkNote = nullptr;
     QCheckBox* follow = nullptr;
@@ -95,11 +100,30 @@ struct LocalSessionScreen
         tabs = new QTabWidget(widget);
         tabs->setObjectName(QStringLiteral("SagaLocalSessionTabs"));
         tabs->setDocumentMode(true);
-        events = MakeTable(tabs, "SagaLocalSessionEvents",
-                           {QStringLiteral("Time"), QStringLiteral("Process"), QStringLiteral("Event"),
-                            QStringLiteral("Value")});
-        events->setToolTip(QStringLiteral("What happened to each process, from the start of the Play."));
-        tabs->addTab(events, QStringLiteral("Events"));
+        auto* eventsPage = new QWidget(tabs);
+        auto* eventsColumn = new QVBoxLayout(eventsPage);
+        eventsColumn->setContentsMargins(0, 4, 0, 0);
+        eventsColumn->setSpacing(4);
+        auto* eventsRow = new QHBoxLayout();
+        eventsNote = new QLabel(eventsPage);
+        eventsNote->setObjectName(QStringLiteral("SagaLocalSessionEventsNote"));
+        eventsNote->setWordWrap(true);
+        SetStyleRole(eventsNote, "muted");
+        eventsRow->addWidget(eventsNote, 1);
+        record = new QCheckBox(QStringLiteral("Record the next server Play"), eventsPage);
+        record->setObjectName(QStringLiteral("SagaLocalSessionRecord"));
+        record->setToolTip(QStringLiteral(
+            "The server and each player window record what they keep in step. When the game stops, "
+            "each change shows here with its tick. Recording takes time on every tick of a big game."));
+        eventsRow->addWidget(record);
+        eventsColumn->addLayout(eventsRow);
+        events = MakeTable(eventsPage, "SagaLocalSessionEvents",
+                           {QStringLiteral("When"), QStringLiteral("Process"), QStringLiteral("Object"),
+                            QStringLiteral("Event"), QStringLiteral("Value")});
+        events->setToolTip(QStringLiteral("What happened to each process: the time since Play started, "
+                                          "or the game tick for a recorded change."));
+        eventsColumn->addWidget(events, 1);
+        tabs->addTab(eventsPage, QStringLiteral("Events"));
 
         auto* networkPage = new QWidget(tabs);
         auto* column = new QVBoxLayout(networkPage);
@@ -125,14 +149,16 @@ struct LocalSessionScreen
         network->setColumnWidth(0, 100);
         network->setColumnWidth(1, 150);
         network->setColumnWidth(2, 340);
-        events->setColumnWidth(0, 70);
-        events->setColumnWidth(1, 120);
-        events->setColumnWidth(2, 140);
+        events->setColumnWidth(0, 80);
+        events->setColumnWidth(1, 100);
+        events->setColumnWidth(2, 150);
+        events->setColumnWidth(3, 140);
         column->addWidget(network, 1);
         tabs->addTab(networkPage, QStringLiteral("Network"));
         layout->addWidget(tabs, 1);
 
         QObject::connect(follow, &QCheckBox::toggled, widget, [this] { ShowNetwork(); });
+        QObject::connect(record, &QCheckBox::toggled, widget, [this] { ShowEventsNote(); });
         QObject::connect(network, &QTreeWidget::itemClicked, widget, [this](QTreeWidgetItem* item, int)
         {
             const auto id = item->data(0, kEntityRole).toString().toStdString();
@@ -223,7 +249,8 @@ struct LocalSessionScreen
             summary = "Press Play to follow the game here. With Server + 2 Players, each player window shows too.";
         summaryLabel->setText(Q(summary));
 
-        if (log.Events().size() != eventsShown || log.Events().empty())
+        const bool recordedNow = ReadRecordings();
+        if (recordedNow || log.Events().size() != eventsShown || log.Events().empty())
         {
             events->clear();
             for (const auto& event : log.Events())
@@ -231,14 +258,64 @@ struct LocalSessionScreen
                 auto* item = new QTreeWidgetItem(events);
                 item->setText(0, Q(LocalSessionTime(event.seconds)));
                 item->setText(1, Q(event.process));
-                item->setText(2, Q(event.event));
-                item->setText(3, Q(event.value));
+                item->setText(3, Q(event.event));
+                item->setText(4, Q(event.value));
+            }
+            for (const auto& event : recorded.events)
+            {
+                auto* item = new QTreeWidgetItem(events);
+                item->setText(0, QStringLiteral("Tick %1").arg(event.tick));
+                item->setText(1, Q(event.process));
+                item->setText(2, Q(event.object));
+                item->setText(3, Q(event.event));
+                item->setText(4, Q(event.value));
             }
             eventsShown = log.Events().size();
             if (events->topLevelItemCount() > 0)
                 events->scrollToItem(events->topLevelItem(events->topLevelItemCount() - 1));
         }
+        ShowEventsNote();
         ShowNetwork();
+    }
+
+    /// Once a recorded Play has stopped, reads what each process saved. The
+    /// player windows save as they close, so a missing file gets a few more
+    /// looks. True when the recordings were read just now.
+    bool ReadRecordings()
+    {
+        const bool active = shown.playing || shown.starting;
+        if (active && shown.playSessionId != recordedSession)
+        {
+            recorded = {};
+            recordedSession.clear();
+            recordingTries = 0;
+        }
+        if (active || shown.recordings.empty() || shown.playSessionId.empty()) return false;
+        if (recordedSession == shown.playSessionId && (recorded.problems.empty() || recordingTries >= 5))
+            return false;
+        recordedSession = shown.playSessionId;
+        ++recordingTries;
+        recorded = ReadLocalSessionRecordings(shown.recordings);
+        return true;
+    }
+
+    void ShowEventsNote()
+    {
+        QString note;
+        if (!recorded.events.empty() || !recorded.problems.empty())
+        {
+            note = QStringLiteral("The recordings hold %1 %2.").arg(recorded.events.size())
+                       .arg(recorded.events.size() == 1 ? QStringLiteral("change") : QStringLiteral("changes"));
+            if (recorded.cut)
+                note += QStringLiteral(" Only the first %1 show.").arg(kLocalSessionRecordedEventLimit);
+            for (const auto& problem : recorded.problems) note += QStringLiteral(" ") + Q(problem);
+        }
+        else if ((shown.playing || shown.starting) && !shown.recordings.empty())
+            note = QStringLiteral("Recording. What each process kept in step shows here when the game stops.");
+        else if (record->isChecked())
+            note = QStringLiteral("The next server Play is recorded.");
+        eventsNote->setText(note);
+        eventsNote->setVisible(!note.isEmpty());
     }
 
     void ShowNetwork()
@@ -307,7 +384,10 @@ public:
     void SetSelectionManager(SelectionManager* selection) override { m_screen.BindSelection(selection); }
     void SetDocumentWorkspace(EditorDocumentWorkspace* workspace) override { m_screen.workspace = workspace; }
     void Refresh() override { m_screen.Refresh(); }
+    [[nodiscard]] bool RecordNextPlay() const noexcept override { return m_screen.record->isChecked(); }
+    void SetRecordNextPlay(bool record) override { m_screen.record->setChecked(record); }
     [[nodiscard]] const LocalSessionLog& Log() const noexcept override { return m_screen.log; }
+    [[nodiscard]] const LocalSessionRecordings& Recorded() const noexcept override { return m_screen.recorded; }
     [[nodiscard]] std::string SummaryText() const override { return m_screen.summary; }
 
 private:

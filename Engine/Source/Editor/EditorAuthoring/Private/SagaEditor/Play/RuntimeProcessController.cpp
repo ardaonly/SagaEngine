@@ -321,6 +321,17 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
     }
     for (const auto& path : networkCostPaths)
         stalePlayerFiles = stalePlayerFiles || !removeStale(path);
+    // A recording is only ever saved to a new file, so the last Play's go first.
+    const auto recordingPath = prepared.resultPath.parent_path() / "net-record.saganet";
+    std::vector<std::filesystem::path> networkRecordingPaths;
+    if (networked && request.recordNetwork)
+    {
+        networkRecordingPaths.push_back(recordingPath);
+        for (std::uint32_t index = 1; index <= playerCount; ++index)
+            networkRecordingPaths.push_back(TaggedPath(recordingPath, "player-" + std::to_string(index)));
+    }
+    for (const auto& path : networkRecordingPaths)
+        stalePlayerFiles = stalePlayerFiles || !removeStale(path);
     if (stalePlayerFiles || !removeStale(prepared.resultPath) || !removeStale(prepared.stopPath) ||
         !removeStale(startupReadyPath) || !removeStale(startupReadyPath.string() + ".tmp"))
     {
@@ -339,6 +350,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
         snapshot_.resultPath = prepared.resultPath;
         snapshot_.startupReadyPath = startupReadyPath;
         snapshot_.networkCostPaths = networkCostPaths;
+        snapshot_.networkRecordingPaths = networkRecordingPaths;
         snapshot_.state = RuntimePlayState::Starting;
     }
     const std::uint16_t port = networked ? ChooseNetworkPort(request) : 0;
@@ -366,6 +378,8 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
         process.arguments.insert(process.arguments.end(),
             {"--headless", "--net-server", std::to_string(port),
              "--net-max-players", std::to_string(playerCount), "--net-cost"});
+        if (request.recordNetwork)
+            process.arguments.insert(process.arguments.end(), {"--record-net", recordingPath.string()});
         if (request.playerRange > 0)
             process.arguments.insert(process.arguments.end(),
                                      {"--net-interest", std::to_string(request.playerRange)});
@@ -407,6 +421,9 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
             "--player-name", "Player " + std::to_string(index),
             "--net-output-tag", window->tag, "--net-cost"};
         if (request.headless) client.arguments.emplace_back("--headless");
+        if (request.recordNetwork)
+            client.arguments.insert(client.arguments.end(),
+                {"--record-net", TaggedPath(recordingPath, window->tag).string()});
         client.workingDirectory = prepared.buildRoot;
         client.inheritEnvironment = false;
         client.environment = process.environment;

@@ -2,7 +2,13 @@
 
 #include "SagaEditor/Play/LocalSession.h"
 
+#include "SagaEngine/ECS/StandardComponents.h"
+#include "SagaEngine/Replay/MultiplayerRecording.h"
+
 #include <gtest/gtest.h>
+
+#include <chrono>
+#include <filesystem>
 
 namespace
 {
@@ -93,4 +99,59 @@ TEST(LocalSessionTests, TheNetworkTableFollowsOneObjectWhenOneIsChosen)
     EXPECT_EQ(door[0].name, "OpeningDoor");
     EXPECT_TRUE(LocalSessionNetworkRows(cost, "lamp").empty());
     EXPECT_EQ(LocalSessionTime(3725), "1:02:05");
+}
+
+TEST(LocalSessionTests, TheRecordingsOfAPlaySayWhatEachProcessKeptInStepByTick)
+{
+    using namespace SagaEngine;
+    namespace fs = std::filesystem;
+    ECS::EnsureStandardComponentsRegistered();
+    ECS::WorldState world;
+    (void)world.CreateEntity();
+    const auto folder = fs::temp_directory_path() / ("saga-local-session-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(folder);
+    const auto server = folder / "net-record.saganet";
+    const auto player = folder / "net-record.player-1.saganet";
+    EXPECT_EQ(LocalSessionRecordingProcess(server), "Server");
+    EXPECT_EQ(LocalSessionRecordingProcess(player), "Player 1");
+
+    // The server publishes that the door is closed, then open; the player
+    // joins between the two and receives it.
+    Replay::MultiplayerRecording host("game", 60);
+    Replay::NetCheckpoint frame;
+    frame.state = {{4, "OpeningDoor", "open", false}, {1, "Game.Score", "text", std::string("Ready")}};
+    ASSERT_EQ(host.Capture(410, world, frame), Replay::WorldRecordResult::Ok);
+    const Replay::NetEvent joined[]{{411, Replay::NetEventKind::Joined, 2},
+                                    {411, Replay::NetEventKind::Sent, 2, 0, 1, 40}};
+    ASSERT_EQ(host.Capture(412, world, frame, joined), Replay::WorldRecordResult::Ok);
+    frame.state[0].value = true;
+    ASSERT_EQ(host.Capture(418, world, frame), Replay::WorldRecordResult::Ok);
+    ASSERT_EQ(host.Save(server), Replay::WorldRecordResult::Ok);
+    Replay::MultiplayerRecording client("game", 60);
+    Replay::NetCheckpoint seen;
+    seen.localPlayer = 2;
+    seen.state = {{4, "OpeningDoor", "open", true}};
+    ASSERT_EQ(client.Capture(420, world, seen), Replay::WorldRecordResult::Ok);
+    ASSERT_EQ(client.Save(player), Replay::WorldRecordResult::Ok);
+
+    const auto read = ReadLocalSessionRecordings({server, player, folder / "net-record.player-2.saganet"});
+    ASSERT_EQ(read.events.size(), 5U);
+    EXPECT_EQ(read.events[0].tick, 410U);
+    EXPECT_EQ(read.events[0].process, "Server");
+    EXPECT_EQ(read.events[0].object, "OpeningDoor");
+    EXPECT_EQ(read.events[0].event, "State published");
+    EXPECT_EQ(read.events[0].value, "open = false");
+    EXPECT_EQ(read.events[1].object, "Game.Score");
+    EXPECT_EQ(read.events[1].value, "text = Ready");
+    EXPECT_EQ(read.events[2].tick, 411U);
+    EXPECT_EQ(read.events[2].event, "Player joined") << "messages stay on the Network tab";
+    EXPECT_EQ(read.events[3].tick, 418U) << "an unchanged value is not repeated";
+    EXPECT_EQ(read.events[3].value, "open = true");
+    EXPECT_EQ(read.events[4].process, "Player 1");
+    EXPECT_EQ(read.events[4].event, "State received");
+    ASSERT_EQ(read.problems.size(), 1U);
+    EXPECT_EQ(read.problems[0], "Player 2 saved no recording.");
+    EXPECT_FALSE(read.cut);
+    fs::remove_all(folder);
 }

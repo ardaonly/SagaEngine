@@ -8,6 +8,8 @@
 #include "SagaEditor/Panels/InspectorPanel.h"
 #include "SagaEditor/Panels/KitPanel.h"
 #include "SagaEditor/Panels/LocalSessionPanel.h"
+#include "SagaEngine/ECS/StandardComponents.h"
+#include "SagaEngine/Replay/MultiplayerRecording.h"
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Panels/CodeBoxPanel.h"
 #include "SagaEditor/Panels/GpuTimingsPanel.h"
@@ -4308,9 +4310,9 @@ TEST(QtAuthoringPanelsTests, LocalSessionFollowsTheServerItsPlayersAndWhatEachOb
     EXPECT_EQ(panel->SummaryText(), "The server is running and 2 of 2 players have joined.");
     ASSERT_EQ(events->topLevelItemCount(), 4);
     EXPECT_EQ(events->topLevelItem(0)->text(1), QStringLiteral("Server"));
-    EXPECT_EQ(events->topLevelItem(0)->text(2), QStringLiteral("Starting"));
+    EXPECT_EQ(events->topLevelItem(0)->text(3), QStringLiteral("Starting"));
     EXPECT_EQ(events->topLevelItem(3)->text(1), QStringLiteral("Player 2"));
-    EXPECT_EQ(events->topLevelItem(3)->text(3), QStringLiteral("2 of 2"));
+    EXPECT_EQ(events->topLevelItem(3)->text(4), QStringLiteral("2 of 2"));
     ASSERT_EQ(network->topLevelItemCount(), 2) << "every sender while nothing is chosen";
     EXPECT_EQ(network->topLevelItem(0)->text(1), QStringLiteral("Door")) << "most expensive first";
     EXPECT_EQ(network->topLevelItem(0)->text(0), QStringLiteral("Server"));
@@ -4330,8 +4332,44 @@ TEST(QtAuthoringPanelsTests, LocalSessionFollowsTheServerItsPlayersAndWhatEachOb
     play.players = 0;
     panel->Refresh();
     ASSERT_EQ(events->topLevelItemCount(), 5);
-    EXPECT_EQ(events->topLevelItem(4)->text(2), QStringLiteral("Stopped"));
+    EXPECT_EQ(events->topLevelItem(4)->text(3), QStringLiteral("Stopped"));
     EXPECT_EQ(events->topLevelItem(4)->text(1), QStringLiteral("Server"));
     EXPECT_EQ(panel->SummaryText().rfind("The last Play stopped", 0), 0U);
+
+    // A recorded Play: once it stops, what each process kept in step shows by tick.
+    auto* record = panel->Widget()->findChild<QCheckBox*>(QStringLiteral("SagaLocalSessionRecord"));
+    ASSERT_NE(record, nullptr);
+    EXPECT_FALSE(panel->RecordNextPlay()) << "recording waits until it is asked for";
+    record->setChecked(true);
+    EXPECT_TRUE(panel->RecordNextPlay());
+    SagaEngine::ECS::EnsureStandardComponentsRegistered();
+    SagaEngine::ECS::WorldState world;
+    (void)world.CreateEntity();
+    SagaEngine::Replay::MultiplayerRecording tape("game", 60);
+    SagaEngine::Replay::NetCheckpoint frame;
+    frame.state = {{4, "OpeningDoor", "open", false}};
+    ASSERT_EQ(tape.Capture(410, world, frame), SagaEngine::Replay::WorldRecordResult::Ok);
+    const auto recording = fixture.root / "net-record.saganet";
+    ASSERT_EQ(tape.Save(recording), SagaEngine::Replay::WorldRecordResult::Ok);
+    play.playSessionId = "editor-play-2";
+    play.playing = true;
+    play.players = 1;
+    play.playersJoined = 1;
+    play.recordings = {recording, fixture.root / "net-record.player-1.saganet"};
+    panel->Refresh();
+    auto* eventsNote = panel->Widget()->findChild<QLabel*>(QStringLiteral("SagaLocalSessionEventsNote"));
+    ASSERT_NE(eventsNote, nullptr);
+    EXPECT_TRUE(eventsNote->text().startsWith(QStringLiteral("Recording."))) << eventsNote->text().toStdString();
+    play.playing = false;
+    panel->Refresh();
+    ASSERT_EQ(panel->Recorded().events.size(), 1U);
+    QTreeWidgetItem* tick = events->topLevelItem(events->topLevelItemCount() - 1);
+    EXPECT_EQ(tick->text(0), QStringLiteral("Tick 410"));
+    EXPECT_EQ(tick->text(1), QStringLiteral("Server"));
+    EXPECT_EQ(tick->text(2), QStringLiteral("OpeningDoor"));
+    EXPECT_EQ(tick->text(3), QStringLiteral("State published"));
+    EXPECT_EQ(tick->text(4), QStringLiteral("open = false"));
+    EXPECT_TRUE(eventsNote->text().contains(QStringLiteral("Player 1 saved no recording.")))
+        << "a missing recording is named";
     panel->OnShutdown();
 }

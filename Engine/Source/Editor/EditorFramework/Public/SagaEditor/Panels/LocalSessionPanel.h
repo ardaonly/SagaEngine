@@ -28,6 +28,10 @@ class SelectionManager;
 /// sends, from the reports the game writes once a second. With an object
 /// chosen, the Network tab follows it. While visible it asks its source for
 /// the Play once a second.
+///
+/// When the creator asks for it, a server Play is recorded: once it stops,
+/// Events also lists what each process kept in step, by game tick (a value
+/// the server published, the same value a player received).
 class LocalSessionPanel : public IPanel
 {
 public:
@@ -45,7 +49,14 @@ public:
     /// Reads the source now instead of waiting for the next tick.
     virtual void Refresh() = 0;
 
+    /// Whether the next server Play records each process. Off until chosen,
+    /// because recording a big game costs time on every tick.
+    [[nodiscard]] virtual bool RecordNextPlay() const noexcept = 0;
+    virtual void SetRecordNextPlay(bool record) = 0;
+
     [[nodiscard]] virtual const LocalSessionLog& Log() const noexcept = 0;
+    /// What the last recorded Play's recordings say; empty before one.
+    [[nodiscard]] virtual const LocalSessionRecordings& Recorded() const noexcept = 0;
     /// The line above the tabs, such as "Server and 2 players are running."
     [[nodiscard]] virtual std::string SummaryText() const = 0;
 };

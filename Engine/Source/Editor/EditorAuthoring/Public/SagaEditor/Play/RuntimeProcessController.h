@@ -36,6 +36,10 @@ struct RuntimeProcessLaunchRequest
     /// With networkPlayers: the server sends each player only the objects
     /// within this many metres of their character. 0 sends everything.
     std::uint32_t playerRange = 0;
+    /// For a server Play: the server and each player window record what they
+    /// keep in step (SagaRuntime --record-net), saved when the game stops.
+    /// The editor reads them as the session's events (LocalSession.h).
+    bool recordNetwork = false;
     /// The server's UDP port. 0 picks one from 27100 to 27999 by session.
     std::uint16_t networkPort = 0;
     std::chrono::milliseconds startupTimeout{30000};
@@ -65,6 +69,9 @@ struct RuntimeProcessSnapshot
     /// once a second, what each object and behavior sends (net-cost*.json).
     /// A file appears after the first second of play.
     std::vector<std::filesystem::path> networkCostPaths;
+    /// For a recorded server Play: where the server and each player window
+    /// save their recording (net-record*.saganet) once the game stops.
+    std::vector<std::filesystem::path> networkRecordingPaths;
     ToolProcessShutdownClassification shutdownClassification =
         ToolProcessShutdownClassification::None;
     std::optional<SagaRuntime::Play::RuntimeResultV1> runtimeResult;

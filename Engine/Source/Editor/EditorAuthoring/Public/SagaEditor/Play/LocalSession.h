@@ -33,6 +33,9 @@ struct LocalPlaySession
     bool starting = false;
     std::uint32_t players = 0;
     std::uint32_t playersJoined = 0;
+    /// For a recorded server Play: where each process saves its recording,
+    /// server first, once the game stops.
+    std::vector<std::filesystem::path> recordings;
 };
 
 /// One process of the session and how it stands: "Server" and "Running",
@@ -79,6 +82,39 @@ private:
     std::uint32_t players_ = 0;
     std::vector<LocalSessionEvent> events_;
 };
+
+/// Something a process kept in step, at the game tick it happened, read
+/// from the recording it saved (SagaRuntime --record-net): a value the
+/// server published or a player received, a player who joined or left, an
+/// object that changed hands.
+struct LocalSessionTickEvent
+{
+    std::uint32_t tick = 0;
+    std::string process; ///< "Server" or "Player 1".
+    std::string object;  ///< The behavior that owns the value, or "Game".
+    std::string event;   ///< "State published", "State received", "Player joined", ...
+    std::string value;   ///< "open = true", "player 2", ...
+};
+
+/// What the recordings of one Play say, in tick order.
+struct LocalSessionRecordings
+{
+    std::vector<LocalSessionTickEvent> events;
+    /// A recording that is missing or cannot be read, in plain words.
+    std::vector<std::string> problems;
+    bool cut = false; ///< More than kLocalSessionRecordedEventLimit; the first ones are kept.
+};
+
+inline constexpr std::size_t kLocalSessionRecordedEventLimit = 5000;
+
+/// "Server" for net-record.saganet, "Player 2" for net-record.player-2.saganet.
+[[nodiscard]] std::string LocalSessionRecordingProcess(const std::filesystem::path& path);
+
+/// Reads each recording (server first) and lists its events. A value shows
+/// when it first appears and each time it changes; the messages themselves
+/// are on the Network tab.
+[[nodiscard]] LocalSessionRecordings ReadLocalSessionRecordings(
+    const std::vector<std::filesystem::path>& paths);
 
 /// "0:07" or "1:02:30", for the time column.
 [[nodiscard]] std::string LocalSessionTime(double seconds);

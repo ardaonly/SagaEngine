@@ -260,6 +260,9 @@ bool EditorShell::Init(EditorHost&                    host,
             {
                 request.networkPlayers = kLocalTestPlayers;
                 request.playerRange = m_playerRange;
+                // Local Session's choice: record what each process keeps in step.
+                if (const auto* local = dynamic_cast<const LocalSessionPanel*>(FindPanel("saga.panel.local_session")))
+                    request.recordNetwork = local->RecordNextPlay();
             }
             const bool started = m_runtimeProcessController->Start(
                 host.GetDocumentWorkspace(), std::move(request));
@@ -1154,6 +1157,7 @@ LocalPlaySession EditorShell::CurrentPlaySession() const
                        snapshot.state == RuntimePlayState::Starting;
     session.playSessionId = snapshot.playSessionId;
     session.reports = snapshot.networkCostPaths;
+    session.recordings = snapshot.networkRecordingPaths;
     // A server Play listens on a port; its player windows join it.
     if (snapshot.networkPort != 0 || (session.starting && m_playWithPlayers))
         session.players = kLocalTestPlayers;
