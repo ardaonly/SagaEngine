@@ -285,6 +285,14 @@ bool EditorShell::Init(EditorHost&                    host,
                     ? "Compiling the game, then starting a server and 2 player windows..."
                     : "Compiling and starting the game...");
             if (!started) ReportPlayFailure();
+            // Testing with players: Local Session opens under the scene, so the
+            // server, both players and their events are in view while the
+            // players run in their own windows.
+            if (started && m_playWithPlayers && m_activeAuthoringModeId != "quick-production")
+            {
+                m_window->SetPanelVisible("saga.panel.local_session", true);
+                m_window->FocusPanel("saga.panel.local_session");
+            }
         }});
     // A multiplayer game is tested the way players get it: the server runs
     // the rules and each window is one player who joined it.
