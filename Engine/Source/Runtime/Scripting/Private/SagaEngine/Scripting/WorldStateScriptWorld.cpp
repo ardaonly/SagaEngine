@@ -510,35 +510,6 @@ ScriptEntityColorResult WorldStateScriptWorld::GetColor(const ScriptEntityHandle
     return result;
 }
 
-// ── Speech ─────────────────────────────────────────────────────────────────
-
-ScriptHostOperationResult WorldStateScriptWorld::SetSpeech(
-    const ScriptEntityHandle entity, const std::string& text, const double seconds)
-{
-    if (Live(entity) == nullptr) return InvalidEntity(entity, "SetSpeech");
-    if (!std::isfinite(seconds) || seconds < 0) return {};
-    if (text.empty())
-    {
-        speech_.erase(entity.value);
-        return Succeeded();
-    }
-    auto end = std::min(text.size(), kMaxSpeechBytes);
-    // Never cut a character in two: back up to the start of the last one.
-    while (end < text.size() && end > 0 &&
-           (static_cast<unsigned char>(text[end]) & 0xC0U) == 0x80U)
-        --end;
-    speech_[entity.value] = {text.substr(0, end), seconds, ++speechRevision_};
-    return Succeeded();
-}
-
-const WorldStateScriptWorld::Speech* WorldStateScriptWorld::SpeechOf(
-    const ScriptEntityHandle entity) const noexcept
-{
-    if (Live(entity) == nullptr) return nullptr;
-    const auto found = speech_.find(entity.value);
-    return found == speech_.end() ? nullptr : &found->second;
-}
-
 // ── Physics ────────────────────────────────────────────────────────────────
 
 ScriptHostOperationResult WorldStateScriptWorld::SetPhysicsVector(

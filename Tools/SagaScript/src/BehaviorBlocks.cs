@@ -167,14 +167,8 @@ internal static partial class BehaviorBlocks
             "Self.Visible = {0};", [Toggle("visible")]),
         new("looks.color", Looks, "set color of {~} to {~} {color}", "Self.Color", BlockTemplateShape.AssignColor,
             "Self.Color = Color.{0};", [new("color", BlockSlotKind.Color, "Gold")]),
-        // A speech bubble over the object, as in a comic.
-        new("looks.say", Looks, "say {message}", "Self.Say", BlockTemplateShape.Call,
-            "Self.Say({0});", [Text("message", "Hello!")]),
-        new("looks.say-for", Looks, "say {message} for {seconds} seconds", "Self.Say", BlockTemplateShape.Call,
-            "Self.Say({0}, {1});", [Text("message", "Hello!"), Number("seconds", "2")]),
-        // Only the person making the game reads the log.
-        new("game.say", Looks, "write {message} in the log", "Log.Info", BlockTemplateShape.Call,
-            "Log.Info({0});", [Text("message", "Hello")]) { Level = "Low" },
+        new("game.say", Looks, "say {message}", "Log.Info", BlockTemplateShape.Call,
+            "Log.Info({0});", [Text("message", "Hello")]),
         new("game.active", Game, "keep {~} in the game {active}", "Self.Active", BlockTemplateShape.Assign,
             "Self.Active = {0};", [Toggle("active")]),
         new("game.destroy", Game, "remove {~}", "Self.Destroy", BlockTemplateShape.Call,

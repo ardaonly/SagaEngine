@@ -1264,7 +1264,7 @@ internal static class ProjectWorker
             "LookAt" or "MoveTowards" or "Forward" or "DistanceTo" or "IsNear" =>
             "World.Transform.ReadWrite",
         "Visible" or "VisibleInHierarchy" or "Color" or "LightColor" or "LightIntensity" or
-            "LightRange" or "SpotAngle" or "Say" =>
+            "LightRange" or "SpotAngle" =>
             "World.Appearance.ReadWrite",
         "Velocity" or "AngularVelocity" or "AddForce" or "AddImpulse" or "AddTorque" or "Raycast" or
             "IsTouching" or "Touching" or "Walk" =>

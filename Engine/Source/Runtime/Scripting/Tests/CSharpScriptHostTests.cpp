@@ -166,7 +166,7 @@ struct VerifiedGenerationFixture
     request.packageGraphHash = "sha256:packages";
     request.packageGenerationId = "generation-fixture"; request.packageGenerationHash = "sha256:generation-fixture";
     request.runtimeBridgeLogicalReferenceId = "runtime-bridge"; request.runtimeBridgeHash = "sha256:" + Sha256Hex(RuntimeBridgeAssembly());
-    request.runtimeBridgeAbi = "NativeCallbackTable.v19+NamedAction.v1";
+    request.runtimeBridgeAbi = "NativeCallbackTable.v18+NamedAction.v1";
     request.targetFramework = "net10.0";
     request.runtimeCompatibility = "0.0.11";
     request.trust = "TrustedEngineDistribution";

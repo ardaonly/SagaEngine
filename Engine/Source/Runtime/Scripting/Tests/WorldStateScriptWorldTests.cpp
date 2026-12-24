@@ -14,7 +14,6 @@
 #include <cmath>
 #include <limits>
 #include <optional>
-#include <string>
 #include <vector>
 
 namespace SagaEngine::Scripting
@@ -621,48 +620,6 @@ TEST(WorldStateScriptWorldTests, LightsKeepTheirKindAndValidateValues)
     light.range = 5.0F;
     ASSERT_TRUE(world.SetLight(bulb, light).Succeeded());
     EXPECT_FLOAT_EQ(world.GetLight(bulb).light.range, 5.0F);
-}
-
-TEST(WorldStateScriptWorldTests, SpeechKeepsTheLastLineUntilItIsTakenAway)
-{
-    Simulation::WorldState state;
-    WorldStateScriptWorld world(state);
-    const auto cat = world.AddEntity("cat", "Cat");
-    const auto gone = world.AddEntity("gone", "Gone");
-    EXPECT_EQ(world.SpeechOf(cat), nullptr);
-
-    ASSERT_TRUE(world.SetSpeech(cat, "Hello!", 2.0).Succeeded());
-    const auto* first = world.SpeechOf(cat);
-    ASSERT_NE(first, nullptr);
-    EXPECT_EQ(first->text, "Hello!");
-    EXPECT_DOUBLE_EQ(first->seconds, 2.0);
-    const auto revision = first->revision;
-
-    // Saying the same words again is a new line, so its time starts over.
-    ASSERT_TRUE(world.SetSpeech(cat, "Hello!", 2.0).Succeeded());
-    EXPECT_GT(world.SpeechOf(cat)->revision, revision);
-
-    EXPECT_FALSE(world.SetSpeech(cat, "Hi", -1.0).Succeeded());
-    EXPECT_FALSE(world.SetSpeech(cat, "Hi", std::numeric_limits<double>::infinity()).Succeeded());
-    EXPECT_EQ(world.SpeechOf(cat)->text, "Hello!");
-
-    // A long line is cut, never in the middle of a letter.
-    std::string turkish;
-    while (turkish.size() < WorldStateScriptWorld::kMaxSpeechBytes + 10) turkish += "\xC5\x9F";
-    turkish.insert(0, "a");
-    ASSERT_TRUE(world.SetSpeech(cat, turkish, 0.0).Succeeded());
-    const auto& cut = world.SpeechOf(cat)->text;
-    EXPECT_LE(cut.size(), WorldStateScriptWorld::kMaxSpeechBytes);
-    EXPECT_EQ(cut.size() % 2, 1U);
-    EXPECT_NE(static_cast<unsigned char>(cut.back()), 0xC5U);
-
-    ASSERT_TRUE(world.SetSpeech(cat, "", 0.0).Succeeded());
-    EXPECT_EQ(world.SpeechOf(cat), nullptr);
-
-    ASSERT_TRUE(world.SetSpeech(gone, "Bye", 0.0).Succeeded());
-    ASSERT_TRUE(world.DestroyEntity(gone).Succeeded());
-    EXPECT_EQ(world.SpeechOf(gone), nullptr);
-    EXPECT_FALSE(world.SetSpeech(gone, "Still here?", 0.0).Succeeded());
 }
 
 } // namespace

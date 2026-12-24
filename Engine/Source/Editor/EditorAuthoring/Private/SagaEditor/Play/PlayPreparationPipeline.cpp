@@ -467,7 +467,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     launch.scriptSourceRevision = scriptCurrent.value("sourceRevision", std::string{});
     launch.scriptSourceSetHash = scriptCurrent.value("sourceSetHash", std::string{});
     launch.runtimeBridge = {bridgeReference.value("artifactId", std::string{}), bridgeHash,
-        "NativeCallbackTable.v19+NamedAction.v1",
+        "NativeCallbackTable.v18+NamedAction.v1",
         bridgeReference.value("targetFramework", std::string{}),
         bridgeReference.value("runtimeCompatibility", std::string{}),
         bridgeReference.value("trust", std::string{})};

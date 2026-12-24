@@ -5,7 +5,6 @@
 #include "RuntimeEvidenceSession.h"
 #include "RuntimeLaunchSession.h"
 #include "RuntimeScriptSession.h"
-#include "RuntimeSpeechBubbles.h"
 #include "RuntimeUiSession.h"
 
 #include <SagaEngine/ECS/Components/LightComponents.h>
@@ -18,7 +17,6 @@
 #include <SagaEngine/Platform/IWindow.h>
 #include <SagaEngine/Platform/PlatformFactory.h>
 #include <SagaEngine/Render/Assets/CookedRenderAssetLoader.h>
-#include <SagaEngine/Render/Backend/DebugFont.h>
 #include <SagaEngine/Render/Backend/RenderBackendFactory.h>
 #include <SagaEngine/Render/Scene/RenderEnvironmentPresets.h>
 #include <SagaEngine/Render/Scene/RenderView.h>
@@ -65,15 +63,6 @@ struct RuntimeRenderSession::Impl
     /// The entity whose camera drew the previous frame: a switch to another
     /// one is a cut, so nothing of the old view lingers in the new one.
     std::optional<std::size_t> lastCamera;
-    /// Speech bubbles: the lines objects say, drawn over the scene.
-    SagaEngine::DebugDraw::Recorder speech{4096};
-    RuntimeSpeechClock speechClock;
-    std::vector<RuntimeSpeechLine> speechLines;
-    /// Baked once, on the first bubble; its texture is uploaded again for
-    /// each scene, because the scene's UI releases every overlay texture.
-    std::optional<RuntimeSpeechFont> speechPixels;
-    bool speechFontBaked = false;
-    std::shared_ptr<SagaEngine::Render::Backend::DebugFont> speechFont;
 
     void RefreshSurface()
     {
@@ -90,70 +79,6 @@ struct RuntimeRenderSession::Impl
          std::filesystem::path capturePath)
         : world(&sourceWorld), artifacts(sourceArtifacts), diagnostics(sourceDiagnostics),
           evidence(std::move(capturePath)) {}
-
-    void DropSpeechFont()
-    {
-        if (speechFont && backend)
-            SagaEngine::Render::Backend::DestroyBackendOverlayTexture(*backend, speechFont->atlas);
-        speechFont.reset();
-        speechClock.Clear();
-    }
-
-    [[nodiscard]] bool EnsureSpeechFont()
-    {
-        if (speechFont) return true;
-        if (!speechFontBaked)
-        {
-            speechFontBaked = true;
-            const auto fonts = SystemSpeechFonts();
-            const float ratio = metrics.ScaleX() > 0 ? metrics.ScaleX() : 1.0F;
-            speechPixels = BuildSpeechFont(fonts, std::round(RuntimeSpeechStyle{}.textHeight * ratio));
-        }
-        if (!speechPixels || !backend) return false;
-        SagaEngine::Render::Backend::RenderOverlayTextureDesc desc;
-        desc.width = speechPixels->width;
-        desc.height = speechPixels->height;
-        desc.rowPitchBytes = speechPixels->width * 4U;
-        const auto atlas = SagaEngine::Render::Backend::CreateBackendOverlayTexture(
-            *backend, desc, speechPixels->rgba.data());
-        if (!atlas) return false;
-        auto font = std::make_shared<SagaEngine::Render::Backend::DebugFont>();
-        font->metrics = speechPixels->metrics;
-        font->atlas = atlas;
-        speechFont = std::move(font);
-        return true;
-    }
-
-    /// Puts a bubble over each shown object that is saying something.
-    void AddSpeech(SagaEngine::Render::Scene::RenderView& view,
-        const SagaEngine::Render::Scene::Camera& camera,
-        const std::vector<SagaEngine::Math::AffineTransform>& transforms,
-        const std::vector<SagaEngine::ECS::HierarchyState>& states,
-        const std::uint32_t width, const std::uint32_t height)
-    {
-        speechLines.clear();
-        const auto now = RuntimeSpeechClock::Clock::now();
-        const auto& script = world->Script();
-        for (std::size_t index = 0; index < transforms.size() && index < states.size(); ++index)
-        {
-            if (world->IsDestroyed(index) || !states[index].visible) continue;
-            const auto* said = script.SpeechOf(RuntimeWorld::HandleAt(index));
-            if (said == nullptr ||
-                !speechClock.Showing(index, said->revision, said->seconds, now)) continue;
-            const auto& transform = transforms[index];
-            // Just above the top of an object of its own size.
-            const float top = 0.5F * transform.yAxis.Length() + 0.25F;
-            speechLines.push_back({transform.position + SagaEngine::Math::Vec3{0.0F, top, 0.0F},
-                said->text});
-            if (speechLines.size() == 64) break;
-        }
-        if (speechLines.empty() || !EnsureSpeechFont() || !speech.BeginFrame(0.0F)) return;
-        (void)RecordSpeechBubbles(speech, speechLines, camera.viewProj,
-            {static_cast<float>(width), static_cast<float>(height)}, speechFont->metrics,
-            metrics.ScaleX());
-        view.debugDraw = speech.Seal();
-        view.debugFont = speechFont;
-    }
 
     bool Fail(std::string code)
     {
@@ -265,7 +190,6 @@ bool RuntimeRenderSession::Initialize()
 
 bool RuntimeRenderSession::SetWorld(RuntimeWorld* world)
 {
-    impl_->DropSpeechFont();
     impl_->world = world;
     return !world || impl_->UploadResources();
 }
@@ -279,7 +203,6 @@ void RuntimeRenderSession::Shutdown()
     }
     if (impl_->backend)
     {
-        impl_->DropSpeechFont();
         for (const auto& [_, mesh] : impl_->meshes) impl_->backend->DestroyMesh(mesh);
         for (const auto& [_, material] : impl_->materials) impl_->backend->DestroyMaterial(material);
         for (auto texture : impl_->albedoTextures)
@@ -478,7 +401,6 @@ bool RuntimeRenderSession::RenderFrame(
         view.lighting.directional.intensity = directional->intensity;
         view.lighting.ambient = {{1.0f, 1.0f, 1.0f}, 0.12f};
     }
-    impl_->AddSpeech(view, camera, transforms, states, Width(), Height());
     impl_->backend->BeginFrame();
     impl_->backend->Submit(camera, view);
     if (ui && !ui->PrepareLayout(Width(), Height(), PixelRatio(), 1.0 / 60.0))

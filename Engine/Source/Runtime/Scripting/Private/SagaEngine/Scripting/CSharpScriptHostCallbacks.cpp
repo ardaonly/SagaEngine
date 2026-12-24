@@ -1433,25 +1433,6 @@ namespace
     return NativeCallbackStatus::Ok;
 }
 
-[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::SetEntitySpeechFromManaged(
-    const std::int64_t contextHandle, const std::int64_t entityHandle, const char* text,
-    const double seconds)
-{
-    if (text == nullptr) return NativeCallbackStatus::InvalidArgument;
-    InstanceState* state = nullptr;
-    const auto admitted = AdmitEntityOperation(
-        contextHandle, entityHandle, kCapabilityAppearance, "Entity.Say", state);
-    if (admitted != NativeCallbackStatus::Ok) return admitted;
-    auto result = options.world->SetSpeech(
-        {static_cast<std::uint64_t>(entityHandle)}, text, seconds);
-    if (!result.Succeeded())
-    {
-        RecordWorldDiagnostics(*state, std::move(result.diagnostics));
-        return NativeCallbackStatus::InvalidEntity;
-    }
-    return NativeCallbackStatus::Ok;
-}
-
 [[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::GetEntityVisibleFromManaged(
     const std::int64_t contextHandle, const std::int64_t entityHandle, int* visible)
 {
@@ -1656,14 +1637,6 @@ int CSharpScriptHost::Impl::SetEntityVisibleCallback(const std::int64_t contextH
                                                      const int visible) noexcept
 {
     SAGA_CALLBACK_BODY(impl->SetEntityVisibleFromManaged(contextHandle, entityHandle, visible))
-}
-
-int CSharpScriptHost::Impl::SetEntitySpeechCallback(const std::int64_t contextHandle,
-                                                    const std::int64_t entityHandle,
-                                                    const char* text,
-                                                    const double seconds) noexcept
-{
-    SAGA_CALLBACK_BODY(impl->SetEntitySpeechFromManaged(contextHandle, entityHandle, text, seconds))
 }
 
 int CSharpScriptHost::Impl::GetEntityVisibleCallback(const std::int64_t contextHandle,
