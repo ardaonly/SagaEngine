@@ -99,7 +99,7 @@ Review a dependency with these questions:
 
 Good public types include stable values, interfaces, configuration, results, events, diagnostics, opaque handles, and narrow factories. Warning signs include `Impl`, concrete vendor names, application-specific widgets, transport implementations, backend caches, global managers, or native lifecycle objects.
 
-Public headers must not include another owner's `Private` path. Runtime public headers must not expose Qt. Public UI, Persistence, Input, Render, and RHI contracts should avoid direct RmlUi, pqxx/Redis, SDL, and Diligent implementation types. Qt exposure is permitted only through the explicit EditorQt contract and must not leak back into editor-neutral modules.
+Public headers must not include another owner's `Private` path. Runtime public headers must not expose Qt. Public UI, Persistence, Input, Render, and RHI contracts should avoid direct RmlUi, database vendor, SDL, and Diligent implementation types. Qt exposure is permitted only through the explicit EditorQt contract and must not leak back into editor-neutral modules.
 
 ## Native graphics lifecycle
 

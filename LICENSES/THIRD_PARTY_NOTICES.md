@@ -152,20 +152,14 @@ CC-BY-4.0 and selected Kenney and KayKit files under CC0-1.0. Each upstream
 folder keeps its license text in `LICENSE.txt` and its source archive and
 changes in `SOURCE.md`.
 
-## Server and persistence dependencies
+## Server dependencies
 
 | Component | Reviewed version | Reported license | Integration |
 |---|---:|---|---|
 | Asio | 1.30.2 | BSL-1.0 | Header-only server networking dependency |
-| libpqxx | 7.9.0 | BSD-3-Clause | PostgreSQL C++ client |
-| hiredis | 1.2.0 | BSD-3-Clause | Redis C client |
-| redis-plus-plus | 1.3.12 | Apache-2.0 | Redis C++ client |
 
-The PostgreSQL `libpq` client is an explicitly pinned transitive dependency
-listed below.
-
-These dependencies apply only to server or persistence artifacts that actually
-link or package them. They are not automatically part of the graphics SDK.
+This dependency applies only to server artifacts that actually link or package
+it. It is not automatically part of the graphics SDK.
 
 ## Sandbox and development UI
 
@@ -213,7 +207,6 @@ The project pins or overrides these transitive versions:
 | Component | Reviewed version | Reported license |
 |---|---:|---|
 | FreeType | 2.13.2 | FTL |
-| libpq | 16.13 | PostgreSQL |
 | robin-hood-hashing | 3.11.5 | MIT |
 | Wayland | 1.24.0 | MIT |
 | xkbcommon | 1.5.0 | MIT |

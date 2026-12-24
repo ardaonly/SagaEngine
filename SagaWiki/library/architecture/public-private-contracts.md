@@ -19,7 +19,7 @@ Concrete adapters, vendor lifecycle owners, widgets, transport implementations, 
 
 ## Vendor boundary
 
-Diligent device/context/swapchain and resource ownership stays private to RHI/Render implementation. The UI contract should not require RmlUi types, Persistence contracts should not require pqxx or Redis implementation types, and platform-neutral Input contracts should not require SDL details. Qt types are confined to the explicit EditorQt boundary.
+Diligent device/context/swapchain and resource ownership stays private to RHI/Render implementation. The UI contract should not require RmlUi types, Persistence contracts should not require any database vendor types, and platform-neutral Input contracts should not require SDL details. Qt types are confined to the explicit EditorQt boundary.
 
 The current repository may still contain transitional public surfaces that deserve review. Their location is evidence of current build visibility, not a promise that every such type is stable forever.
 

@@ -3,10 +3,6 @@ saga_add_runtime_module(Persistence
     MODULE_DIR Engine/Source/Runtime/Persistence
     TARGET SagaPersistenceBackend
     SOURCES
-        Private/SagaEngine/Persistence/Backends/PostgreSQL/PostgreSQLImpl.cpp
-        Private/SagaEngine/Persistence/Backends/PostgreSQL/PostgreSQLImpl.h
-        Private/SagaEngine/Persistence/Backends/Redis/RedisImpl.cpp
-        Private/SagaEngine/Persistence/Backends/Redis/RedisImpl.h
         Private/Persistence/EventSourcing/EventLog.cpp
         Public/SagaEngine/Persistence/Database/IAsyncQueryExecutor.h
         Public/SagaEngine/Persistence/Database/IDatabaseConnectionPool.h

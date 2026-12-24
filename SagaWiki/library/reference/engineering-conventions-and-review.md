@@ -70,7 +70,7 @@ Assertions protect internal impossible states; operational invalid input returns
 
 Include the public header you use, not another module's private path. Public headers include only dependencies needed by their declarations. Implementation includes vendor/backends privately. Forward declarations or opaque handles can reduce coupling when they preserve clarity and lifetime safety.
 
-Qt stays in EditorQt, Diligent in private RHI/Render implementation, SDL in private platform/input implementation, RmlUi in private UI backend, and pqxx/Redis/hiredis in persistence implementation unless a deliberate reviewed contract says otherwise.
+Qt stays in EditorQt, Diligent in private RHI/Render implementation, SDL in private platform/input implementation, and RmlUi in private UI backend unless a deliberate reviewed contract says otherwise.
 
 ## Tests near changes
 

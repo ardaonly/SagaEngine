@@ -24,11 +24,6 @@ class SagaEngineConan(ConanFile):
         if str(self.settings.os) == "Linux":
             self.requires("wayland/1.24.0",   override=True)
             self.requires("xkbcommon/1.5.0",  override=True)
-        # ConanCenter dropped all old libpq versions; only 14.22/15.17/16.13 remain.
-        self.requires("libpq/16.13",      override=True)
-        self.requires("libpqxx/7.9.0")
-        self.requires("hiredis/1.2.0")
-        self.requires("redis-plus-plus/1.3.12")
         self.requires("gtest/1.17.0")
         self.requires("sdl/2.30.2")
         self.requires("miniaudio/0.11.25", options={"header_only": False, "shared": False})

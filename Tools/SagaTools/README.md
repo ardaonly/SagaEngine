@@ -34,7 +34,6 @@ through SagaTools when installed:
 tools list                 # see what is registered and resolvable
 tools forge --help         # Forge's own help
 tools forge build          # delegates to forge build
-tools host status          # delegates to Tools/Developer/Environment/Host/host.sh
 tools where forge          # print the resolved binary path
 ```
 
@@ -70,16 +69,6 @@ tools list                     # what's available right now
 tools install <name>           # run the registered bootstrap script
 tools where <name>             # print the resolved binary path
 tools <name> [args ...]        # forward args to the underlying tool
-```
-
-Host automation is registered the same way:
-
-```bash
-tools host start
-tools host stop
-tools host restart
-tools host logs
-tools host status
 ```
 
 The first non-flag word after `tools` is treated as a tool name. Every
@@ -136,8 +125,7 @@ both are optional per tool.
 {
   "schema_version": "1.0",
   "tools": {
-    "forge": "/path/to/forge",
-    "host": "/path/to/SagaEngine/Tools/Developer/Environment/Host/host.sh"
+    "forge": "/path/to/forge"
   },
   "installers": {
     "forge": "../../../Experimental/Forge/build.py",

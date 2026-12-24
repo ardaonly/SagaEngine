@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "SagaEngine/Persistence/Backends/PostgreSQL/PostgreSQLImpl.h"
-#include "SagaEngine/Persistence/Backends/Redis/RedisImpl.h"
 #include "SagaEngine/Persistence/EventSourcing/EventLog.h"
 
 #include <gtest/gtest.h>
@@ -51,49 +49,6 @@ public:
     std::string lastType;
     std::vector<uint8_t> lastPayload;
 };
-
-TEST(PersistenceContractTests, BackendsFailClosedBeforeInitialization)
-{
-    PersistenceConfig postgresConfig;
-    postgresConfig.connectionString = "unused";
-    PostgreSQLDatabase postgres(postgresConfig);
-    RedisDatabase redis(RedisConfig{});
-    const EntitySnapshot snapshot{.entityId = 9};
-
-    DatabaseStatus postgresWrite;
-    postgres.WriteEntity(snapshot, [&](DatabaseStatus status) {
-        postgresWrite = std::move(status);
-    });
-    EXPECT_EQ(postgresWrite.code, DatabaseError::NotInitialized);
-
-    DatabaseStatus postgresRead;
-    postgres.ReadEntity(9, [&](DatabaseStatus status,
-                               std::optional<EntitySnapshot> value) {
-        postgresRead = std::move(status);
-        EXPECT_FALSE(value.has_value());
-    });
-    EXPECT_EQ(postgresRead.code, DatabaseError::NotInitialized);
-
-    DatabaseStatus redisWrite;
-    redis.WriteEntity(snapshot, [&](DatabaseStatus status) {
-        redisWrite = std::move(status);
-    });
-    EXPECT_EQ(redisWrite.code, DatabaseError::NotInitialized);
-
-    DatabaseStatus redisRead;
-    redis.ReadEntity(9, [&](DatabaseStatus status,
-                            std::optional<EntitySnapshot> value) {
-        redisRead = std::move(status);
-        EXPECT_FALSE(value.has_value());
-    });
-    EXPECT_EQ(redisRead.code, DatabaseError::NotInitialized);
-
-    DatabaseStatus redisDelete;
-    redis.DeleteEntity(9, [&](DatabaseStatus status) {
-        redisDelete = std::move(status);
-    });
-    EXPECT_EQ(redisDelete.code, DatabaseError::NotInitialized);
-}
 
 TEST(PersistenceContractTests, EventLogCommitsAndDoesNotClaimReplaySupport)
 {

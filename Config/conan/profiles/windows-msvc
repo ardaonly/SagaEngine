@@ -21,12 +21,6 @@ tools.microsoft.msbuild:vs_version=18
 qt/*:shared=True
 *:fPIC=True
 
-[tool_requires]
-# libpqxx 7.9.0 includes CMakeDetermineCompileFeatures, which CMake 4.x
-# removed. Build it with a pinned CMake 3.x instead of patching the recipe
-# (the Linux shell.nix hook solves the same problem by rewriting sources).
-libpqxx/*: cmake/3.28.1
-
 [buildenv]
 CC=cl
 CXX=cl

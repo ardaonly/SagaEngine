@@ -77,7 +77,7 @@ Private Diligent CPU tests are colocated in `Engine/Source/Runtime/RHI/Tests` an
 
 Integration tests join named owners: manifest-to-registry-to-streaming, transport-to-replication-apply, editor model-to-tool report, or package-to-unpacked smoke. Their fixture and external dependencies are explicit.
 
-An integration test remains bounded. In-memory transport does not prove sockets; a temporary directory does not prove arbitrary filesystem layout; a mock persistence adapter does not prove PostgreSQL/Redis operation.
+An integration test remains bounded. In-memory transport does not prove sockets; a temporary directory does not prove arbitrary filesystem layout; a mock persistence adapter does not prove a real database.
 
 ### GPU tests
 

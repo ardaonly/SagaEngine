@@ -174,18 +174,6 @@ jobs:
     if: inputs.platform != 'windows'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: saga_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d saga_test"
-          --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       QT_QPA_PLATFORM: offscreen
       SCCACHE_GHA_ENABLED: "true"
@@ -234,7 +222,7 @@ jobs:
         run: |
           export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
           conan profile detect --force
-          # Keeps old recipes (libpqxx, spirv-cross, ...) building with current CMake.
+          # Keeps old recipes (spirv-cross, ...) building with current CMake.
           mkdir -p ~/.conan2/extensions/hooks
           cp Config/conan/hooks/hook_cmake_compat.py ~/.conan2/extensions/hooks/
           targets=()
@@ -259,27 +247,6 @@ jobs:
         run: |
           grep -E ': (fatal )?error|FAILED: |CMake Error|ERROR: ' test-results/linux-build.log |
             head -40 | sed 's/^/::error::/' || true
-
-      - name: Check PostgreSQL persistence without skips
-        if: github.event_name == 'pull_request' || github.event_name == 'schedule'
-        env:
-          SAGA_POSTGRES_CONN: host=127.0.0.1 port=5432 dbname=saga_test user=postgres password=postgres
-        run: |
-          build="build/RelWithDebInfo-$(tr -d '[:space:]' < VERSION)"
-          binary=$(find "$build" -type f -name SagaIntegrationTests -print -quit)
-          test -x "$binary"
-          timeout 300 "$binary" --gtest_filter='EventLogTest.*:PostgreSQLTest.*' \
-            --gtest_output=xml:test-results/postgres.xml
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-          root = ET.parse("test-results/postgres.xml")
-          for suite in ("PostgreSQLTest", "EventLogTest"):
-              cases = root.findall(f".//testsuite[@name='{suite}']/testcase")
-              if not cases or any(test.get("result") != "completed" or
-                                  test.find("skipped") is not None for test in cases):
-                  raise SystemExit(f"{suite}: missing or skipped PostgreSQL tests")
-              print(f"{suite}: {len(cases)} passed, 0 skipped")
-          PY
 
       - name: Run tests
         env:

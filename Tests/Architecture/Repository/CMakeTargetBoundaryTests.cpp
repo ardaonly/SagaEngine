@@ -210,9 +210,9 @@ TEST(CMakeTargetBoundaryTests, RuntimeVendorDependenciesMatchHeaderVisibility)
     EXPECT_FALSE(ContainsCMakeToken(uiBackendLinks, "libpqxx::pqxx"));
     EXPECT_FALSE(
         ContainsCMakeToken(uiBackendLinks, "redis++::redis++_static"));
-    EXPECT_TRUE(
+    EXPECT_FALSE(
         ContainsCMakeToken(persistenceBackendLinks, "libpqxx::pqxx"));
-    EXPECT_TRUE(
+    EXPECT_FALSE(
         ContainsCMakeToken(
             persistenceBackendLinks, "redis++::redis++_static"));
     EXPECT_FALSE(

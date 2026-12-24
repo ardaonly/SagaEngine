@@ -397,30 +397,9 @@ TEST(RuntimeBackendBoundaryTests, PersistenceVendorDetailsStayPrivate)
         << "Persistence public headers expose database vendor types: "
         << (publicOffenders.empty() ? "" : publicOffenders.front());
 
-    const auto postgresqlSource =
-        persistenceRoot /
-        "Private/SagaEngine/Persistence/Backends/PostgreSQL/PostgreSQLImpl.cpp";
-    const auto redisSource =
-        persistenceRoot /
-        "Private/SagaEngine/Persistence/Backends/Redis/RedisImpl.cpp";
-    const auto postgresqlHeader =
-        persistenceRoot /
-        "Private/SagaEngine/Persistence/Backends/PostgreSQL/PostgreSQLImpl.h";
-    const auto redisHeader =
-        persistenceRoot /
-        "Private/SagaEngine/Persistence/Backends/Redis/RedisImpl.h";
-    ASSERT_TRUE(std::filesystem::is_regular_file(postgresqlSource));
-    ASSERT_TRUE(std::filesystem::is_regular_file(redisSource));
-    ASSERT_TRUE(std::filesystem::is_regular_file(postgresqlHeader));
-    ASSERT_TRUE(std::filesystem::is_regular_file(redisHeader));
+    // The engine ships no database client: nothing may link one again.
     EXPECT_FALSE(std::filesystem::exists(
-        publicRoot / "SagaEngine/Persistence/Database/PostgreSQLImpl.h"));
-    EXPECT_FALSE(std::filesystem::exists(
-        publicRoot / "SagaEngine/Persistence/Database/RedisImpl.h"));
-    EXPECT_TRUE(HasAnyToken(
-        StripCommentsAndLiterals(ReadText(postgresqlSource)), {"pqxx::"}));
-    EXPECT_TRUE(HasAnyToken(
-        StripCommentsAndLiterals(ReadText(redisSource)), {"sw::redis::"}));
+        persistenceRoot / "Private/SagaEngine/Persistence/Backends"));
 
     std::vector<std::string> vendorSourceOffenders;
     for (const auto& entry :

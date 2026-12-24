@@ -11,9 +11,7 @@ Persistence, Assets, Resources, and packaging tools solve different parts of the
 
 ## Interface before backend
 
-Public persistence contracts should describe operations, configuration, results, and ownership without requiring pqxx, hiredis, or Redis implementation types. Concrete database adapters are implementation details unless a deliberate public API decision says otherwise.
-
-`PostgreSQLImpl.h` and `RedisImpl.h`, together with their implementation sources, live under Persistence `Private/Backends`. Public Persistence contracts remain vendor-neutral, and architecture checks prevent pqxx, hiredis, and Redis implementation types from leaking into installed headers.
+Public persistence contracts describe operations, configuration, results, and ownership without any database vendor types. Saga ships no database adapter and links no database client library: a server that needs storage implements these interfaces with the database it chooses. Architecture checks keep vendor types out of the installed headers and the old adapter folder from coming back.
 
 Likewise, package consumers should rely on manifest and package contracts rather than the layout of an individual staging directory. A generated package is derived output and must be traceable to its source inputs.
 

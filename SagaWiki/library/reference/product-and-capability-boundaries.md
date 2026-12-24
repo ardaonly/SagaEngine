@@ -49,7 +49,7 @@ Do not jump from the first or second level to the fourth. A public header can be
 | Graphics | Vendor-neutral contracts, private Diligent paths, CPU and focused GPU evidence exist | “Stable cross-backend graphics SDK” |
 | Scripting | C# analysis/compile/host and bounded source-preserving projection/patch evidence exist | “Complete visual scripting runtime” |
 | Networking/authority | Transport, replication, server-authority libraries and focused tests exist | “Production online service/dedicated server” |
-| Persistence | Interfaces and PostgreSQL/Redis-shaped implementations exist | “Shipped persistent-world operations” |
+| Persistence | Vendor-neutral interfaces and the EventLog exist; no database adapter ships | “Shipped persistent-world operations” |
 | Collaboration | Semantic transaction, presence, lock, review, policy and concrete surfaces exist | “Hosted secure real-time collaboration” |
 | Packaging | Project/package tools and Linux staging/archive/smoke contracts exist | “Final portable release distribution” |
 

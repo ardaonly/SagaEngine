@@ -78,7 +78,7 @@ the containing sample file.
 
 ## Third-party boundary
 
-Third-party software remains under upstream terms. SagaEngine's repository license does not relicense SDL, RmlUi, GLM, nlohmann/json, Diligent and its third-party graph, Qt, OpenSSL, Asio, libpqxx/libpq, hiredis, redis-plus-plus, Dear ImGui, GoogleTest, RapidCheck, CMake, Ninja, or other dependencies.
+Third-party software remains under upstream terms. SagaEngine's repository license does not relicense SDL, RmlUi, GLM, nlohmann/json, Diligent and its third-party graph, Qt, OpenSSL, Asio, Dear ImGui, GoogleTest, RapidCheck, CMake, Ninja, or other dependencies.
 
 The authoritative notice records reviewed versions/configuration and integration role. Conan/build metadata is inventory evidence; upstream license files and project terms remain authoritative.
 
@@ -117,7 +117,7 @@ Actual Qt plugins and libraries shipped determine obligations. Merely depending 
 
 ## Persistence and server dependencies
 
-libpqxx/libpq, hiredis, and redis-plus-plus apply only to artifacts that actually link/package the corresponding implementation. Public vendor-neutral persistence interfaces do not themselves require shipping those binaries. The package/release record inspects the real link/runtime closure.
+The engine links no database client. Asio applies only to server artifacts that actually link it. The package/release record inspects the real link/runtime closure.
 
 ## Artifact-specific release review
 

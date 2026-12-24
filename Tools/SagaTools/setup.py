@@ -168,7 +168,6 @@ def stage_registry(out_path: Path) -> None:
         return os.path.abspath(str(HERE.parent.joinpath(*parts)))
     
     forge_exe       = _abs("Experimental", "Forge", "bin", "forge.exe" if is_win else "forge")
-    host_exe        = _abs("Developer", "Environment", "Host", "host.sh")
     sagasync_exe    = _abs(
         "Developer", "Environment", "SagaSync",
         "sagasync.cmd" if is_win else "sagasync")
@@ -178,7 +177,6 @@ def stage_registry(out_path: Path) -> None:
         "schema_version": "1.0",
         "tools":      {
             "forge": forge_exe,
-            "host": host_exe,
             "sagasync": sagasync_exe,
         },
         "installers": {"forge": forge_installer},
@@ -322,7 +320,6 @@ def print_next_steps(tools_bin: Path) -> None:
     print()
     print("    tools list")
     print("    tools forge --help")
-    print("    tools host status")
     print()
     print("=" * 70)
 

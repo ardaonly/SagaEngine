@@ -469,8 +469,6 @@ function(saga_create_engine_targets)
     saga_apply_compiler_flags(SagaPersistenceBackend)
     target_link_libraries(SagaPersistenceBackend PRIVATE
         SagaEngine
-        libpqxx::pqxx
-        redis++::redis++_static
     )
     target_sources(SagaPersistenceBackend PRIVATE
         ${PERSISTENCE_BACKEND_SOURCES}

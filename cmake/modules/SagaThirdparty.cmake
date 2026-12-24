@@ -6,9 +6,6 @@ function(saga_setup_thirdparty)
     # in engine headers. Every target that links Qt uses Q_SLOTS, Q_SIGNALS, Q_EMIT.
     set_property(TARGET Qt6::Core APPEND PROPERTY
         INTERFACE_COMPILE_DEFINITIONS QT_NO_KEYWORDS)
-    find_package(libpqxx CONFIG REQUIRED)
-    find_package(hiredis CONFIG REQUIRED)
-    find_package(redis++ CONFIG REQUIRED)
     find_package(Vulkan QUIET)
     find_package(GTest CONFIG REQUIRED)
     find_package(SDL2 CONFIG REQUIRED)

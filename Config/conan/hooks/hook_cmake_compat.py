@@ -9,8 +9,8 @@ copies this file into ~/.conan2/extensions/hooks/.
 2. cmake_minimum_required(VERSION < 3.5) is raised to 3.5, which CMake 4
    requires.
 3. include(CMakeDetermineCompileFeatures) and cmake_determine_compile_features()
-   are dropped; CMake 3.30 removed that internal module (libpqxx 7.9.0
-   still uses it).
+   are dropped; CMake 3.30 removed that internal module, and old recipes
+   still use it.
 """
 import os, re, stat
 

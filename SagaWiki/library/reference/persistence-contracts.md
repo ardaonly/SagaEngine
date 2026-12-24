@@ -25,7 +25,7 @@ The Persistence module contains storage-facing interfaces and a bounded event-lo
 | `IPubSubBus` | Publish and subscribe to transient messages without pretending they are durable events. |
 | `EventLog` | Queue and flush ordered event records through the configured storage path. |
 
-Callers should depend on the narrowest contract that expresses their operation. Taking `PostgreSQLImpl` or `RedisImpl` merely to reach one of these behaviors couples domain code to connection and vendor policy.
+Callers should depend on the narrowest contract that expresses their operation. Reaching for a concrete database adapter merely to get one of these behaviors couples domain code to connection and vendor policy.
 
 ## Asynchronous ownership and backpressure
 
@@ -33,7 +33,7 @@ An asynchronous result needs an explicit completion state, error representation,
 
 Connection pools bound scarce backend resources. A pool must not hand the same mutable connection to unrelated concurrent callers without a documented synchronization model. Exhaustion and shutdown are ordinary failure paths and should not degrade into an unbounded wait.
 
-The current EventLog tests cover initialization, append/commit, queue backpressure, flush, concurrent append, statistics, and the explicit absence of replay support. `ReplayFrom` returns false until the storage contract can actually enumerate durable records. These tests demonstrate the in-process queue/flush contract. They do not prove crash-consistent durability, exactly-once delivery, replication, backup, or recovery after process termination.
+The current EventLog test covers append/commit through an in-memory database and the explicit absence of replay support. `ReplayFrom` returns false until the storage contract can actually enumerate durable records. These tests demonstrate the in-process queue/flush contract. They do not prove crash-consistent durability, exactly-once delivery, replication, backup, or recovery after process termination.
 
 ## Schema migration
 
@@ -55,14 +55,10 @@ Event sourcing is therefore an available foundation, not a blanket architecture 
 
 ## Concrete backend visibility
 
-The checked-in boundary is vendor-neutral public contracts with `PostgreSQLImpl` and `RedisImpl` adapters wholly under `Private/Backends`. Public Persistence headers do not expose pqxx, hiredis, redis++, or other vendor implementation types. Architecture checks protect that type/include boundary; tests that intentionally exercise concrete adapters use private test configuration and do not turn those headers into installed API.
+The checked-in boundary is vendor-neutral public contracts and no concrete adapter. The engine used to carry PostgreSQL and Redis adapters, which no program linked; they were removed with their client libraries, so building Saga no longer fetches or compiles a database client. Public Persistence headers expose no vendor types, and architecture checks protect that boundary. A server that needs storage adds its adapter in its own target.
 
 ## Failure and evidence boundary
 
 Persistence errors should retain the operation class and stable diagnostic context while avoiding credentials, raw secrets, or unrestricted query contents. Timeouts, pool exhaustion, malformed records, schema mismatch, duplicate identity, backend unavailability, and shutdown cancellation are distinct outcomes.
-
-PostgreSQL integration tests exercise initialization, entity write/read, statistics, and queue pressure in their configured environment. Passing them proves the named adapter path against that environment. It does not establish production topology, failover, encryption, access control, monitoring, retention, backup, or capacity.
-
-The PostgreSQL entity row stores and round-trips the complete snapshot identity, timestamp, bytes, and component-type list; the legacy component table is not populated with duplicated whole-snapshot bytes. Redis encodes the same snapshot fields for cache round trips and appends events with Redis Streams `XADD`, avoiding timestamp-key collisions. Both write workers drain accepted queue entries during orderly shutdown. Live service behavior remains integration evidence and can be skipped only when the service was not explicitly requested.
 
 For project/package persistence boundaries see [Persistence, assets, and packages](../runtime/persistence-and-packages.md). For online authority limits see [Replication, networking, and server authority](replication-networking-and-authority.md).
