@@ -24,7 +24,7 @@ source identities. No additional scripting language or runtime VM is implied.
 A behavior derives from `SagaBehavior` and reads as plain game code:
 `Self.Position += Vector3.Up * Time.Delta`, `Self.Rotate(0, 90, 0)`,
 `Self.Color = Color.Gold`, `World.Find("door")`, `World.Spawn("coin")`,
-`Destroy()`. Rotations are in degrees, and `Random` repeats the same numbers for
+`Self.Destroy()`. Rotations are in degrees, and `Random` repeats the same numbers for
 the same object on every run. Failed engine calls become diagnostics instead of
 return codes.
 

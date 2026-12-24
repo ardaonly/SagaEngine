@@ -228,7 +228,7 @@ The primary development environment uses:
 - Ninja
 - Python 3 and Conan 2
 - sccache
-- .NET 10 SDK
+- .NET SDK 10.0.404, the version pinned in [global.json](global.json)
 
 Qt is supplied by Conan.
 
@@ -247,6 +247,17 @@ roughly 20 GB of free disk space.
 Install GCC 14, CMake, Conan 2, Ninja, sccache, Python 3,
 the .NET 10 SDK and the development libraries required by
 your graphics and window system.
+
+The Linux profile builds with `gcc` and `g++`, so make sure
+`gcc --version` reports 14 before you start.
+
+The build needs exactly the .NET SDK named in
+[global.json](global.json) (currently 10.0.404). Some
+distributions package an older .NET 10 SDK, such as 10.0.1xx,
+which the build refuses with "A compatible .NET SDK was not
+found". Install the pinned SDK from Microsoft's .NET download
+page or with its `dotnet-install` script, and check it with
+`dotnet --list-sdks`.
 
 ```sh
 conan install . --profile:host=Config/conan/profiles/linux-gcc --build=missing

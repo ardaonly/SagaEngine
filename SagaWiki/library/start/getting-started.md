@@ -23,7 +23,7 @@ cmake --build --preset linux-gcc --parallel 2
 ```
 
 These are the Linux commands. On Windows, the primary development host, run
-`scriptsuild.ps1` from PowerShell instead; it performs the same Conan and
+`scripts\build.ps1` from PowerShell instead; it performs the same Conan and
 CMake steps with the `windows-msvc-14.38` preset (see the repository README for
 the Visual Studio Build Tools components it needs). Linux builds use the normal
 shell with the required compiler, CMake, Conan, Ninja, sccache, and system
@@ -32,7 +32,7 @@ libraries installed.
 Run the desktop product from the configured build:
 
 ```sh
-build/RelWithDebInfo-0.0.11/bin/Saga
+build/RelWithDebInfo-$SAGA_ENGINE_VERSION/bin/Saga
 ```
 
 The normal bounded validation entry point is:

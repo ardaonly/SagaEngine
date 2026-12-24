@@ -84,10 +84,11 @@ The smallest valid file declares a plain standalone build:
 counters; any declared profile can drive a build. From a configured build tree:
 
 ```sh
-build/RelWithDebInfo-0.0.11/bin/SagaStandaloneBuild \
+export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
+build/RelWithDebInfo-$SAGA_ENGINE_VERSION/bin/SagaStandaloneBuild \
   --project MyGame/MyGame.sagaproj --profile standalone \
   --output MyGame-build \
-  --runtime build/RelWithDebInfo-0.0.11/bin/SagaRuntime --rid linux-x64
+  --runtime build/RelWithDebInfo-$SAGA_ENGINE_VERSION/bin/SagaRuntime --rid linux-x64
 MyGame-build/run
 ```
 
