@@ -2045,6 +2045,13 @@ void CodeBoxPanel::SetWorkModePresentation(const std::string& view,
     impl_->PresentWorkMode(view, blockDepth, technicalDetails);
 }
 
+void CodeBoxPanel::ChooseView(const std::string& view)
+{
+    if (view != "blocks" && view != "split" && view != "code") return;
+    impl_->chosenView = view;
+    if (!impl_->asPage) impl_->ShowView(impl_->PresentedView());
+}
+
 void CodeBoxPanel::SetBlockLook(const std::string& look)
 {
     if (look == "swiss") impl_->blockCanvas->SetTheme(BlockTheme::SwissLabel);

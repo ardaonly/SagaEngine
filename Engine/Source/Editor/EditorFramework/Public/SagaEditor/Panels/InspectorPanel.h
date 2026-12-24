@@ -85,6 +85,15 @@ public:
     /// Called with the C# file "Add Behavior" made or reused, so the shell
     /// can show it in the Code box.
     void SetOpenScriptHandler(std::function<void(CSharpSourceDocument&)> handler);
+    /// How deep each behavior is worked on: "settings" in Properties,
+    /// "blocks" or "code" (its C#) in the Code Box. read gives a behavior's
+    /// last choice by its module id; choose is called when the creator picks
+    /// one, with the behavior's script when it has one. With both set, a
+    /// behavior shows the choice under its title in place of Edit.
+    void SetBehaviorDepthHandlers(
+        std::function<std::string(const std::string& moduleId)> read,
+        std::function<void(CSharpSourceDocument* script, const std::string& moduleId,
+                           const std::string& depth)> choose);
     /// Opens a behavior's C# at a line, from the link under its settings.
     void SetOpenScriptLineHandler(std::function<void(CSharpSourceDocument&, std::uint32_t)> handler);
     /// Full Control's Find references under a behavior: the script and the

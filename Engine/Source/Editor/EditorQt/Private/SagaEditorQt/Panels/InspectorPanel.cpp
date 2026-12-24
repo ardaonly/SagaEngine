@@ -22,6 +22,7 @@
 #include "SagaEditorQt/EditorStyle.h"
 #include "EntityIcon.h"
 
+#include <QButtonGroup>
 #include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
@@ -65,6 +66,8 @@
 #include <optional>
 #include <sstream>
 #include <utility>
+#include <string_view>
+#include <tuple>
 
 namespace SagaEditor
 {
@@ -392,6 +395,8 @@ struct InspectorPanel::Impl
     std::vector<CSharpSourceDocument*> lastObjectScripts;
     std::function<void(CSharpSourceDocument&, std::uint32_t)> openScriptLine;
     std::function<void(CSharpSourceDocument&, const std::string&)> findReferences;
+    std::function<std::string(const std::string&)> readDepth;
+    std::function<void(CSharpSourceDocument*, const std::string&, const std::string&)> chooseDepth;
     SelectionSubscription selectionSubscription = kInvalidSelectionSubscription;
     SceneDocument* observedScene = nullptr;
     SceneDocument::ChangeSubscription sceneSubscription = SceneDocument::InvalidChangeSubscription;
@@ -779,6 +784,49 @@ struct InspectorPanel::Impl
         editor->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     }
 
+    /// How deep this behavior is worked on: with its settings here, as
+    /// blocks or as C# under the scene. Each behavior keeps its own choice;
+    /// depth is never one mode for the whole project.
+    void AddDepthRow(const SceneComponentReadModel& component)
+    {
+        const auto moduleId = ParseComponent(component).value(QStringLiteral("behaviorModuleId"))
+                                  .toString().toStdString();
+        CSharpSourceDocument* script = FindBehaviorScript(moduleId);
+        std::string current = readDepth ? readDepth(moduleId) : std::string("settings");
+        if (!script) current = "settings";
+        auto* row = new QWidget(sceneGroup);
+        row->setObjectName(QStringLiteral("SagaInspectorBehaviorDepth"));
+        auto* layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 2, 0, 4);
+        layout->setSpacing(14);
+        auto* label = MakeKickerLabel(QStringLiteral("How deep"), row);
+        layout->addWidget(label);
+        auto* group = new QButtonGroup(row);
+        group->setExclusive(true);
+        for (const auto& [id, text, tip] : {
+                 std::tuple{"settings", "Settings", "Change it here with its settings"},
+                 std::tuple{"blocks", "Blocks", "Open it as blocks under the scene"},
+                 std::tuple{"code", "C#", "Open its C# under the scene"}})
+        {
+            auto* button = new QToolButton(row);
+            button->setObjectName(QStringLiteral("SagaInspectorBehaviorDepth.%1").arg(QString::fromLatin1(id)));
+            button->setText(QString::fromLatin1(text));
+            button->setToolTip(QString::fromLatin1(tip));
+            button->setCheckable(true);
+            button->setChecked(current == id);
+            button->setEnabled(std::string_view(id) == "settings" || script != nullptr);
+            SetButtonKind(button, "inspectorTab");
+            group->addButton(button);
+            layout->addWidget(button);
+            QObject::connect(button, &QToolButton::clicked, [this, moduleId, depth = std::string(id)]
+            {
+                if (chooseDepth) chooseDepth(FindBehaviorScript(moduleId), moduleId, depth);
+            });
+        }
+        layout->addStretch(1);
+        sceneForm->addRow(row);
+    }
+
     QDoubleSpinBox* NumberEditor(QWidget* parent, const QString& name)
     {
         auto* editor = new QDoubleSpinBox(parent);
@@ -818,7 +866,7 @@ struct InspectorPanel::Impl
         title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         headerLayout->addWidget(title, 1);
         if (Quick()) AddQuickSectionHeader(component, header, headerLayout);
-        if (!Quick() && type == "BehaviorAttachment" && openScript)
+        if (!Quick() && type == "BehaviorAttachment" && openScript && !chooseDepth)
         {
             // A behavior opens in the Code Box under the scene, as blocks in
             // Quick and as C# in Full Control.
@@ -852,6 +900,7 @@ struct InspectorPanel::Impl
             });
         }
         sceneForm->addRow(header);
+        if (!Quick() && type == "BehaviorAttachment" && chooseDepth) AddDepthRow(component);
         if (Quick() && type == "BehaviorAttachment")
         {
             AddBehaviorSummary(component);
@@ -2073,6 +2122,14 @@ void InspectorPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
 void InspectorPanel::SetOpenScriptHandler(std::function<void(CSharpSourceDocument&)> handler)
 {
     m_impl->openScript = std::move(handler);
+}
+
+void InspectorPanel::SetBehaviorDepthHandlers(
+    std::function<std::string(const std::string&)> read,
+    std::function<void(CSharpSourceDocument*, const std::string&, const std::string&)> choose)
+{
+    m_impl->readDepth = std::move(read);
+    m_impl->chooseDepth = std::move(choose);
 }
 
 void InspectorPanel::SetOpenScriptLineHandler(std::function<void(CSharpSourceDocument&, std::uint32_t)> handler)

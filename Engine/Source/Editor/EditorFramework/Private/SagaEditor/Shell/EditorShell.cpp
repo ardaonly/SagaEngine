@@ -71,6 +71,17 @@ constexpr const char* kCompositionShellDiagnosticSource =
     "editor.composition.shell";
 constexpr const char* kWorkModeLayoutSettingPrefix = "Editor/WorkModeLayout/";
 constexpr const char* kWorkModeLayoutVersion = "5";
+// Where each behavior's Settings, Blocks or C# choice is kept, by its
+// module id written with plain characters only.
+constexpr const char* kBehaviorDepthSettingPrefix = "Editor/BehaviorDepth/v1/";
+
+[[nodiscard]] std::string BehaviorDepthKey(const std::string& moduleId)
+{
+    std::string key = kBehaviorDepthSettingPrefix;
+    for (const char c : moduleId)
+        key += (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '.') ? c : '_';
+    return key;
+}
 // The work mode that carries Saga Studio's one layout and presentation.
 constexpr const char* kStudioWorkMode = "balanced";
 /// Player windows a server Play opens on this computer.
@@ -788,6 +799,33 @@ void EditorShell::RegisterDefaultPanels()
         m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);
         m_window->FocusPanel(codeBoxPanel->GetPanelId());
     });
+    // Each behavior keeps how deep it is worked on: with its settings in
+    // Properties, or as blocks or C# in the Code Box under the scene.
+    inspectorPanel->SetBehaviorDepthHandlers(
+        [this](const std::string& moduleId)
+        {
+            return m_host ? m_host->GetSettingsStore().GetString(BehaviorDepthKey(moduleId), "settings")
+                          : std::string("settings");
+        },
+        [this, codeBoxPanel](CSharpSourceDocument* script, const std::string& moduleId,
+                             const std::string& depth)
+        {
+            if (!m_host || !m_window) return;
+            auto& settings = m_host->GetSettingsStore();
+            settings.SetString(BehaviorDepthKey(moduleId), depth);
+            settings.Flush();
+            if (depth == "settings" || !script)
+            {
+                // Its settings are enough: the drawer closes and the scene has the room.
+                if (codeBoxPanel->PresentedAsPage()) LeaveBlocksPage();
+                m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), false);
+                return;
+            }
+            codeBoxPanel->OpenScript(*script);
+            codeBoxPanel->ChooseView(depth);
+            m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);
+            m_window->FocusPanel(codeBoxPanel->GetPanelId());
+        });
     // The blocks' "+ New script" gives the selected object another C# file.
     codeBoxPanel->SetOnNewScript([inspectorPanel] { return inspectorPanel->AddNewScript(); });
     // The selected object's scripts are listed above its blocks.

@@ -81,6 +81,7 @@
 #include <QTreeWidget>
 #include <QWindow>
 
+#include <map>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1568,6 +1569,58 @@ TEST(QtAuthoringPanelsTests, InspectorFitsANarrowPanelSoEditStaysInReach)
     inspector.OnShutdown();
     qApp->setStyleSheet({});
     QApplication::setFont(oldFont);
+}
+
+TEST(QtAuthoringPanelsTests, EachBehaviorChoosesHowDeepItIsWorkedOn)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.SetOpenScriptHandler([](SagaEditor::CSharpSourceDocument&) {});
+    std::map<std::string, std::string> kept;
+    std::vector<std::pair<std::string, bool>> chosen;
+    inspector.SetBehaviorDepthHandlers(
+        [&kept](const std::string& moduleId) { return kept.contains(moduleId) ? kept[moduleId] : std::string("settings"); },
+        [&](SagaEditor::CSharpSourceDocument* script, const std::string& moduleId, const std::string& depth)
+        {
+            kept[moduleId] = depth;
+            chosen.emplace_back(depth, script != nullptr);
+        });
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    QApplication::processEvents();
+    ASSERT_EQ(inspector.AddBehavior("door opener"), "");
+    QApplication::processEvents();
+
+    auto* root = inspector.Widget();
+    EXPECT_EQ(root->findChild<QToolButton*>("SagaInspectorEditBehavior"), nullptr)
+        << "the depth choice takes the place of Edit";
+    const auto depth = [root](const char* id)
+    { return root->findChild<QToolButton*>(QStringLiteral("SagaInspectorBehaviorDepth.%1").arg(QString::fromLatin1(id))); };
+    ASSERT_TRUE(depth("settings") && depth("blocks") && depth("code"));
+    EXPECT_EQ(depth("code")->text(), QStringLiteral("C#"));
+    EXPECT_TRUE(depth("settings")->isChecked()) << "a new behavior starts with its settings";
+    EXPECT_TRUE(depth("blocks")->isEnabled()) << "its script is there to open";
+    depth("blocks")->click();
+    ASSERT_EQ(chosen.size(), 1u);
+    EXPECT_EQ(chosen[0], (std::pair<std::string, bool>{"blocks", true}));
+    EXPECT_EQ(kept["behavior://project/door-opener"], "blocks");
+
+    // The choice belongs to the behavior: the next look shows it again.
+    selection.ClearSelection();
+    QApplication::processEvents();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    QApplication::processEvents();
+    ASSERT_NE(depth("blocks"), nullptr);
+    EXPECT_TRUE(depth("blocks")->isChecked());
+    depth("settings")->click();
+    EXPECT_EQ(chosen.back().first, "settings");
+    inspector.OnShutdown();
 }
 
 TEST(QtAuthoringPanelsTests, InspectorNewBehaviorWritesAttachesAndOpensTheScript)
