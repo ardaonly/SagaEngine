@@ -2,8 +2,12 @@
 
 #include "Workflows/SagaPlaySmoke.h"
 
+#include "SagaEditor/Diagnostics/EditorDiagnosticsService.h"
+#include "SagaEditor/Packages/PackageWorkflowController.h"
 #include "SagaEditor/Play/RuntimeProcessController.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
+#include "SagaEditor/Scripting/ScriptAnalysisCoordinator.h"
+#include "SagaEditor/Scripting/ScriptProjectionSession.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
 #include <nlohmann/json.hpp>
@@ -84,6 +88,35 @@ SagaPlaySmokeResult RunPlaySmoke(const SagaPlaySmokeRequest& request)
         report["diagnostics"] = Diagnostics(workspace.LastOpenDiagnostics());
         (void)WriteReport(request.reportPath, report);
         return result;
+    }
+
+    // The editor refreshes the project's packages when it opens a project
+    // (the Packages panel's OpenOrRefresh, with EditorHost's parts); Play
+    // itself only verifies the generation that refresh selected.
+    {
+        SagaEditor::ProjectReadinessSession readiness;
+        SagaEditor::PackageStateCatalog catalog;
+        SagaEditor::PackageModuleWorkflow workflow(readiness, catalog);
+        SagaEditor::ScriptAnalysisCoordinator analysis;
+        SagaEditor::ScriptProjectionSession projection;
+        SagaEditor::EditorDiagnosticsService diagnostics;
+        SagaEditor::PackageWorkflowController packages(workspace, readiness, catalog,
+            workflow, analysis, projection, diagnostics);
+        const auto refreshed = packages.OpenOrRefresh();
+        const bool applied = refreshed.status == SagaEditor::PackageWorkflowStatus::Applied ||
+            refreshed.status == SagaEditor::PackageWorkflowStatus::NoChanges;
+        report["packages"] = {{"applied", applied}, {"code", refreshed.code},
+                              {"message", refreshed.message}};
+        if (!applied)
+        {
+            result.state = "PackagesNotReady";
+            result.problem = refreshed.code + ": " + refreshed.message;
+            report["state"] = result.state;
+            report["problem"] = result.problem;
+            workspace.Close();
+            (void)WriteReport(request.reportPath, report);
+            return result;
+        }
     }
 
     SagaEditor::RuntimeProcessLaunchRequest launch;
