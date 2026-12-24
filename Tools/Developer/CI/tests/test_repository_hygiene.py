@@ -106,6 +106,40 @@ class RepositoryHygieneTests(unittest.TestCase):
         self.write("Engine/B.cpp", block("Product"))
         self.assertEqual(self.findings("duplicate-code"), [])
 
+    def test_raw_literal_longer_than_msvc_takes_is_found(self) -> None:
+        body = "float4 main() : SV_Target { return 0; }\n" * 420
+        self.write("Engine/Source/Runtime/Render/Shaders.inl",
+                   f'static constexpr char kShort[] = R"(x)";\n'
+                   f'static constexpr char kLong[] = R"(\n{body})";\n')
+        found = self.findings("long-literals")
+        self.assertEqual([f.key for f in found], ["Engine/Source/Runtime/Render/Shaders.inl:2"])
+
+    def test_raw_literal_split_into_pieces_is_accepted(self) -> None:
+        piece = "float4 main() : SV_Target { return 0; }\n" * 300
+        self.write("Engine/Source/Runtime/Render/Shaders.inl",
+                   f'static constexpr char kBody[] = R"({piece})"\nR"({piece})";\n')
+        self.assertEqual(self.findings("long-literals"), [])
+
+    def test_joined_raw_literals_past_the_total_limit_are_found(self) -> None:
+        piece = "x" * 16000
+        pieces = "\n".join(f'R"tag({piece})tag"' for _ in range(5))
+        self.write("Engine/Source/Runtime/Render/Shaders.inl",
+                   f'// header\nstatic constexpr char kBody[] =\n{pieces};\n'
+                   f'static constexpr char kOther[] = R"({piece})";\n')
+        found = self.findings("long-literals")
+        self.assertEqual([f.key for f in found], ["Engine/Source/Runtime/Render/Shaders.inl:3"])
+
+    def test_wide_raw_literal_counts_its_wider_characters(self) -> None:
+        self.write("Engine/Source/Runtime/Core/Text.cpp",
+                   f'const wchar_t* kText = LR"({"a" * 9000})";\n')
+        self.assertEqual(len(self.findings("long-literals")), 1)
+
+    def test_long_literals_fail_the_run_and_are_never_baselined(self) -> None:
+        self.write("Engine/Source/Runtime/Render/Shaders.inl",
+                   f'const char* kText = R"({"a" * 17000})";\n')
+        self.assertEqual(self.run_check("--check", "long-literals", "--update-baseline"), 0)
+        self.assertEqual(self.run_check("--check", "long-literals"), 1)
+
     def test_new_upkeep_findings_warn_and_fail_only_when_strict(self) -> None:
         self.write("Engine/A.cpp", block("Sum"))
         self.write("Engine/B.cpp", block("Sum"))

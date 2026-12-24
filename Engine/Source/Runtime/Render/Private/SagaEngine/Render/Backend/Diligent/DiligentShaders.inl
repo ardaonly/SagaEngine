@@ -838,7 +838,8 @@ float3 UnderCoat(float3 under, float3 geomNormal, float3 V, float3 L, float3 rad
     return under * (1.0 - g_ClearCoat.x * F.x) +
            g_ClearCoat.x * coat * radiance * saturate(dot(geomNormal, L));
 }
-
+)"
+R"(
 // What local light `index` adds to a surface; with `shadowed`, past the
 // casters between them.
 float3 LocalLightShading(int index, float3 worldPos, float3 geomNormal, float3 N, float3 V,

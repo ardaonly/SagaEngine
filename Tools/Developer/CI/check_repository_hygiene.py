@@ -2,7 +2,7 @@
 
 """Fast repository hygiene checks that run on every push.
 
-Four checks, each cheap enough to run in seconds:
+Five checks, each cheap enough to run in seconds:
 
 conflict-markers
     A merge left ``<<<<<<<`` / ``>>>>>>>`` lines in a tracked file.
@@ -17,10 +17,16 @@ duplicate-code
     than one place, found the way copy-paste detectors such as PMD CPD do it:
     normalise the code, hash every window of lines and report windows whose
     hash occurs more than once.
+long-literals
+    A C++ raw string literal longer than MSVC accepts: 16380 bytes for one
+    literal, 65535 bytes for literals written next to each other (C2026).
+    Shader text kept in ``R"(...)"`` grows past this unnoticed on Linux and
+    then breaks the Windows build.
 
 Findings that already exist are recorded in a baseline file and only new ones
 are reported, so the baseline can only shrink. ``--update-baseline`` rewrites
-it. Conflict markers break the files they are in, so they fail the run. The
+it. Conflict markers and long literals break the build, so they fail the run
+and are never baselined. The
 other findings are upkeep: the run warns about them and still passes, unless
 ``--strict`` is given.
 """
@@ -298,10 +304,69 @@ def check_duplicate_code(root: Path, files: list[str], min_lines: int) -> list[F
     return findings
 
 
+# ── long string literals ────────────────────────────────────────────────────
+
+# MSVC's limits, in bytes after any prefix widens the characters.
+MAX_LITERAL_BYTES = 16380
+MAX_JOINED_LITERAL_BYTES = 65535
+RAW_START_RE = re.compile(r'(?<![\w"\'])(u8|u|U|L)?R"([^\s()\\"]{0,16})\(')
+LITERAL_WIDTH = {None: 1, "u8": 1, "u": 2, "L": 2, "U": 4}
+
+
+def raw_literals(text: str) -> list[tuple[int, int, int]]:
+    """(start, end, bytes) of every raw string literal in `text`."""
+    found = []
+    position = 0
+    while match := RAW_START_RE.search(text, position):
+        closing = ")" + match.group(2) + '"'
+        end = text.find(closing, match.end())
+        if end < 0:
+            break
+        body = text[match.end():end]
+        width = LITERAL_WIDTH[match.group(1)]
+        size = len(body.encode("utf-8")) if width == 1 else len(body) * width
+        found.append((match.start(), end + len(closing), size))
+        position = end + len(closing)
+    return found
+
+
+def check_long_literals(root: Path, files: list[str]) -> list[Finding]:
+    findings = []
+    for rel in files:
+        if Path(rel).suffix.lower() not in CODE_SUFFIXES - {".cs"}:
+            continue
+        text = read_text(root / rel)
+        if text is None or 'R"' not in text:
+            continue
+        literals = raw_literals(text)
+        line = lambda offset: text.count("\n", 0, offset) + 1
+        joined_start, joined = None, 0
+        for index, (start, end, size) in enumerate(literals):
+            if size > MAX_LITERAL_BYTES:
+                findings.append(Finding(
+                    "long-literals", f"{rel}:{line(start)}",
+                    f"{rel}:{line(start)}: raw string literal of {size} bytes; MSVC takes "
+                    f"{MAX_LITERAL_BYTES} at most, so split it into )\" R\"( pieces"))
+            follows = index > 0 and not text[literals[index - 1][1]:start].strip()
+            if not follows:
+                joined_start, joined = start, 0
+            joined += size
+            ends = index + 1 == len(literals) or text[end:literals[index + 1][0]].strip()
+            if ends and joined > MAX_JOINED_LITERAL_BYTES:
+                findings.append(Finding(
+                    "long-literals", f"{rel}:{line(joined_start)}",
+                    f"{rel}:{line(joined_start)}: joined string literals of {joined} bytes; "
+                    f"MSVC takes {MAX_JOINED_LITERAL_BYTES} at most"))
+    return findings
+
+
 # ── driver ──────────────────────────────────────────────────────────────────
 
 
-CHECKS = ("conflict-markers", "duplicate-types", "orphan-sources", "duplicate-code")
+CHECKS = ("conflict-markers", "duplicate-types", "orphan-sources", "duplicate-code",
+          "long-literals")
+# Findings that break a build: they fail the run and are never baselined.
+BREAKING_CHECKS = ("conflict-markers", "long-literals")
 
 
 def run_checks(root: Path, selected: list[str], min_lines: int) -> list[Finding]:
@@ -315,6 +380,8 @@ def run_checks(root: Path, selected: list[str], min_lines: int) -> list[Finding]
         findings += check_orphan_sources(root, files)
     if "duplicate-code" in selected:
         findings += check_duplicate_code(root, files, min_lines)
+    if "long-literals" in selected:
+        findings += check_long_literals(root, files)
     return findings
 
 
@@ -326,7 +393,7 @@ def load_baseline(path: Path) -> dict[str, set[str]]:
 
 
 def write_baseline(path: Path, findings: list[Finding], checks: list[str]) -> None:
-    data: dict[str, list[str]] = {check: [] for check in checks if check != "conflict-markers"}
+    data: dict[str, list[str]] = {check: [] for check in checks if check not in BREAKING_CHECKS}
     for finding in findings:
         if finding.check in data:
             data[finding.check].append(finding.key)
@@ -355,14 +422,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Baseline written: {len(findings)} existing findings.")
         return 0
 
-    # Conflict markers are never acceptable, so they are never baselined.
+    # Findings that break a build are never acceptable, so never baselined.
     baseline = load_baseline(args.baseline)
     new = [f for f in findings
-           if f.check == "conflict-markers" or f.key not in baseline.get(f.check, set())]
+           if f.check in BREAKING_CHECKS or f.key not in baseline.get(f.check, set())]
     known = len(findings) - len(new)
     failing = 0
     for finding in new:
-        fails = args.strict or finding.check == "conflict-markers"
+        fails = args.strict or finding.check in BREAKING_CHECKS
         failing += fails
         level = "error" if fails else "warning"
         prefix = f"::{level}::" if args.github else f"{level}: "

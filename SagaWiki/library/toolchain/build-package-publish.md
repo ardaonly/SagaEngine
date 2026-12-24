@@ -160,6 +160,13 @@ distribution.
 
 Keep public/private includes consistent with ownership, use formatters for mechanical style, and keep generated or local audit output out of commits. A wrapper should route to the owning tool, not grow a second implementation.
 
+Shader text kept in C++ raw strings (`R"(...)"`) must stay inside MSVC's limits:
+at most 16380 bytes for one literal and 65535 bytes for literals written next to
+each other. Past that MSVC stops with C2026 while GCC and Clang build fine, so a
+long shader is split into `)" R"(` pieces between two functions. The
+`long-literals` check of `Tools/Developer/CI/check_repository_hygiene.py` runs on
+every push and fails the hygiene job before the Windows build does.
+
 ## Detailed references
 
 - [Build, package, and distribution contracts](../reference/build-package-and-distribution-contracts.md)
