@@ -273,6 +273,29 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
             commandLine.net.interestRadius = static_cast<float>(
                 ParseWholeNumber(argv[++i], "--net-interest", 0, 100000));
         }
+        else if (arg == "--quality" && i + 1 < argc)
+        {
+            const std::string value = argv[++i];
+            if (value == "auto")
+                commandLine.graphics.autoQuality = true;
+            else if (const auto quality = SagaRuntimeApp::ParseRuntimeQuality(value))
+                commandLine.graphics.quality = quality;
+            else
+                throw std::invalid_argument("--quality takes auto, low, medium, high or ultra.");
+        }
+        else if (arg == "--render-scale" && i + 1 < argc)
+        {
+            commandLine.graphics.renderScale = static_cast<std::uint32_t>(
+                ParseWholeNumber(argv[++i], "--render-scale", 50, 100));
+        }
+        else if ((arg == "--vsync" || arg == "--fullscreen") && i + 1 < argc)
+        {
+            const std::string value = argv[++i];
+            if (value != "on" && value != "off")
+                throw std::invalid_argument(arg + " takes on or off.");
+            (arg == "--vsync" ? commandLine.graphics.vsync : commandLine.graphics.fullscreen) =
+                value == "on";
+        }
         else if (arg == "--record-net" && i + 1 < argc)
             commandLine.net.recording = argv[++i];
         else if (arg == "--replay-net" && i + 1 < argc)
@@ -322,6 +345,13 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
                 "  --net-interest <metres>\n"
                 "                         Send each player only the objects this near their\n"
                 "                         character (default 0: every object)\n"
+                "  --quality <level>     Graphics quality: auto, low, medium, high or ultra.\n"
+                "                         The first run picks the level for this graphics card\n"
+                "  --render-scale <percent>\n"
+                "                         Draw the scene at 50 to 100 percent of the window size\n"
+                "  --vsync <on|off>      Wait for the screen between frames (default on)\n"
+                "  --fullscreen <on|off> Fill the screen (default off)\n"
+                "                         Graphics options are saved for the next run of the game\n"
                 "  --record-net <path>   Capture this server or client to a new file\n"
                 "  --replay-net <path>   Inspect a trusted local multiplayer recording offline\n"
                 "  --check-replay-test <case.sagatest>  Check --replay-net <client.saganet> "
@@ -359,7 +389,8 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
            argument == "--net-max-players" || argument == "--net-interest" ||
            argument == "--record-net" || argument == "--replay-net" ||
            argument == "--check-replay-test" || argument == "--net-tick" ||
-           argument == "--net-output-tag";
+           argument == "--net-output-tag" || argument == "--quality" ||
+           argument == "--render-scale" || argument == "--vsync" || argument == "--fullscreen";
 }
 
 [[nodiscard]] bool IsFlagOption(const std::string& argument) noexcept
@@ -533,7 +564,8 @@ int RunRuntimeApplication(int argc, char* argv[])
     const SagaRuntimeApp::RuntimeHostResult hostResult =
         SagaRuntimeApp::RuntimeHost(commandLine.playEnvelope,
             commandLine.launchOptions.headless,
-            commandLine.smokeInteractions, commandLine.input, commandLine.net).Run();
+            commandLine.smokeInteractions, commandLine.input, commandLine.net,
+            commandLine.graphics).Run();
     if (!hostResult.ok)
     {
         LOG_ERROR(kLogTag,

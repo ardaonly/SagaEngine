@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <optional>
 #include <stdexcept>
 #include <thread>
@@ -58,6 +59,11 @@ struct RuntimeRenderSession::Impl
     bool focused = true;
     bool focusLost = false;
     Saga::WindowMetrics metrics;
+    /// Set by UseGraphicsSettings; the choice is made in Initialize.
+    bool useGraphicsSettings = false;
+    std::filesystem::path graphicsFile;
+    RuntimeGraphicsOptions graphicsOptions;
+    std::optional<RuntimeGraphicsChoice> graphics;
     /// When the previous frame was drawn, for auto exposure's easing.
     std::optional<std::chrono::steady_clock::time_point> lastFrame;
     /// The entity whose camera drew the previous frame: a switch to another
@@ -141,6 +147,19 @@ RuntimeRenderSession::RuntimeRenderSession(RuntimeWorld& world,
 
 RuntimeRenderSession::~RuntimeRenderSession() { Shutdown(); }
 
+void RuntimeRenderSession::UseGraphicsSettings(std::filesystem::path settingsFile,
+    const RuntimeGraphicsOptions& options)
+{
+    impl_->useGraphicsSettings = true;
+    impl_->graphicsFile = std::move(settingsFile);
+    impl_->graphicsOptions = options;
+}
+
+const std::optional<RuntimeGraphicsChoice>& RuntimeRenderSession::Graphics() const noexcept
+{
+    return impl_->graphics;
+}
+
 bool RuntimeRenderSession::Initialize()
 {
     impl_->raw.desktopOrder.emplace();
@@ -148,11 +167,19 @@ bool RuntimeRenderSession::Initialize()
     impl_->focusLost = false;
     impl_->platform = Saga::CreateSDLPlatformFactory();
     impl_->window = impl_->platform ? impl_->platform->CreateWindow() : nullptr;
+    // Fullscreen and vsync are needed before the renderer exists; the level
+    // it recommends is known only after it starts.
+    const auto saved = impl_->useGraphicsSettings
+        ? LoadRuntimeGraphicsSettings(impl_->graphicsFile) : std::nullopt;
+    auto graphics = impl_->useGraphicsSettings
+        ? ChooseRuntimeGraphicsSettings(saved, impl_->graphicsOptions, RuntimeQualityPreset::High)
+        : RuntimeGraphicsChoice{};
     Saga::WindowDesc windowDesc;
     windowDesc.title = "SagaRuntime Play";
     windowDesc.width = 1280;
     windowDesc.height = 720;
-    windowDesc.vsync = true;
+    windowDesc.vsync = graphics.settings.vsync;
+    windowDesc.fullscreen = graphics.settings.fullscreen;
     windowDesc.resizable = true;
     windowDesc.highDPI = true;
     if (!impl_->window || !impl_->window->Init(windowDesc))
@@ -168,9 +195,28 @@ bool RuntimeRenderSession::Initialize()
     impl_->metrics = impl_->window->GetMetrics();
     swapchain.width = impl_->metrics.pixelWidth;
     swapchain.height = impl_->metrics.pixelHeight;
-    swapchain.vsync = true;
+    swapchain.vsync = graphics.settings.vsync;
     if (!impl_->backend || !impl_->backend->Initialize(swapchain))
         return impl_->Fail("Runtime.Render.BackendInitFailed");
+    if (impl_->useGraphicsSettings)
+    {
+        const auto report = impl_->backend->QualityReport();
+        graphics = ChooseRuntimeGraphicsSettings(saved, impl_->graphicsOptions,
+            report.supported ? report.recommended : RuntimeQualityPreset::High);
+        if (report.supported) impl_->backend->SetQualitySettings(ToRenderQuality(graphics.settings));
+        std::printf("[graphics] %s\n", DescribeRuntimeGraphics(graphics).c_str());
+        if (graphics.save && !impl_->graphicsFile.empty())
+        {
+            if (SaveRuntimeGraphicsSettings(impl_->graphicsFile, graphics.settings))
+                std::printf("[graphics] Saved for the next run: %s\n",
+                    impl_->graphicsFile.string().c_str());
+            else
+                std::printf("[graphics] Could not save the settings to %s\n",
+                    impl_->graphicsFile.string().c_str());
+        }
+        std::fflush(stdout);
+        impl_->graphics = graphics;
+    }
     impl_->window->SetRHIOwnsPresent(true);
     auto* session = impl_.get();
     impl_->window->SetOnFocusChanged([session](const bool focused)

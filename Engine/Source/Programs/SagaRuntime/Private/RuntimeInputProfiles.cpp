@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "RuntimeScriptSession.h"
+#include "RuntimeUserFiles.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
-#include <cstdlib>
 #include <fstream>
 #include <stdexcept>
 #include <system_error>
@@ -44,23 +44,11 @@ bool ValidReplacement(const Play::RuntimeInputAction& action,
 std::filesystem::path RuntimeScriptInputPort::ProfilePath(
     std::string_view project, std::string_view artifact)
 {
-    fs::path root;
-#ifdef _WIN32
-    wchar_t* path = nullptr;
-    size_t length = 0;
-    if (_wdupenv_s(&path, &length, L"LOCALAPPDATA") == 0 && path) root = path;
-    std::free(path);
-#elif defined(__APPLE__)
-    if (const char* home = std::getenv("HOME")) root = fs::path(home) / "Library/Application Support";
-#else
-    if (const char* config = std::getenv("XDG_CONFIG_HOME")) root = config;
-    if (!root.is_absolute())
-        if (const char* home = std::getenv("HOME")) root = fs::path(home) / ".config";
-#endif
-    if (!root.is_absolute() || project.empty() || artifact.empty()) return {};
+    const fs::path root = RuntimeUserFileRoot();
+    if (root.empty() || project.empty() || artifact.empty()) return {};
     const auto hash = Play::Sha256Bytes(std::string(project) + '\0' + std::string(artifact));
     if (!hash.starts_with("sha256:")) return {};
-    return root / "SagaEngine" / "Input" / (hash.substr(7) + ".json");
+    return root / "Input" / (hash.substr(7) + ".json");
 }
 
 bool RuntimeScriptInputPort::Load(Profiles& profiles) const

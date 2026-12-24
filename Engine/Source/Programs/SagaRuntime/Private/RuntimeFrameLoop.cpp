@@ -102,7 +102,7 @@ private:
 
 RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     bool headless, bool smokeInteractions, bool legacyGenericMode, const RuntimeInputOptions& inputOptions,
-    const RuntimeNetOptions& netOptions)
+    const RuntimeNetOptions& netOptions, const RuntimeGraphicsOptions& graphicsOptions)
 {
     if (const auto error = inputOptions.Validate(smokeInteractions); !error.empty())
         return {false, 2, "Runtime.Input.InvalidOptions", error};
@@ -328,7 +328,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 
             RuntimeFrameExecution execution{envelope, artifacts, *world, stateStore, gameplay,
                 physics, dispatcher, binding, *proof, smokeInteractions, controlPort, net,
-                proof->sceneChanges == 0};
+                proof->sceneChanges == 0, graphicsOptions};
             const auto failure = headless
                 ? execution.RunHeadless()
                 : execution.RunGraphical(render, diagnostics, inputPort, eventDispatcher);

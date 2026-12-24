@@ -106,6 +106,11 @@ bool SDLWindow::Init(const WindowDesc& desc)
     if (m_Borderless)
         flags |= SDL_WINDOW_BORDERLESS;
 
+    // Desktop fullscreen keeps the display's mode, so switching apps is quick.
+    m_Fullscreen = desc.fullscreen;
+    if (m_Fullscreen)
+        flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+
 #if defined(__linux__)
     const char* videoDriver = SDL_GetCurrentVideoDriver();
     if (videoDriver && std::strcmp(videoDriver, "wayland") == 0)

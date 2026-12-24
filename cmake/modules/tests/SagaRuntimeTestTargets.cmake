@@ -5,6 +5,7 @@
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeSessionOwnershipTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimePhysicsSessionTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeNetSessionTests.cpp
+        ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeGraphicsSettingsTests.cpp
     )
     target_link_libraries(SagaRuntimeVisibleSliceTests PRIVATE
         SagaEngine

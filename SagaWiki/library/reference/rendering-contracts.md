@@ -270,6 +270,29 @@ Indirect light is `RenderQualitySettings::indirectLight`: on or off, the probes 
 
 Values outside the supported range, or above what the device allows (such as its largest texture), are clamped. `QualityReport()` returns what was requested, what is applied, a flag for each clamp, the adapter class and a recommended preset (Ultra on a discrete GPU, Medium on an integrated one, Low on a software driver). The recommendation is a starting point for a settings menu, never a cap: the engine applies whatever the game asks for, within the device's real limits. A backend that ignores quality settings reports `supported == false`.
 
+### Graphics settings in a played game
+
+SagaRuntime uses the quality settings for every game it plays in a window. The
+first run of a game on a computer starts at the level `QualityReport()`
+recommends for its graphics card and saves it; later runs use what is saved.
+The file is per project, under the player's own folder:
+`%LOCALAPPDATA%\SagaEngine\Graphics` on Windows, `~/Library/Application
+Support/SagaEngine/Graphics` on macOS and `$XDG_CONFIG_HOME/SagaEngine/Graphics`
+(or `~/.config/SagaEngine/Graphics`) elsewhere, next to the remapped controls in
+`Input`. It holds the level (`low`, `medium`, `high`, `ultra`), the render scale
+in percent (50 to 100), vsync and fullscreen. A missing or broken file counts as a
+first run.
+
+Command line options change a setting for this run and save it, so a launcher, or
+a player's shortcut to `Play.cmd`, only has to pass it once: `--quality
+auto|low|medium|high|ultra` (`auto` picks the recommended level again),
+`--render-scale <percent>`, `--vsync on|off` and `--fullscreen on|off`.
+Fullscreen fills the display at its own resolution. The log names the settings
+in use and why, such as `[graphics] Medium (recommended for this graphics card),
+render scale 100%, vsync on, windowed`. Evidence runs (`--smoke-interactions`)
+keep the defaults (High, vsync on, windowed) on every computer, so their pictures
+compare. Headless runs draw nothing and ignore these options.
+
 ### Default look
 
 The game, the editor viewport and SagaSandbox start every frame from the same environment, `Render::Scene::MakeOutdoorEnvironment()`: a gradient sky, light height fog from 15 m out tinted to the horizon, hemisphere ambient, ACES tone mapping, auto exposure with a compensation of 1.5 EV (close to the fixed exposure of 1 it replaced) and a light bloom (`bloomIntensity` 0.04). What the editor shows is therefore what the player sees, before any per-scene changes.

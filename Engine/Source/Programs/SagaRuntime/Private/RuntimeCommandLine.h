@@ -26,6 +26,7 @@ struct RuntimeCommandLine
     std::filesystem::path replayTest;
     std::optional<std::uint32_t> netTick;
     RuntimeNetOptions net; ///< Offline unless --net-server or --net-join is given.
+    RuntimeGraphicsOptions graphics; ///< Changes to the saved graphics settings.
 };
 
 } // namespace SagaRuntimeApp

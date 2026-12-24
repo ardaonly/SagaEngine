@@ -45,6 +45,8 @@ saga_add_program(SagaRuntime
         Private/RuntimeGameplayResultWriter.h
         Private/RuntimeGameplaySession.cpp
         Private/RuntimeGameplaySession.h
+        Private/RuntimeGraphicsSettings.cpp
+        Private/RuntimeGraphicsSettings.h
         Private/RuntimeStateStore.cpp
         Private/RuntimeStateStore.h
         Private/RuntimeTriggerSession.cpp
@@ -53,5 +55,6 @@ saga_add_program(SagaRuntime
         Private/RuntimeUiPromptController.h
         Private/RuntimeUiSession.cpp
         Private/RuntimeUiSession.h
+        Private/RuntimeUserFiles.h
         Private/main.cpp
 )

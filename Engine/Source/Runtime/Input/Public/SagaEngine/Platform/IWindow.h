@@ -46,6 +46,7 @@ struct WindowDesc
     bool        resizable   = true;          ///< Allow runtime resize by the OS.
     bool        highDPI     = false;         ///< Enable high-DPI / Retina support.
     bool        borderless  = false;         ///< Create borderless window (no decorations).
+    bool        fullscreen  = false;         ///< Fill the display, at its own resolution.
     int         displayIndex = 0;            ///< Initial display index (0 = primary).
 };
 

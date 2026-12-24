@@ -42,6 +42,8 @@ struct RuntimeFrameExecution final
     const RuntimeControlPort& controlPort;
     const RuntimeNetSession& net;
     bool firstScene;
+    /// This run's graphics options. Evidence runs keep the defaults.
+    RuntimeGraphicsOptions graphics{};
 
     [[nodiscard]] std::optional<RuntimePlayError> RunHeadless();
     /// Opens the window into an empty session; a later scene draws in it.

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "RuntimeGraphicsSettings.h"
 #include "RuntimeNetOptions.h"
 
 #include <filesystem>
@@ -56,7 +57,7 @@ public:
     RuntimeHost() = default;
     RuntimeHost(std::filesystem::path playEnvelope, bool headless,
                 bool smokeInteractions, RuntimeInputOptions input = {},
-                RuntimeNetOptions net = {});
+                RuntimeNetOptions net = {}, RuntimeGraphicsOptions graphics = {});
     [[nodiscard]] RuntimeHostResult Run() const;
 
 private:
@@ -66,6 +67,7 @@ private:
     bool legacyGenericMode_ = true;
     RuntimeInputOptions input_;
     RuntimeNetOptions net_;
+    RuntimeGraphicsOptions graphics_;
 };
 
 struct RuntimePlayError

@@ -118,6 +118,10 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         session = std::make_unique<RuntimeRenderSession>(world, envelope.artifacts, diagnostics,
             envelope.workingDirectory / "captures");
     auto& render = *session;
+    // Evidence runs draw at the defaults on every computer, so their pictures
+    // compare; a played game uses and keeps the player's own settings.
+    if (opening && !smokeInteractions)
+        render.UseGraphicsSettings(RuntimeGraphicsSettingsPath(artifacts.launch.projectId), graphics);
     if (opening ? !render.Initialize() : !render.SetWorld(&world))
     {
         if (diagnostics.empty())

@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "RuntimeGraphicsSettings.h"
 #include "RuntimeHost.h"
 #include "RuntimeNetOptions.h"
 
@@ -14,5 +15,5 @@ namespace SagaRuntimeApp
     bool headless,
     bool smokeInteractions,
     bool legacyGenericMode, const RuntimeInputOptions& inputOptions = {},
-    const RuntimeNetOptions& net = {});
+    const RuntimeNetOptions& net = {}, const RuntimeGraphicsOptions& graphics = {});
 } // namespace SagaRuntimeApp

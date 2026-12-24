@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "RuntimeGraphicsSettings.h"
+
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
 #include <cstdint>
@@ -32,7 +34,13 @@ public:
         std::filesystem::path capturePath);
     ~RuntimeRenderSession();
 
+    /// Before Initialize: use and keep the player's graphics settings in
+    /// `settingsFile` (none: nothing is saved), changed by `options`. Without
+    /// this call the window and the renderer keep their defaults.
+    void UseGraphicsSettings(std::filesystem::path settingsFile, const RuntimeGraphicsOptions& options);
     [[nodiscard]] bool Initialize();
+    /// The settings in use since Initialize, when UseGraphicsSettings was called.
+    [[nodiscard]] const std::optional<RuntimeGraphicsChoice>& Graphics() const noexcept;
     /// Draws another world in the same window. Meshes and materials both
     /// scenes use are kept; the new ones are uploaded. Null between worlds,
     /// when nothing may be drawn.
