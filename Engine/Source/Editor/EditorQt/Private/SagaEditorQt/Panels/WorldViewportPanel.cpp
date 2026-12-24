@@ -6,6 +6,7 @@
 #include "ViewportBoxSelection.h"
 #include "PlayProblemStrip.h"
 #include "SceneToolbar.h"
+#include "SagaEditorQt/EditorStyle.h"
 #include "SagaEditor/SceneEditing/SceneLayoutSelection.h"
 #include "SagaEditor/SceneEditing/SceneTransformSelection.h"
 #include <QToolTip>
@@ -52,6 +53,9 @@
 #include <QTimer>
 #include <QThread>
 #include <QWheelEvent>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QToolButton>
 #include <QWidget>
 #include <QWindow>
 #include <QStatusBar>
@@ -2330,6 +2334,10 @@ struct WorldViewportPanel::Impl
     QWidget* frame = nullptr;
     SceneToolbar* toolbar = nullptr;
     PlayProblemStrip* playProblem = nullptr;
+    QFrame* behaviorLine = nullptr;
+    QLabel* behaviorText = nullptr;
+    QToolButton* behaviorOpen = nullptr;
+    std::function<void()> openBehavior;
     std::function<void(const std::string&)> runCommand;
 
     SceneToolbarState State() const
@@ -2376,6 +2384,27 @@ struct WorldViewportPanel::Impl
         playProblem->onTryAgain = [this] { if (runCommand) runCommand("saga.command.world.play"); };
         column->addWidget(playProblem);
         column->addWidget(surface, 1);
+        // The closed Code Box is one line under the scene: what the selected
+        // object runs, and the button that opens it there.
+        behaviorLine = new QFrame(frame);
+        behaviorLine->setObjectName(QStringLiteral("SagaSceneBehaviorLine"));
+        behaviorLine->setAttribute(Qt::WA_StyledBackground, true);
+        SetStyleRole(behaviorLine, "sceneBehaviorLine");
+        auto* lineRow = new QHBoxLayout(behaviorLine);
+        lineRow->setContentsMargins(12, 4, 8, 4);
+        lineRow->setSpacing(10);
+        behaviorText = new QLabel(behaviorLine);
+        behaviorText->setObjectName(QStringLiteral("SagaSceneBehaviorText"));
+        SetStyleRole(behaviorText, "muted");
+        lineRow->addWidget(behaviorText, 1);
+        behaviorOpen = new QToolButton(behaviorLine);
+        behaviorOpen->setObjectName(QStringLiteral("SagaSceneBehaviorOpen"));
+        behaviorOpen->setAutoRaise(true);
+        lineRow->addWidget(behaviorOpen);
+        QObject::connect(behaviorOpen, &QToolButton::clicked, behaviorLine, [this]
+        { if (openBehavior) openBehavior(); });
+        behaviorLine->setVisible(false);
+        column->addWidget(behaviorLine);
         frame->setFocusProxy(surface);
 
         toolbar->onTool = [this](SceneToolbarState::Tool tool)
@@ -2487,6 +2516,19 @@ void WorldViewportPanel::ShowPlayProblem(const std::string& message, const std::
 {
     if (!m_impl->frame) m_impl->BuildFrame();
     m_impl->playProblem->Show(message, log);
+}
+void WorldViewportPanel::SetBehaviorLine(const std::string& text, const std::string& button,
+                                         std::function<void()> open)
+{
+    if (!m_impl->frame) m_impl->BuildFrame();
+    m_impl->openBehavior = std::move(open);
+    m_impl->behaviorText->setText(QString::fromStdString(text));
+    m_impl->behaviorOpen->setText(QString::fromStdString(button));
+    m_impl->behaviorLine->setVisible(!text.empty());
+}
+bool WorldViewportPanel::BehaviorLineShown() const noexcept
+{
+    return m_impl->behaviorLine && m_impl->behaviorLine->isVisibleTo(m_impl->frame);
 }
 void WorldViewportPanel::HidePlayProblem()
 {

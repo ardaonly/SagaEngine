@@ -298,6 +298,44 @@ TEST(QtAuthoringPanelsTests, ThePlayProblemStripSaysWhyAndTriesAgain)
     viewport.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, TheClosedCodeBoxIsOneLineUnderTheScene)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::WorldViewportPanel viewport;
+    viewport.SetDocumentWorkspace(&fixture.workspace);
+    viewport.OnInit();
+    auto* frame = viewport.DockWidget();
+    auto* line = frame->findChild<QFrame*>(QStringLiteral("SagaSceneBehaviorLine"));
+    ASSERT_NE(line, nullptr);
+    EXPECT_FALSE(viewport.BehaviorLineShown()) << "nothing selected, nothing to open";
+    int opened = 0;
+    viewport.SetBehaviorLine("Door runs OpeningDoor", "Open its blocks", [&opened] { ++opened; });
+    EXPECT_TRUE(viewport.BehaviorLineShown());
+    EXPECT_EQ(frame->findChild<QLabel*>(QStringLiteral("SagaSceneBehaviorText"))->text(),
+              QStringLiteral("Door runs OpeningDoor"));
+    auto* open = frame->findChild<QToolButton*>(QStringLiteral("SagaSceneBehaviorOpen"));
+    ASSERT_NE(open, nullptr);
+    EXPECT_EQ(open->text(), QStringLiteral("Open its blocks"));
+    open->click();
+    EXPECT_EQ(opened, 1);
+    viewport.SetBehaviorLine({}, {}, {});
+    EXPECT_FALSE(viewport.BehaviorLineShown()) << "an open Code Box takes the line away";
+    viewport.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, TheCodeBoxSaysWhenItOpensAndCloses)
+{
+    (void)Application();
+    SagaEditor::CodeBoxPanel panel;
+    panel.OnInit();
+    std::vector<bool> shown;
+    panel.SetOnShownChanged([&shown](bool now) { shown.push_back(now); });
+    panel.Widget()->show();
+    panel.Widget()->hide();
+    EXPECT_EQ(shown, (std::vector<bool>{true, false}));
+}
+
 TEST(QtAuthoringPanelsTests, ViewportDistinguishesModifiedMissesDragsAndPlainClicks)
 {
     (void)Application();

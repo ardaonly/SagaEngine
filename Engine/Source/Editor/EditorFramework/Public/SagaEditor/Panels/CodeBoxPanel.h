@@ -67,6 +67,9 @@ public:
     void SetWorkModePresentation(const std::string& view,
                                  const std::string& blockDepth,
                                  bool technicalDetails);
+    /// Called with true when the Code Box comes into view and false when it
+    /// goes, as its dock opens and closes.
+    void SetOnShownChanged(std::function<void(bool shown)> changed);
     /// Shows the open script as "blocks" or "code" (its C#), as when the
     /// creator presses that view on the strip.
     void ChooseView(const std::string& view);

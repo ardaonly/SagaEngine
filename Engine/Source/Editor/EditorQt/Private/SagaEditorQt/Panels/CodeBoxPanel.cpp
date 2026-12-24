@@ -2045,6 +2045,27 @@ void CodeBoxPanel::SetWorkModePresentation(const std::string& view,
     impl_->PresentWorkMode(view, blockDepth, technicalDetails);
 }
 
+void CodeBoxPanel::SetOnShownChanged(std::function<void(bool)> changed)
+{
+    // Opening and closing the dock shows and hides the panel's widget.
+    class Watcher final : public QObject
+    {
+    public:
+        Watcher(QObject* parent, std::function<void(bool)> changed)
+            : QObject(parent), changed_(std::move(changed)) {}
+        bool eventFilter(QObject* watched, QEvent* event) override
+        {
+            if (event->type() == QEvent::Show) changed_(true);
+            else if (event->type() == QEvent::Hide) changed_(false);
+            return QObject::eventFilter(watched, event);
+        }
+    private:
+        std::function<void(bool)> changed_;
+    };
+    if (!impl_->widget || !changed) return;
+    impl_->widget->installEventFilter(new Watcher(impl_->widget, std::move(changed)));
+}
+
 void CodeBoxPanel::ChooseView(const std::string& view)
 {
     if (view != "blocks" && view != "split" && view != "code") return;

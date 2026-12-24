@@ -59,6 +59,13 @@ public:
     void HidePlayProblem();
     [[nodiscard]] bool PlayProblemShown() const noexcept;
 
+    /// The one line under the scene while the Code Box is closed: what the
+    /// selected object runs, and a button that opens it there. An empty
+    /// text takes the line away.
+    void SetBehaviorLine(const std::string& text, const std::string& button,
+                         std::function<void()> open);
+    [[nodiscard]] bool BehaviorLineShown() const noexcept;
+
     /// Draws a distance setting in the scene: a ring of `meters` around the
     /// object with its value on a label, on the ground in 3D and on the
     /// screen's plane in 2D. No value takes the ring away.

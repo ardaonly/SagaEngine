@@ -24,6 +24,7 @@ namespace SagaEditor
 
 struct ResolvedEditorCompositionSnapshot;
 class CodeBoxPanel;
+class CSharpSourceDocument;
 class EditorHost;
 class IPanel;
 class ProductionDashboardPanel;
@@ -135,6 +136,9 @@ private:
     /// Quick's Blocks page: the Code Box in place of the scene.
     void ShowBlocksPage();
     void LeaveBlocksPage();
+    /// The line under the scene while the Code Box is closed: what the
+    /// selected object runs, and a button that opens it as blocks.
+    void SyncBehaviorLine();
     /// The one selected object's name in the open scene, or empty.
     [[nodiscard]] std::string SelectedObjectName() const;
     /// Ticks Single Player or Server + 2 Players in the Play menu.
@@ -188,6 +192,10 @@ private:
     /// metres from their character, or everything at 0.
     std::uint32_t m_playerRange = 0;
     CodeBoxPanel* m_codeBoxPanel = nullptr; ///< Owned by the panel registry.
+    /// The selected object's behavior scripts, as Properties lists them.
+    std::vector<CSharpSourceDocument*> m_selectedScripts;
+    /// True while the Code Box is in view under the scene.
+    bool m_codeBoxShown = false;
     std::filesystem::path m_runtimeExecutable;
     std::future<StandaloneBuildResult> m_gameExport; ///< Valid while an export runs.
 };

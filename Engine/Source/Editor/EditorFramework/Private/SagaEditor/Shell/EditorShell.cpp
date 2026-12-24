@@ -30,6 +30,7 @@
 #include "SagaEditor/UI/IUIMainWindow.h"
 #include "SagaEditor/Shell/ShellCommands.h"
 #include "SagaEditor/Panels/IPanel.h"
+#include "SagaEditor/Documents/SourceDocuments.h"
 
 #include <algorithm>
 #include <cctype>
@@ -839,8 +840,17 @@ void EditorShell::RegisterDefaultPanels()
     // The blocks' "+ New script" gives the selected object another C# file.
     codeBoxPanel->SetOnNewScript([inspectorPanel] { return inspectorPanel->AddNewScript(); });
     // The selected object's scripts are listed above its blocks.
-    inspectorPanel->SetObjectScriptsHandler([codeBoxPanel](std::vector<CSharpSourceDocument*> scripts)
-    { codeBoxPanel->SetObjectScripts(std::move(scripts)); });
+    inspectorPanel->SetObjectScriptsHandler([this, codeBoxPanel](std::vector<CSharpSourceDocument*> scripts)
+    {
+        m_selectedScripts = scripts;
+        codeBoxPanel->SetObjectScripts(std::move(scripts));
+        SyncBehaviorLine();
+    });
+    codeBoxPanel->SetOnShownChanged([this](bool shown)
+    {
+        m_codeBoxShown = shown;
+        SyncBehaviorLine();
+    });
     // The link under a behavior's settings opens its C# at the setting's line.
     inspectorPanel->SetOpenScriptLineHandler([this, codeBoxPanel](CSharpSourceDocument& script, std::uint32_t line)
     {
@@ -987,6 +997,51 @@ void EditorShell::LeaveBlocksPage()
 {
     if (m_window) m_window->ShowScene();
     if (m_codeBoxPanel) m_codeBoxPanel->PresentInDock();
+}
+
+void EditorShell::SyncBehaviorLine()
+{
+    auto* viewport = m_host ? dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")) : nullptr;
+    if (!viewport || !m_codeBoxPanel) return;
+    // Quick opens behaviors from its own header, and an open Code Box shows them.
+    if (m_codeBoxShown || m_selectedScripts.empty() || m_activeAuthoringModeId == "quick-production")
+    {
+        viewport->SetBehaviorLine({}, {}, {});
+        return;
+    }
+    // Only scripts the open project still holds; a closed project's are gone.
+    const auto held = [this](const CSharpSourceDocument* candidate)
+    {
+        for (const auto& open : m_host->GetDocumentWorkspace().Scripts())
+            if (open.get() == candidate) return true;
+        return false;
+    };
+    std::erase_if(m_selectedScripts, [&held](CSharpSourceDocument* candidate) { return !held(candidate); });
+    if (m_selectedScripts.empty())
+    {
+        viewport->SetBehaviorLine({}, {}, {});
+        return;
+    }
+    CSharpSourceDocument* script = m_selectedScripts.front();
+    const std::filesystem::path path = script->Snapshot().canonicalSourcePath;
+    std::string behavior = path.stem().string();
+    if (m_selectedScripts.size() > 1)
+        behavior += " and " + std::to_string(m_selectedScripts.size() - 1) +
+            (m_selectedScripts.size() == 2 ? " more behavior" : " more behaviors");
+    std::string name = SelectedObjectName();
+    if (name.empty()) name = "This object";
+    viewport->SetBehaviorLine(name + " runs " + behavior, "Open its blocks", [this, path]
+    {
+        if (!m_window || !m_codeBoxPanel || !m_host) return;
+        CSharpSourceDocument* script = nullptr;
+        for (const auto& open : m_host->GetDocumentWorkspace().Scripts())
+            if (open->Snapshot().canonicalSourcePath == path) script = open.get();
+        if (!script) return;
+        m_codeBoxPanel->OpenScript(*script);
+        m_codeBoxPanel->ChooseView("blocks");
+        m_window->SetPanelVisible(m_codeBoxPanel->GetPanelId(), true);
+        m_window->FocusPanel(m_codeBoxPanel->GetPanelId());
+    });
 }
 
 std::string EditorShell::SelectedObjectName() const
