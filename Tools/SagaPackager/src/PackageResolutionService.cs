@@ -624,8 +624,9 @@ internal static class PackageResolutionService
         // copy and the exact reference metadata used by the script compiler.
         var bridge = graph.Lock.Packages.SelectMany(package => package.Artifacts)
             .SingleOrDefault(item => item.Kind == "managedReference");
-        if (bridge is null || !entries.TryGetValue(bridge.ResolvedAssemblyLogicalPath, out var binary) ||
-            binary.Hash != graph.RuntimeBridge.Hash)
+        if (bridge is not null &&
+            (!entries.TryGetValue(bridge.ResolvedAssemblyLogicalPath, out var binary) ||
+             binary.Hash != graph.RuntimeBridge.Hash))
             diagnostics.Add(Error("Package.Generation.RuntimeBridgeMismatch", manifestPath,
                 "The selected generation uses a different RuntimeBridge. Refresh the generation."));
         if (!entries.TryGetValue("csharp_references_v1.json", out var reference) ||

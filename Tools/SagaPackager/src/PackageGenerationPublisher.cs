@@ -68,8 +68,11 @@ internal static class PackageGenerationPublisher
         files["api_ownership_v1.json"] = BuildApiOwnershipCatalog(graph);
         if (graph.LocalData.Count != 0)
             files[LocalDataPackage.Output] = LocalDataPackage.Serialize(graph);
-        var bridge = artifacts.Single(item => item.Kind == "managedReference");
-        files[bridge.ResolvedAssemblyLogicalPath] = graph.RuntimeBridge.Bytes;
+        // A project without built-in packages has no Saga reference, so its
+        // scripts compile against the base library only.
+        var bridge = artifacts.SingleOrDefault(item => item.Kind == "managedReference");
+        if (bridge is not null)
+            files[bridge.ResolvedAssemblyLogicalPath] = graph.RuntimeBridge.Bytes;
         var entries = files.OrderBy(item => item.Key, StringComparer.Ordinal)
             .Select(item => new { path = item.Key,
                 hash = CanonicalJson.Hash(item.Value) }).ToArray();
@@ -171,7 +174,7 @@ internal static class PackageGenerationPublisher
             .Where(package => package.Trust == "TrustedEngineDistribution")
             .ToDictionary(package => package.PackageId, StringComparer.Ordinal);
         var bridge = graph.Lock.Packages.SelectMany(package => package.Artifacts)
-            .Single(artifact => artifact.Kind == "managedReference");
+            .SingleOrDefault(artifact => artifact.Kind == "managedReference");
         var packages = Path.Combine(graph.DistributionRoot, "Packages");
         var ids = Directory.EnumerateDirectories(packages)
             .Select(directory => Path.GetFileName(directory))
@@ -205,8 +208,8 @@ internal static class PackageGenerationPublisher
                 var root = descriptor.RootElement;
                 // An unselected package can only restrict symbols already
                 // supplied by this bridge. It never contributes a reference.
-                if (package is null &&
-                    (root.GetProperty("runtimeReadiness").GetString() != "RuntimeBacked" ||
+                if (package is null && (bridge is null ||
+                    root.GetProperty("runtimeReadiness").GetString() != "RuntimeBacked" ||
                      root.GetProperty("runtimeImplementation").GetProperty(
                          "managedReferenceArtifactId").GetString() != bridge.ArtifactId))
                     continue;

@@ -924,6 +924,24 @@ def test_lock_verify_names_a_project_change_that_keeps_its_dependencies() -> Non
         assert "Package.Lock.StaleIntent" not in codes
 
 
+def test_a_project_without_built_in_packages_resolves() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = copy_starter(root)
+        manifest = load(project / "StarterArena.sagaproj")
+        manifest["dependencies"] = []
+        write_json(project / "StarterArena.sagaproj", manifest)
+        output = root / "resolved"
+        resolved = run_resolve(project, REPO_ROOT, output)
+        assert resolved.returncode == 0, resolved.stderr + resolved.stdout
+        verified = run_lock_verify(project, REPO_ROOT, output / "SagaPackage.lock",
+                                   root / "verify.json", output / "generated")
+        assert verified.returncode == 0, verified.stderr + verified.stdout
+        references = load(next((output / "generated" / "generations").iterdir())
+                          / "csharp_references_v1.json")
+        assert references["references"] == []
+
+
 def refresh_packages(project: Path, output: Path, bridge: Path) -> subprocess.CompletedProcess[str]:
     return run_cli("generation-refresh", "--project", str(project / "StarterArena.sagaproj"),
                    "--engine-root", str(REPO_ROOT), "--lock", str(output / "SagaPackage.lock"),
@@ -1653,6 +1671,7 @@ LOCK_TESTS = (
     test_lock_verify_rejects_stale_intent_and_corrupt_artifact_hash,
     test_refresh_reports_a_missing_package_id_without_replacing_current,
     test_lock_verify_names_a_project_change_that_keeps_its_dependencies,
+    test_a_project_without_built_in_packages_resolves,
     test_lock_upgrade_requires_a_verified_v1_graph,
     test_lock_verify_rejects_mismatched_selected_generation,
     test_runtime_bridge_mutation_before_generation_publish_preserves_current,
