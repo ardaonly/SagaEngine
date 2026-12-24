@@ -4308,6 +4308,12 @@ TEST(QtAuthoringPanelsTests, LocalSessionFollowsTheServerItsPlayersAndWhatEachOb
     play.reports = {report};
     panel->Refresh();
     EXPECT_EQ(panel->SummaryText(), "The server is running and 2 of 2 players have joined.");
+    QStringList processes;
+    for (auto* name : panel->Widget()->findChildren<QLabel*>(QStringLiteral("SagaLocalSessionProcessName")))
+        processes << name->text();
+    EXPECT_EQ(processes, (QStringList{QStringLiteral("Server"), QStringLiteral("Player 1"), QStringLiteral("Player 2")}))
+        << "the bar shows each process";
+    EXPECT_EQ(events->headerItem()->text(0), QStringLiteral("TICK"));
     ASSERT_EQ(events->topLevelItemCount(), 4);
     EXPECT_EQ(events->topLevelItem(0)->text(1), QStringLiteral("Server"));
     EXPECT_EQ(events->topLevelItem(0)->text(3), QStringLiteral("Starting"));
@@ -4323,6 +4329,9 @@ TEST(QtAuthoringPanelsTests, LocalSessionFollowsTheServerItsPlayersAndWhatEachOb
     EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", "door"));
     ASSERT_EQ(network->topLevelItemCount(), 1);
     EXPECT_EQ(note->text(), QStringLiteral("Following Door."));
+    auto* following = panel->Widget()->findChild<QLabel*>(QStringLiteral("SagaLocalSessionFollowing"));
+    ASSERT_NE(following, nullptr);
+    EXPECT_EQ(following->text(), QStringLiteral("Following Door")) << "beside the tabs, as in the design";
     auto* follow = panel->Widget()->findChild<QCheckBox*>(QStringLiteral("SagaLocalSessionFollow"));
     ASSERT_NE(follow, nullptr);
     follow->setChecked(false);
@@ -4347,7 +4356,7 @@ TEST(QtAuthoringPanelsTests, LocalSessionFollowsTheServerItsPlayersAndWhatEachOb
     (void)world.CreateEntity();
     SagaEngine::Replay::MultiplayerRecording tape("game", 60);
     SagaEngine::Replay::NetCheckpoint frame;
-    frame.state = {{4, "OpeningDoor", "open", false}};
+    frame.state = {{4, "OpeningDoor", "open", false}, {1, "Game.Score", "score", std::int32_t{3}}};
     ASSERT_EQ(tape.Capture(410, world, frame), SagaEngine::Replay::WorldRecordResult::Ok);
     const auto recording = fixture.root / "net-record.saganet";
     ASSERT_EQ(tape.Save(recording), SagaEngine::Replay::WorldRecordResult::Ok);
@@ -4356,19 +4365,31 @@ TEST(QtAuthoringPanelsTests, LocalSessionFollowsTheServerItsPlayersAndWhatEachOb
     play.players = 1;
     play.playersJoined = 1;
     play.recordings = {recording, fixture.root / "net-record.player-1.saganet"};
+    play.reports = {report};
     panel->Refresh();
     auto* eventsNote = panel->Widget()->findChild<QLabel*>(QStringLiteral("SagaLocalSessionEventsNote"));
     ASSERT_NE(eventsNote, nullptr);
     EXPECT_TRUE(eventsNote->text().startsWith(QStringLiteral("Recording."))) << eventsNote->text().toStdString();
     play.playing = false;
     panel->Refresh();
-    ASSERT_EQ(panel->Recorded().events.size(), 1U);
-    QTreeWidgetItem* tick = events->topLevelItem(events->topLevelItemCount() - 1);
-    EXPECT_EQ(tick->text(0), QStringLiteral("Tick 410"));
+    ASSERT_EQ(panel->Recorded().events.size(), 2U);
+    QTreeWidgetItem* tick = events->topLevelItem(events->topLevelItemCount() - 2);
+    EXPECT_EQ(tick->text(0), QStringLiteral("410"));
     EXPECT_EQ(tick->text(1), QStringLiteral("Server"));
     EXPECT_EQ(tick->text(2), QStringLiteral("OpeningDoor"));
     EXPECT_EQ(tick->text(3), QStringLiteral("State published"));
     EXPECT_EQ(tick->text(4), QStringLiteral("open = false"));
+    EXPECT_NE(tick->foreground(4).color(), events->palette().color(QPalette::Link)) << "only a number is measured";
+    QTreeWidgetItem* score = events->topLevelItem(events->topLevelItemCount() - 1);
+    EXPECT_EQ(score->text(2), QStringLiteral("Game.Score"));
+    EXPECT_EQ(score->text(4), QStringLiteral("score = 3"));
+    EXPECT_EQ(score->foreground(4).color(), events->palette().color(QPalette::Link)) << "a number takes the accent";
+    EXPECT_EQ(score->background(0).style(), Qt::NoBrush) << "nothing is followed yet";
+    follow->setChecked(true);
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "root"));
+    score = events->topLevelItem(events->topLevelItemCount() - 1);
+    EXPECT_NE(score->background(0).style(), Qt::NoBrush) << "the chosen object's behavior stands out";
+    EXPECT_EQ(events->topLevelItem(events->topLevelItemCount() - 2)->background(0).style(), Qt::NoBrush);
     EXPECT_TRUE(eventsNote->text().contains(QStringLiteral("Player 1 saved no recording.")))
         << "a missing recording is named";
     panel->OnShutdown();

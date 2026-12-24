@@ -216,6 +216,15 @@ QToolButton#CodeBoxViewRelatedCode:hover, QToolButton#CodeBoxViewRelatedCode:che
 QWidget#SagaKit QListWidget#SagaKitCards { background: {surface}; border: 0; }
 QToolButton#SagaKitPackages { color: {text}; }
 QLabel#SagaHierarchySessionName { font-weight: 600; }
+QFrame#SagaLocalSessionBar { background: {surface}; border-bottom: 1px solid {line}; }
+QFrame#SagaLocalSessionProcess { background: {background}; border: 1px solid {line}; }
+QFrame#SagaLocalSessionProcess[ready="true"] { border-color: {lineStrong}; }
+QLabel#SagaLocalSessionProcessName { font-weight: 600; }
+QTabWidget#SagaLocalSessionTabs::pane { border: 0; }
+QTreeWidget#SagaLocalSessionEvents, QTreeWidget#SagaLocalSessionNetwork { border: 0; }
+QTreeWidget#SagaLocalSessionEvents QHeaderView::section,
+QTreeWidget#SagaLocalSessionNetwork QHeaderView::section { border-right: 0; padding: 6px 12px; }
+QLabel#SagaLocalSessionEventsNote, QLabel#SagaLocalSessionNetworkNote { padding: 4px 10px; }
 QToolBar#SagaFullControlBar { padding: 0 8px 0 4px; spacing: 4px; min-height: 38px; }
 QToolBar#SagaFullControlBar::separator { margin: 10px 8px; }
 QLabel#SagaFullControlKeys { font-family: "JetBrains Mono"; font-size: 12px; padding-right: 6px; }
