@@ -20,6 +20,9 @@ saga_add_program(SagaSandbox
     TARGET SagaSandboxLib
     SOURCES
         Private/include/SagaSandbox/Core/IScenario.h
+        Private/src/Scenarios/RenderBenchmark.h
+        Private/src/Scenarios/RenderBenchmark.cpp
+        Private/src/Scenarios/RenderBenchmarkScenario.cpp
         Private/include/SagaSandbox/Core/SandboxInput.h
         Private/src/Core/SandboxInput.cpp
         Private/include/SagaSandbox/UI/DebugInput.h
@@ -83,9 +86,6 @@ if(SAGA_ENABLE_JOLT)
             Private/src/Scenarios/PhysicsBenchmark.h
             Private/src/Scenarios/PhysicsBenchmark.cpp
             Private/src/Scenarios/PhysicsBenchmarkScenario.cpp
-            Private/src/Scenarios/RenderBenchmark.h
-            Private/src/Scenarios/RenderBenchmark.cpp
-            Private/src/Scenarios/RenderBenchmarkScenario.cpp
             Private/src/Scenarios/RigidBodyLabScenario.cpp
             Private/src/Scenarios/ColliderLabScenario.cpp
             Private/src/Scenarios/JointLabScenario.cpp

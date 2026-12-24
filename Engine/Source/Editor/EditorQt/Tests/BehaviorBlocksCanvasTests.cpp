@@ -1120,7 +1120,7 @@ TEST(BehaviorBlocksCanvasTests, AValueBoxOffersValueBlocksInItsMenu)
     auto* condition = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/2.0"));
     ASSERT_NE(condition, nullptr);
     EXPECT_TRUE(condition->toolTip().contains(QStringLiteral("value block")));
-    emit condition->customContextMenuRequested(QPoint(2, 2));
+    Q_EMIT condition->customContextMenuRequested(QPoint(2, 2));
     QMenu* values = nullptr;
     for (auto* widget : QApplication::topLevelWidgets())
         if (auto* found = widget->findChild<QMenu*>(QStringLiteral("saga.blocks.values"))) values = found;
@@ -1218,7 +1218,7 @@ TEST(BehaviorBlocksCanvasTests, ATextInsideAValueBlockIsTypedInPlace)
     ASSERT_NE(inner, nullptr);
     EXPECT_EQ(inner->text(), QStringLiteral("Player"));
     inner->setText(QStringLiteral("Big \"Coin\""));
-    emit inner->editingFinished();
+    Q_EMIT inner->editingFinished();
     QCoreApplication::processEvents();
     ASSERT_EQ(applied.size(), 1u);
     EXPECT_EQ(applied[0].kind, "setSlot");
