@@ -194,7 +194,7 @@ public static class Scripts
         assert "Script.Binding.MissingBlockName" in codes
         assert "Script.Binding.MissingBlockCategory" in codes
 
-def test_freeform_round_trip_warning() -> None:
+def test_plain_csharp_gets_no_marking_warnings() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         source = write_source(Path(tmp), "Freeform.cs", """
 public static class Freeform
@@ -208,8 +208,8 @@ public static class Freeform
         assert result.returncode == 0
         payload = json.loads(result.stdout)
         codes = {d["code"] for d in payload["diagnostics"]}
-        assert "Script.Source.NoBlockCallableBindings" in codes
-        assert "Script.Source.FreeformNotRoundTrippable" in codes
+        assert "Script.Source.NoBlockCallableBindings" not in codes
+        assert "Script.Source.FreeformNotRoundTrippable" not in codes
 
 def test_analyze_classifies_high_and_low_gameplay_axes() -> None:
     with tempfile.TemporaryDirectory() as tmp:
@@ -392,7 +392,7 @@ TESTS = (
     test_engine_internal_capability_denied_for_project_script,
     test_duplicate_script_id_fails,
     test_missing_block_name_and_category_warns_only,
-    test_freeform_round_trip_warning,
+    test_plain_csharp_gets_no_marking_warnings,
     test_analyze_classifies_high_and_low_gameplay_axes,
     test_mixed_level_and_domain_are_diagnostics_not_guesses,
     test_extract_nodes_detects_valid_sagalibrary,

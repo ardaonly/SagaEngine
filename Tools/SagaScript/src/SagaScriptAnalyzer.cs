@@ -109,7 +109,6 @@ internal sealed class SagaScriptAnalyzer
         var tree = CSharpSyntaxTree.ParseText(sourceText, path: sourceFile);
         var root = tree.GetCompilationUnitRoot();
         var fileBindingCount = 0;
-        var nonCallableMethodCount = 0;
         var fileLevelMetadataCount = 0;
 
         foreach (var typeDeclaration in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
@@ -137,11 +136,7 @@ internal sealed class SagaScriptAnalyzer
             {
                 var methodAttributes = AttributeMap.From(method.AttributeLists);
                 fileLevelMetadataCount += CountSagaAttributes(methodAttributes);
-                if (!methodAttributes.Has("BlockCallable"))
-                {
-                    nonCallableMethodCount++;
-                    continue;
-                }
+                if (!methodAttributes.Has("BlockCallable")) continue;
 
                 fileBindingCount++;
                 var binding = BuildBinding(sourceFile, sourceHash, tree, typeDeclaration, typeScriptId, method, methodAttributes);
@@ -150,26 +145,9 @@ internal sealed class SagaScriptAnalyzer
             }
         }
 
-        if (fileBindingCount == 0)
-        {
-            diagnostics.Add(Warning(
-                "Script.Source.NoBlockCallableBindings",
-                "Script source contains no [BlockCallable] bindings.",
-                null,
-                sourceFile,
-                null));
-        }
-
-        if (nonCallableMethodCount > 0)
-        {
-            diagnostics.Add(Warning(
-                "Script.Source.FreeformNotRoundTrippable",
-                "Freeform C# method(s) were detected and cannot be guaranteed to round-trip back into blocks.",
-                null,
-                sourceFile,
-                null));
-        }
-
+        // Plain C# needs no marking: blocks are read from the source itself
+        // (see the wiki's C# and Visual Blocks page), so a file without
+        // [BlockCallable] methods is not worth a warning.
         if (fileBindingCount == 0 && fileLevelMetadataCount > 0)
         {
             diagnostics.Add(Warning(
