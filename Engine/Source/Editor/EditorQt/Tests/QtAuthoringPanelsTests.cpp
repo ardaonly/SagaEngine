@@ -7,6 +7,7 @@
 #include "SagaEditor/Panels/HierarchyPanel.h"
 #include "SagaEditor/Panels/InspectorPanel.h"
 #include "SagaEditor/Panels/KitPanel.h"
+#include "SagaEditorQt/Panels/KitCardDelegate.h"
 #include "SagaEditor/Panels/LocalSessionPanel.h"
 #include "SagaEngine/ECS/StandardComponents.h"
 #include "SagaEngine/Replay/MultiplayerRecording.h"
@@ -3010,6 +3011,19 @@ TEST(QtAuthoringPanelsTests, TheKitFitsAColumnBesideTheScene)
     EXPECT_GE(search->geometry().top(), sections->geometry().bottom()) << "the search gets a row of its own";
     EXPECT_EQ(packages->toolButtonStyle(), Qt::ToolButtonIconOnly);
     EXPECT_FALSE(caption->isVisible()) << "the sections already say what they hold";
+    auto* cards = widget->findChild<QListWidget*>(QStringLiteral("SagaKitCards"));
+    ASSERT_NE(cards, nullptr);
+    EXPECT_GE(cards->viewport()->width(), 3 * cards->gridSize().width()) << "three cards to a row";
+    QString cubeTag, playerTag;
+    for (int row = 0; row < cards->count(); ++row)
+    {
+        const auto* item = cards->item(row);
+        if (item->text() == QStringLiteral("Cube")) cubeTag = item->data(SagaEditor::kKitCardTagRole).toString();
+        if (item->text() == QStringLiteral("Player")) playerTag = item->data(SagaEditor::kKitCardTagRole).toString();
+    }
+    EXPECT_EQ(cubeTag, QStringLiteral("PART")) << "a plain object is a part";
+    EXPECT_TRUE(playerTag == QStringLiteral("READY") || playerTag == QStringLiteral("SETTINGS"))
+        << "a piece with a behavior says what it comes with";
 
     widget->resize(1200, 180);
     QApplication::processEvents();

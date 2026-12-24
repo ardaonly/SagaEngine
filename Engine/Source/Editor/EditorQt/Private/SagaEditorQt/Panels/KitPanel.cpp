@@ -18,6 +18,9 @@
 #include "SagaEditorQt/EditorStyle.h"
 #include "KitCardDelegate.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QAction>
 #include <QButtonGroup>
 #include <QBuffer>
@@ -137,6 +140,26 @@ EditorIcon IconForPart(const KitItem& item)
 
 QString Q(const std::string& text) { return QString::fromStdString(text); }
 
+/// What a part comes with, in one word for its card: a plain object is a
+/// PART, a behavior with settings to tune says SETTINGS, and one that works
+/// as it is placed is READY.
+QString PartTag(const KitItem& part)
+{
+    if (part.scripts.empty()) return QStringLiteral("PART");
+    for (const auto& object : part.objects)
+    {
+        const auto components = QJsonDocument::fromJson(QByteArray::fromStdString(object.componentsJson)).array();
+        for (const auto& component : components)
+        {
+            const auto fields = component.toObject();
+            if (fields.value(QStringLiteral("type")).toString() == QLatin1String("BehaviorAttachment") &&
+                !fields.value(QStringLiteral("instanceConfiguration")).toObject().isEmpty())
+                return QStringLiteral("SETTINGS");
+        }
+    }
+    return QStringLiteral("READY");
+}
+
 /// Keeps the cards in one row that scrolls sideways while the Kit is a
 /// strip under the scene, and lets them wrap when it is a tall column.
 class KitWrapWatcher final : public QObject
@@ -249,6 +272,7 @@ struct KitPanel::Impl
     QTabBar* sections = nullptr;
     QComboBox* category = nullptr;
     QListWidget* cards = nullptr;
+    KitCardDelegate* cardDelegate = nullptr;
     QLabel* notice = nullptr;
     QToolButton* save = nullptr;
     // The asset preview: what a model is, and what choosing it does.
@@ -385,7 +409,8 @@ struct KitPanel::Impl
         cards = new QListWidget(pages);
         cards->setObjectName("SagaKitCards");
         cards->setViewMode(QListWidget::IconMode);
-        cards->setItemDelegate(new KitCardDelegate(cards));
+        cardDelegate = new KitCardDelegate(cards);
+        cards->setItemDelegate(cardDelegate);
         cards->setGridSize(KitCardDelegate::CardSize());
         cards->setIconSize(QSize(36, 36));
         cards->setResizeMode(QListWidget::Adjust);
@@ -414,6 +439,9 @@ struct KitPanel::Impl
         widget->installEventFilter(new KitShapeWatcher(widget,
             [this, top, findRow, body, parts](bool tall)
             {
+                // Three narrow cards to a row in the column, the wide ones in the strip.
+                cardDelegate->SetCompact(tall);
+                cards->setGridSize(tall ? KitCardDelegate::CompactCardSize() : KitCardDelegate::CardSize());
                 body->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
                 parts->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
                 QBoxLayout* row = tall ? findRow : top;
@@ -909,11 +937,12 @@ struct KitPanel::Impl
     }
 
     void AddCard(const QIcon& icon, const std::string& title, const std::string& key, const QString& tip,
-                 const std::string& tagline = {})
+                 const std::string& tagline = {}, const QString& tag = {})
     {
         auto* card = new QListWidgetItem(icon, Q(title), cards);
         card->setData(kKeyRole, Q(key));
         card->setData(kKitCardTaglineRole, Q(tagline));
+        card->setData(kKitCardTagRole, tag);
         card->setToolTip(tip);
         card->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
     }
@@ -925,12 +954,13 @@ struct KitPanel::Impl
             if (!text.isEmpty() && !Q(part.displayName).contains(text, Qt::CaseInsensitive) &&
                 !Q(part.description).contains(text, Qt::CaseInsensitive)) continue;
             QString tip = "<b>" + Q(part.displayName).toHtmlEscaped() + "</b>";
+            if (!part.tagline.empty()) tip += "<br>" + Q(part.tagline).toHtmlEscaped();
             if (!part.description.empty()) tip += "<br>" + Q(part.description).toHtmlEscaped();
             if (part.objects.size() > 1) tip += "<br>" + QString::number(part.objects.size()) + " objects";
             tip += "<br><i>Double-click to add it to the scene.</i>";
             AddCard(MakeEditorIcon(IconForPart(part), EditorIconSurface::Theme,
                                    EditorIconColor::Category, 48),
-                    part.displayName, part.key, tip, part.tagline);
+                    part.displayName, part.key, tip, part.tagline, PartTag(part));
         }
     }
 
