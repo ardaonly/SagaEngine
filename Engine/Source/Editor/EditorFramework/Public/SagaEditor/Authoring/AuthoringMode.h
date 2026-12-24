@@ -13,12 +13,13 @@ class IEditorSettingsStore;
 /// zone as tabs; the first panel is the one in front.
 struct WorkModeDockGroup
 {
-    /// "left", "right", "bottom" (under the scene) or "bottom_strip"
-    /// (a thin row under the bottom zone).
+    /// "left", "right", "right_below" (stacked under the right zone),
+    /// "bottom" (under the scene) or "bottom_strip" (a thin row under the
+    /// bottom zone).
     std::string area;
     std::vector<std::string> panels;
     /// Preferred size in pixels across the zone (width for left/right,
-    /// height for bottom zones). Zero keeps the backend default.
+    /// height for right_below and the bottom zones). Zero keeps the backend default.
     int size = 0;
 };
 

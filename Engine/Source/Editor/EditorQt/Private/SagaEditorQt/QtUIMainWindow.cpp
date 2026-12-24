@@ -162,7 +162,7 @@ private:
 Qt::DockWidgetArea WorkModeDockArea(const std::string& area)
 {
     if (area == "left") return Qt::LeftDockWidgetArea;
-    if (area == "right") return Qt::RightDockWidgetArea;
+    if (area == "right" || area == "right_below") return Qt::RightDockWidgetArea;
     return Qt::BottomDockWidgetArea;
 }
 
@@ -902,6 +902,9 @@ struct QtUIMainWindow::Impl
         auto* group = new QButtonGroup(container);
         group->setExclusive(true);
         modeButtons.clear();
+        // One editor offers no modes to switch between, so the header keeps
+        // its room and shows no switch.
+        if (workModes.size() > 1)
         for (const EditorWorkMode& mode : workModes)
         {
             auto* button = new QToolButton(container);
@@ -1078,7 +1081,7 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
     for (const MenuDescriptor& menuDesc : layout.menus)
     {
         if (menuDesc.title == "Play") playMenu = &menuDesc;
-        if (menuDesc.title == "Mode") modeMenu = &menuDesc;
+        if (menuDesc.title == "Layout") modeMenu = &menuDesc;
         if (menuDesc.title == "File")
             for (const MenuItemDescriptor& item : menuDesc.items)
                 if (IsProjectCommand(item.commandId))
@@ -1108,9 +1111,9 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
     bar->addWidget(project);
 
     // ── Menus ────────────────────────────────────────────────────────────────
-    // Play's choices sit under the arrow beside Play and the modes are tabs,
-    // so the Play and Mode menus leave the row; Mode's workspace commands
-    // move to the end of View.
+    // Play's choices sit under the arrow beside Play, so the Play and Layout
+    // menus leave the row; Layout's workspace commands move to the end of
+    // View.
     if (layout.showMenuBar)
     {
         // A menu bar stretches to the row's height; a box keeps it centered.
@@ -1131,7 +1134,7 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
             if (menuDesc.title == "View" && modeMenu)
             {
                 menu->addSeparator();
-                impl.FillMenu(menu->addMenu(QStringLiteral("Mode")), modeMenu->items);
+                impl.FillMenu(menu->addMenu(QStringLiteral("Layout")), modeMenu->items);
                 modePlaced = true;
             }
         }
@@ -1493,10 +1496,12 @@ void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
     QList<int> verticalSizes;
     QList<QPointer<QDockWidget>> firstTabs;
     QDockWidget* bottomFirst = nullptr;
+    QDockWidget* rightFirst = nullptr;
 
-    // The group under the scene is placed before the strip below it.
+    // The group under the scene is placed before the strip below it, and the
+    // right column before the panels stacked under it.
     std::vector<const WorkModeDockGroup*> ordered;
-    for (const char* area : {"left", "right", "bottom", "bottom_strip"})
+    for (const char* area : {"left", "right", "right_below", "bottom", "bottom_strip"})
         for (const WorkModeDockGroup& group : layout.groups)
             if (group.area == area)
                 ordered.push_back(&group);
@@ -1517,6 +1522,11 @@ void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
                     window->addDockWidget(Qt::BottomDockWidgetArea, dock);
                     window->splitDockWidget(bottomFirst, dock, Qt::Vertical);
                 }
+                else if (group->area == "right_below" && rightFirst)
+                {
+                    window->addDockWidget(Qt::RightDockWidgetArea, dock);
+                    window->splitDockWidget(rightFirst, dock, Qt::Vertical);
+                }
                 else
                 {
                     window->addDockWidget(WorkModeDockArea(group->area), dock);
@@ -1531,6 +1541,8 @@ void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
             continue;
         if (group->area == "bottom")
             bottomFirst = first;
+        if (group->area == "right")
+            rightFirst = first;
         firstTabs.push_back(first);
         if (group->size <= 0)
             continue;

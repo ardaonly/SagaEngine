@@ -103,9 +103,13 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     balanced.technicalDetails = false;
     balanced.toolbarCommands = {kPlay, kStop, kSave, kUndo, kRedo,
                                 "saga.command.view.code_box"};
-    balanced.layout.groups = {{"left", {kHierarchy, kKit, kAssets}, 260},
-                              {"right", {kInspector}, 280},
-                              {"bottom", {kCodeBox, kProblems, kLocalSession, kGpuTimings, kReplay}, 380}};
+    // Saga Studio, the one editor: the Kit is always open on the left; the
+    // objects and their properties are stacked on the right; the code, its
+    // problems and the project's files sit under the scene.
+    balanced.layout.groups = {{"left", {kKit}, 300},
+                              {"right", {kHierarchy}, 300},
+                              {"right_below", {kInspector}, 520},
+                              {"bottom", {kCodeBox, kProblems, kAssets, kLocalSession, kGpuTimings, kReplay}, 320}};
     balanced.layout.ownWindowPanels = {kPackages, kPerformance};
 
     EditorWorkMode full;
@@ -249,9 +253,9 @@ bool EditorWorkModeService::Init(IEditorSettingsStore& settings,
     if (selected.empty())
         selected = CanonicalEditorWorkModeId(settings.GetString(SettingKey, {}));
     if (selected.empty())
-        selected = "quick-production";
+        selected = "balanced";
     if (!IsValid(selected))
-        return explicitMode.empty() ? SetActive("quick-production") : false;
+        return explicitMode.empty() ? SetActive("balanced") : false;
     return SetActive(selected);
 }
 

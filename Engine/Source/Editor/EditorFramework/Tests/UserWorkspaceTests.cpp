@@ -45,8 +45,8 @@ TEST(UserWorkspaceTests, ResolvesOfficialDefaultsNamedWorkspaceAndUserOverlay)
 {
     Fixture fixture;
     auto defaults = fixture.service.Effective();
-    EXPECT_EQ(defaults.identity, "mode:quick-production");
-    EXPECT_EQ(defaults.modeId, "quick-production");
+    EXPECT_EQ(defaults.identity, "mode:balanced");
+    EXPECT_EQ(defaults.modeId, "balanced");
     ASSERT_TRUE(fixture.service.SaveAs("Gameplay Focus", {0x12, 0xab}));
     auto named = fixture.service.Effective();
     EXPECT_EQ(named.identity, "gameplay-focus");
@@ -67,7 +67,7 @@ TEST(UserWorkspaceTests, CrudAndModeFallbackAreDeterministic)
         "Renamed One");
     ASSERT_TRUE(fixture.service.Delete("one"));
     EXPECT_TRUE(fixture.service.State().currentWorkspaceId.empty());
-    EXPECT_EQ(fixture.service.Effective().identity, "mode:quick-production");
+    EXPECT_EQ(fixture.service.Effective().identity, "mode:balanced");
     ASSERT_TRUE(fixture.modes.SetActive("full-control"));
     ASSERT_TRUE(fixture.service.ActivateMode(fixture.modes.Active()));
     EXPECT_EQ(fixture.service.Effective().identity, "mode:full-control");
@@ -207,7 +207,7 @@ TEST(UserWorkspaceTests, CorruptionIsQuarantinedAndDefaultsRecover)
     EXPECT_TRUE(recovered.State().recoveredFromCorruption);
     EXPECT_TRUE(std::filesystem::is_regular_file(
         fixture.service.StoragePath().string() + ".corrupt"));
-    EXPECT_EQ(recovered.Effective().identity, "mode:quick-production");
+    EXPECT_EQ(recovered.Effective().identity, "mode:balanced");
 }
 
 TEST(UserWorkspaceTests, FailedAtomicWriteRollsBackMemoryAndLeavesNoResidue)

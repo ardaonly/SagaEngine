@@ -15,9 +15,10 @@ TEST(AuthoringModeTests, ExposesExactlyThreeStableOfficialWorkModes)
     EXPECT_EQ(service.Modes()[0].id, "quick-production");
     EXPECT_EQ(service.Modes()[1].id, "balanced");
     EXPECT_EQ(service.Modes()[2].id, "full-control");
-    EXPECT_EQ(service.Active().id, "quick-production");
+    // The editor opens as Saga Studio's one layout, which Balanced carries.
+    EXPECT_EQ(service.Active().id, "balanced");
     EXPECT_EQ(settings.GetString(AuthoringModeService::SettingKey, {}),
-        "quick-production");
+        "balanced");
 }
 
 TEST(AuthoringModeTests, PerformanceAndPackagesOpenInTheirOwnWindowInEveryMode)
@@ -213,7 +214,8 @@ TEST(AuthoringModeTests, EveryVisiblePanelHasOnePlaceAndNoModeHasMoreThanFourZon
         for (const auto& group : mode.layout.groups)
         {
             EXPECT_TRUE(group.area == "left" || group.area == "right" ||
-                        group.area == "bottom" || group.area == "bottom_strip")
+                        group.area == "right_below" || group.area == "bottom" ||
+                        group.area == "bottom_strip")
                 << mode.id << " " << group.area;
             EXPECT_FALSE(group.panels.empty()) << mode.id;
             for (const auto& panel : group.panels)
@@ -253,16 +255,45 @@ TEST(AuthoringModeTests, QuickPutsTheObjectCardsInAStripUnderTheScene)
         }
     }
     EXPECT_TRUE(strip);
-    // Balanced and Full Control keep the tree on the left.
-    for (std::size_t index = 1; index < service.Modes().size(); ++index)
+    // Full Control keeps the tree on the left.
+    const auto& groups = service.Modes()[2].layout.groups;
+    EXPECT_TRUE(std::any_of(groups.begin(), groups.end(), [](const auto& group)
     {
-        const auto& groups = service.Modes()[index].layout.groups;
-        EXPECT_TRUE(std::any_of(groups.begin(), groups.end(), [](const auto& group)
-        {
-            return group.area == "left" && !group.panels.empty() &&
-                group.panels.front() == "saga.panel.hierarchy";
-        })) << service.Modes()[index].id;
-    }
+        return group.area == "left" && !group.panels.empty() &&
+            group.panels.front() == "saga.panel.hierarchy";
+    }));
+}
+
+TEST(AuthoringModeTests, StudioKeepsTheKitOnTheLeftAndStacksObjectsOverProperties)
+{
+    MemoryEditorSettingsStore settings;
+    EditorWorkModeService service;
+    ASSERT_TRUE(service.Init(settings));
+    const auto& studio = service.Modes()[1];
+    ASSERT_EQ(studio.id, "balanced");
+    const auto group = [&studio](const char* area) -> const WorkModeDockGroup*
+    {
+        for (const auto& candidate : studio.layout.groups)
+            if (candidate.area == area) return &candidate;
+        return nullptr;
+    };
+    // The Kit is always open on the left, on its own.
+    ASSERT_NE(group("left"), nullptr);
+    EXPECT_EQ(group("left")->panels, (std::vector<std::string>{"saga.panel.kit"}));
+    // Objects on top of the right column, their properties under them.
+    ASSERT_NE(group("right"), nullptr);
+    EXPECT_EQ(group("right")->panels, (std::vector<std::string>{"saga.panel.hierarchy"}));
+    ASSERT_NE(group("right_below"), nullptr);
+    EXPECT_EQ(group("right_below")->panels, (std::vector<std::string>{"saga.panel.inspector"}));
+    EXPECT_GT(group("right_below")->size, 0);
+    // The code and its problems sit under the scene.
+    ASSERT_NE(group("bottom"), nullptr);
+    ASSERT_GE(group("bottom")->panels.size(), 3u);
+    EXPECT_EQ(group("bottom")->panels[0], "saga.panel.code_box");
+    EXPECT_EQ(group("bottom")->panels[1], "saga.panel.problems");
+    EXPECT_EQ(group("bottom")->panels[2], "saga.panel.assetbrowser")
+        << "the project's files are a tab under the scene";
+    EXPECT_EQ(group("bottom_strip"), nullptr) << "no strip takes room from the scene";
 }
 
 TEST(AuthoringModeTests, EveryModeOpensTheKit)

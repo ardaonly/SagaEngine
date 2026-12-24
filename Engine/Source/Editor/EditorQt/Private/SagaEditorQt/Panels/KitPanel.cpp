@@ -163,30 +163,39 @@ private:
     QListWidget* cards_;
 };
 
-/// Under the scene the Kit is a wide strip, so the asset preview sits beside
-/// the cards in three columns. In a tall column it stands under them, one
-/// part above the next, as in the editor design.
-class KitPreviewWatcher final : public QObject
+/// Tells the Kit whether it is a wide strip under the scene or a tall
+/// column beside it, each time its shape changes.
+class KitShapeWatcher final : public QObject
 {
 public:
-    KitPreviewWatcher(QWidget* kit, QBoxLayout* body, QBoxLayout* preview)
-        : QObject(kit), kit_(kit), body_(body), preview_(preview) {}
+    KitShapeWatcher(QWidget* kit, std::function<void(bool tall)> shaped)
+        : QObject(kit), kit_(kit), shaped_(std::move(shaped))
+    {
+        // The Kit starts as a column beside the scene, so a narrow left
+        // side can hold it before it is first sized.
+        tall_ = true;
+        shaped_(true);
+    }
 
     bool eventFilter(QObject* watched, QEvent* event) override
     {
-        if (event->type() == QEvent::Resize)
+        // A size given before the Kit is shown is not yet its place's.
+        if (event->type() == QEvent::Resize && kit_->isVisible())
         {
             const bool tall = kit_->height() > kit_->width();
-            body_->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-            preview_->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+            if (tall != tall_)
+            {
+                tall_ = tall;
+                shaped_(tall);
+            }
         }
         return QObject::eventFilter(watched, event);
     }
 
 private:
     QWidget* kit_;
-    QBoxLayout* body_;
-    QBoxLayout* preview_;
+    std::function<void(bool)> shaped_;
+    std::optional<bool> tall_;
 };
 
 /// A click anywhere on a choice's frame picks it, as on its round button.
@@ -260,6 +269,8 @@ struct KitPanel::Impl
     QToolButton* packages = nullptr;
     QLabel* caption = nullptr;
     QFrame* divider = nullptr;
+    /// True while the Kit is a tall column beside the scene.
+    bool column = true;
     QStackedWidget* pages = nullptr;
     std::function<void(const std::string&)> runCommand;
     std::function<void(const std::string&, float, KitPanel::PlaceAtPoint, std::function<void()>)> beginPointing;
@@ -363,6 +374,11 @@ struct KitPanel::Impl
                        EditorIcon::Package, EditorIconSurface::Theme, EditorIconColor::Category);
         top->addWidget(packages);
         layout->addLayout(top);
+        // In a column the search, the asset kind and the buttons get a row
+        // of their own under the sections.
+        auto* findRow = new QHBoxLayout();
+        findRow->setSpacing(8);
+        layout->addLayout(findRow);
 
         pages = new QStackedWidget(widget);
         pages->setObjectName("SagaKitPages");
@@ -390,7 +406,32 @@ struct KitPanel::Impl
         auto* parts = BuildPreview();
         body->addWidget(preview);
         layout->addLayout(body, 1);
-        widget->installEventFilter(new KitPreviewWatcher(widget, body, parts));
+        // Under the scene the Kit is a wide strip: one header row, and the
+        // asset preview beside the cards in three columns. In a tall column
+        // the header takes two rows, its buttons show only their icons and
+        // the preview stands under the cards, one part above the next, so
+        // the Kit fits beside the scene, as in the editor design.
+        widget->installEventFilter(new KitShapeWatcher(widget,
+            [this, top, findRow, body, parts](bool tall)
+            {
+                body->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+                parts->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+                QBoxLayout* row = tall ? findRow : top;
+                for (QWidget* item : std::initializer_list<QWidget*>{category, save, search, packages})
+                {
+                    top->removeWidget(item);
+                    findRow->removeWidget(item);
+                    row->addWidget(item, item == search ? 1 : 0);
+                }
+                search->setMaximumWidth(tall ? QWIDGETSIZE_MAX : 220);
+                column = tall;
+                const bool onObjects = Current() == kObjectsTab && objectsPage;
+                divider->setVisible(!tall && !onObjects);
+                caption->setVisible(!tall && !onObjects);
+                for (QToolButton* button : {save, packages})
+                    button->setToolButtonStyle(tall ? Qt::ToolButtonIconOnly
+                                                    : Qt::ToolButtonTextBesideIcon);
+            }));
 
         notice = new QLabel(widget);
         notice->setObjectName("SagaKitNotice");
@@ -898,8 +939,9 @@ struct KitPanel::Impl
         const int tab = Current();
         const bool onObjects = tab == kObjectsTab && objectsPage;
         // The objects tab is the scene itself: no caption, kinds or Packages.
-        divider->setVisible(!onObjects);
-        caption->setVisible(!onObjects);
+        // In a column the sections already say what they hold.
+        divider->setVisible(!onObjects && !column);
+        caption->setVisible(!onObjects && !column);
         packages->setVisible(!onObjects);
         search->setPlaceholderText(onObjects ? "Find in scene" : "Search the Kit");
         if (onObjects)

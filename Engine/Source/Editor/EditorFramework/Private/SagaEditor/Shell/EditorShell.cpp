@@ -70,7 +70,9 @@ namespace
 constexpr const char* kCompositionShellDiagnosticSource =
     "editor.composition.shell";
 constexpr const char* kWorkModeLayoutSettingPrefix = "Editor/WorkModeLayout/";
-constexpr const char* kWorkModeLayoutVersion = "4";
+constexpr const char* kWorkModeLayoutVersion = "5";
+// The work mode that carries Saga Studio's one layout and presentation.
+constexpr const char* kStudioWorkMode = "balanced";
 /// Player windows a server Play opens on this computer.
 constexpr std::uint32_t kLocalTestPlayers = 2;
 
@@ -514,6 +516,11 @@ bool EditorShell::Init(EditorHost&                    host,
     SyncWorkflowCommandState();
     (void)ApplyCompositionPanelVisibility();
     auto& authoringModes = host.GetAuthoringModeService();
+    // Saga Studio is one editor: how deep a behavior goes is chosen per
+    // behavior, not by a project-wide mode, so the editor always opens in
+    // its one layout, whatever an earlier version saved.
+    if (authoringModes.Active().id != kStudioWorkMode)
+        (void)authoringModes.SetActive(kStudioWorkMode);
     authoringModes.SetOnChanged([this](const EditorWorkMode& mode)
     {
         SaveAuthoringModeLayout();
@@ -1443,9 +1450,8 @@ void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLay
     {
         const bool quick = mode.id == "quick-production";
         kit->SetObjectsTab(quick);
-        // In Quick one click on a part places it by pointing in the scene.
-        if (quick)
-            kit->SetPointPlacer(
+        // One click on a part places it by pointing in the scene.
+        kit->SetPointPlacer(
                 [this](const std::string& name, float footprint, KitPanel::PlaceAtPoint place,
                        std::function<void()> ended)
                 {
@@ -1466,7 +1472,6 @@ void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLay
                     if (auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")))
                         viewport->CancelPlacing();
                 });
-        else kit->SetPointPlacer({}, {});
         // In a 2D scene a click on a Tiles card paints with it in the scene.
         kit->SetTilePainter([this](const std::string& tileId, const std::string& name)
         {
@@ -1482,7 +1487,8 @@ void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLay
     for (const EditorWorkMode& candidate : m_host->GetEditorWorkModeService().Modes())
         m_window->SetCommandChecked("saga.command.authoring." + candidate.id,
                                     candidate.id == mode.id);
-    m_window->SetWorkModes(m_host->GetEditorWorkModeService().Modes(), mode.id);
+    // Only the open mode is offered, so the header shows no mode switch.
+    m_window->SetWorkModes({mode}, mode.id);
     m_window->SetStatusMessage(WorkModeHint(mode));
     if (!change.empty())
         m_window->ShowToast(change);
@@ -1832,12 +1838,8 @@ void EditorShell::BuildDefaultLayout()
     for (const PlayerRangeChoice& choice : kPlayerRanges)
         play.items.push_back({choice.label, choice.commandId, "", false});
     MenuDescriptor authoring;
-    authoring.title = "Mode";
+    authoring.title = "Layout";
     authoring.items = {
-        { "Quick Production", "saga.command.authoring.quick-production", "", false },
-        { "Balanced", "saga.command.authoring.balanced", "", false },
-        { "Full Control", "saga.command.authoring.full-control", "", false },
-        { "", "", "", true },
         { "Save Current Workspace", "saga.command.workspace.save", "", false },
         { "Reset Current Workspace", "saga.command.workspace.reset_current", "", false },
         { "Reset Mode Defaults", "saga.command.workspace.reset_mode", "", false },

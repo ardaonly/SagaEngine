@@ -793,8 +793,8 @@ TEST(EditorAuthoringModeShellTest, RuntimeModeSwitchChangesPresentationOnly)
         "The Code Box opens on C#.");
     EXPECT_FALSE(window.visiblePanels["saga.panel.packages"]);
     EXPECT_FALSE(window.visiblePanels["saga.panel.performance_transition"]);
-    EXPECT_EQ(window.workModeIds,
-        (std::vector<std::string>{"quick-production", "balanced", "full-control"}));
+    // Saga Studio is one editor, so the window is offered no modes to switch.
+    EXPECT_EQ(window.workModeIds, (std::vector<std::string>{"full-control"}));
     EXPECT_EQ(window.activeWorkMode, "full-control");
 
     ASSERT_TRUE(host.GetCommandDispatcher().Dispatch(
@@ -807,7 +807,8 @@ TEST(EditorAuthoringModeShellTest, RuntimeModeSwitchChangesPresentationOnly)
     EXPECT_FALSE(window.visiblePanels["saga.panel.console"]);
     EXPECT_EQ(window.activeWorkMode, "balanced");
     ASSERT_FALSE(window.appliedLayouts.empty());
-    EXPECT_EQ(window.appliedLayouts.back().groups.size(), 3u);
+    EXPECT_EQ(window.appliedLayouts.back().groups.size(), 4u)
+        << "Kit, Objects, Properties and the code under the scene";
 
     shell.Shutdown();
     host.Shutdown();
