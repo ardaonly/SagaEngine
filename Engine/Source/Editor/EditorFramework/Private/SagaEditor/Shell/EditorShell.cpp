@@ -112,8 +112,8 @@ std::optional<std::vector<std::uint8_t>> DecodeHex(const std::string& text)
 std::vector<MenuItemDescriptor> ViewMenuItems(std::string_view modeId)
 {
     std::vector<MenuItemDescriptor> items{
-        { "Hierarchy",       "saga.command.view.hierarchy",     "",             false },
-        { "Inspector",       "saga.command.view.inspector",     "",             false },
+        { "Objects",         "saga.command.view.hierarchy",     "",             false },
+        { "Properties",      "saga.command.view.inspector",     "",             false },
         { "Kit",             "saga.command.view.kit",           "",             false },
         { "Project",         "saga.command.view.project_sources","",            false },
         { "Code Box",        "saga.command.view.code_box",      "",             false },

@@ -71,7 +71,7 @@ namespace SagaEditor
 namespace
 {
 const QString kNothingSelected =
-    QStringLiteral("Select an object in the scene or the Hierarchy, or add one with + Add.");
+    QStringLiteral("Select an object in the scene or in Objects, or add one with + Add.");
 /// Quick has no Hierarchy: the objects are cards under the scene.
 const QString kNothingSelectedQuick =
     QStringLiteral("Select an object in the scene or under Objects, or add a part from the Kit.");
@@ -2020,7 +2020,7 @@ InspectorPanel::InspectorPanel()
 InspectorPanel::~InspectorPanel() { m_impl->DetachSelection(); m_impl->DetachWorkspace(); }
 
 PanelId     InspectorPanel::GetPanelId()      const { return "saga.panel.inspector"; }
-std::string InspectorPanel::GetTitle()        const { return "Inspector"; }
+std::string InspectorPanel::GetTitle()        const { return "Properties"; }
 QWidget*    InspectorPanel::Widget() const noexcept { return m_impl->widget; }
 
 void InspectorPanel::OnInit()     {}

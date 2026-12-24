@@ -789,7 +789,7 @@ TEST(EditorAuthoringModeShellTest, RuntimeModeSwitchChangesPresentationOnly)
     EXPECT_EQ(commandRegistryBefore, &host.GetCommandRegistry());
     // Quick keeps the objects in the Kit strip; Full Control adds the tree.
     EXPECT_EQ(window.toasts.back(),
-        "Full Control: Hierarchy, Code Box, Assets, Problems and Console opened. "
+        "Full Control: Objects, Code Box, Assets, Problems and Console opened. "
         "The Code Box opens on C#.");
     EXPECT_FALSE(window.visiblePanels["saga.panel.packages"]);
     EXPECT_FALSE(window.visiblePanels["saga.panel.performance_transition"]);

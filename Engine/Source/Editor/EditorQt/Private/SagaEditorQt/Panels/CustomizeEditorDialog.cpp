@@ -527,7 +527,7 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
         d.networkCost->addItem(QStringLiteral("Never"), QStringLiteral("off"));
         column->addWidget(d.networkCost, 0, Qt::AlignLeft);
         column->addWidget(Note(QStringLiteral(
-            "When you play with players, the Hierarchy shows what each object really sends "
+            "When you play with players, Objects shows what each object really sends "
             "each second, and warns when something goes to every player every frame."),
             "faint", page));
         column->addSpacing(12);

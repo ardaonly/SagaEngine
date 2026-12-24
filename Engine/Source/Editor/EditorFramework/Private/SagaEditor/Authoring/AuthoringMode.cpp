@@ -57,7 +57,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     quick.iconRole = "quick";
     quick.tagline =
         "Blocks and ready-made objects. Technical settings stay out of the way.";
-    quick.highlights = {"Scene, object cards and a simple Inspector",
+    quick.highlights = {"Scene, object cards and simple properties",
                         "Ready-made parts and art in the Kit",
                         "Blocks you snap together, no code in the way"};
     quick.defaultVisiblePanels = {kKit, kViewport, kInspector};
@@ -291,8 +291,8 @@ void EditorWorkModeService::SetOnChanged(Changed changed) { changed_ = std::move
 std::string WorkModePanelDisplayName(const std::string& panelId)
 {
     static const std::pair<const char*, const char*> names[] = {
-        {kHierarchy, "Hierarchy"}, {kViewport, "Scene"},
-        {kInspector, "Inspector"}, {kKit, "Kit"}, {kCodeBox, "Code Box"},
+        {kHierarchy, "Objects"}, {kViewport, "Scene"},
+        {kInspector, "Properties"}, {kKit, "Kit"}, {kCodeBox, "Code Box"},
         {kAssets, "Assets"}, {kProblems, "Problems"},
         {kPackages, "Packages"}, {kPerformance, "Performance"},
         {kConsole, "Console"}, {kGpuTimings, "GPU Timings"},

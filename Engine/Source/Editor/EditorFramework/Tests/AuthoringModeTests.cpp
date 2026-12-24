@@ -344,9 +344,9 @@ TEST(AuthoringModeTests, DescribesWhatAModeSwitchOpenedAndClosed)
     const auto& quick = service.Modes()[0];
     const auto& balanced = service.Modes()[1];
     const auto& full = service.Modes()[2];
-    EXPECT_EQ(DescribeWorkModeChange(quick, balanced), "Balanced: Hierarchy opened.");
+    EXPECT_EQ(DescribeWorkModeChange(quick, balanced), "Balanced: Objects opened.");
     EXPECT_EQ(DescribeWorkModeChange(full, quick),
-        "Quick: Hierarchy, Code Box, Assets, Problems and Console closed.");
+        "Quick: Objects, Code Box, Assets, Problems and Console closed.");
     EXPECT_EQ(DescribeWorkModeChange(balanced, full),
         "Full Control: Code Box, Assets, Problems and Console opened. "
         "The Code Box opens on C#.");

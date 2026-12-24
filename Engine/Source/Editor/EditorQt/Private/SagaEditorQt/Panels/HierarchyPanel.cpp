@@ -1479,7 +1479,7 @@ HierarchyPanel::~HierarchyPanel()
 }
 
 PanelId     HierarchyPanel::GetPanelId()      const { return "saga.panel.hierarchy"; }
-std::string HierarchyPanel::GetTitle()        const { return "Hierarchy"; }
+std::string HierarchyPanel::GetTitle()        const { return "Objects"; }
 QWidget*    HierarchyPanel::Widget() const noexcept { return m_impl->widget; }
 
 void HierarchyPanel::OnInit()     { m_impl->Populate(); }
