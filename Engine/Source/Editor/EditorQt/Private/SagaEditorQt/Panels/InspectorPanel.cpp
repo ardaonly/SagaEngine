@@ -915,9 +915,10 @@ struct InspectorPanel::Impl
             // Quick names the script in the title and puts on/off beside it.
             if (Quick() && type == "BehaviorAttachment" &&
                 (key == "behaviorModuleId" || key == "enabled")) continue;
-            // Balanced shows the object's own values as the settings below.
+            // Balanced shows the object's own values as the settings below,
+            // and names the behavior once, in its title and its script.
             if (detail == InspectorDetail::Standard && type == "BehaviorAttachment" &&
-                key == "instanceConfiguration") continue;
+                (key == "instanceConfiguration" || key == "attachmentId")) continue;
             const auto value = it.value();
             const auto name = QString::fromStdString("SagaInspector" + type + "." + key);
             ComponentField field{type, attachment, key};

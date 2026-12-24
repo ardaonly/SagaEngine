@@ -1386,6 +1386,8 @@ TEST(QtAuthoringPanelsTests, InspectorReadsAddressesAsWordsInBalanced)
     EXPECT_EQ(script->text(), QStringLiteral("Door Opener"));
     EXPECT_EQ(script->toolTip(), QStringLiteral("behavior://project/door-opener"))
         << "the address stays one hover away";
+    EXPECT_EQ(widget->findChild<QWidget*>("SagaInspectorBehaviorAttachment.attachmentId"), nullptr)
+        << "the behavior is not named a third time";
     auto* uses = widget->findChild<QLabel*>("SagaInspectorBehaviorAttachment.requiredCapabilities");
     ASSERT_NE(uses, nullptr);
     EXPECT_EQ(uses->text(), QStringLiteral("Changes game state and object positions; reads player input"));
