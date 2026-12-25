@@ -263,14 +263,6 @@
       "capability": "Gameplay.State.ReadWrite",
       "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
       "visibility": "Public"
-    },
-    {
-      "apiId": "GameObject.Behavior",
-      "documentationId": "M:SagaEngine.Scripting.GameObject.Behavior``1",
-      "blockProjection": "Unsupported",
-      "capability": "Gameplay.State.ReadWrite",
-      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/ScriptContext.cs",
-      "visibility": "Public"
     }
   ],
   "module": "net.highlevel",
