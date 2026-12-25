@@ -249,8 +249,9 @@ TEST(CMakeTargetBoundaryTests, ConfiguredBackendOwnershipStaysSeparated)
     EXPECT_EQ(ui.find("RmlUi::Debugger"), std::string::npos);
     EXPECT_EQ(ui.find("pqxx"), std::string::npos);
     EXPECT_EQ(ui.find("redis"), std::string::npos);
-    EXPECT_NE(persistence.find("pqxx"), std::string::npos);
-    EXPECT_NE(persistence.find("redis"), std::string::npos);
+    // No database client is linked: a server that needs storage adds its own adapter.
+    EXPECT_EQ(persistence.find("pqxx"), std::string::npos);
+    EXPECT_EQ(persistence.find("redis"), std::string::npos);
     EXPECT_EQ(persistence.find("RmlUi::"), std::string::npos);
 
     for (const auto* target : {
