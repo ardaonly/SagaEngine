@@ -61,10 +61,6 @@ PackageLook LookOf(const std::string& packageId)
             QStringLiteral("Players, owners and messages between the server "
                            "and everyone playing."),
             EditorIcon::Client, QStringLiteral("Multiplayer")};
-    if (packageId == "com.saga.gameplay.challenge")
-        return {QStringLiteral("Challenges"),
-            QStringLiteral("Collectibles and goals to finish a level."),
-            EditorIcon::Package, QStringLiteral("Gameplay")};
     if (packageId == "com.saga.gameplay.foundation")
         return {QStringLiteral("Game basics"),
             QStringLiteral("The blocks every game starts with."),

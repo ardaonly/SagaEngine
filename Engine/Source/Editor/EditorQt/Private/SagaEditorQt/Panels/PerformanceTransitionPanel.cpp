@@ -3,8 +3,6 @@
 #include "SagaEditor/Panels/PerformanceTransitionPanel.h"
 
 #include "SagaEditor/Performance/BuildProfiles.h"
-#include "SagaEditor/Performance/CollectibleConversionController.h"
-#include "SagaEditor/Performance/CollectibleConversionHistory.h"
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 #include "SagaEditor/Play/PlaySourceSnapshot.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
@@ -16,7 +14,6 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QStringList>
 #include <QVBoxLayout>
 #include <QFutureWatcher>
 #include <QtConcurrent>
@@ -36,7 +33,6 @@ struct PerformanceTransitionPanel::Impl
     QPlainTextEdit* output = nullptr;
     EditorDocumentWorkspace* workspace = nullptr;
     BuildProfilesDocument document;
-    CollectibleConversionController conversionController;
     std::filesystem::path runtimeExecutable;
     QFutureWatcher<StandaloneBuildResult>* buildWatcher = nullptr;
     std::shared_ptr<std::atomic_bool> cancelBuild = std::make_shared<std::atomic_bool>();
@@ -46,7 +42,7 @@ struct PerformanceTransitionPanel::Impl
     Impl()
     {
         widget->setObjectName(QStringLiteral("PerformanceTransitionPanel"));
-        widget->setAccessibleName(QStringLiteral("Gameplay performance transition"));
+        widget->setAccessibleName(QStringLiteral("Gameplay performance"));
         auto* layout = new QVBoxLayout(widget);
         auto* instrumentation = new QGroupBox(QStringLiteral("Instrumentation"), widget);
         auto* instrumentationLayout = new QVBoxLayout(instrumentation);
@@ -64,14 +60,6 @@ struct PerformanceTransitionPanel::Impl
         run->setObjectName(QStringLiteral("CreateBenchmarkRunInputButton"));
         auto* results = new QPushButton(QStringLiteral("Load Raw Results"), widget);
         results->setObjectName(QStringLiteral("LoadBenchmarkResultsButton"));
-        auto* conversion = new QPushButton(QStringLiteral("Review Conversion"), widget);
-        conversion->setObjectName(QStringLiteral("ReviewCollectibleConversionButton"));
-        auto* compare = new QPushButton(QStringLiteral("Compare Supported Sources"), widget);
-        compare->setObjectName(QStringLiteral("CompareCollectibleConversionButton"));
-        auto* reverse = new QPushButton(QStringLiteral("Reverse Applied Conversion"), widget);
-        reverse->setObjectName(QStringLiteral("ReverseCollectibleConversionButton"));
-        auto* history = new QPushButton(QStringLiteral("Conversion History"), widget);
-        history->setObjectName(QStringLiteral("CollectibleConversionHistoryButton"));
         auto* standalone = new QPushButton(QStringLiteral("Build Standalone"), widget);
         standalone->setObjectName(QStringLiteral("BuildStandaloneButton"));
         auto* cancel = new QPushButton(QStringLiteral("Cancel Standalone Build"), widget);
@@ -83,10 +71,6 @@ struct PerformanceTransitionPanel::Impl
         layout->addWidget(refresh);
         layout->addWidget(run);
         layout->addWidget(results);
-        layout->addWidget(conversion);
-        layout->addWidget(compare);
-        layout->addWidget(reverse);
-        layout->addWidget(history);
         layout->addWidget(standaloneOutput);
         layout->addWidget(standalone);
         layout->addWidget(cancel);
@@ -102,10 +86,6 @@ struct PerformanceTransitionPanel::Impl
         QObject::connect(refresh, &QPushButton::clicked, widget, [this] { Refresh(); });
         QObject::connect(run, &QPushButton::clicked, widget, [this] { RunInput(); });
         QObject::connect(results, &QPushButton::clicked, widget, [this] { Results(); });
-        QObject::connect(conversion, &QPushButton::clicked, widget, [this] { Conversion(); });
-        QObject::connect(compare, &QPushButton::clicked, widget, [this] { Compare(); });
-        QObject::connect(reverse, &QPushButton::clicked, widget, [this] { Reverse(); });
-        QObject::connect(history, &QPushButton::clicked, widget, [this] { History(); });
         QObject::connect(standalone, &QPushButton::clicked, widget, [this] { Standalone(); });
         QObject::connect(cancel, &QPushButton::clicked, widget,
             [this] { cancelBuild->store(true); status->setText(QStringLiteral("Cancelling standalone build...")); });
@@ -199,86 +179,6 @@ struct PerformanceTransitionPanel::Impl
         status->setText(QStringLiteral("Raw benchmark result loaded."));
     }
 
-    void Conversion()
-    {
-        QFile provenance(QString::fromStdString(
-            (Root() / "CollectibleConversion.saga.json").string()));
-        if (!provenance.open(QIODevice::ReadOnly))
-        {
-            status->setText(QStringLiteral("Conversion provenance is unavailable."));
-            return;
-        }
-        output->setPlainText(QString::fromUtf8(provenance.readAll()));
-        status->setText(QStringLiteral(
-            "Review requires verified package, generation, source, reverse patch, and provenance identities."));
-    }
-
-    void Compare()
-    {
-        QFile high(QString::fromStdString(
-            (Root() / "Scripts/ArenaRushCollectibleStore.cs").string()));
-        QFile low(QString::fromStdString(
-            (Root() / "Conversions/ArenaRushCollectibleStore.lowlevel.cs.txt").string()));
-        if (!high.open(QIODevice::ReadOnly) || !low.open(QIODevice::ReadOnly))
-        {
-            status->setText(QStringLiteral("Supported conversion sources are unavailable."));
-            return;
-        }
-        output->setPlainText(QStringLiteral("HIGH-LEVEL SOURCE\n%1\nLOW-LEVEL CANDIDATE\n%2")
-            .arg(QString::fromUtf8(high.readAll()), QString::fromUtf8(low.readAll())));
-        status->setText(QStringLiteral("Supported high-level and low-level sources compared."));
-    }
-
-    void Reverse()
-    {
-        const auto root = Root();
-        QFile provenance(QString::fromStdString(
-            (root / "CollectibleConversion.saga.json").string()));
-        if (!provenance.open(QIODevice::ReadOnly) ||
-            !provenance.readAll().contains("\"state\": \"Applied\""))
-        {
-            status->setText(QStringLiteral("No applied conversion is available to reverse."));
-            return;
-        }
-        CollectibleConversionCapture capture;
-        capture.projectRoot = root;
-        capture.projectFile = workspace && workspace->Project()
-            ? std::filesystem::path(workspace->Project()->manifestPath) : std::filesystem::path{};
-        capture.lockFile = root / "SagaPackage.lock";
-        capture.sourceFile = root / "Scripts/ArenaRushCollectibleStore.cs";
-        capture.provenanceFile = root / "CollectibleConversion.saga.json";
-        const auto result = conversionController.Reverse(capture);
-        if (result.state == CollectibleConversionState::Reversed)
-            status->setText(QStringLiteral("Applied conversion was reversed exactly."));
-        else if (result.state == CollectibleConversionState::DetachedRequiresReview)
-            status->setText(QStringLiteral("Review Detached: %1")
-                .arg(QString::fromStdString(result.code)));
-        else status->setText(QString::fromStdString(result.code));
-    }
-
-    void History()
-    {
-        const auto history = CollectibleConversionHistory::Read(
-            CollectibleConversionHistory::Path(Root()));
-        if (!history.succeeded)
-        {
-            status->setText(QString::fromStdString(history.code));
-            return;
-        }
-        QStringList lines;
-        for (const auto& entry : history.entries)
-        {
-            const auto state = entry.state == CollectibleConversionHistoryState::Applied
-                ? "Applied" : (entry.state == CollectibleConversionHistoryState::Reversed
-                    ? "Reversed" : "Review Detached");
-            lines.push_back(QStringLiteral("%1 — %2")
-                .arg(QString::fromStdString(entry.operationId), QString::fromLatin1(state)));
-        }
-        output->setPlainText(lines.isEmpty() ? QStringLiteral("No conversion history.")
-                                             : lines.join('\n'));
-        status->setText(QStringLiteral("Conversion History"));
-    }
-
     void Standalone()
     {
         if (buildWatcher->isRunning()) return;
@@ -340,7 +240,6 @@ void PerformanceTransitionPanel::SetRuntimeExecutable(std::filesystem::path runt
 void PerformanceTransitionPanel::RefreshProfiles() { impl_->Refresh(); }
 void PerformanceTransitionPanel::CreateVerifiedRunInput() { impl_->RunInput(); }
 void PerformanceTransitionPanel::LoadResults() { impl_->Results(); }
-void PerformanceTransitionPanel::ReviewConversionState() { impl_->Conversion(); }
 void PerformanceTransitionPanel::BuildStandalone() { impl_->Standalone(); }
 void PerformanceTransitionPanel::CancelStandaloneBuild()
 { impl_->cancelBuild->store(true); }

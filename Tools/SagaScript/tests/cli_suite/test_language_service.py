@@ -602,10 +602,8 @@ def test_package_visibility_filters_features_and_controlled_preflight() -> None:
             "  private const int EnergyCoreScore = 10;\n"
             "  private const double EnergyCoreRespawnSeconds = 2.0;\n"
             "  void Inspect() {\n"
-            "    SagaEngine.Scripting.Gameplay.DevelopmentDiagnostics."
-            "CollectibleInstrumentation.Create(1);\n"
-            "    SagaEngine.Scripting.Gameplay.DevelopmentDiagnostics."
-            "CollectibleInstrumentation.\n"
+            "    SagaEngine.Scripting.PhysicsLayers.Layer(1);\n"
+            "    SagaEngine.Scripting.PhysicsLayers.\n"
             "  }\n}"
         )
         identity = {"documentId": "visibility", "documentVersion": 1}
@@ -617,9 +615,9 @@ def test_package_visibility_filters_features_and_controlled_preflight() -> None:
                      payload={"path": str(document), "text": source}),
             _request(4, "diagnostics", root, **identity, payload={}),
             _request(5, "completion", root, **identity,
-                     payload={"position": {"line": 6, "character": 77}}),
+                     payload={"position": {"line": 6, "character": 39}}),
             _request(6, "hover", root, **identity,
-                     payload={"position": {"line": 5, "character": 86}}),
+                     payload={"position": {"line": 5, "character": 41}}),
             _request(7, "controlled-edit/plan", root, **identity,
                      payload={"fieldId": score_field, "value": 20}),
             _request(8, "shutdown", root),
@@ -632,7 +630,7 @@ def test_package_visibility_filters_features_and_controlled_preflight() -> None:
         assert any(item["id"] == "Script.PackageVisibility.DisabledModule"
                    for item in diagnostics)
         labels = {item["label"] for item in by_id[5]["payload"]}
-        assert "Create" not in labels
+        assert "Layer" not in labels
         assert by_id[6]["payload"].get("text", "") == ""
         assert any(item["id"] == "Script.PackageVisibility.DisabledModule"
                    for item in by_id[6]["payload"]["diagnostics"])

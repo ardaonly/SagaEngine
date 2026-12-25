@@ -5,16 +5,10 @@ from .support.environment import *
 from .support.worker import sha256_file
 
 
-PACKAGE_ID = "com.saga.gameplay.challenge"
-MODULE_ID = "collectibles.instrumentation"
-CREATE_ID = (
-    "M:SagaEngine.Scripting.Gameplay.DevelopmentDiagnostics."
-    "CollectibleInstrumentation.Create(System.Int32)"
-)
-STATE_ID = (
-    "T:SagaEngine.Scripting.Gameplay.DevelopmentDiagnostics."
-    "CollectibleInstrumentationState"
-)
+PACKAGE_ID = "com.saga.physics"
+MODULE_ID = "physics.lowlevel"
+LAYER_ID = "M:SagaEngine.Scripting.PhysicsLayers.Layer(System.Int32)"
+RESULT_ID = "T:SagaEngine.Scripting.RayResult"
 
 
 def canonical_bytes(value: object) -> bytes:
@@ -37,15 +31,15 @@ def prepare_request(root: Path, sources: dict[str, str]) -> tuple[Path, Path]:
         "graphHash": graph_hash,
         "symbols": [
             {
-                "documentationId": CREATE_ID,
-                "apiId": "CollectibleInstrumentation.Create",
+                "documentationId": LAYER_ID,
+                "apiId": "PhysicsLayers.Layer",
                 "surface": f"{PACKAGE_ID}/{MODULE_ID}",
                 "module": MODULE_ID,
                 "packageId": PACKAGE_ID,
             },
             {
-                "documentationId": STATE_ID,
-                "apiId": "CollectibleInstrumentationState",
+                "documentationId": RESULT_ID,
+                "apiId": "RayResult",
                 "surface": f"{PACKAGE_ID}/{MODULE_ID}",
                 "module": MODULE_ID,
                 "packageId": PACKAGE_ID,
@@ -89,7 +83,7 @@ def test_module_usage_semantic_locations_and_unused_imports() -> None:
         root = Path(temp)
         request, report = prepare_request(root, {
             "Unused.cs": """
-using SagaEngine.Scripting.Gameplay.DevelopmentDiagnostics;
+using SagaEngine.Scripting;
 public sealed class Unused { }
 """,
             "Uses.cs": """
@@ -97,8 +91,8 @@ public sealed class Uses
 {
     public void Run()
     {
-        var state = SagaEngine.Scripting.Gameplay.DevelopmentDiagnostics.CollectibleInstrumentation.Create(1);
-        SagaEngine.Scripting.Gameplay.DevelopmentDiagnostics.CollectibleInstrumentationState copy = state;
+        var layer = SagaEngine.Scripting.PhysicsLayers.Layer(1);
+        SagaEngine.Scripting.RayResult hit = default;
     }
 }
 """,
@@ -109,7 +103,7 @@ public sealed class Uses
         assert payload["status"] == "Passed"
         assert payload["usageCount"] == 2
         assert [item["documentationId"] for item in payload["usages"]] == [
-            CREATE_ID, STATE_ID,
+            LAYER_ID, RESULT_ID,
         ]
         assert all(item["sourcePath"].endswith("Uses.cs") for item in payload["usages"])
         assert all(item["startLine"] > 0 and item["startColumn"] > 0

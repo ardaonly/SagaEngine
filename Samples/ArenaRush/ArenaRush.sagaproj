@@ -10,11 +10,6 @@
       "modules": ["gameplay.highlevel"],
       "packageId": "com.saga.gameplay.foundation",
       "version": "0.0.11"
-    },
-    {
-      "modules": ["challenge.core.highlevel", "collectibles.highlevel"],
-      "packageId": "com.saga.gameplay.challenge",
-      "version": "0.0.11"
     }
   ],
   "displayName": "Arena Rush: Energy Core Challenge",

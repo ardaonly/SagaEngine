@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 using SagaEngine.Scripting;
-using SagaEngine.Scripting.Gameplay;
 
 namespace ArenaRush;
 
@@ -17,7 +16,7 @@ public sealed class ArenaRushGameMode : SagaBehavior
     private static readonly string[] SpawnIds =
         ["spawn-01", "spawn-02", "spawn-03", "spawn-04", "spawn-05"];
 
-    private ChallengeState challenge;
+    private ArenaRushRoundState challenge;
     private int coreScore;
     private int activeCollectibleCount;
     private ArenaRushCollectibleStore cores = null!;
@@ -70,11 +69,11 @@ public sealed class ArenaRushGameMode : SagaBehavior
     {
         if (!initialized || !float.IsFinite(deltaTime) || deltaTime < 0) return;
 
-        if (challenge.Phase == ChallengePhase.Running)
+        if (challenge.Phase == ArenaRushRoundPhase.Running)
         {
             MovePlayer(deltaTime);
-            challenge = ChallengeHighLevel.AdvanceTime(challenge, deltaTime);
-            if (challenge.Phase == ChallengePhase.Timeout) Context.Input.PushContext("Results");
+            challenge = ArenaRushRound.AdvanceTime(challenge, deltaTime);
+            if (challenge.Phase == ArenaRushRoundPhase.Timeout) Context.Input.PushContext("Results");
             AdvanceRespawns(deltaTime);
         }
         Publish();
@@ -83,10 +82,10 @@ public sealed class ArenaRushGameMode : SagaBehavior
     [SagaAction("StartChallenge")]
     public void StartChallenge()
     {
-        if (!initialized || challenge.Phase != ChallengePhase.PreStart) return;
-        challenge = ChallengeHighLevel.Arm(challenge);
+        if (!initialized || challenge.Phase != ArenaRushRoundPhase.PreStart) return;
+        challenge = ArenaRushRound.Arm(challenge);
         Context.Input.PopContext("Menu");
-        if (challenge.Phase == ChallengePhase.Armed && door is not null)
+        if (challenge.Phase == ArenaRushRoundPhase.Armed && door is not null)
             door.TrySetActive(false);
         Publish();
     }
@@ -95,24 +94,24 @@ public sealed class ArenaRushGameMode : SagaBehavior
     public void EnterChallengeStartVolume()
     {
         if (!initialized) return;
-        challenge = ChallengeHighLevel.StartOnce(challenge);
+        challenge = ArenaRushRound.StartOnce(challenge);
         Publish();
     }
 
     [SagaAction("FocusLost")]
     public void FocusLost()
     {
-        if (!initialized || challenge.Phase == ChallengePhase.Suspended) return;
-        challenge = ChallengeHighLevel.Suspend(challenge);
-        if (challenge.Phase == ChallengePhase.Suspended) Context.Input.PushContext("Pause");
+        if (!initialized || challenge.Phase == ArenaRushRoundPhase.Suspended) return;
+        challenge = ArenaRushRound.Suspend(challenge);
+        if (challenge.Phase == ArenaRushRoundPhase.Suspended) Context.Input.PushContext("Pause");
         Publish();
     }
 
     [SagaAction("Resume")]
     public void Resume()
     {
-        if (!initialized || challenge.Phase != ChallengePhase.Suspended) return;
-        challenge = ChallengeHighLevel.Resume(challenge);
+        if (!initialized || challenge.Phase != ArenaRushRoundPhase.Suspended) return;
+        challenge = ArenaRushRound.Resume(challenge);
         Context.Input.PopContext("Pause");
         Publish();
     }
@@ -121,7 +120,7 @@ public sealed class ArenaRushGameMode : SagaBehavior
     public void Restart()
     {
         if (!initialized) return;
-        challenge = ChallengeHighLevel.Restart(challenge);
+        challenge = ArenaRushRound.Restart(challenge);
         Context.Input.PopContext("Results");
         Context.Input.PushContext("Menu");
         Context.Input.PopContext("Pause");
@@ -155,7 +154,7 @@ public sealed class ArenaRushGameMode : SagaBehavior
         if (value <= 0) throw new ArgumentOutOfRangeException(nameof(value));
         if (activeCount is < 1 or > 5)
             throw new ArgumentOutOfRangeException(nameof(activeCount));
-        challenge = ChallengeHighLevel.Create(new ChallengeDefinition(duration, target));
+        challenge = ArenaRushRound.Create(new ArenaRushRoundRules(duration, target));
         coreScore = value;
         activeCollectibleCount = activeCount;
         cores = new ArenaRushCollectibleStore(CoreIds.Length, respawn, SpawnIds.Length);
@@ -164,11 +163,11 @@ public sealed class ArenaRushGameMode : SagaBehavior
 
     private void CollectCore(int index)
     {
-        if (!initialized || challenge.Phase != ChallengePhase.Running ||
+        if (!initialized || challenge.Phase != ArenaRushRoundPhase.Running ||
             index < 0 || index >= cores.Count || !cores.TryCollect(index)) return;
         if (index < coreEntities.Length) coreEntities[index].TrySetActive(false);
-        challenge = ChallengeHighLevel.AddProgress(challenge, coreScore);
-        if (challenge.Phase == ChallengePhase.Won) Context.Input.PushContext("Results");
+        challenge = ArenaRushRound.AddProgress(challenge, coreScore);
+        if (challenge.Phase == ArenaRushRoundPhase.Won) Context.Input.PushContext("Results");
         Publish();
     }
 
@@ -220,26 +219,26 @@ public sealed class ArenaRushGameMode : SagaBehavior
         Screen.Text("challenge.phase", challenge.Phase.ToString());
         Screen.Number("challenge.score", challenge.Progress);
         Screen.Bar("challenge.energy", Math.Clamp(
-            (double)challenge.Progress / challenge.Definition.TargetProgress, 0.0, 1.0));
-        Screen.Number("challenge.target", challenge.Definition.TargetProgress);
+            (double)challenge.Progress / challenge.Rules.TargetProgress, 0.0, 1.0));
+        Screen.Number("challenge.target", challenge.Rules.TargetProgress);
         Screen.Number("challenge.remaining-seconds", challenge.RemainingSeconds);
         Screen.Text("challenge.result-title", challenge.Phase switch
         {
-            ChallengePhase.Won => "Arena Cleared",
-            ChallengePhase.Timeout => "Time Expired",
+            ArenaRushRoundPhase.Won => "Arena Cleared",
+            ArenaRushRoundPhase.Timeout => "Time Expired",
             _ => string.Empty,
         });
         Context.State.TrySetBool(
             "challenge.player-enabled",
-            challenge.Phase is ChallengePhase.Armed or ChallengePhase.Running);
+            challenge.Phase is ArenaRushRoundPhase.Armed or ArenaRushRoundPhase.Running);
         Context.State.TrySetBool(
-            "challenge.door-open", challenge.Phase is ChallengePhase.Armed or ChallengePhase.Running);
+            "challenge.door-open", challenge.Phase is ArenaRushRoundPhase.Armed or ArenaRushRoundPhase.Running);
         Screen.Number("challenge.active-cores", cores.ActiveCount);
         Screen.Number(
             "challenge.pending-respawns", cores.PendingRespawnCount);
         if (player is not null)
             player.TrySetActive(
-                challenge.Phase is ChallengePhase.Armed or ChallengePhase.Running);
+                challenge.Phase is ArenaRushRoundPhase.Armed or ArenaRushRoundPhase.Running);
     }
 
     private GameObject RequiredEntity(string stableId)

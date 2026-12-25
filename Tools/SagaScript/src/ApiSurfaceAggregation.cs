@@ -79,12 +79,6 @@ internal static class ApiSurfaceAggregation
                             "implementationType").GetString() ?? "";
                         var expectedType = module switch
                         {
-                            "challenge.core.highlevel" =>
-                                "SagaEngine.Scripting.Gameplay.ChallengeHighLevel",
-                            "collectibles.highlevel" =>
-                                "SagaEngine.Scripting.Gameplay.CollectiblesHighLevel",
-                            "collectibles.instrumentation" =>
-                                "SagaEngine.Scripting.Gameplay.DevelopmentDiagnostics.CollectibleInstrumentation",
                             "net.highlevel" => "SagaEngine.Scripting.ScriptGame",
                             "net.lowlevel" => "SagaEngine.Scripting.ScriptNet",
                             "physics.highlevel" => "SagaEngine.Scripting.ScriptPhysics",

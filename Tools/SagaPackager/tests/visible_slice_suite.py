@@ -457,6 +457,13 @@ def test_arena_rush_multi_surface_package_generation_is_exact() -> None:
         root = Path(temporary)
         project = root / "ArenaRush"
         shutil.copytree(ARENA_RUSH, project, ignore=shutil.ignore_patterns("Build"))
+        manifest = load(project / "ArenaRush.sagaproj")
+        manifest["dependencies"].append({
+            "modules": ["physics.highlevel", "physics.lowlevel"],
+            "packageId": "com.saga.physics",
+            "version": "0.0.11",
+        })
+        write_json(project / "ArenaRush.sagaproj", manifest)
         output = root / "output"
         result = run_cli(
             "resolve",
@@ -470,75 +477,41 @@ def test_arena_rush_multi_surface_package_generation_is_exact() -> None:
         assert result.returncode == 0, result.stderr + result.stdout
         lock = load(output / "SagaPackage.lock")
         assert [item["packageId"] for item in lock["packages"]] == [
-            "com.saga.gameplay.challenge",
             "com.saga.gameplay.foundation",
+            "com.saga.physics",
         ]
         current = load(output / "generated/manifests/current.json")
         generation = output / "generated/generations" / current["generationId"][:16]
         surfaces = load(generation / "api_surfaces_v1.json")["surfaces"]
         assert [item["artifactId"] for item in surfaces] == [
-            "com.saga.gameplay.challenge.challenge-core-api-surface",
-            "com.saga.gameplay.challenge.collectibles-api-surface",
             "com.saga.gameplay.foundation.api-surface",
+            "com.saga.physics.highlevel-api-surface",
+            "com.saga.physics.lowlevel-api-surface",
         ]
         payload = json.dumps(lock, sort_keys=True)
-        for forbidden in (
-            "collectibles.lowlevel", "instrumentation", "ArenaRush", "EnergyCore",
-        ):
+        for forbidden in ("com.saga.net", "ArenaRush", "EnergyCore"):
             assert forbidden not in payload
         descriptors = [
             load(REPO_ROOT / "Engine/Distribution/Packages/"
-                 "com.saga.gameplay.challenge/0.0.11/api/"
-                 "challenge.core.highlevel.surface.json"),
+                 "com.saga.physics/0.0.11/api/physics.highlevel.surface.json"),
             load(REPO_ROOT / "Engine/Distribution/Packages/"
-                 "com.saga.gameplay.challenge/0.0.11/api/"
-                 "collectibles.highlevel.surface.json"),
+                 "com.saga.physics/0.0.11/api/physics.lowlevel.surface.json"),
         ]
-        assert [
-            api["apiId"] for descriptor in descriptors for api in descriptor["apis"]
-        ] == [
-            "ChallengeDefinition",
-            "ChallengePhase",
-            "ChallengeResult",
-            "ChallengeState",
-            "ChallengeHighLevel.AddProgress",
-            "ChallengeHighLevel.AdvanceTime",
-            "ChallengeHighLevel.Arm",
-            "ChallengeHighLevel.Complete",
-            "ChallengeHighLevel.Create",
-            "ChallengeHighLevel.CreateResult",
-            "ChallengeHighLevel.Reset",
-            "ChallengeHighLevel.Restart",
-            "ChallengeHighLevel.Resume",
-            "ChallengeHighLevel.SetRemainingTime",
-            "ChallengeHighLevel.StartOnce",
-            "ChallengeHighLevel.Suspend",
-            "ChallengeHighLevel.Timeout",
-            "CollectibleDefinition",
-            "CollectiblePhase",
-            "CollectibleState",
-            "CollectiblesHighLevel.AdvanceRespawnTime",
-            "CollectiblesHighLevel.Collect",
-            "CollectiblesHighLevel.CompleteRespawn",
-            "CollectiblesHighLevel.Create",
-            "CollectiblesHighLevel.Deactivate",
-            "CollectiblesHighLevel.Reset",
-            "CollectiblesHighLevel.ScheduleRespawn",
-            "CollectiblesHighLevel.SelectSpawnIndex",
-            "CollectiblesHighLevel.SetRespawnRemaining",
+        assert [descriptor["module"] for descriptor in descriptors] == [
+            "physics.highlevel", "physics.lowlevel",
         ]
-        assert all(
-            descriptor["runtimeReadiness"] == "RuntimeBacked"
-            and all(api["blockProjection"] == "Supported" for api in descriptor["apis"])
-            for descriptor in descriptors
-        )
+        for descriptor in descriptors:
+            identities = [api["apiId"] for api in descriptor["apis"]]
+            assert identities and len(identities) == len(set(identities))
+            assert descriptor["runtimeReadiness"] == "RuntimeBacked"
+            assert any(api["blockProjection"] == "Supported" for api in descriptor["apis"])
 
         engine_root = root / "engine"
         distribution = engine_root / "Engine/Distribution"
         shutil.copytree(REPO_ROOT / "Engine/Distribution", distribution)
         surface_path = (
-            distribution / "Packages/com.saga.gameplay.challenge/0.0.11/"
-            "api/challenge.core.highlevel.surface.json"
+            distribution / "Packages/com.saga.physics/0.0.11/"
+            "api/physics.highlevel.surface.json"
         )
         surface = load(surface_path)
         surface["runtimeReadiness"] = "Imaginary"

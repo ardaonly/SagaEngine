@@ -2,68 +2,61 @@
 
 using System;
 using System.Linq;
-using SagaEngine.Scripting.Gameplay;
 
 namespace ArenaRush;
 
-// SAGA-COLLECTIBLE-SURFACE-BEGIN
-/// <summary>High-level collectible authority used by the default sample source.</summary>
+/// <summary>Owns the lifecycle of every energy core in the arena.</summary>
 public sealed class ArenaRushCollectibleStore
 {
-    private readonly CollectibleState[] states;
+    private readonly EnergyCoreSlot[] slots;
     private readonly bool[] completed;
 
     public ArenaRushCollectibleStore(int capacity, double respawnDelaySeconds, int spawnCount)
     {
         if (capacity <= 0) throw new ArgumentOutOfRangeException(nameof(capacity));
-        states = new CollectibleState[capacity];
+        slots = new EnergyCoreSlot[capacity];
         completed = new bool[capacity];
-        for (var index = 0; index < states.Length; ++index)
-            states[index] = CollectiblesHighLevel.Create(
-                new CollectibleDefinition(respawnDelaySeconds, spawnCount, index));
+        for (var index = 0; index < slots.Length; ++index)
+            slots[index] = EnergyCoreLifecycle.Create(
+                new EnergyCoreRules(respawnDelaySeconds, spawnCount, index));
     }
 
-    public int Count => states.Length;
-    public int ActiveCount => states.Count(state => state.Phase == CollectiblePhase.Active);
-    public int PendingRespawnCount => states.Count(
-        state => state.Phase == CollectiblePhase.Respawning);
+    public int Count => slots.Length;
+    public int ActiveCount => slots.Count(slot => slot.Phase == EnergyCorePhase.Active);
+    public int PendingRespawnCount => slots.Count(
+        slot => slot.Phase == EnergyCorePhase.Respawning);
 
     public void Reset()
     {
-        for (var index = 0; index < states.Length; ++index)
+        for (var index = 0; index < slots.Length; ++index)
         {
-            states[index] = CollectiblesHighLevel.Reset(states[index]);
+            slots[index] = EnergyCoreLifecycle.Reset(slots[index]);
             completed[index] = false;
         }
     }
 
     public bool TryCollect(int index)
     {
-        if ((uint)index >= (uint)states.Length ||
-            states[index].Phase != CollectiblePhase.Active) return false;
-        states[index] = CollectiblesHighLevel.ScheduleRespawn(
-            CollectiblesHighLevel.Deactivate(CollectiblesHighLevel.Collect(states[index])));
+        if ((uint)index >= (uint)slots.Length ||
+            slots[index].Phase != EnergyCorePhase.Active) return false;
+        slots[index] = EnergyCoreLifecycle.Collect(slots[index]);
         return true;
     }
 
     public int AdvanceAll(double deltaSeconds, int selectionOrdinalBase)
     {
         var completionCount = 0;
-        for (var index = 0; index < states.Length; ++index)
+        for (var index = 0; index < slots.Length; ++index)
         {
-            completed[index] = false;
-            var advanced = CollectiblesHighLevel.AdvanceRespawnTime(states[index], deltaSeconds);
-            var next = CollectiblesHighLevel.CompleteRespawn(
-                advanced, selectionOrdinalBase + completionCount);
-            completed[index] = advanced.Phase == CollectiblePhase.Respawning &&
-                next.Phase == CollectiblePhase.Active;
-            if (completed[index]) ++completionCount;
-            states[index] = next;
+            slots[index] = EnergyCoreLifecycle.Advance(
+                slots[index], deltaSeconds, selectionOrdinalBase + completionCount,
+                out var respawned);
+            completed[index] = respawned;
+            if (respawned) ++completionCount;
         }
         return completionCount;
     }
 
     public bool CompletedRespawn(int index) => completed[index];
-    public int SpawnIndex(int index) => states[index].SpawnIndex;
+    public int SpawnIndex(int index) => slots[index].SpawnIndex;
 }
-// SAGA-COLLECTIBLE-SURFACE-END

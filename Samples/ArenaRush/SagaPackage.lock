@@ -1,53 +1,8 @@
 {
   "engineVersion": "0.0.11",
-  "graphHash": "sha256:3dd3f4091534ca65ae3307f189635bd19b95efd79f71218933bae2b87417e167",
-  "intentHash": "sha256:164b47a120936857fb81817529da19ab9cf9494266e7575eed7093dff0d4caca",
+  "graphHash": "sha256:78ba1244b5528019ca2f0e59cfe3d1d92e7dfbe71f7684aa1330b63eb248ae82",
+  "intentHash": "sha256:8c9b6eb1a2667aa0f7512cd7f149d1dcf2a97b44c8fbfa1da3a9910deca3b706",
   "packages": [
-    {
-      "artifacts": [
-        {
-          "artifactHash": "sha256:89d638129ddc445da4ab09494cc1982d6936a6be3de577e4999bacc297c3e413",
-          "artifactId": "com.saga.gameplay.challenge.analyzer-policy",
-          "distributionPath": "Packages/com.saga.gameplay.challenge/0.0.11/analyzers/challenge.highlevel.rules.json",
-          "kind": "analyzer",
-          "resolvedAssemblyLogicalPath": "",
-          "runtimeCompatibility": "",
-          "targetFramework": "",
-          "trust": "TrustedEngineDistribution"
-        },
-        {
-          "artifactHash": "sha256:36d8583afa1d97070c23b6b6c9b4adbe5c5d06403bdc57adbf3b9d0caea1df2d",
-          "artifactId": "com.saga.gameplay.challenge.challenge-core-api-surface",
-          "distributionPath": "Packages/com.saga.gameplay.challenge/0.0.11/api/challenge.core.highlevel.surface.json",
-          "kind": "apiSurface",
-          "resolvedAssemblyLogicalPath": "",
-          "runtimeCompatibility": "",
-          "targetFramework": "",
-          "trust": "TrustedEngineDistribution"
-        },
-        {
-          "artifactHash": "sha256:0403e8a6cfe7cd17c9c27531e045820b75a9cc0f9bf15dfb5d47a2d46720236a",
-          "artifactId": "com.saga.gameplay.challenge.collectibles-api-surface",
-          "distributionPath": "Packages/com.saga.gameplay.challenge/0.0.11/api/collectibles.highlevel.surface.json",
-          "kind": "apiSurface",
-          "resolvedAssemblyLogicalPath": "",
-          "runtimeCompatibility": "",
-          "targetFramework": "",
-          "trust": "TrustedEngineDistribution"
-        }
-      ],
-      "license": "MPL-2.0",
-      "modules": [
-        "challenge.core.highlevel",
-        "collectibles.highlevel"
-      ],
-      "origin": "SagaEngine 0.0.11 built-in distribution",
-      "packageId": "com.saga.gameplay.challenge",
-      "sourceHash": "sha256:1c7e27f58ffd29e22b2f7f112cb81c6150ff5018e51e3350b9d9374ec35060a9",
-      "sourceIdentity": "builtin://com.saga.gameplay.challenge@0.0.11",
-      "trust": "TrustedEngineDistribution",
-      "version": "0.0.11"
-    },
     {
       "artifacts": [
         {
@@ -71,7 +26,7 @@
           "trust": "TrustedEngineDistribution"
         },
         {
-          "artifactHash": "sha256:8b2ebf6a464c23ee44784a50d8faafca9a0bd0eb664e6dacbc218184336ec4b1",
+          "artifactHash": "sha256:8362023a0cc2657ccb64c1fbe22b63c5db7ba49b5d3a694460b0e81f5e052041",
           "artifactId": "com.saga.gameplay.foundation.managed-reference",
           "distributionPath": "Packages/com.saga.gameplay.foundation/0.0.11/managed/gameplay.highlevel.reference.json",
           "kind": "managedReference",
@@ -93,7 +48,7 @@
       "version": "0.0.11"
     }
   ],
-  "projectHash": "sha256:0b288327ab4a278228bc4a660dc81812a866fbca14013f66dc7cfb2ad8a093e4",
+  "projectHash": "sha256:3ed603859d3009df307dfc6fdf79561fa59bc30d1836b684cb2400ad29c0a516",
   "projectId": "80d7cf5e-69c2-4f89-a9b7-f27ea16da079",
   "schemaVersion": 2
 }

@@ -79,7 +79,7 @@ protected:
         EXPECT_EQ(snapshot.state, PackageWorkflowControllerState::Ready);
         EXPECT_TRUE(host.GetProjectReadinessSession().CanPlayOrBuild());
         const auto* module = host.GetPackageStateCatalog().Find(
-            "com.saga.gameplay.challenge", "collectibles.instrumentation");
+            "com.saga.physics", "physics.lowlevel");
         ASSERT_NE(module, nullptr);
         EXPECT_EQ(module->enabled, enabled);
         const auto& projection = host.GetScriptProjectionSession().Snapshot();
@@ -102,8 +102,8 @@ protected:
     void Apply(PackageModuleOperation operation)
     {
         auto& controller = host.GetPackageWorkflowController();
-        controller.Select({"com.saga.gameplay.challenge",
-            "collectibles.instrumentation"});
+        controller.Select({"com.saga.physics",
+            "physics.lowlevel"});
         const auto prepared = controller.PrepareSelected(operation);
         ASSERT_EQ(prepared.status, PackageWorkflowStatus::Prepared)
             << prepared.code << ": " << prepared.message;
@@ -225,8 +225,8 @@ TEST_F(ProductPackageWorkflowFixture,
         << opened.code << ": " << opened.message;
     ASSERT_NO_FATAL_FAILURE(ExpectReady(false));
 
-    controller.Select({"com.saga.gameplay.challenge",
-        "collectibles.instrumentation"});
+    controller.Select({"com.saga.physics",
+        "physics.lowlevel"});
     const auto prepared = controller.PrepareSelected(
         PackageModuleOperation::Enable);
     ASSERT_EQ(prepared.status, PackageWorkflowStatus::Prepared)
@@ -271,17 +271,16 @@ TEST_F(ProductPackageWorkflowFixture,
     ASSERT_NO_FATAL_FAILURE(ExpectReady(true));
 
     {
-        std::ofstream source(root / "Scripts/InstrumentationUse.cs");
-        source << "public static class InstrumentationUse { public static void Run() { "
-            "_ = SagaEngine.Scripting.Gameplay.DevelopmentDiagnostics."
-            "CollectibleInstrumentation.Create(1); } }\n";
+        std::ofstream source(root / "Scripts/PhysicsLayersUse.cs");
+        source << "public static class PhysicsLayersUse { public static void Run() { "
+            "_ = SagaEngine.Scripting.PhysicsLayers.Layer(1); } }\n";
     }
     host.GetDocumentWorkspace().Close();
     ASSERT_TRUE(host.GetDocumentWorkspace().OpenProject(
         root / "ArenaRush.sagaproj"));
     ASSERT_EQ(controller.OpenOrRefresh().status, PackageWorkflowStatus::Applied);
-    controller.Select({"com.saga.gameplay.challenge",
-        "collectibles.instrumentation"});
+    controller.Select({"com.saga.physics",
+        "physics.lowlevel"});
     const auto inUse = controller.PrepareSelected(PackageModuleOperation::Disable);
     EXPECT_EQ(inUse.code, "Project.PackageTransaction.ModuleInUse");
     const auto currentDiagnostics =
@@ -289,13 +288,13 @@ TEST_F(ProductPackageWorkflowFixture,
     EXPECT_TRUE(std::ranges::any_of(currentDiagnostics, [](const auto& diagnostic)
     { return diagnostic.source == "editor.packages"; }));
 
-    fs::remove(root / "Scripts/InstrumentationUse.cs");
+    fs::remove(root / "Scripts/PhysicsLayersUse.cs");
     host.GetDocumentWorkspace().Close();
     ASSERT_TRUE(host.GetDocumentWorkspace().OpenProject(
         root / "ArenaRush.sagaproj"));
     ASSERT_EQ(controller.OpenOrRefresh().status, PackageWorkflowStatus::Applied);
-    controller.Select({"com.saga.gameplay.challenge",
-        "collectibles.instrumentation"});
+    controller.Select({"com.saga.physics",
+        "physics.lowlevel"});
     const auto prepared = controller.PrepareSelected(PackageModuleOperation::Disable);
     ASSERT_EQ(prepared.status, PackageWorkflowStatus::Prepared)
         << prepared.code << ": " << prepared.message;
@@ -318,8 +317,8 @@ TEST_F(ProductPackageWorkflowFixture,
     const auto opened = controller.OpenOrRefresh();
     ASSERT_EQ(opened.status, PackageWorkflowStatus::Applied)
         << opened.code << ": " << opened.message;
-    controller.Select({"com.saga.gameplay.challenge",
-        "collectibles.instrumentation"});
+    controller.Select({"com.saga.physics",
+        "physics.lowlevel"});
     const auto prepared = controller.PrepareSelected(PackageModuleOperation::Enable);
     ASSERT_EQ(prepared.status, PackageWorkflowStatus::Prepared)
         << prepared.code << ": " << prepared.message;

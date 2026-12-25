@@ -13,6 +13,8 @@
              Link="EnergyCoreController.cs" />
     <Compile Include="../../../Samples/ArenaRush/Scripts/ArenaRushCollectibleStore.cs"
              Link="ArenaRushCollectibleStore.cs" />
+    <Compile Include="../../../Samples/ArenaRush/Scripts/ArenaRushRound.cs"
+             Link="ArenaRushRound.cs" />
     <ProjectReference Include="../../../Engine/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.csproj" />
   </ItemGroup>
 </Project>

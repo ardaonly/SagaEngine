@@ -279,13 +279,13 @@ TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
         { return editor->toPlainText().contains("EnergyCoreScore = 10") &&
             editor->toPlainText().contains("EnergyCoreRespawnSeconds = 2.0"); }));
 
-        QTreeWidgetItem* instrumentation = nullptr;
+        QTreeWidgetItem* physics = nullptr;
         for (int row = 0; row < tree->topLevelItemCount(); ++row)
-            if (tree->topLevelItem(row)->text(2) == "collectibles.instrumentation")
-                instrumentation = tree->topLevelItem(row);
-        ASSERT_NE(instrumentation, nullptr);
-        tree->setCurrentItem(instrumentation);
-        instrumentation->setSelected(true);
+            if (tree->topLevelItem(row)->text(2) == "physics.highlevel")
+                physics = tree->topLevelItem(row);
+        ASSERT_NE(physics, nullptr);
+        tree->setCurrentItem(physics);
+        physics->setSelected(true);
         QApplication::processEvents();
         auto* enable = FindButton(dock, QStringLiteral("Enable module…"));
         ASSERT_NE(enable, nullptr);

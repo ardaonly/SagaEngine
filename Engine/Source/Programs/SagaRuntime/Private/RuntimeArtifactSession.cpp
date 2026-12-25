@@ -116,11 +116,8 @@ void VerifyPackage(const Play::ResolvedLocalLaunchEnvelope& envelope,
             throw std::runtime_error("package generation paths are incomplete");
         packageCurrent = Json::parse(RuntimeLaunchSession::ReadFile(packageCurrentPath->second));
         packageManifest = Json::parse(RuntimeLaunchSession::ReadFile(packageManifestPath->second));
-        const auto packageBytes = packageManifest.dump();
-        result.collectibleImplementation =
-            packageBytes.find("collectibles.lowlevel") != std::string::npos
-                ? "com.saga.gameplay.challenge/collectibles.lowlevel"
-                : "com.saga.gameplay.challenge/collectibles.highlevel";
+        // Gameplay rules live in the project's own compiled scripts.
+        result.collectibleImplementation = "project-scripts";
         if (packageCurrent.value("schemaVersion", -1) != 1 ||
             packageCurrent.value("generationId", std::string{}) !=
                 launch.packageGeneration.logicalId ||

@@ -42,8 +42,6 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Packages/PackageAuthoring.cpp
         Private/SagaEditor/Packages/PackageWorkflowController.cpp
         Private/SagaEditor/Packages/PackageWorkflowToolAdapter.cpp
-        Private/SagaEditor/Performance/CollectibleConversionController.cpp
-        Private/SagaEditor/Performance/CollectibleConversionHistory.cpp
         Private/SagaEditor/SceneEditing/SceneEditor.cpp
         Private/SagaEditor/SceneEditing/SceneDocument.cpp
         Private/SagaEditor/SceneEditing/SceneDocumentTransaction.cpp
@@ -111,8 +109,6 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Packages/PackageAuthoring.h
         Public/SagaEditor/Packages/PackageWorkflowController.h
         Public/SagaEditor/Packages/PackageWorkflowToolAdapter.h
-        Public/SagaEditor/Performance/CollectibleConversionController.h
-        Public/SagaEditor/Performance/CollectibleConversionHistory.h
         Public/SagaEditor/PrefabEditing/PrefabOverrideResolver.h
         Public/SagaEditor/SceneEditing/GameplayPieces.h
         Public/SagaEditor/Kit/KitItems.h
@@ -171,7 +167,6 @@ saga_register_module_tests(EditorAuthoring
         Tests/NetworkCostTests.cpp
         Tests/PackageAuthoringTests.cpp
         Tests/PackageWorkflowControllerTests.cpp
-        Tests/CollectibleConversionControllerTests.cpp
         Tests/RuntimeProcessControllerTests.cpp
         Tests/MultiplayerPlayTests.cpp
         Tests/SceneDocumentTests.cpp

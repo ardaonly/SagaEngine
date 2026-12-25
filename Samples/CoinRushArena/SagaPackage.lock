@@ -1,6 +1,6 @@
 {
   "engineVersion": "0.0.11",
-  "graphHash": "sha256:fba28b3976e2553fe6a6f98149e1c5ae30c364ea6eec740dcabce9601596d3e4",
+  "graphHash": "sha256:bfdcfe6882b7748c11684145026aec6c1b93307ac3c36cefcff193512edb0021",
   "intentHash": "sha256:19147503682f4812c00f4f4a7701604bbc49717a7820a49668624a4b77c2214c",
   "packages": [
     {
@@ -26,7 +26,7 @@
           "trust": "TrustedEngineDistribution"
         },
         {
-          "artifactHash": "sha256:8b2ebf6a464c23ee44784a50d8faafca9a0bd0eb664e6dacbc218184336ec4b1",
+          "artifactHash": "sha256:8362023a0cc2657ccb64c1fbe22b63c5db7ba49b5d3a694460b0e81f5e052041",
           "artifactId": "com.saga.gameplay.foundation.managed-reference",
           "distributionPath": "Packages/com.saga.gameplay.foundation/0.0.11/managed/gameplay.highlevel.reference.json",
           "kind": "managedReference",

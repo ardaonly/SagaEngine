@@ -2788,14 +2788,12 @@ TEST(QtAuthoringPanelsTests, PerformanceTransitionPanelExposesExplicitFullContro
     ASSERT_NE(widget, nullptr);
     auto* validate = widget->findChild<QPushButton*>("ValidateBuildProfilesButton");
     auto* create = widget->findChild<QPushButton*>("CreateBenchmarkRunInputButton");
-    auto* conversion = widget->findChild<QPushButton*>("ReviewCollectibleConversionButton");
     auto* status = widget->findChild<QLabel*>("PerformanceTransitionStatus");
     auto* standalone = widget->findChild<QPushButton*>("BuildStandaloneButton");
     auto* cancel = widget->findChild<QPushButton*>("CancelStandaloneBuildButton");
     auto* output = widget->findChild<QLineEdit*>("StandaloneOutputDirectory");
     ASSERT_NE(validate, nullptr);
     ASSERT_NE(create, nullptr);
-    ASSERT_NE(conversion, nullptr);
     ASSERT_NE(status, nullptr);
     ASSERT_NE(standalone, nullptr);
     ASSERT_NE(cancel, nullptr);

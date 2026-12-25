@@ -44,15 +44,15 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
             "*/api_ownership_v1.json"))
         assert len(ownership_paths) == 1
         ownership = load(ownership_paths[0])
-        instrumentation = [symbol for symbol in ownership["symbols"]
-                           if symbol["module"] == "collectibles.instrumentation"]
-        assert len(instrumentation) == 23
+        net = [symbol for symbol in ownership["symbols"]
+               if symbol["module"] == "net.lowlevel"]
+        assert len(net) == 17
         assert all(symbol["documentationId"] and not symbol["enabled"]
-                   for symbol in instrumentation)
+                   for symbol in net)
         lowlevel = [symbol for symbol in ownership["symbols"]
-                    if symbol["module"] == "collectibles.lowlevel"]
-        assert len(lowlevel) == 13
-        assert any(symbol["apiId"] == "CollectiblesLowLevelBatch.TryCollect"
+                    if symbol["module"] == "physics.lowlevel"]
+        assert len(lowlevel) == 52
+        assert any(symbol["apiId"] == "ScriptBodies.AddForce"
                    for symbol in lowlevel)
         assert all(symbol["documentationId"] and not symbol["enabled"]
                    for symbol in lowlevel)
@@ -86,27 +86,27 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         assert inspection["status"] == "Passed" and inspection["offline"] is True
         rows = {row["module"]: row for row in inspection["modules"]}
         assert rows["gameplay.highlevel"]["enabled"] is True
-        assert rows["challenge.core.highlevel"]["enabled"] is True
-        assert rows["collectibles.highlevel"]["enabled"] is True
-        assert rows["collectibles.instrumentation"]["enabled"] is False
-        assert rows["collectibles.instrumentation"]["license"] == "MPL-2.0"
-        assert rows["collectibles.instrumentation"]["trust"] == "TrustedEngineDistribution"
-        assert rows["collectibles.instrumentation"]["blocksSurfaces"] == []
-        assert rows["collectibles.lowlevel"]["enabled"] is False
-        assert rows["collectibles.lowlevel"]["runtimeReadiness"] == "RuntimeBacked"
-        assert rows["collectibles.lowlevel"]["blocksSurfaces"] == []
-        assert rows["collectibles.lowlevel"]["previewBlockApiIds"] == []
+        assert set(rows) == {"gameplay.highlevel", "net.highlevel", "net.lowlevel",
+                             "physics.highlevel", "physics.lowlevel"}
+        assert rows["physics.lowlevel"]["enabled"] is False
+        assert rows["physics.lowlevel"]["license"] == "MPL-2.0"
+        assert rows["physics.lowlevel"]["trust"] == "TrustedEngineDistribution"
+        assert rows["physics.lowlevel"]["blocksSurfaces"] == []
+        assert rows["net.lowlevel"]["enabled"] is False
+        assert rows["net.lowlevel"]["runtimeReadiness"] == "RuntimeBacked"
+        assert rows["net.lowlevel"]["blocksSurfaces"] == []
+        assert rows["net.lowlevel"]["previewBlockApiIds"] == []
         physics = rows["physics.highlevel"]
         assert not physics["enabled"] and not physics["blocksSurfaces"]
         preview = physics["previewBlockApiIds"]
         assert preview == sorted(set(preview))
         assert "ScriptPhysics.Jump" in preview
         assert "ScriptPhysics.SceneGravity" not in preview
-        assert "CollectibleInstrumentation.Create" in (
-            rows["collectibles.instrumentation"]["previewBlockApiIds"])
-        assert rows["collectibles.highlevel"]["blocksSurfaces"]
-        assert "CollectiblesHighLevel.Collect" in (
-            rows["collectibles.highlevel"]["previewBlockApiIds"])
+        assert "ScriptBodies.AddForce" in (
+            rows["physics.lowlevel"]["previewBlockApiIds"])
+        assert rows["gameplay.highlevel"]["blocksSurfaces"]
+        assert "GameObject.TrySetPosition" in (
+            rows["gameplay.highlevel"]["previewBlockApiIds"])
 
     # A lock that no longer matches the engine distribution must fail closed and
     # explain itself on stderr, not only inside the report file.

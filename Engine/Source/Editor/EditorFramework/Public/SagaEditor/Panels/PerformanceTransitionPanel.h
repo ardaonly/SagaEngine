@@ -25,7 +25,6 @@ public:
     void RefreshProfiles();
     void CreateVerifiedRunInput();
     void LoadResults();
-    void ReviewConversionState();
     void BuildStandalone();
     void CancelStandaloneBuild();
 

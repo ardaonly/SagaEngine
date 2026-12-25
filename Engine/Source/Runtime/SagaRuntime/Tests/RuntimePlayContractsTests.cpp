@@ -103,7 +103,7 @@ std::string RuntimeResultBytes(std::string session = "session",
     gameplay.packageGenerationId = "generation";
     gameplay.packageGenerationHash = "sha256:" + std::string(64, 'b');
     gameplay.packageGraphHash = "sha256:" + std::string(64, 'c');
-    gameplay.activeImplementationIdentity = "collectibles.lowlevel";
+    gameplay.activeImplementationIdentity = "project-scripts";
     const auto gameplayBytes = SerializeCanonicalGameplayState(gameplay);
     return Json({{"canonicalGameplayState", gameplayBytes},
         {"canonicalGameplayStateHash", Sha256Bytes(gameplayBytes)},
@@ -309,7 +309,7 @@ TEST(CanonicalGameplayStateTests, RoundTripsExactSchemaAndRejectsHostMetadata)
     state.packageGenerationId = "generation";
     state.packageGenerationHash = "sha256:" + std::string(64, 'd');
     state.packageGraphHash = "sha256:" + std::string(64, 'e');
-    state.activeImplementationIdentity = "collectibles.lowlevel";
+    state.activeImplementationIdentity = "project-scripts";
     const auto bytes = SerializeCanonicalGameplayState(state);
     const auto parsed = ParseCanonicalGameplayState(bytes, Sha256Bytes(bytes));
     ASSERT_TRUE(parsed.Valid());

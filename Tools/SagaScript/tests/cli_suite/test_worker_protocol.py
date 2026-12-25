@@ -273,20 +273,16 @@ def test_arena_rush_worker_aggregates_contract_only_surfaces() -> None:
         identities = [(item["surfaceId"], item["apiId"]) for item in allowed]
         assert identities == sorted(identities)
         assert any(
-            item["apiId"] == "ChallengeHighLevel.StartOnce"
-            and item["runtimeReadiness"] == "RuntimeBacked"
-            and item["packageId"] == "com.saga.gameplay.challenge"
-            and item["sourcePath"].endswith("GameplayContracts.cs")
+            item["apiId"] == "GameObject.TrySetPosition"
+            and item["packageId"] == "com.saga.gameplay.foundation"
+            and item["module"] == "gameplay.highlevel"
             for item in allowed
         )
-        assert any(
-            item["apiId"] == "CollectiblesHighLevel.Collect"
-            and item["module"] == "collectibles.highlevel"
-            for item in allowed
-        )
+        assert all(item["packageId"] == "com.saga.gameplay.foundation"
+                   for item in allowed)
         serialized = json.dumps(projection, sort_keys=True)
-        assert "collectibles.lowlevel" not in serialized
-        assert "instrumentation" not in serialized
+        assert "com.saga.physics" not in serialized
+        assert "com.saga.net" not in serialized
         assert "NativeBridge" not in serialized
         assert all(region["editable"] is False for region in projection["opaqueRegions"])
 
@@ -295,14 +291,15 @@ def test_worker_enforces_disabled_package_symbol_visibility() -> None:
         root = Path(tmp)
         project = root / "ArenaRush"
         shutil.copytree(ARENA_RUSH_ROOT, project, ignore=shutil.ignore_patterns("Build"))
-        (project / "Scripts" / "InstrumentationUsage.cs").write_text(
+        (project / "Scripts" / "PhysicsLayersUsage.cs").write_text(
             """// SPDX-License-Identifier: MIT
 namespace ArenaRush;
-public sealed class InstrumentationUsage
+public sealed class PhysicsLayersUsage
 {
     public void Run()
     {
-        _ = SagaEngine.Scripting.Gameplay.DevelopmentDiagnostics.CollectibleInstrumentation.Create(1);
+        SagaEngine.Scripting.RayResult hit = default;
+        _ = hit;
     }
 }
 """, encoding="utf-8")
@@ -317,15 +314,16 @@ public sealed class InstrumentationUsage
         visibility = [item for item in disabled_report["diagnostics"]
                       if item["code"] == "Script.PackageVisibility.DisabledModule"]
         assert len(visibility) == 1
-        assert visibility[0]["path"] == "Scripts/InstrumentationUsage.cs"
-        assert "collectibles.instrumentation" in visibility[0]["message"]
+        assert visibility[0]["path"] == "Scripts/PhysicsLayersUsage.cs"
+        assert "physics.lowlevel" in visibility[0]["message"]
 
         manifest_path = project / "ArenaRush.sagaproj"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        challenge = next(item for item in manifest["dependencies"]
-                         if item["packageId"] == "com.saga.gameplay.challenge")
-        challenge["modules"].append("collectibles.instrumentation")
-        challenge["modules"].sort()
+        manifest["dependencies"].append({
+            "modules": ["physics.lowlevel"],
+            "packageId": "com.saga.physics",
+            "version": "0.0.11",
+        })
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         enabled = prepare_worker_request(
             root / "enabled-work", project, root / "enabled-output",

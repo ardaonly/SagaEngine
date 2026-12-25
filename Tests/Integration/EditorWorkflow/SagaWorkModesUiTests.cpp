@@ -123,12 +123,6 @@ TEST(SagaWorkModesUiTest,
         "ValidateBuildProfilesButton");
     auto* createRunInput = performanceDock->findChild<QPushButton*>(
         "CreateBenchmarkRunInputButton");
-    auto* reviewConversion = performanceDock->findChild<QPushButton*>(
-        "ReviewCollectibleConversionButton");
-    auto* compareConversion = performanceDock->findChild<QPushButton*>(
-        "CompareCollectibleConversionButton");
-    auto* reverseConversion = performanceDock->findChild<QPushButton*>(
-        "ReverseCollectibleConversionButton");
     auto* buildStandalone = performanceDock->findChild<QPushButton*>(
         "BuildStandaloneButton");
     auto* cancelStandalone = performanceDock->findChild<QPushButton*>(
@@ -143,9 +137,6 @@ TEST(SagaWorkModesUiTest,
         "PerformanceRawResults");
     ASSERT_NE(validateProfiles, nullptr);
     ASSERT_NE(createRunInput, nullptr);
-    ASSERT_NE(reviewConversion, nullptr);
-    ASSERT_NE(compareConversion, nullptr);
-    ASSERT_NE(reverseConversion, nullptr);
     ASSERT_NE(buildStandalone, nullptr);
     ASSERT_NE(cancelStandalone, nullptr);
     ASSERT_NE(standaloneOutput, nullptr);
@@ -160,18 +151,6 @@ TEST(SagaWorkModesUiTest,
     QApplication::processEvents();
     EXPECT_TRUE(performanceOutput->toPlainText().contains(
         QStringLiteral("arena-rush.collectibles")));
-    reviewConversion->click();
-    QApplication::processEvents();
-    EXPECT_TRUE(performanceOutput->toPlainText().contains(
-        QStringLiteral("HighLevel")));
-    compareConversion->click();
-    QApplication::processEvents();
-    EXPECT_TRUE(performanceOutput->toPlainText().contains(
-        QStringLiteral("CollectiblesLowLevelBatch")));
-    reverseConversion->click();
-    QApplication::processEvents();
-    EXPECT_EQ(performanceStatus->text(),
-        QStringLiteral("No applied conversion is available to reverse."));
     buildStandalone->click();
     QApplication::processEvents();
     EXPECT_EQ(performanceStatus->text(),
