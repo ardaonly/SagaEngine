@@ -552,6 +552,14 @@ the source is unchanged since the plan and the candidate adds no new compile
 error, and the result is one `Edit Blocks` undo step in the C# document. Blocks
 are never stored or run on their own; the C# file is the only source.
 
+The canvas moves like a sheet of paper: drag its empty part (or drag with the
+middle button) to move the view, use Shift with the wheel to scroll sideways,
+and use `-`, `100%` and `+` under the canvas, or Ctrl with the wheel, to draw
+the blocks from half their size to half again. There is always empty room
+past the last stack, so a stack can be dragged further out. The block list
+beside the categories wraps a long sentence onto a second line, and draws a
+block that holds blocks, such as `if` or `repeat`, with its open mouth.
+
 The palette groups blocks by what they do:
 Events, Control, Motion, Looks, Sensing (the `Detect` blocks), Operators (the
 `Math` blocks), Game, Variables and Lists. The ids in the JSON stay as they were.

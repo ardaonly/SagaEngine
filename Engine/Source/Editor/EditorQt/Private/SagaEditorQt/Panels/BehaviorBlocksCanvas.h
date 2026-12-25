@@ -5,6 +5,7 @@
 #include "SagaEditor/VisualBlocks/BehaviorBlocksController.h"
 
 #include <QPoint>
+#include <QPointF>
 #include <QWidget>
 
 #include <cstdint>
@@ -148,6 +149,13 @@ public:
     /// Puts every stack back in the column on the left.
     void TidyUp();
 
+    /// How large the blocks on the canvas are drawn, from 0.5 to 1.5; 1 is
+    /// their own size. The - and + under the canvas, and Ctrl with the
+    /// wheel, change it a tenth at a time. Dragging the empty canvas moves
+    /// the view, and Shift with the wheel scrolls it sideways.
+    void SetZoom(double zoom);
+    [[nodiscard]] double Zoom() const noexcept { return zoom_; }
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -158,6 +166,9 @@ private:
     void PlaceValuePanel();
     void HideValuePanel();
     void Rebuild();
+    /// Zooms so the canvas point at `at` (in the view) stays where it is.
+    void ZoomAt(double zoom, QPoint at);
+    void PlaceZoomBar();
     void ApplyChrome();
     void BuildChips();
     void BuildPalette();
@@ -239,6 +250,12 @@ private:
     QWidget* events_ = nullptr;
     QLayout* eventsLayout_ = nullptr;
     std::map<std::string, QPoint> positions_;
+    double zoom_ = 1.0;
+    QWidget* zoomBar_ = nullptr;
+    QToolButton* zoomLabel_ = nullptr;
+    /// After a zoom: the canvas point (at the old size) that was under the
+    /// pointer, and where the pointer was in the view.
+    std::optional<std::pair<QPointF, QPoint>> zoomAnchor_;
     std::function<void(const std::map<std::string, QPoint>&)> positionsChanged_;
     QWidget* footer_ = nullptr;
     QSplitter* split_ = nullptr;

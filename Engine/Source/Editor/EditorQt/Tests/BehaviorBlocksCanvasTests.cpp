@@ -17,6 +17,9 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
+#include <QMouseEvent>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QDropEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -1259,4 +1262,59 @@ TEST(BehaviorBlocksCanvasTests, TheListDrawsContainersWithTheirMouthsAndKeepsEve
     auto* rotate = Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate"));
     ASSERT_NE(rotate, nullptr);
     EXPECT_FALSE(rotate->property("mouths").isValid()) << "a plain block has no mouth";
+}
+
+TEST(BehaviorBlocksCanvasTests, TheCanvasZoomsAndMovesWhenItsEmptyPartIsDragged)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetTheme(SagaEditor::BlockTheme::CodeLine);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.resize(900, 420);
+    canvas.show();
+    QCoreApplication::processEvents();
+
+    const auto blockFont = [&canvas]
+    {
+        for (auto* label : Find<QWidget>(canvas, QStringLiteral("SagaBlocksEvents"))->findChildren<QLabel*>())
+            if (label->text() == QStringLiteral("Turn by")) return label->font().pixelSize();
+        return 0;
+    };
+    const int ownSize = blockFont();
+    ASSERT_GT(ownSize, 0);
+    auto* zoomOut = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.zoom-out"));
+    auto* zoomReset = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.zoom-reset"));
+    ASSERT_NE(zoomOut, nullptr);
+    ASSERT_NE(zoomReset, nullptr);
+    for (int step = 0; step < 3; ++step) zoomOut->click();
+    QCoreApplication::processEvents();
+    EXPECT_DOUBLE_EQ(canvas.Zoom(), 0.7);
+    EXPECT_EQ(zoomReset->text(), QStringLiteral("70%"));
+    EXPECT_LT(blockFont(), ownSize) << "the blocks get smaller";
+    canvas.SetZoom(9.0);
+    EXPECT_DOUBLE_EQ(canvas.Zoom(), 1.5) << "no larger than half again";
+    zoomReset->click();
+    EXPECT_DOUBLE_EQ(canvas.Zoom(), 1.0);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(blockFont(), ownSize);
+    QCoreApplication::processEvents();
+
+    // There is room past the last block, and dragging the empty canvas scrolls to it.
+    auto* events = Find<QWidget>(canvas, QStringLiteral("SagaBlocksEvents"));
+    ASSERT_NE(events, nullptr);
+    auto* scroll = qobject_cast<QAbstractScrollArea*>(events->parentWidget()->parentWidget());
+    ASSERT_NE(scroll, nullptr);
+    ASSERT_GT(scroll->verticalScrollBar()->maximum(), 60);
+    const int before = scroll->verticalScrollBar()->value();
+    const QPointF start(events->width() - 20.0, 10.0);
+    const auto global = events->mapToGlobal(start);
+    QMouseEvent press(QEvent::MouseButtonPress, start, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(events, &press);
+    QMouseEvent move(QEvent::MouseMove, start - QPointF(0, 60), global - QPointF(0, 60), Qt::NoButton,
+        Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(events, &move);
+    QMouseEvent release(QEvent::MouseButtonRelease, start - QPointF(0, 60), global - QPointF(0, 60),
+        Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(events, &release);
+    EXPECT_EQ(scroll->verticalScrollBar()->value(), before + 60) << "the view follows the hand";
 }

@@ -62,6 +62,34 @@ constexpr const char* kBlockMime = "application/x-saga-block-id";
 /// A value block dragged from the palette carries the C# it writes.
 constexpr const char* kValueMime = "application/x-saga-value-block";
 
+/// How large the blocks on the canvas are drawn, 1 being their own size.
+/// The canvas sets it while it builds its stacks; the palette and the
+/// panels around the blocks keep their own size.
+double gBlockZoom = 1.0;
+constexpr double kZoomStep = 0.1;
+constexpr double kZoomSmallest = 0.5;
+constexpr double kZoomLargest = 1.5;
+
+/// A length on the canvas at the current zoom. Zero stays zero.
+int Z(int length)
+{
+    if (length == 0 || gBlockZoom == 1.0) return length;
+    return std::max(1, static_cast<int>(std::lround(length * gBlockZoom)));
+}
+
+/// Sets the zoom for what is built while it lives.
+class ZoomScope
+{
+public:
+    explicit ZoomScope(double zoom) : saved_(gBlockZoom) { gBlockZoom = zoom; }
+    ~ZoomScope() { gBlockZoom = saved_; }
+    ZoomScope(const ZoomScope&) = delete;
+    ZoomScope& operator=(const ZoomScope&) = delete;
+
+private:
+    double saved_;
+};
+
 // The categories and their colors in each look. The names shown are the
 // plain ones (Sensing, Operators); the ids stay. "Detect" asks about the
 // world (distance, keys, the clock), "Math" works a value out and "Lists"
@@ -328,7 +356,7 @@ void AddPart(QLayout* row, QWidget* part)
 /// A gap in a straight row; a row that wraps keeps its own gaps.
 void AddGap(QLayout* row, int gap)
 {
-    if (auto* straight = qobject_cast<QBoxLayout*>(row)) straight->addSpacing(gap);
+    if (auto* straight = qobject_cast<QBoxLayout*>(row)) straight->addSpacing(Z(gap));
 }
 
 /// The words of a palette block, in a box that puts them on a second line
@@ -362,7 +390,7 @@ QFont SansFont(int pixels, int weight)
     QFont font;
     font.setFamilies({QStringLiteral("Inter"), QStringLiteral("Segoe UI"), QStringLiteral("Helvetica Neue"),
         QStringLiteral("Arial")});
-    font.setPixelSize(pixels);
+    font.setPixelSize(Z(pixels));
     font.setWeight(static_cast<QFont::Weight>(weight));
     return font;
 }
@@ -373,7 +401,7 @@ QFont MonoFont(int pixels, int weight = 400)
     font.setFamilies({QStringLiteral("JetBrains Mono"), QStringLiteral("Cascadia Mono"), QStringLiteral("Consolas"),
         QStringLiteral("Menlo")});
     font.setStyleHint(QFont::Monospace);
-    font.setPixelSize(pixels);
+    font.setPixelSize(Z(pixels));
     font.setWeight(static_cast<QFont::Weight>(weight));
     return font;
 }
@@ -387,7 +415,19 @@ struct Chrome
     bool dark = false;
 };
 
+Chrome ChromeColors(BlockTheme theme);
+
+/// The chrome of a look, its gaps at the current zoom.
 Chrome ChromeFor(BlockTheme theme)
+{
+    auto chrome = ChromeColors(theme);
+    chrome.gap = Z(chrome.gap);
+    chrome.inner = QMargins(Z(chrome.inner.left()), Z(chrome.inner.top()), Z(chrome.inner.right()),
+        Z(chrome.inner.bottom()));
+    return chrome;
+}
+
+Chrome ChromeColors(BlockTheme theme)
 {
     switch (theme)
     {
@@ -482,6 +522,10 @@ Look LookFor(BlockTheme theme, int category, Part part)
         if (theme == BlockTheme::SwissLabel) look.minHeight = 30;
         if (theme == BlockTheme::CodeLine) look.minHeight = 28;
     }
+    look.minHeight = Z(look.minHeight);
+    look.padLeft = Z(look.padLeft);
+    look.padRight = Z(look.padRight);
+    for (auto& corner : look.radius) corner *= gBlockZoom;
     return look;
 }
 
@@ -648,7 +692,7 @@ class HandleDots final : public QWidget
 public:
     HandleDots(QWidget* parent, QColor color) : QWidget(parent), color_(std::move(color))
     {
-        setFixedSize(8, 14);
+        setFixedSize(Z(8), Z(14));
         setAttribute(Qt::WA_TransparentForMouseEvents);
     }
 
@@ -674,7 +718,7 @@ public:
     Swatch(QWidget* parent, QColor color, int size, QString glyph = {}, bool round = false)
         : QWidget(parent), color_(std::move(color)), glyph_(std::move(glyph)), round_(round)
     {
-        setFixedSize(size, size);
+        setFixedSize(Z(size), Z(size));
         setAttribute(Qt::WA_TransparentForMouseEvents);
     }
 
@@ -1152,7 +1196,7 @@ public:
         : QWidget(parent), empty_(empty), accent_(std::move(accent)), hint_(std::move(hint)), drop_(std::move(drop))
     {
         setAcceptDrops(true);
-        setFixedSize(empty ? QSize(170, 30) : QSize(150, 10));
+        setFixedSize(empty ? QSize(Z(170), Z(30)) : QSize(Z(150), Z(10)));
         if (empty) setToolTip(QStringLiteral("Drag a block here."));
     }
 
@@ -1214,6 +1258,9 @@ public:
     std::function<void()> clicked;
     /// Puts every stack back in the column; offered on a right-click.
     std::function<void()> tidyUp;
+    /// Told how far the pointer went while the creator drags the empty
+    /// canvas (or drags with the middle button), to scroll the view with it.
+    std::function<void(QPoint)> panned;
 
 protected:
     void contextMenuEvent(QContextMenuEvent* event) override
@@ -1239,13 +1286,44 @@ protected:
     }
     void mousePressEvent(QMouseEvent* event) override
     {
-        if (event->button() == Qt::LeftButton && clicked) clicked();
+        if (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton)
+        {
+            pressedAt_ = event->globalPosition().toPoint();
+            lastAt_ = pressedAt_;
+            panning_ = false;
+            button_ = event->button();
+            return;
+        }
         QWidget::mousePressEvent(event);
+    }
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (button_ == Qt::NoButton || !(event->buttons() & button_)) return QWidget::mouseMoveEvent(event);
+        const auto at = event->globalPosition().toPoint();
+        if (!panning_ && (at - pressedAt_).manhattanLength() < QApplication::startDragDistance()) return;
+        if (!panning_) setCursor(Qt::ClosedHandCursor);
+        panning_ = true;
+        // Global positions: the canvas moves under the pointer as it scrolls.
+        if (panned && at != lastAt_) panned(at - lastAt_);
+        lastAt_ = at;
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (event->button() != button_) return QWidget::mouseReleaseEvent(event);
+        // A click without a drag chooses nothing, as before.
+        if (!panning_ && button_ == Qt::LeftButton && clicked) clicked();
+        if (panning_) unsetCursor();
+        panning_ = false;
+        button_ = Qt::NoButton;
     }
 
 private:
     QColor fill_ = Qt::white;
     QColor dots_;
+    QPoint pressedAt_;
+    QPoint lastAt_;
+    Qt::MouseButton button_ = Qt::NoButton;
+    bool panning_ = false;
 };
 
 /// The property that pins a stack to a place on the canvas (a QPoint in
@@ -1259,6 +1337,15 @@ class FreeStackLayout final : public QLayout
 {
 public:
     explicit FreeStackLayout(QWidget* parent) : QLayout(parent) {}
+    /// Empty room kept past the right and bottom of the last stack, so a
+    /// stack can always be dragged further out and the view scrolled past it.
+    void SetRoom(QSize room)
+    {
+        if (room_ == room) return;
+        room_ = room;
+        invalidate();
+        if (auto* canvas = parentWidget()) canvas->updateGeometry();
+    }
     ~FreeStackLayout() override
     {
         while (auto* item = FreeStackLayout::takeAt(0)) delete item;
@@ -1317,10 +1404,11 @@ private:
             right = std::max(right, place.x() + size.width());
             bottom = std::max(bottom, place.y() + size.height());
         }
-        return {right + margins.right(), bottom + margins.bottom()};
+        return {right + margins.right() + room_.width(), bottom + margins.bottom() + room_.height()};
     }
 
     std::vector<QLayoutItem*> items_;
+    QSize room_;
 };
 
 void ClearLayout(QLayout* layout)
@@ -1601,12 +1689,45 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     auto* canvas = new DotCanvas(eventsScroll_);
     canvas->clicked = [this] { Select({}); };
     canvas->tidyUp = [this] { TidyUp(); };
+    // Dragging the empty canvas scrolls it, as a sheet of paper moves under a hand.
+    canvas->panned = [this](QPoint delta)
+    {
+        eventsScroll_->horizontalScrollBar()->setValue(eventsScroll_->horizontalScrollBar()->value() - delta.x());
+        eventsScroll_->verticalScrollBar()->setValue(eventsScroll_->verticalScrollBar()->value() - delta.y());
+    };
     events_ = canvas;
     events_->setObjectName(QStringLiteral("SagaBlocksEvents"));
     eventsLayout_ = new FreeStackLayout(events_);
     eventsLayout_->setContentsMargins(22, 22, 22, 22);
     eventsLayout_->setSpacing(18);
     eventsScroll_->setWidget(events_);
+    // The zoom under the canvas: smaller, the size it has, larger.
+    zoomBar_ = new QWidget(eventsScroll_);
+    zoomBar_->setObjectName(QStringLiteral("SagaBlocksZoom"));
+    zoomBar_->setAttribute(Qt::WA_StyledBackground);
+    auto* zoomLayout = new QHBoxLayout(zoomBar_);
+    zoomLayout->setContentsMargins(2, 2, 2, 2);
+    zoomLayout->setSpacing(0);
+    const auto zoomButton = [this, zoomLayout](const char* name, const QString& text, const QString& tip)
+    {
+        auto* button = new QToolButton(zoomBar_);
+        button->setObjectName(QString::fromLatin1(name));
+        button->setText(text);
+        button->setToolTip(tip);
+        button->setAccessibleName(tip);
+        button->setAutoRaise(true);
+        button->setFocusPolicy(Qt::NoFocus);
+        zoomLayout->addWidget(button);
+        return button;
+    };
+    auto* zoomOut = zoomButton("saga.blocks.zoom-out", QStringLiteral("\u2212"),
+        QStringLiteral("Smaller blocks (Ctrl and the wheel)"));
+    zoomLabel_ = zoomButton("saga.blocks.zoom-reset", QStringLiteral("100%"), QStringLiteral("Back to their own size"));
+    zoomLabel_->setMinimumWidth(48);
+    auto* zoomIn = zoomButton("saga.blocks.zoom-in", QStringLiteral("+"), QStringLiteral("Larger blocks (Ctrl and the wheel)"));
+    QObject::connect(zoomOut, &QToolButton::clicked, this, [this] { SetZoom(zoom_ - kZoomStep); });
+    QObject::connect(zoomLabel_, &QToolButton::clicked, this, [this] { SetZoom(1.0); });
+    QObject::connect(zoomIn, &QToolButton::clicked, this, [this] { SetZoom(zoom_ + kZoomStep); });
     // The value panel stays beside its number as the blocks scroll or the page resizes.
     for (auto* bar : {eventsScroll_->verticalScrollBar(), eventsScroll_->horizontalScrollBar()})
         QObject::connect(bar, &QScrollBar::valueChanged, this, [this] { PlaceValuePanel(); });
@@ -2127,6 +2248,12 @@ void BehaviorBlocksCanvas::ApplyChrome()
     for (auto* rule : findChildren<QFrame*>(QStringLiteral("SagaBlocksRule")))
         rule->setStyleSheet(QStringLiteral("background: %1; border: none;").arg(border));
     static_cast<DotCanvas*>(events_)->SetColors(chrome.canvas, chrome.dots);
+    zoomBar_->setStyleSheet(QStringLiteral(
+        "QWidget#SagaBlocksZoom { background: %1; border: 1px solid %2; border-radius: 4px; }"
+        " QToolButton { color: %3; border: none; padding: 3px 9px; font-size: 13px; }"
+        " QToolButton:hover { background: %2; border-radius: 3px; }")
+        .arg(chrome.panel.name(), chrome.border.name(), chrome.text.name()));
+    PlaceZoomBar();
     footerTitle_->setFont(SansFont(11, 600));
     footerTitle_->setText(FooterTitle(sourceName_));
     categoryList_->setStyleSheet(QStringLiteral("QWidget#SagaBlocksCategoryList { background: %1;"
@@ -2407,19 +2534,19 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
     {
     case BlockTheme::SwissLabel:
         boxStyle = QStringLiteral("QFrame#SagaSlotBox { background: #F1F1EE; border: 1px solid #D9D9D4; border-radius: 0px; }");
-        layout->setContentsMargins(7, 3, 7, 3);
+        layout->setContentsMargins(Z(7), Z(3), Z(7), Z(3));
         color = Hex("#111111");
         font = MonoFont(12);
         break;
     case BlockTheme::SoftPuzzle:
         boxStyle = QStringLiteral("QFrame#SagaSlotBox { background: #FFFFFF; border: none; border-radius: 11px; }");
-        layout->setContentsMargins(10, 3, 10, 3);
+        layout->setContentsMargins(Z(10), Z(3), Z(10), Z(3));
         color = Hex(kSoftText[category]);
         font = SansFont(12, 600);
         break;
     case BlockTheme::CodeLine:
         boxStyle = QStringLiteral("QFrame#SagaSlotBox { background: #17181B; border: 1px solid #33363D; border-radius: 3px; }");
-        layout->setContentsMargins(7, 2, 7, 2);
+        layout->setContentsMargins(Z(7), Z(2), Z(7), Z(2));
         color = CodeTokenColor(slot.kind);
         font = MonoFont(12);
         break;
@@ -3258,7 +3385,11 @@ void BehaviorBlocksCanvas::Rebuild()
     BuildChips();
     BuildPalette();
     FillEventPicker();
+    // The stacks are built at the canvas's zoom; the palette and the panels keep their size.
+    const ZoomScope zoom(zoom_);
     ClearLayout(eventsLayout_);
+    eventsLayout_->setContentsMargins(Z(22), Z(22), Z(22), Z(22));
+    eventsLayout_->setSpacing(Z(18));
     const auto chrome = ChromeFor(theme_);
     BuildObjectScripts();
     for (const auto& type : projection_.behaviors)
@@ -3352,8 +3483,20 @@ void BehaviorBlocksCanvas::Rebuild()
     ShowSelection();
     QTimer::singleShot(0, this, [this, scroll, across]
     {
-        eventsScroll_->verticalScrollBar()->setValue(scroll);
-        eventsScroll_->horizontalScrollBar()->setValue(across);
+        if (zoomAnchor_)
+        {
+            // After a zoom the point that was under the pointer comes back under it.
+            const auto [content, at] = *zoomAnchor_;
+            zoomAnchor_.reset();
+            events_->adjustSize();
+            eventsScroll_->horizontalScrollBar()->setValue(static_cast<int>(std::lround(content.x() * zoom_)) - at.x());
+            eventsScroll_->verticalScrollBar()->setValue(static_cast<int>(std::lround(content.y() * zoom_)) - at.y());
+        }
+        else
+        {
+            eventsScroll_->verticalScrollBar()->setValue(scroll);
+            eventsScroll_->horizontalScrollBar()->setValue(across);
+        }
         // The value panel follows its number into the new blocks, or closes.
         if (valuePanel_ && valuePanel_->isVisible())
         {
@@ -3371,8 +3514,9 @@ QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
     const auto chrome = ChromeFor(theme_);
     auto* section = new QWidget(events_);
     section->setObjectName(QString::fromStdString("saga.blocks.event." + event.id));
+    // Places are kept at the blocks' own size and drawn at the zoom.
     if (const auto place = positions_.find(event.id); place != positions_.end())
-        section->setProperty(kFreePosition, place->second);
+        section->setProperty(kFreePosition, QPoint(Z(place->second.x()), Z(place->second.y())));
     auto* layout = new QVBoxLayout(section);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(chrome.gap);
@@ -3409,7 +3553,8 @@ QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
         },
         [this, section, id = event.id]
         {
-            positions_[id] = section->pos();
+            positions_[id] = QPoint(static_cast<int>(std::lround(section->x() / zoom_)),
+                static_cast<int>(std::lround(section->y() / zoom_)));
             section->setProperty(kFreePosition, section->pos());
             eventsLayout_->invalidate();
             if (positionsChanged_) positionsChanged_(positions_);
@@ -3459,7 +3604,7 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
         note->setProperty("noteFor", QString::fromStdString(block.id));
         note->setTextFormat(Qt::PlainText);
         note->setWordWrap(true);
-        note->setMaximumWidth(460);
+        note->setMaximumWidth(Z(460));
         auto font = SansFont(12, 400);
         font.setItalic(true);
         note->setFont(font);
@@ -3571,7 +3716,7 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
         holderLayout->addWidget(BuildBody(block, body, holder), 0, Qt::AlignLeft);
     }
     auto* foot = new StripWidget(holder, FootFor(theme_, category));
-    foot->setFixedSize(150, 14);
+    foot->setFixedSize(Z(150), Z(14));
     holderLayout->addWidget(foot, 0, Qt::AlignLeft);
     return holder;
 }
@@ -3586,7 +3731,7 @@ QWidget* BehaviorBlocksCanvas::BuildBody(const BehaviorBlock& block, const Behav
     rowLayout->setContentsMargins(0, 0, 0, 0);
     rowLayout->setSpacing(0);
     auto* arm = new StripWidget(row, ArmFor(theme_, category));
-    arm->setFixedWidth(16);
+    arm->setFixedWidth(Z(16));
     arm->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Minimum);
     rowLayout->addWidget(arm);
     auto* inner = new QWidget(row);
@@ -4022,9 +4167,62 @@ void BehaviorBlocksCanvas::SetSceneTwoDimensional(bool twoDimensional)
     if (valuePanel_ && valuePanel_->isVisible()) ShowValuePanel(valueOwner_, valueSlot_);
 }
 
+void BehaviorBlocksCanvas::SetZoom(double zoom)
+{
+    const auto* viewport = eventsScroll_->viewport();
+    ZoomAt(zoom, QPoint(viewport->width() / 2, viewport->height() / 2));
+}
+
+void BehaviorBlocksCanvas::ZoomAt(double zoom, QPoint at)
+{
+    zoom = std::clamp(std::round(zoom * 10.0) / 10.0, kZoomSmallest, kZoomLargest);
+    if (std::abs(zoom - zoom_) < 0.001) return;
+    // The point of the canvas under the pointer stays under it.
+    const QPointF content((eventsScroll_->horizontalScrollBar()->value() + at.x()) / zoom_,
+        (eventsScroll_->verticalScrollBar()->value() + at.y()) / zoom_);
+    zoom_ = zoom;
+    zoomAnchor_ = std::make_pair(content, at);
+    zoomLabel_->setText(QStringLiteral("%1%").arg(static_cast<int>(std::lround(zoom_ * 100))));
+    Rebuild();
+}
+
+void BehaviorBlocksCanvas::PlaceZoomBar()
+{
+    if (!zoomBar_) return;
+    const auto area = eventsScroll_->viewport()->geometry();
+    zoomBar_->adjustSize();
+    zoomBar_->move(area.right() - zoomBar_->width() - 12, area.bottom() - zoomBar_->height() - 12);
+    zoomBar_->raise();
+}
+
 bool BehaviorBlocksCanvas::eventFilter(QObject* watched, QEvent* event)
 {
-    if (event->type() == QEvent::Resize && watched == eventsScroll_->viewport()) PlaceValuePanel();
+    if (event->type() == QEvent::Resize && watched == eventsScroll_->viewport())
+    {
+        PlaceValuePanel();
+        PlaceZoomBar();
+        // Room past the last stack: about a view's worth, so there is
+        // always somewhere to put a stack and something to scroll to.
+        const auto size = eventsScroll_->viewport()->size();
+        static_cast<FreeStackLayout*>(eventsLayout_)->SetRoom(QSize(size.width() * 2 / 3, size.height() * 2 / 3));
+    }
+    if (event->type() == QEvent::Wheel && watched == eventsScroll_->viewport())
+    {
+        auto* wheel = static_cast<QWheelEvent*>(event);
+        const auto delta = wheel->angleDelta();
+        if (wheel->modifiers() & Qt::ControlModifier)
+        {
+            if (delta.y() != 0)
+                ZoomAt(zoom_ + (delta.y() > 0 ? kZoomStep : -kZoomStep), wheel->position().toPoint());
+            return true;
+        }
+        if ((wheel->modifiers() & Qt::ShiftModifier) && delta.y() != 0)
+        {
+            auto* across = eventsScroll_->horizontalScrollBar();
+            across->setValue(across->value() - delta.y());
+            return true;
+        }
+    }
     if (event->type() == QEvent::FocusIn)
         if (auto* line = qobject_cast<QLineEdit*>(watched); line && line->property("sagaValueSlot").isValid())
         {
