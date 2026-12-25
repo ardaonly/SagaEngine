@@ -55,6 +55,14 @@ struct KitItem
     std::vector<KitScript> scripts;
     bool steeredWithMove = false; ///< Reads the project's "Move" action.
     std::filesystem::path folder; ///< The .sagaitem folder of a saved part.
+    /// The Saga Assets model it wears in a 3D scene ("saga.coin"); empty:
+    /// its own shape. A 2D scene keeps the shape.
+    std::string look;
+    /// The color its card picture gives its shape, when its behavior
+    /// colors it in Play (Lava is orange). White keeps the shape's color.
+    std::array<float, 3> cardTint{1, 1, 1};
+    /// The card picture a saved part keeps (thumbnail.png), if it has one.
+    std::filesystem::path picture;
 };
 
 /// The Saga section: game pieces with their behavior first, then plain objects.
@@ -63,6 +71,9 @@ struct KitItem
 /// %LOCALAPPDATA%\Saga\Backpack on Windows, ~/.local/share/Saga/Backpack
 /// elsewhere. The same folder for every project.
 [[nodiscard]] std::filesystem::path DefaultBackpackFolder();
+
+/// The file a saved part keeps its card picture in, inside its folder.
+inline constexpr const char* kKitItemPictureFile = "thumbnail.png";
 
 /// The parts saved in `folder`, one .sagaitem folder each, by name. A
 /// folder that cannot be read is listed in `problems`, if given.

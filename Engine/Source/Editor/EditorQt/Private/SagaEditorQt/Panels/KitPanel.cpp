@@ -7,6 +7,7 @@
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
+#include "SagaEditor/Kit/PartPicture.h"
 #include "SagaEditor/Kit/SagaAssets.h"
 #include "SagaEditor/Kit/Toolbox.h"
 #include "SagaEditor/Panels/HierarchyPanel.h"
@@ -38,6 +39,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPixmap>
 #include <QPointer>
 #include <QRadioButton>
@@ -239,6 +241,55 @@ private:
     QRadioButton* choice_;
 };
 
+/// Dragging sideways on the preview picture turns the part or model.
+class KitPictureTurner final : public QObject
+{
+public:
+    KitPictureTurner(QWidget* picture, std::function<void(float degrees)> turn)
+        : QObject(picture), picture_(picture), turn_(std::move(turn))
+    {
+        picture->setCursor(Qt::OpenHandCursor);
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::MouseButtonPress)
+        {
+            last_ = static_cast<QMouseEvent*>(event)->position().x();
+            dragging_ = true;
+            picture_->setCursor(Qt::ClosedHandCursor);
+        }
+        else if (event->type() == QEvent::MouseMove && dragging_)
+        {
+            const qreal x = static_cast<QMouseEvent*>(event)->position().x();
+            if (std::abs(x - last_) >= 2)
+            {
+                turn_(static_cast<float>(x - last_) * 1.2f);
+                last_ = x;
+            }
+        }
+        else if (event->type() == QEvent::MouseButtonRelease)
+        {
+            dragging_ = false;
+            picture_->setCursor(Qt::OpenHandCursor);
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QWidget* picture_;
+    std::function<void(float)> turn_;
+    qreal last_ = 0;
+    bool dragging_ = false;
+};
+
+QIcon IconFromPicture(const SagaModelImage& picture, int side)
+{
+    const QImage image(picture.rgba8.data(), static_cast<int>(picture.width), static_cast<int>(picture.height),
+                       static_cast<int>(picture.width) * 4, QImage::Format_RGBA8888);
+    return QIcon(QPixmap::fromImage(image.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+}
+
 /// "Arda Koyuncu  /  CC BY 4.0": who made it and its license, from the
 /// source's credit line ("Saga Assets by Arda Koyuncu, licensed under ...").
 std::string ShortCredit(const SagaAssetSource& source)
@@ -300,6 +351,10 @@ struct KitPanel::Impl
     QLabel* replaceText = nullptr;
     QToolButton* placeModel = nullptr;
     std::string previewedId;
+    QLabel* previewKicker = nullptr;
+    QLabel* previewUse = nullptr;
+    float previewYaw = 35.0f;   ///< How the dragged preview is turned.
+    bool previewTurned = false; ///< The picture was dragged: draw it, do not show the shipped one.
     QToolButton* packages = nullptr;
     QLabel* caption = nullptr;
     QFrame* divider = nullptr;
@@ -337,6 +392,9 @@ struct KitPanel::Impl
     std::string assetsProblem;
     bool assetsLoaded = false;
     std::map<std::string, QIcon> pictures; ///< Asset card pictures, by item id.
+    std::map<std::string, QIcon> partPictures; ///< Part card pictures, by key and kind of scene.
+    std::unique_ptr<PictureMeshes> pictureMeshes;
+    std::filesystem::path picturedProject; ///< The project the meshes were read for.
     /// The library: Saga's parts, the Saga Assets and My Kit, as one list.
     std::vector<ToolboxEntry> entries;
     std::optional<std::filesystem::path> toolboxFolder;
@@ -382,13 +440,16 @@ struct KitPanel::Impl
         caption = new QLabel(widget);
         caption->setObjectName("SagaKitCaption");
         SetStyleRole(caption, "muted");
+        // The caption gives way first when the strip gets narrow.
+        caption->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        caption->setMinimumWidth(0);
         top->addWidget(caption);
         top->addStretch(1);
         category = new QComboBox(widget);
         category->setObjectName("SagaKitCategory");
         category->setToolTip("Show one category, or the Library's first page");
         category->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        category->setMinimumContentsLength(12);
+        category->setMinimumContentsLength(9);
         top->addWidget(category);
         filter = new QToolButton(widget);
         filter->setObjectName("SagaKitFilter");
@@ -450,7 +511,7 @@ struct KitPanel::Impl
         search->setObjectName("SagaKitSearch");
         search->setPlaceholderText("Search the Library");
         search->setClearButtonEnabled(true);
-        search->setMinimumWidth(160);
+        search->setMinimumWidth(130);
         search->setMaximumWidth(220);
         auto* lens = search->addAction(QIcon(), QLineEdit::LeadingPosition);
         BindThemedIcon(search, [lens](const QIcon& icon) { lens->setIcon(icon); }, EditorIcon::Search,
@@ -621,17 +682,26 @@ struct KitPanel::Impl
         previewPicture->setObjectName("SagaKitPreviewPicture");
         previewPicture->setAlignment(Qt::AlignCenter);
         previewPicture->setFixedSize(132, 132);
+        previewPicture->setToolTip("Drag to turn it");
+        previewPicture->installEventFilter(new KitPictureTurner(previewPicture, [this](float degrees)
+        {
+            previewYaw += degrees;
+            previewTurned = true;
+            DrawTurnedPreview();
+        }));
         parts->addWidget(previewPicture, 0, Qt::AlignTop);
 
         auto* about = new QVBoxLayout();
         about->setSpacing(4);
-        about->addWidget(MakeKickerLabel("Asset preview", preview));
+        previewKicker = MakeKickerLabel("Asset preview", preview);
+        about->addWidget(previewKicker);
         previewTitle = new QLabel(preview);
         previewTitle->setObjectName("SagaKitPreviewTitle");
         about->addWidget(previewTitle);
         previewKind = new QLabel(preview);
         previewKind->setObjectName("SagaKitPreviewKind");
         SetStyleRole(previewKind, "muted");
+        previewKind->setWordWrap(true);
         about->addWidget(previewKind);
         about->addStretch(1);
         previewCredit = new QLabel(preview);
@@ -649,9 +719,9 @@ struct KitPanel::Impl
         auto* use = new QVBoxLayout();
         use->setContentsMargins(0, 0, 0, 0);
         use->setSpacing(6);
-        auto* heading = new QLabel("Use this model", preview);
-        heading->setObjectName("SagaKitPreviewUse");
-        use->addWidget(heading);
+        previewUse = new QLabel("Use this model", preview);
+        previewUse->setObjectName("SagaKitPreviewUse");
+        use->addWidget(previewUse);
         newChoice = MakeChoice("SagaKitPreviewNew", newButton, newText);
         use->addWidget(newChoice);
         replaceChoice = MakeChoice("SagaKitPreviewReplace", replaceButton, replaceText);
@@ -722,15 +792,92 @@ struct KitPanel::Impl
         return "Keep its " + std::to_string(behaviors.size()) + " behaviors.";
     }
 
+    /// The preview drawn at its dragged turn.
+    void DrawTurnedPreview()
+    {
+        PictureView view{static_cast<int>(previewPicture->width() - 12), previewYaw};
+        std::optional<SagaModelImage> picture;
+        if (const auto* part = CurrentPart())
+        {
+            view.tint = part->cardTint;
+            picture = RenderPartPicture(PictureOf(*part), Meshes(), view);
+        }
+        else if (const auto* item = CurrentModel())
+        {
+            KitItem model;
+            model.objects.push_back({item->title,
+                R"([{"type":"MeshRenderer","meshAssetId":")" + item->id + R"(.mesh"}])", std::nullopt});
+            picture = RenderPartPicture(model, Meshes(), view);
+        }
+        if (picture) previewPicture->setPixmap(IconFromPicture(*picture, view.size).pixmap(view.size, view.size));
+    }
+
+    void UpdatePartPreview(const KitItem& part)
+    {
+        preview->setVisible(true);
+        previewKicker->setText(QStringLiteral("PART PREVIEW"));
+        previewUse->setText(QStringLiteral("Use this part"));
+        newChoice->setVisible(false);
+        replaceChoice->setVisible(false);
+        if (previewedId != "part:" + part.key)
+        {
+            previewedId = "part:" + part.key;
+            previewYaw = 35.0f;
+            previewTurned = false;
+            const int side = previewPicture->width() - 12;
+            const auto* look = LookOf(part);
+            QPixmap shipped;
+            if (look && !look->models.front().preview.empty() &&
+                shipped.load(QString::fromStdWString((Assets()->root / look->models.front().preview).wstring())))
+                previewPicture->setPixmap(shipped.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            else if (const auto picture = RenderPartPicture(PictureOf(part), Meshes(), PictureView{side, 35.0f, 24.0f, true, part.cardTint}))
+                previewPicture->setPixmap(IconFromPicture(*picture, side).pixmap(side, side));
+            else
+                previewPicture->setPixmap(PartIcon(part).pixmap(48, 48));
+            previewTitle->setText(Q(part.displayName));
+            QStringList kind;
+            kind << (part.section == KitSection::Mine ? QStringLiteral("My Kit")
+                     : part.scripts.empty()          ? QStringLiteral("Part")
+                                                     : QStringLiteral("Part with a behavior"));
+            if (part.objects.size() > 1) kind << QString::number(part.objects.size()) + " objects";
+            if (look) kind << Q("looks like " + look->title);
+            previewKind->setText(kind.join(QStringLiteral("  /  ")));
+            QStringList files;
+            for (const auto& script : part.scripts) files << Q(script.fileName);
+            previewCredit->setText(files.isEmpty() ? QString() : QStringLiteral("C#: ") + files.join(", "));
+            previewCredit->setToolTip(files.isEmpty() ? QString()
+                : QStringLiteral("These files go into your project, where you can read and change them."));
+        }
+        const bool scene = workspace && workspace->ActiveScene() && journal;
+        previewNote->setText(Q(part.description.empty() ? part.tagline : part.description));
+        previewNote->setVisible(!previewNote->text().isEmpty());
+        placeModel->setText(Q("Place " + part.displayName));
+        placeModel->setEnabled(scene);
+    }
+
     void UpdatePreview()
     {
         const auto* item = CurrentModel();
+        if (!item)
+        {
+            if (const auto* part = CurrentPart())
+            {
+                UpdatePartPreview(*part);
+                return;
+            }
+        }
         preview->setVisible(item != nullptr);
         if (!item) return;
+        previewKicker->setText(QStringLiteral("ASSET PREVIEW"));
+        previewUse->setText(QStringLiteral("Use this model"));
+        newChoice->setVisible(true);
+        replaceChoice->setVisible(true);
         const auto* catalog = Assets();
         if (previewedId != item->id)
         {
             previewedId = item->id;
+            previewYaw = 35.0f;
+            previewTurned = false;
             QPixmap picture;
             const auto& model = item->models.front();
             if (!model.preview.empty() && picture.load(QString::fromStdWString((catalog->root / model.preview).wstring())))
@@ -790,6 +937,13 @@ struct KitPanel::Impl
 
     void UseModel()
     {
+        if (const auto* part = CurrentModel() ? nullptr : CurrentPart())
+        {
+            const auto key = part->key;
+            if (beginPointing) Point(key);
+            else Place(key);
+            return;
+        }
         const auto* item = CurrentModel();
         if (!item) return;
         const auto* target = LookTarget();
@@ -1113,8 +1267,74 @@ struct KitPanel::Impl
             tip += "<br>Comes with " + QString::number(part.scripts.size()) +
                    (part.scripts.size() == 1 ? " C# file" : " C# files") + " that you can read and change.";
         tip += "<br><i>Click, then click in the scene to place it. Double-click adds it at once.</i>";
-        AddCard(MakeEditorIcon(IconForPart(part), EditorIconSurface::Theme, EditorIconColor::Category, 48),
-                part.displayName, part.key, tip, part.tagline, PartTag(part));
+        AddCard(PartIcon(part), part.displayName, part.key, tip, part.tagline, PartTag(part));
+    }
+
+    /// The meshes the pictures draw: Saga's shapes, the Saga Assets and
+    /// the open project's models.
+    PictureMeshes& Meshes()
+    {
+        const auto root = ProjectRoot();
+        if (!pictureMeshes || root != picturedProject)
+        {
+            pictureMeshes = std::make_unique<PictureMeshes>(Assets(), root, DecodeModelPng);
+            picturedProject = root;
+            partPictures.clear();
+        }
+        return *pictureMeshes;
+    }
+
+    /// The model a part wears in this scene, or nullptr when it shows its shape.
+    const SagaAssetItem* LookOf(const KitItem& part)
+    {
+        if (part.look.empty() || SceneIsTwoDimensional().value_or(false)) return nullptr;
+        const auto* catalog = Assets();
+        const auto* item = catalog ? catalog->Find(part.look) : nullptr;
+        return item && !item->models.empty() ? item : nullptr;
+    }
+
+    /// A part's card picture, as it looks in this scene: the picture it was
+    /// saved with, the model it wears, or its own objects drawn in 3D. A
+    /// part with nothing to draw (a light, a camera) keeps its icon.
+    QIcon PartIcon(const KitItem& part)
+    {
+        const auto* look = LookOf(part);
+        const std::string key = part.key + (look ? "|look" : "|shape");
+        if (const auto found = partPictures.find(key); found != partPictures.end()) return found->second;
+        QIcon icon;
+        QPixmap pixmap;
+        if (!part.picture.empty() && pixmap.load(QString::fromStdWString(part.picture.wstring())))
+            icon = QIcon(pixmap.scaled(96, 96, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        else if (look && !look->models.front().preview.empty() &&
+                 pixmap.load(QString::fromStdWString((Assets()->root / look->models.front().preview).wstring())))
+            icon = QIcon(pixmap.scaled(96, 96, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        else if (const auto picture = RenderPartPicture(PictureOf(part), Meshes(), PictureView{96, 35.0f, 24.0f, true, part.cardTint}))
+            icon = IconFromPicture(*picture, 96);
+        if (icon.isNull())
+            icon = MakeEditorIcon(IconForPart(part), EditorIconSurface::Theme, EditorIconColor::Category, 48);
+        partPictures.emplace(key, icon);
+        return icon;
+    }
+
+    /// The part as the picture shows it: wearing its model in a 3D scene.
+    KitItem PictureOf(const KitItem& part)
+    {
+        const auto* look = LookOf(part);
+        if (!look || part.objects.empty()) return part;
+        KitItem dressed = part;
+        const auto components = QJsonDocument::fromJson(QByteArray::fromStdString(part.objects.front().componentsJson)).array();
+        QJsonArray changed;
+        for (const auto& value : components)
+        {
+            auto component = value.toObject();
+            const auto type = component.value(QStringLiteral("type")).toString();
+            if (type == QLatin1String("Transform")) component.insert(QStringLiteral("scale"), QJsonArray{1, 1, 1});
+            if (type == QLatin1String("MeshRenderer"))
+                component.insert(QStringLiteral("meshAssetId"), Q(look->id + ".mesh"));
+            changed.append(component);
+        }
+        dressed.objects.front().componentsJson = QJsonDocument(changed).toJson(QJsonDocument::Compact).toStdString();
+        return dressed;
     }
 
     void AddAssetCard(const SagaAssetCatalog& catalog, const SagaAssetItem& item)
@@ -1291,6 +1511,15 @@ struct KitPanel::Impl
         UpdateSave();
     }
 
+    /// The part whose card is chosen, for its preview.
+    const KitItem* CurrentPart() const
+    {
+        if (Current() == kObjectsTab || Current() == kTilesTab || !cards->currentItem()) return nullptr;
+        const auto key = cards->currentItem()->data(kKeyRole).toString().toStdString();
+        if (key.empty() || key.starts_with("asset/") || key.starts_with("tile/")) return nullptr;
+        return FindPart(key);
+    }
+
     const SagaAssetItem* CurrentModel() const
     {
         if (Current() == kObjectsTab || Current() == kTilesTab || !assets || !cards->currentItem())
@@ -1372,16 +1601,20 @@ struct KitPanel::Impl
         at.position = position;
         at.turnDegrees = turnDegrees;
         at.twoDimensional = workspace->ActiveScene()->Dimension() == SceneDimension::TwoD;
-        const auto placed = PlaceKitItem(*workspace, *journal, *part, std::nullopt, at);
+        std::string lookNote;
+        const auto dressed = KitItemInScene(*workspace, *part, Assets(), DecodeModelPng, &lookNote);
+        const auto placed = PlaceKitItem(*workspace, *journal, dressed, std::nullopt, at);
         if (!placed.entityId)
         {
             ShowNotice(placed.failure);
             return false;
         }
         Used(key);
+        ModelsChanged(*part, dressed);
         if (selection && workspace->ActiveScene())
             selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
-        if (!placed.note.empty()) ShowNotice(placed.note);
+        const auto note = lookNote.empty() ? placed.note : placed.note + " " + lookNote;
+        if (!note.empty()) ShowNotice(note);
         return true;
     }
 
@@ -1394,16 +1627,28 @@ struct KitPanel::Impl
             ShowNotice("Open a project with a scene to add parts.");
             return;
         }
-        const auto placed = PlaceKitItem(*workspace, *journal, *part, std::nullopt);
+        std::string lookNote;
+        const auto dressed = KitItemInScene(*workspace, *part, Assets(), DecodeModelPng, &lookNote);
+        const auto placed = PlaceKitItem(*workspace, *journal, dressed, std::nullopt);
         if (!placed.entityId)
         {
             ShowNotice(placed.failure);
             return;
         }
         Used(key);
+        ModelsChanged(*part, dressed);
         if (selection && workspace->ActiveScene())
             selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
-        ShowNotice(placed.note);
+        ShowNotice(lookNote.empty() ? placed.note : placed.note + " " + lookNote);
+    }
+
+    /// A part that put on its model listed the model in the project file,
+    /// so the lock follows it, as for a placed model.
+    void ModelsChanged(const KitItem& part, const KitItem& dressed)
+    {
+        if (!part.objects.empty() && !dressed.objects.empty() &&
+            part.objects.front().componentsJson != dressed.objects.front().componentsJson && runCommand)
+            runCommand("saga.command.package.refresh");
     }
 
     void AddModel(const std::string& id)
@@ -1511,6 +1756,21 @@ struct KitPanel::Impl
             return;
         }
         ReloadBackpack();
+        // Its card picture goes with it, so other projects show it at once.
+        for (const auto& part : backpack)
+            if (part.displayName == name && !part.folder.empty())
+            {
+                if (const auto picture = RenderPartPicture(part, Meshes(), PictureView{192}))
+                {
+                    const QImage image(picture->rgba8.data(), static_cast<int>(picture->width),
+                                       static_cast<int>(picture->height), static_cast<int>(picture->width) * 4,
+                                       QImage::Format_RGBA8888);
+                    (void)image.save(QString::fromStdWString((part.folder / kKitItemPictureFile).wstring()), "PNG");
+                }
+                partPictures.erase(part.key + "|look");
+                partPictures.erase(part.key + "|shape");
+            }
+        ReloadBackpack();
         Show(kMineTab);
         Populate();
         ShowNotice("Saved " + name + " to My Kit. It is there in every project.");
@@ -1599,6 +1859,8 @@ void KitPanel::SetSagaAssetsFolder(const std::filesystem::path& folder)
     m_impl->assetsFolder = folder;
     m_impl->assetsLoaded = false;
     m_impl->pictures.clear();
+    m_impl->partPictures.clear();
+    m_impl->pictureMeshes.reset();
     m_impl->assets.reset();
     m_impl->Populate();
 }

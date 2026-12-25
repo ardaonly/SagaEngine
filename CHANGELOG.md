@@ -20,6 +20,14 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   behavior, what fits the open 2D or 3D scene, your favorites or one theme;
   Sort orders by name or by recent use. Right-click a card to add it to your
   favorites. The Recent tab lists what you added lately, in every project.
+- Kit cards show the part in 3D, as a picture drawn from the part itself:
+  ready-made parts, your saved parts and their objects. Choosing a card
+  opens a preview you can drag to turn, with what the part does, its C#
+  files and Place. Parts you save to My Kit keep their picture.
+- Ready-made parts wear Saga Assets models in a 3D scene: Coin is the Star
+  coin, Door a wooden door, Player is Ace, Chaser the Mini Bot, Jump Pad a
+  spring, Speed Pad a plate, Checkpoint a map pin, Goal Flag a flag and
+  Moving Platform a grass platform. A 2D scene keeps their shapes.
 - Several scenes in one project. **+ Scene** above your objects (or File >
   New 2D Scene / New 3D Scene) names and adds a scene and opens it, and the
   scene picker beside it switches between them. Play starts in the scene you

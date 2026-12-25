@@ -55,6 +55,20 @@ std::string Tagline(const std::string& id)
     return {};
 }
 
+/// The Saga Assets model a ready-made part wears in a 3D scene. Parts
+/// whose size is their reach (Lava) or that are shapes keep their shape.
+std::string Look(const std::string& id)
+{
+    static const std::pair<const char*, const char*> looks[] = {
+        {"player", "saga.ace"}, {"coin", "saga.coin"}, {"door", "kaykit.Door_A_Decorated"},
+        {"checkpoint", "mix.pin"}, {"goal", "saga.flag"}, {"chaser", "saga.bot"},
+        {"jump-pad", "saga.spring"}, {"speed-pad", "mix.plate"}, {"moving-platform", "saga.island"},
+    };
+    for (const auto& [key, look] : looks)
+        if (id == key) return look;
+    return {};
+}
+
 std::string PresetDescription(const std::string& id)
 {
     if (id == "cube") return "A block to build with. It rests on the ground.";
@@ -108,6 +122,8 @@ std::optional<KitItem> ReadSavedItem(const fs::path& folder, std::string& proble
     KitItem item;
     item.section = KitSection::Mine;
     item.folder = folder;
+    if (std::error_code error; fs::is_regular_file(folder / kKitItemPictureFile, error))
+        item.picture = folder / kKitItemPictureFile;
     item.key = "mine/" + folder.stem().string();
     item.displayName = json.value("name", folder.stem().string());
     item.description = json.value("description", std::string{});
@@ -154,6 +170,8 @@ std::vector<KitItem> SagaKitItems()
         item.objects.push_back({piece.displayName, piece.componentsJson, std::nullopt});
         item.scripts.push_back({piece.scriptFileName, piece.scriptSource});
         item.steeredWithMove = piece.steeredWithMove;
+        item.look = Look(piece.id);
+        if (piece.id == "lava") item.cardTint = {1.0f, 0.42f, 0.12f};
         items.push_back(std::move(item));
     }
     for (const auto& preset : BuiltinSceneObjectPresets())

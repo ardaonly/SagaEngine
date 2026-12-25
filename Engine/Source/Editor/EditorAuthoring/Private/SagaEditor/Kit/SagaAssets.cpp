@@ -473,6 +473,51 @@ KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& j
     return result;
 }
 
+KitItem KitItemInScene(EditorDocumentWorkspace& workspace, const KitItem& part, const SagaAssetCatalog* catalog,
+                       SagaModelDecoder decodePng, std::string* note)
+{
+    const auto* scene = workspace.ActiveScene();
+    if (part.look.empty() || part.objects.empty() || !scene || scene->Dimension() != SceneDimension::ThreeD)
+        return part;
+    const auto* item = catalog ? catalog->Find(part.look) : nullptr;
+    if (!item)
+    {
+        if (note) *note = "Its " + part.look + " model was not found, so it keeps its shape.";
+        return part;
+    }
+    if (auto problem = RegisterSagaModel(workspace, *catalog, *item, decodePng); !problem.empty())
+    {
+        if (note) *note = "It keeps its shape: " + problem;
+        return part;
+    }
+    Json components = Json::parse(part.objects.front().componentsJson, nullptr, false);
+    if (!components.is_array()) return part;
+    bool dressed = false;
+    for (auto& component : components)
+    {
+        if (!component.is_object()) continue;
+        const auto type = component.value("type", std::string{});
+        if (type == "Transform")
+        {
+            // The model has its own size and stands on its base.
+            component["scale"] = {1, 1, 1};
+            if (component.contains("position") && component["position"].is_array() &&
+                component["position"].size() == 3)
+                component["position"][1] = 0;
+        }
+        else if (type == "MeshRenderer")
+        {
+            component["meshAssetId"] = item->id + ".mesh";
+            component["materialAssetId"] = item->id + ".material";
+            dressed = true;
+        }
+    }
+    if (!dressed) return part;
+    KitItem dressedPart = part;
+    dressedPart.objects.front().componentsJson = components.dump();
+    return dressedPart;
+}
+
 KitPlacement ReplaceSagaModelAppearance(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                                         const SagaAssetCatalog& catalog, const SagaAssetItem& item,
                                         const std::string& entityId, SagaModelDecoder decodePng)

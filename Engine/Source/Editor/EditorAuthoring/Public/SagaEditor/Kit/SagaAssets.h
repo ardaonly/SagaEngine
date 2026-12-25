@@ -133,6 +133,15 @@ using SagaModelDecoder = std::optional<SagaModelImage> (*)(const std::vector<std
                                                       const std::string& entityId,
                                                       SagaModelDecoder decodePng);
 
+/// The part as it goes into the open scene: in a 3D scene a part with a
+/// look wears that Saga Assets model, kept in the project once as
+/// PlaceSagaModel keeps it, standing on its base at its own size. In a 2D
+/// scene, or when the model can not be used, the part keeps its shape;
+/// `note`, when given, then says why.
+[[nodiscard]] KitItem KitItemInScene(EditorDocumentWorkspace& workspace, const KitItem& part,
+                                     const SagaAssetCatalog* catalog, SagaModelDecoder decodePng,
+                                     std::string* note = nullptr);
+
 /// Which files of an asset to copy.
 enum class SagaAssetParts
 {

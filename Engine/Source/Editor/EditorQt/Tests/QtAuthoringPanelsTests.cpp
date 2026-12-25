@@ -3806,6 +3806,15 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     const auto& added = scene->Entities().back();
     EXPECT_EQ(added.name, "Coin");
     EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", added.entityId));
+    // In a 3D scene the Coin wears the Star coin model, kept in the project.
+    const auto coinLook = std::find_if(added.components.begin(), added.components.end(),
+                                       [](const auto& component) { return component.type == "MeshRenderer"; });
+    ASSERT_NE(coinLook, added.components.end());
+    EXPECT_NE(coinLook->canonicalProperties.find("saga.coin.mesh"), std::string::npos);
+    EXPECT_TRUE(fs::is_regular_file(fixture.root / "Content" / "Models" / "saga.coin" / "model.asset.json"));
+    // Its card shows a picture, not a small icon.
+    const auto coinPicture = coin.front()->icon().pixmap(96, 96);
+    EXPECT_GE(coinPicture.width(), 90);
     journal.Undo();
     EXPECT_EQ(scene->Entities().size(), count);
 
@@ -3833,6 +3842,8 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     EXPECT_EQ(cards->item(1)->text(), QStringLiteral("Coin"));
 
     // My Kit: the selected object is saved and listed in every project.
+    ASSERT_TRUE(scene->AddComponent("door",
+        R"({"type":"MeshRenderer","meshAssetId":"saga.primitive.cube.mesh","materialAssetId":"saga.primitive.cube.material"})"));
     sections->setCurrentIndex(1);
     EXPECT_FALSE(save->isEnabled()) << "nothing is selected";
     selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
@@ -3840,6 +3851,8 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     save->click();
     EXPECT_EQ(sections->currentIndex(), 1);
     EXPECT_EQ(cards->findItems(QStringLiteral("Door"), Qt::MatchExactly).size(), 1);
+    // The saved part keeps its card picture, drawn from its objects.
+    EXPECT_TRUE(fs::is_regular_file(backpack / "Door.sagaitem" / "thumbnail.png"));
     save->click();
     EXPECT_EQ(cards->findItems(QStringLiteral("Door 2"), Qt::MatchExactly).size(), 1)
         << "a second save keeps the first";
@@ -3971,6 +3984,38 @@ TEST(QtAuthoringPanelsTests, TheKitsLibraryShowsShelvesFavoritesFiltersAndWhatFi
     EXPECT_TRUE(named("Barrel").isEmpty()) << "a model without 2D looks";
     EXPECT_EQ(named("Hills").size(), 1);
     EXPECT_EQ(named("Coin").size(), 1) << "parts work in both";
+
+    // A part's preview: its picture, what it is, and a button to place it.
+    ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::ThreeD));
+    QApplication::processEvents();
+    auto* preview = widget->findChild<QFrame*>(QStringLiteral("SagaKitAssetPreview"));
+    auto* previewTitle = widget->findChild<QLabel*>(QStringLiteral("SagaKitPreviewTitle"));
+    auto* previewKind = widget->findChild<QLabel*>(QStringLiteral("SagaKitPreviewKind"));
+    auto* previewPicture = widget->findChild<QLabel*>(QStringLiteral("SagaKitPreviewPicture"));
+    auto* place = widget->findChild<QToolButton*>(QStringLiteral("SagaKitPlaceModel"));
+    ASSERT_TRUE(preview && previewTitle && previewKind && previewPicture && place);
+    QListWidgetItem* door = nullptr;
+    for (auto* item : named("Door"))
+        if (item->data(Qt::UserRole + 1).toString() == QStringLiteral("saga/door")) door = item;
+    ASSERT_NE(door, nullptr) << "the Door part, beside the Door model";
+    cards->setCurrentItem(door);
+    EXPECT_FALSE(preview->isHidden());
+    EXPECT_EQ(previewTitle->text(), QStringLiteral("Door"));
+    EXPECT_TRUE(previewKind->text().contains(QStringLiteral("behavior")));
+    EXPECT_TRUE(previewKind->text().contains(QStringLiteral("looks like Door")));
+    EXPECT_EQ(place->text(), QStringLiteral("Place Door"));
+    const QImage before = previewPicture->pixmap().toImage();
+    // Dragging the picture turns the part.
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(40, 60), previewPicture->mapToGlobal(QPointF(40, 60)),
+                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(previewPicture, &press);
+    QMouseEvent move(QEvent::MouseMove, QPointF(90, 60), previewPicture->mapToGlobal(QPointF(90, 60)),
+                     Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(previewPicture, &move);
+    EXPECT_NE(previewPicture->pixmap().toImage(), before);
+    const auto count = scene->Entities().size();
+    place->click();
+    EXPECT_EQ(scene->Entities().size(), count + 1) << "with no scene pointer, Place adds it at once";
 
     // Search reaches every category; nothing found says what to try.
     search->setText(QStringLiteral("rabbit"));
