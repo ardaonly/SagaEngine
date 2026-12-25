@@ -1,0 +1,544 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file PartPicture.cpp
+/// @brief A small software renderer for card pictures.
+
+#include "SagaEditor/Kit/PartPicture.h"
+
+#include "SagaEngine/Resources/Formats/StaticModel.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <functional>
+#include <iterator>
+#include <fstream>
+#include <limits>
+#include <numbers>
+#include <sstream>
+#include <system_error>
+
+namespace SagaEditor
+{
+namespace
+{
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+
+/// Each picture pixel is this many drawn pixels a side, averaged.
+constexpr int kSupersample = 3;
+/// How much of the picture the part fills.
+constexpr float kFill = 0.86f;
+constexpr float kFieldOfViewDegrees = 30.0f;
+
+struct Vec3
+{
+    float x = 0, y = 0, z = 0;
+};
+
+Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+Vec3 operator*(Vec3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+float Dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+Vec3 Cross(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+Vec3 Normalize(Vec3 a)
+{
+    const float length = std::sqrt(Dot(a, a));
+    return length > 1e-12f ? a * (1.0f / length) : Vec3{0, 1, 0};
+}
+
+using Mat4 = std::array<float, 16>; // column-major
+
+Vec3 TransformPoint(const Mat4& m, Vec3 p)
+{
+    return {m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12], m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
+            m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]};
+}
+
+/// The normal matrix: the inverse transpose of the upper 3x3, up to scale,
+/// which is the cofactor matrix.
+std::array<float, 9> NormalMatrix(const Mat4& m)
+{
+    const Vec3 a{m[0], m[1], m[2]}, b{m[4], m[5], m[6]}, c{m[8], m[9], m[10]};
+    const Vec3 x = Cross(b, c), y = Cross(c, a), z = Cross(a, b);
+    return {x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z};
+}
+
+Vec3 TransformNormal(const std::array<float, 9>& n, Vec3 v)
+{
+    return Normalize({n[0] * v.x + n[3] * v.y + n[6] * v.z, n[1] * v.x + n[4] * v.y + n[7] * v.z,
+                      n[2] * v.x + n[5] * v.y + n[8] * v.z});
+}
+
+Mat4 Multiply(const Mat4& a, const Mat4& b)
+{
+    Mat4 out{};
+    for (int column = 0; column < 4; ++column)
+        for (int row = 0; row < 4; ++row)
+        {
+            float sum = 0;
+            for (int k = 0; k < 4; ++k) sum += a[k * 4 + row] * b[column * 4 + k];
+            out[column * 4 + row] = sum;
+        }
+    return out;
+}
+
+/// Translation, rotation (quaternion x y z w) and scale as one matrix.
+Mat4 Compose(Vec3 t, std::array<float, 4> q, Vec3 s)
+{
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    const float xx = x * x, yy = y * y, zz = z * z, xy = x * y, xz = x * z, yz = y * z, wx = w * x,
+                wy = w * y, wz = w * z;
+    return {(1 - 2 * (yy + zz)) * s.x, 2 * (xy + wz) * s.x, 2 * (xz - wy) * s.x, 0,
+            2 * (xy - wz) * s.y, (1 - 2 * (xx + zz)) * s.y, 2 * (yz + wx) * s.y, 0,
+            2 * (xz + wy) * s.z, 2 * (yz - wx) * s.z, (1 - 2 * (xx + yy)) * s.z, 0,
+            t.x, t.y, t.z, 1};
+}
+
+std::optional<std::string> ReadText(const fs::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return std::nullopt;
+    std::ostringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+std::vector<std::uint8_t> Base64Decode(const std::string& text)
+{
+    static const std::array<int, 256> table = []
+    {
+        std::array<int, 256> values{};
+        values.fill(-1);
+        const std::string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for (std::size_t i = 0; i < letters.size(); ++i) values[static_cast<unsigned char>(letters[i])] = int(i);
+        return values;
+    }();
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(text.size() * 3 / 4);
+    unsigned buffer = 0;
+    int bits = 0;
+    for (const unsigned char c : text)
+    {
+        const int value = table[c];
+        if (value < 0) continue; // padding and line breaks
+        buffer = (buffer << 6) | unsigned(value);
+        bits += 6;
+        if (bits >= 8)
+        {
+            bits -= 8;
+            bytes.push_back(std::uint8_t((buffer >> bits) & 0xFF));
+        }
+    }
+    return bytes;
+}
+
+std::uint32_t Word(const std::vector<std::uint8_t>& bytes, std::size_t at)
+{
+    return std::uint32_t(bytes[at]) | (std::uint32_t(bytes[at + 1]) << 8) | (std::uint32_t(bytes[at + 2]) << 16) |
+           (std::uint32_t(bytes[at + 3]) << 24);
+}
+
+/// A box of the given size around the origin, each face with its own normal.
+std::unique_ptr<PictureMesh> Box(Vec3 size, std::array<float, 4> color)
+{
+    auto mesh = std::make_unique<PictureMesh>();
+    mesh->color = color;
+    const Vec3 h = size * 0.5f;
+    const Vec3 normals[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (const auto& n : normals)
+    {
+        // Two axes across the face.
+        const Vec3 u = std::fabs(n.y) > 0.5f ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+        const Vec3 v = Cross(n, u);
+        const auto base = static_cast<std::uint32_t>(mesh->vertices.size());
+        for (const auto& [a, b] : {std::pair{-1.f, -1.f}, std::pair{1.f, -1.f}, std::pair{1.f, 1.f},
+                                   std::pair{-1.f, 1.f}})
+        {
+            const Vec3 p{(n.x + u.x * a + v.x * b) * h.x, (n.y + u.y * a + v.y * b) * h.y,
+                         (n.z + u.z * a + v.z * b) * h.z};
+            mesh->vertices.push_back({p.x, p.y, p.z, n.x, n.y, n.z, (a + 1) / 2, (b + 1) / 2});
+        }
+        mesh->indices.insert(mesh->indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+    }
+    return mesh;
+}
+
+std::unique_ptr<PictureMesh> Plane(float width, float depth, std::array<float, 4> color)
+{
+    auto mesh = std::make_unique<PictureMesh>();
+    mesh->color = color;
+    const float x = width / 2, z = depth / 2;
+    mesh->vertices = {{-x, 0, -z, 0, 1, 0, 0, 0}, {x, 0, -z, 0, 1, 0, 1, 0},
+                      {x, 0, z, 0, 1, 0, 1, 1}, {-x, 0, z, 0, 1, 0, 0, 1}};
+    mesh->indices = {0, 2, 1, 0, 3, 2};
+    return mesh;
+}
+
+/// Saga's own shapes, as the packager builds them.
+std::unique_ptr<PictureMesh> Primitive(const std::string& id)
+{
+    if (id == "saga.primitive.cube.mesh") return Box({1, 1, 1}, {0.8f, 0.8f, 0.8f, 1});
+    if (id == "saga.primitive.plane.mesh") return Plane(10, 10, {0.6f, 0.6f, 0.6f, 1});
+    if (id == "saga.primitive.tile-floor.mesh") return Box({1, 1, 0.1f}, {0.86f, 0.88f, 0.9f, 1});
+    if (id == "saga.primitive.tile-wall.mesh") return Box({1, 1, 1}, {0.42f, 0.47f, 0.55f, 1});
+    if (id == "saga.primitive.tile-barrier.mesh") return Box({1, 1, 1}, {0.45f, 0.6f, 0.8f, 1});
+    if (id == "saga.primitive.tile-metal.mesh") return Box({1, 1, 1}, {0.55f, 0.58f, 0.62f, 1});
+    if (id == "saga.primitive.tile-grid.mesh") return Box({1, 1, 0.1f}, {0.93f, 0.94f, 0.95f, 1});
+    return nullptr;
+}
+
+std::unique_ptr<PictureMesh> FromStaticModel(const SagaEngine::Resources::StaticModel& model,
+                                             SagaModelDecoder decodePng)
+{
+    auto mesh = std::make_unique<PictureMesh>();
+    mesh->vertices = model.vertices;
+    mesh->indices = model.indices;
+    for (int lane = 0; lane < 4; ++lane) mesh->color[lane] = float(model.baseColor[lane]);
+    if (!model.albedoPng.empty() && decodePng)
+        if (auto image = decodePng(model.albedoPng)) mesh->texture = std::move(*image);
+    return mesh;
+}
+
+/// A project's copy of a model: geometry and decoded pixels in its JSON.
+std::unique_ptr<PictureMesh> FromProjectModel(const fs::path& file)
+{
+    const auto text = ReadText(file);
+    if (!text) return nullptr;
+    const Json json = Json::parse(*text, nullptr, false);
+    if (json.is_discarded() || !json.is_object() || !json.contains("geometry")) return nullptr;
+    const auto& geometry = json["geometry"];
+    const auto vertices = Base64Decode(geometry.value("verticesF32", std::string{}));
+    const auto indices = Base64Decode(geometry.value("indicesU32", std::string{}));
+    if (vertices.empty() || vertices.size() % 32 != 0 || indices.empty() || indices.size() % 4 != 0) return nullptr;
+    auto mesh = std::make_unique<PictureMesh>();
+    for (std::size_t at = 0; at < vertices.size(); at += 32)
+    {
+        std::array<float, 8> vertex{};
+        for (int lane = 0; lane < 8; ++lane) vertex[lane] = std::bit_cast<float>(Word(vertices, at + lane * 4));
+        mesh->vertices.push_back(vertex);
+    }
+    for (std::size_t at = 0; at < indices.size(); at += 4)
+    {
+        const auto index = Word(indices, at);
+        if (index >= mesh->vertices.size()) return nullptr;
+        mesh->indices.push_back(index);
+    }
+    if (json.contains("material") && json["material"].is_object())
+    {
+        const auto& material = json["material"];
+        if (material.contains("baseColor") && material["baseColor"].is_array() && material["baseColor"].size() == 4)
+            for (int lane = 0; lane < 4; ++lane) mesh->color[lane] = material["baseColor"][lane].get<float>();
+        if (material.contains("albedo") && material["albedo"].is_object())
+        {
+            const auto& albedo = material["albedo"];
+            SagaModelImage image;
+            image.width = albedo.value("width", 0u);
+            image.height = albedo.value("height", 0u);
+            image.rgba8 = Base64Decode(albedo.value("rgba8", std::string{}));
+            if (image.width && image.height && image.rgba8.size() == std::size_t(image.width) * image.height * 4)
+                mesh->texture = std::move(image);
+        }
+    }
+    return mesh;
+}
+
+std::array<float, 4> Sample(const PictureMesh& mesh, float u, float v)
+{
+    std::array<float, 4> color = mesh.color;
+    const auto& image = mesh.texture;
+    if (image.width == 0 || image.height == 0) return color;
+    u -= std::floor(u);
+    v -= std::floor(v);
+    const auto x = std::min(image.width - 1, std::uint32_t(u * float(image.width)));
+    const auto y = std::min(image.height - 1, std::uint32_t(v * float(image.height)));
+    const auto* texel = &image.rgba8[(std::size_t(y) * image.width + x) * 4];
+    for (int lane = 0; lane < 4; ++lane) color[lane] *= float(texel[lane]) / 255.0f;
+    return color;
+}
+
+struct Projected
+{
+    float x = 0, y = 0;   ///< Drawn pixels.
+    float invZ = 0;       ///< 1 / view depth, for depth and perspective.
+    Vec3 normal;          ///< In view space.
+    float u = 0, v = 0;
+};
+} // namespace
+
+SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const PictureView& view)
+{
+    SagaModelImage picture;
+    if (view.size <= 0 || view.size > 1024) return picture;
+
+    // World bounds of everything drawn.
+    Vec3 low{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    Vec3 high = low * -1.0f;
+    bool any = false;
+    for (const auto& object : objects)
+    {
+        if (!object.mesh || object.mesh->indices.empty()) continue;
+        for (const auto& vertex : object.mesh->vertices)
+        {
+            const Vec3 p = TransformPoint(object.world, {vertex[0], vertex[1], vertex[2]});
+            low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+            high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+            any = true;
+        }
+    }
+    if (!any) return picture;
+    const Vec3 centre = (low + high) * 0.5f;
+    const float radius = std::max(0.05f, std::sqrt(Dot(high - low, high - low)) * 0.5f);
+
+    // The camera looks at the centre from the front right, a little above.
+    const float yaw = view.yawDegrees * std::numbers::pi_v<float> / 180.0f;
+    const float pitch = view.pitchDegrees * std::numbers::pi_v<float> / 180.0f;
+    const Vec3 back = Normalize({std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)});
+    const float fov = kFieldOfViewDegrees * std::numbers::pi_v<float> / 180.0f;
+    const float distance = radius / std::sin(fov / 2) * 1.1f;
+    const Vec3 eye = centre + back * distance;
+    const Vec3 forward = back * -1.0f;
+    const Vec3 right = Normalize(Cross(forward, {0, 1, 0}));
+    const Vec3 up = Cross(right, forward);
+    const auto toView = [&](Vec3 p)
+    {
+        const Vec3 d = p - eye;
+        return Vec3{Dot(d, right), Dot(d, up), Dot(d, forward)};
+    };
+    const auto normalToView = [&](Vec3 n) { return Vec3{Dot(n, right), Dot(n, up), Dot(n, forward)}; };
+
+    // Project once to find the part's extent on the picture, then fit it.
+    float minX = std::numeric_limits<float>::max(), minY = minX, maxX = -minX, maxY = -minX;
+    for (const auto& object : objects)
+    {
+        if (!object.mesh) continue;
+        for (const auto& vertex : object.mesh->vertices)
+        {
+            const Vec3 v = toView(TransformPoint(object.world, {vertex[0], vertex[1], vertex[2]}));
+            if (v.z <= 1e-4f) continue;
+            minX = std::min(minX, v.x / v.z);
+            maxX = std::max(maxX, v.x / v.z);
+            minY = std::min(minY, v.y / v.z);
+            maxY = std::max(maxY, v.y / v.z);
+        }
+    }
+    const int size = view.size * kSupersample;
+    const float extent = std::max({maxX - minX, maxY - minY, 1e-5f});
+    const float scale = float(size) * kFill / extent;
+    const float offsetX = float(size) / 2 - (minX + maxX) / 2 * scale;
+    const float offsetY = float(size) / 2 + (minY + maxY) / 2 * scale;
+    const auto project = [&](Vec3 v) { return std::pair{v.x / v.z * scale + offsetX, -v.y / v.z * scale + offsetY}; };
+
+    std::vector<float> depth(std::size_t(size) * size, 0.0f); // 1/z, larger is nearer
+    std::vector<std::array<float, 4>> color(std::size_t(size) * size, {0, 0, 0, 0});
+
+    // A soft shadow under the part, on the ground it stands on.
+    if (view.shadow)
+    {
+        const float rx = std::max(high.x - low.x, 0.2f) * 0.62f;
+        const float rz = std::max(high.z - low.z, 0.2f) * 0.62f;
+        const Vec3 ground{centre.x, low.y, centre.z};
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x)
+            {
+                // The ground point under this pixel: cast the pixel's ray onto y = low.y.
+                const float px = (float(x) + 0.5f - offsetX) / scale;
+                const float py = -(float(y) + 0.5f - offsetY) / scale;
+                const Vec3 ray = Normalize(right * px + up * py + forward);
+                if (std::fabs(ray.y) < 1e-5f) continue;
+                const float t = (ground.y - eye.y) / ray.y;
+                if (t <= 0) continue;
+                const Vec3 at = eye + ray * t;
+                const float dx = (at.x - ground.x) / rx, dz = (at.z - ground.z) / rz;
+                const float d = dx * dx + dz * dz;
+                if (d >= 1) continue;
+                const float alpha = 0.22f * (1 - d) * (1 - d);
+                color[std::size_t(y) * size + x] = {0, 0, 0, alpha};
+            }
+    }
+
+    const Vec3 key = Normalize({-0.45f, 0.75f, -0.5f});  // view space: from the upper left, toward the viewer
+    const Vec3 fill = Normalize({0.7f, 0.1f, -0.6f});
+    for (const auto& object : objects)
+    {
+        if (!object.mesh) continue;
+        const auto& mesh = *object.mesh;
+        const auto normals = NormalMatrix(object.world);
+        std::vector<Projected> points(mesh.vertices.size());
+        std::vector<bool> visible(mesh.vertices.size());
+        for (std::size_t i = 0; i < mesh.vertices.size(); ++i)
+        {
+            const auto& vertex = mesh.vertices[i];
+            const Vec3 v = toView(TransformPoint(object.world, {vertex[0], vertex[1], vertex[2]}));
+            visible[i] = v.z > 1e-4f;
+            if (!visible[i]) continue;
+            const auto [sx, sy] = project(v);
+            points[i] = {sx, sy, 1.0f / v.z,
+                         normalToView(TransformNormal(normals, {vertex[3], vertex[4], vertex[5]})),
+                         vertex[6], vertex[7]};
+        }
+        for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3)
+        {
+            const auto ia = mesh.indices[t], ib = mesh.indices[t + 1], ic = mesh.indices[t + 2];
+            if (ia >= points.size() || ib >= points.size() || ic >= points.size()) continue;
+            if (!visible[ia] || !visible[ib] || !visible[ic]) continue;
+            const auto &a = points[ia], &b = points[ib], &c = points[ic];
+            const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if (std::fabs(area) < 1e-9f) continue;
+            const int x0 = std::max(0, int(std::floor(std::min({a.x, b.x, c.x}))));
+            const int x1 = std::min(size - 1, int(std::ceil(std::max({a.x, b.x, c.x}))));
+            const int y0 = std::max(0, int(std::floor(std::min({a.y, b.y, c.y}))));
+            const int y1 = std::min(size - 1, int(std::ceil(std::max({a.y, b.y, c.y}))));
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x)
+                {
+                    const float px = float(x) + 0.5f, py = float(y) + 0.5f;
+                    float w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
+                    float w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
+                    float w2 = 1 - w0 - w1;
+                    if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+                    const float invZ = w0 * a.invZ + w1 * b.invZ + w2 * c.invZ;
+                    const std::size_t at = std::size_t(y) * size + x;
+                    if (invZ <= depth[at]) continue;
+                    depth[at] = invZ;
+                    // Perspective-correct texture place.
+                    const float u = (w0 * a.u * a.invZ + w1 * b.u * b.invZ + w2 * c.u * c.invZ) / invZ;
+                    const float v = (w0 * a.v * a.invZ + w1 * b.v * b.invZ + w2 * c.v * c.invZ) / invZ;
+                    Vec3 n = Normalize(a.normal * w0 + b.normal * w1 + c.normal * w2);
+                    // A face seen from behind is lit from the front.
+                    if (Dot(n, {0, 0, -1}) < 0) n = n * -1.0f;
+                    auto albedo = Sample(mesh, u, v);
+                    for (int lane = 0; lane < 3; ++lane) albedo[lane] *= view.tint[lane];
+                    const float light = 0.40f + 0.62f * std::max(0.0f, Dot(n, key)) +
+                                        0.16f * std::max(0.0f, Dot(n, fill)) + 0.08f * (n.y * 0.5f + 0.5f);
+                    color[at] = {std::min(1.0f, albedo[0] * light), std::min(1.0f, albedo[1] * light),
+                                 std::min(1.0f, albedo[2] * light), 1.0f};
+                }
+        }
+    }
+
+    // Average each block of drawn pixels into one picture pixel.
+    picture.width = picture.height = std::uint32_t(view.size);
+    picture.rgba8.resize(std::size_t(view.size) * view.size * 4);
+    const float samples = float(kSupersample * kSupersample);
+    for (int y = 0; y < view.size; ++y)
+        for (int x = 0; x < view.size; ++x)
+        {
+            float r = 0, g = 0, b = 0, alpha = 0;
+            for (int sy = 0; sy < kSupersample; ++sy)
+                for (int sx = 0; sx < kSupersample; ++sx)
+                {
+                    const auto& c = color[std::size_t(y * kSupersample + sy) * size + x * kSupersample + sx];
+                    r += c[0] * c[3];
+                    g += c[1] * c[3];
+                    b += c[2] * c[3];
+                    alpha += c[3];
+                }
+            auto* out = &picture.rgba8[(std::size_t(y) * view.size + x) * 4];
+            const float a = alpha / samples;
+            const float unpremultiply = alpha > 0 ? 1.0f / alpha : 0.0f;
+            out[0] = std::uint8_t(std::lround(std::clamp(r * unpremultiply, 0.0f, 1.0f) * 255));
+            out[1] = std::uint8_t(std::lround(std::clamp(g * unpremultiply, 0.0f, 1.0f) * 255));
+            out[2] = std::uint8_t(std::lround(std::clamp(b * unpremultiply, 0.0f, 1.0f) * 255));
+            out[3] = std::uint8_t(std::lround(std::clamp(a, 0.0f, 1.0f) * 255));
+        }
+    return picture;
+}
+
+PictureMeshes::PictureMeshes(const SagaAssetCatalog* catalog, fs::path projectRoot, SagaModelDecoder decodePng)
+    : catalog_(catalog), projectRoot_(std::move(projectRoot)), decodePng_(decodePng)
+{
+}
+
+PictureMeshes::~PictureMeshes() = default;
+
+const PictureMesh* PictureMeshes::Find(const std::string& meshAssetId)
+{
+    if (const auto found = meshes_.find(meshAssetId); found != meshes_.end()) return found->second.get();
+    std::unique_ptr<PictureMesh> mesh = Primitive(meshAssetId);
+    const std::string suffix = ".mesh";
+    if (!mesh && meshAssetId.size() > suffix.size() && meshAssetId.ends_with(suffix))
+    {
+        const auto id = meshAssetId.substr(0, meshAssetId.size() - suffix.size());
+        // The project's own copy first: it is what the game shows.
+        std::error_code error;
+        const auto copy = projectRoot_ / "Content" / "Models" / id / "model.asset.json";
+        if (!projectRoot_.empty() && fs::is_regular_file(copy, error)) mesh = FromProjectModel(copy);
+        const auto* item = !mesh && catalog_ ? catalog_->Find(id) : nullptr;
+        if (item && !item->models.empty())
+        {
+            std::ifstream file(catalog_->root / item->models.front().file, std::ios::binary);
+            const std::vector<std::uint8_t> glb{std::istreambuf_iterator<char>(file), {}};
+            std::string problem;
+            if (auto model = SagaEngine::Resources::ImportStaticModel(glb, problem))
+                mesh = FromStaticModel(*model, decodePng_);
+        }
+    }
+    const auto* result = mesh.get();
+    meshes_.emplace(meshAssetId, std::move(mesh));
+    return result;
+}
+
+std::vector<PictureObject> PartPictureObjects(const KitItem& part, PictureMeshes& meshes)
+{
+    std::vector<Mat4> worlds(part.objects.size());
+    std::vector<bool> done(part.objects.size());
+    std::vector<const PictureMesh*> shown(part.objects.size());
+    std::vector<Mat4> locals(part.objects.size());
+    for (std::size_t i = 0; i < part.objects.size(); ++i)
+    {
+        locals[i] = Compose({}, {0, 0, 0, 1}, {1, 1, 1});
+        const Json components = Json::parse(part.objects[i].componentsJson, nullptr, false);
+        if (!components.is_array()) continue;
+        for (const auto& component : components)
+        {
+            if (!component.is_object()) continue;
+            const auto type = component.value("type", std::string{});
+            if (type == "Transform")
+            {
+                const auto read = [&component](const char* name, std::size_t count, std::array<float, 4> fallback)
+                {
+                    if (component.contains(name) && component[name].is_array() && component[name].size() == count)
+                        for (std::size_t lane = 0; lane < count; ++lane)
+                            if (component[name][lane].is_number()) fallback[lane] = component[name][lane].get<float>();
+                    return fallback;
+                };
+                const auto p = read("position", 3, {0, 0, 0, 0});
+                const auto r = read("rotation", 4, {0, 0, 0, 1});
+                const auto s = read("scale", 3, {1, 1, 1, 0});
+                locals[i] = Compose({p[0], p[1], p[2]}, r, {s[0], s[1], s[2]});
+            }
+            else if (type == "MeshRenderer")
+                shown[i] = meshes.Find(component.value("meshAssetId", std::string{}));
+        }
+    }
+    // Parents come before their children in a saved part, but follow the
+    // chain anyway, and stop at a loop.
+    const std::function<Mat4(std::size_t, int)> world = [&](std::size_t i, int hops) -> Mat4
+    {
+        if (done[i]) return worlds[i];
+        const auto parent = part.objects[i].parent;
+        Mat4 result = locals[i];
+        if (parent && *parent < part.objects.size() && *parent != i && hops < 64)
+            result = Multiply(world(*parent, hops + 1), locals[i]);
+        worlds[i] = result;
+        done[i] = true;
+        return result;
+    };
+    std::vector<PictureObject> objects;
+    for (std::size_t i = 0; i < part.objects.size(); ++i)
+        if (shown[i]) objects.push_back({shown[i], world(i, 0)});
+    return objects;
+}
+
+std::optional<SagaModelImage> RenderPartPicture(const KitItem& part, PictureMeshes& meshes, const PictureView& view)
+{
+    const auto objects = PartPictureObjects(part, meshes);
+    if (objects.empty()) return std::nullopt;
+    auto picture = RenderPicture(objects, view);
+    if (picture.rgba8.empty()) return std::nullopt;
+    return picture;
+}
+
+} // namespace SagaEditor

@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file PartPicture.h
+/// @brief A part's card picture: its objects drawn in 3D, three-quarter
+///        view, soft light and a contact shadow, on a clear background.
+///
+/// Drawn on the CPU from the part's own meshes, so it needs no GPU, looks
+/// the same on every machine and works before the scene view starts.
+
+#pragma once
+
+#include "SagaEditor/Kit/KitItems.h"
+#include "SagaEditor/Kit/SagaAssets.h"
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace SagaEditor
+{
+
+/// One mesh as the picture draws it. Vertex lanes are position XYZ,
+/// normal XYZ and UV, as in a project's static model.
+struct PictureMesh
+{
+    std::vector<std::array<float, 8>> vertices;
+    std::vector<std::uint32_t> indices;
+    std::array<float, 4> color{0.8f, 0.8f, 0.8f, 1.0f}; ///< Base color, 0 to 1.
+    SagaModelImage texture; ///< Empty when the mesh has none.
+};
+
+/// A mesh placed in the part: its column-major world matrix.
+struct PictureObject
+{
+    const PictureMesh* mesh = nullptr;
+    std::array<float, 16> world{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+};
+
+struct PictureView
+{
+    int size = 128;           ///< Width and height in pixels.
+    float yawDegrees = 35.0f; ///< Turned from the front, toward the right.
+    float pitchDegrees = 24.0f;
+    bool shadow = true;
+    /// Multiplies every color, for a part whose color comes from its
+    /// behavior in Play (Lava glows orange).
+    std::array<float, 3> tint{1, 1, 1};
+};
+
+/// RGBA8 rows from the top; transparent where nothing is drawn. Empty
+/// when there is nothing to draw.
+[[nodiscard]] SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const PictureView& view);
+
+/// Finds the meshes a part uses: Saga's own shapes, Saga Assets models and
+/// the models a project keeps (Content/Models/<id>/model.asset.json).
+class PictureMeshes
+{
+public:
+    PictureMeshes(const SagaAssetCatalog* catalog, std::filesystem::path projectRoot, SagaModelDecoder decodePng);
+    ~PictureMeshes();
+    PictureMeshes(const PictureMeshes&) = delete;
+    PictureMeshes& operator=(const PictureMeshes&) = delete;
+
+    /// "saga.primitive.cube.mesh", "saga.pearl.mesh"... nullptr when it can
+    /// not be found or read.
+    [[nodiscard]] const PictureMesh* Find(const std::string& meshAssetId);
+
+private:
+    const SagaAssetCatalog* catalog_;
+    std::filesystem::path projectRoot_;
+    SagaModelDecoder decodePng_;
+    std::map<std::string, std::unique_ptr<PictureMesh>> meshes_;
+};
+
+/// The part's objects with a MeshRenderer, each in its place under its
+/// parents. Objects whose mesh can not be found are left out.
+[[nodiscard]] std::vector<PictureObject> PartPictureObjects(const KitItem& part, PictureMeshes& meshes);
+
+/// The part drawn as RenderPicture draws it, or nothing when it has no
+/// mesh to show (a light, a camera).
+[[nodiscard]] std::optional<SagaModelImage> RenderPartPicture(const KitItem& part, PictureMeshes& meshes,
+                                                              const PictureView& view = {});
+
+} // namespace SagaEditor
