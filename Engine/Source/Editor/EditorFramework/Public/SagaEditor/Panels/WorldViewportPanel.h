@@ -79,8 +79,16 @@ public:
     /// and the turn in degrees; it ends placing unless Shift is held or
     /// `place` says no. A right click or Esc ends it without placing.
     /// `ended` is called whenever placing ends. `footprint` sizes the mark.
+    /// A card dragged from the Kit (KitPanel's card mime type) moves the
+    /// mark and a drop places it. With `giveToObject`, Alt+click or an Alt
+    /// drop on an object gives that object what is placed instead: it gets
+    /// the object's scene id and says whether it took it.
     void BeginPlacing(std::function<bool(const std::array<float, 3>& position, float turnDegrees)> place,
-                      std::function<void()> ended = {}, float footprint = 1.0f);
+                      std::function<void()> ended = {}, float footprint = 1.0f,
+                      std::function<bool(const std::string& sceneEntityId)> giveToObject = {});
+    /// Where a part would stand under the middle of the view: on the
+    /// surface there, or on the ground (the screen's plane in 2D).
+    [[nodiscard]] std::optional<std::array<float, 3>> CentrePoint();
     void CancelPlacing();
     [[nodiscard]] bool Placing() const noexcept;
 

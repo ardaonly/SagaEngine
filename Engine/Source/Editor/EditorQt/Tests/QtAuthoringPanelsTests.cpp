@@ -64,6 +64,8 @@
 #include <QKeyEvent>
 #include <QListWidget>
 #include <QMouseEvent>
+#include <QMimeData>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QPointer>
 #include <QTextDocument>
@@ -3760,6 +3762,135 @@ TEST(QtAuthoringPanelsTests, OneClickOnAKitPartPlacesItWherePointedInTheScene)
     EXPECT_EQ(scene->Entities().size(), count);
     kit.OnShutdown();
     viewport.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, KitCardsDropIntoTheSceneAndGiveAnObjectTheirBehaviorOrLook)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    ASSERT_TRUE(scene->AddComponent("door",
+        R"({"type":"MeshRenderer","meshAssetId":"saga.primitive.cube.mesh","materialAssetId":"saga.primitive.cube.material"})"));
+    QWidget dock;
+    SagaEditor::WorldViewportPanel viewport;
+    viewport.Widget()->setParent(&dock);
+    viewport.SetDocumentWorkspace(&fixture.workspace);
+    viewport.SetSelectionManager(&selection);
+    viewport.SetUndoRedoStack(&journal);
+    viewport.OnInit();
+    auto* surface = viewport.Widget();
+    surface->resize(800, 600);
+    SagaEditor::KitPanel kit;
+    kit.SetDocumentWorkspace(&fixture.workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.SetBackpackFolder(fs::path(fixture.root.string() + "-kit"));
+    kit.SetSagaAssetsFolder(fs::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor" / "SagaAssets");
+    kit.SetPointPlacer(
+        [&](const std::string&, float footprint, SagaEditor::KitPanel::PlaceAtPoint place, std::function<void()> ended)
+        {
+            viewport.BeginPlacing(std::move(place), std::move(ended), footprint,
+                                  [&](const std::string& id) { return kit.GiveToObject(id); });
+        },
+        [&] { viewport.CancelPlacing(); });
+    kit.SetViewCentre([&] { return viewport.CentrePoint(); });
+    kit.OnInit();
+    ShowWholeLibrary(kit.Widget());
+    auto* cards = kit.Widget()->findChild<QListWidget*>("SagaKitCards");
+    ASSERT_NE(cards, nullptr);
+    const auto card = [&](const char* key) -> QListWidgetItem*
+    {
+        for (int row = 0; row < cards->count(); ++row)
+            if (cards->item(row)->data(Qt::UserRole + 1).toString() == QString::fromLatin1(key)) return cards->item(row);
+        return nullptr;
+    };
+    auto* coin = card("saga/coin");
+    auto* barrel = card("asset/kaykit.Barrel_A");
+    auto* spinning = card("saga/spinning-cube");
+    ASSERT_TRUE(coin && barrel && spinning);
+    const auto count = scene->Entities().size();
+
+    // A double click puts the part where the view looks.
+    Q_EMIT cards->itemActivated(coin);
+    ASSERT_EQ(scene->Entities().size(), count + 1);
+    const auto centre = viewport.CentrePoint();
+    ASSERT_TRUE(centre);
+    ASSERT_TRUE(scene->Entities().back().transform);
+    EXPECT_NEAR(scene->Entities().back().transform->position[0], (*centre)[0], 1e-3);
+    EXPECT_NEAR(scene->Entities().back().transform->position[2], (*centre)[2], 1e-3);
+
+    // Dragged from its card, the part follows the pointer and a drop places it.
+    const QPointF ground(520, 470);
+    QMimeData data;
+    data.setData(QString::fromLatin1(SagaEditor::kKitCardMime), QByteArrayLiteral("saga/coin"));
+    Q_EMIT cards->itemClicked(coin); // what a drag out of the card starts
+    ASSERT_TRUE(viewport.Placing());
+    QDragEnterEvent enter(ground.toPoint(), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(surface, &enter);
+    EXPECT_TRUE(enter.isAccepted());
+    QDragMoveEvent move(ground.toPoint(), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(surface, &move);
+    EXPECT_TRUE(move.isAccepted());
+    QDropEvent drop(ground, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(surface, &drop);
+    ASSERT_EQ(scene->Entities().size(), count + 2);
+    EXPECT_FALSE(viewport.Placing()) << "one drop, one part";
+    EXPECT_TRUE(kit.PlacingKey().empty());
+    ASSERT_TRUE(scene->Entities().back().transform);
+    EXPECT_GT(std::abs(scene->Entities().back().transform->position[2] - (*centre)[2]), 0.1)
+        << "it stands where it was dropped, not in the middle";
+    // Something else dragged over the scene is turned away.
+    QMimeData text;
+    text.setText(QStringLiteral("hello"));
+    Q_EMIT cards->itemClicked(coin);
+    QDragEnterEvent other(ground.toPoint(), Qt::CopyAction, &text, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(surface, &other);
+    EXPECT_FALSE(other.isAccepted());
+    viewport.CancelPlacing();
+
+    // A model is placed the same way: one click, then a click in the scene.
+    Q_EMIT cards->itemClicked(barrel);
+    ASSERT_TRUE(viewport.Placing()) << "models are placed by pointing too";
+    // Alt+click on an object gives it what is placed: here, the model's look.
+    EXPECT_TRUE(kit.GiveToObject("door"));
+    viewport.CancelPlacing();
+    const auto look = [&]
+    {
+        for (const auto& component : scene->FindEntity("door")->components)
+            if (component.type == "MeshRenderer") return component.canonicalProperties;
+        return std::string{};
+    };
+    EXPECT_NE(look().find("kaykit.Barrel_A.mesh"), std::string::npos);
+    EXPECT_EQ(scene->Entities().size(), count + 2) << "nothing new: the door changed";
+
+    // A part with a behavior gives the object its behavior and C# file.
+    Q_EMIT cards->itemClicked(spinning);
+    EXPECT_TRUE(kit.GiveToObject("door"));
+    viewport.CancelPlacing();
+    const auto behaviors = [&]
+    {
+        int found = 0;
+        for (const auto& component : scene->FindEntity("door")->components)
+            if (component.type == "BehaviorAttachment") ++found;
+        return found;
+    };
+    EXPECT_EQ(behaviors(), 1);
+    EXPECT_NE(look().find("kaykit.Barrel_A.mesh"), std::string::npos) << "it keeps its look";
+    EXPECT_TRUE(fs::is_regular_file(fixture.root / "Scripts" / "SpinningObject.cs") ||
+                fs::is_regular_file(fixture.root / "SpinningObject.cs") || !fixture.workspace.Scripts().empty());
+    Q_EMIT cards->itemClicked(spinning);
+    EXPECT_FALSE(kit.GiveToObject("door")) << "it already spins";
+    viewport.CancelPlacing();
+    EXPECT_EQ(behaviors(), 1);
+    journal.Undo();
+    EXPECT_EQ(behaviors(), 0) << "one step undoes it";
+
+    kit.OnShutdown();
+    viewport.OnShutdown();
+    fs::remove_all(fixture.root.string() + "-kit");
 }
 
 TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)

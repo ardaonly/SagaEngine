@@ -119,9 +119,11 @@ using SagaModelDecoder = std::optional<SagaModelImage> (*)(const std::vector<std
 
 /// Register the source once and add an undoable instance to a 3D scene.
 /// Undo removes the instance, keeping the source for other scenes and redo.
+/// With `at`, the model stands there, turned; otherwise at the origin.
 [[nodiscard]] KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                                           const SagaAssetCatalog& catalog, const SagaAssetItem& item,
-                                          SagaModelDecoder decodePng);
+                                          SagaModelDecoder decodePng,
+                                          std::optional<KitPlacementAt> at = std::nullopt);
 
 /// Give an object in the active 3D scene the model's look, as one undoable
 /// step. The model's source is kept as PlaceSagaModel keeps it; the object

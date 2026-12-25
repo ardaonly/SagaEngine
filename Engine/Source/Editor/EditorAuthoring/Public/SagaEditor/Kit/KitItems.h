@@ -113,6 +113,17 @@ struct KitPlacementAt
                                         const KitItem& item, std::optional<std::string> parent,
                                         std::optional<KitPlacementAt> at = std::nullopt);
 
+/// Gives an object of the open scene what the part brings: its behaviors
+/// (its C# files first) when it has any, otherwise the look of its shape.
+/// The object keeps its place, size and everything else; each behavior or
+/// look is one undoable step. `entityId` is set on success.
+[[nodiscard]] KitPlacement GiveKitItemTo(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                         const KitItem& item, const std::string& entityId);
+
+/// The part with no behaviors: its objects without their BehaviorAttachment
+/// components, and no C# files.
+[[nodiscard]] KitItem KitItemWithoutBehavior(const KitItem& item);
+
 /// Saves the object and its children, with the C# files they run, as a
 /// part named `name` in `folder`. An existing part with that name is
 /// replaced. Empty on success, otherwise why it could not.

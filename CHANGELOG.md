@@ -28,6 +28,12 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   coin, Door a wooden door, Player is Ace, Chaser the Mini Bot, Jump Pad a
   spring, Speed Pad a plate, Checkpoint a map pin, Goal Flag a flag and
   Moving Platform a grass platform. A 2D scene keeps their shapes.
+- Drag a Kit card into the scene: its mark follows the pointer and the part
+  or model stands where you let go. Models can be placed by pointing too.
+  Hold Alt while you click or drop on an object to give that object the
+  model's look or the part's behavior instead; right-click a card for the
+  same with the selected object, or to add a part without its behavior. A
+  double-click puts the part where the scene view looks.
 - Several scenes in one project. **+ Scene** above your objects (or File >
   New 2D Scene / New 3D Scene) names and adds a scene and opens it, and the
   scene picker beside it switches between them. Play starts in the scene you

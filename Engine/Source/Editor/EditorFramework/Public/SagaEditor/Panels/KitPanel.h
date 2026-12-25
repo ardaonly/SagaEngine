@@ -15,10 +15,15 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace SagaEditor
 {
+
+/// The mime type of a Kit card dragged into the scene; its data is the
+/// card's key ("saga/coin", "asset/saga.pearl").
+inline constexpr const char* kKitCardMime = "application/x-saga-kit-card";
 
 class EditorDocumentWorkspace;
 class SelectionManager;
@@ -68,6 +73,14 @@ public:
     /// click on a card calls `paint` with the tile's id and name ("" and
     /// "Erase" for Erase); the scene then paints with it.
     void SetTilePainter(std::function<void(const std::string& tileId, const std::string& name)> paint);
+
+    /// Gives the object (its scene id) what is being placed by pointing: a
+    /// model's look, a part's behaviors, or a shape's look. True when the
+    /// object took it. The scene calls it on Alt+click or an Alt drop.
+    [[nodiscard]] bool GiveToObject(const std::string& sceneEntityId);
+    /// Where a double-clicked part goes: the point under the middle of the
+    /// scene view. Without one, a part goes where its own place says.
+    void SetViewCentre(std::function<std::optional<std::array<float, 3>>()> centre);
 
     /// The part being placed by pointing, if any.
     [[nodiscard]] std::string PlacingKey() const;

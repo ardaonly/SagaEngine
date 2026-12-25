@@ -451,7 +451,7 @@ std::string RegisterSagaModel(EditorDocumentWorkspace& workspace, const SagaAsse
 
 KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                             const SagaAssetCatalog& catalog, const SagaAssetItem& item,
-                            SagaModelDecoder decodePng)
+                            SagaModelDecoder decodePng, std::optional<KitPlacementAt> at)
 {
     const auto* scene = workspace.ActiveScene();
     if (!scene || scene->Dimension() != SceneDimension::ThreeD)
@@ -467,7 +467,7 @@ KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& j
         {{"type", "MeshRenderer"}, {"meshAssetId", item.id + ".mesh"},
          {"materialAssetId", item.id + ".material"}}});
     part.objects.push_back({item.title, components.dump(), std::nullopt});
-    auto result = PlaceKitItem(workspace, journal, part, std::nullopt);
+    auto result = PlaceKitItem(workspace, journal, part, std::nullopt, at);
     if (result.entityId) result.note += " Credit: " + source->attribution;
     else result.failure += " The model source stays in the project.";
     return result;

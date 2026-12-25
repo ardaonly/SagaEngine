@@ -355,6 +355,128 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
     return placement;
 }
 
+KitPlacement GiveKitItemTo(EditorDocumentWorkspace& workspace, UndoRedoStack& journal, const KitItem& item,
+                           const std::string& entityId)
+{
+    KitPlacement result;
+    auto* scene = workspace.ActiveScene();
+    const auto* entity = scene ? scene->FindEntity(entityId) : nullptr;
+    if (!entity) { result.failure = "Select an object in the scene first."; return result; }
+    const auto name = entity->name.empty() ? entityId : entity->name;
+    if (item.objects.empty()) { result.failure = item.displayName + " has no objects."; return result; }
+    Json components;
+    try { components = Json::parse(item.objects.front().componentsJson); }
+    catch (const Json::exception&) { result.failure = item.displayName + " is damaged."; return result; }
+    if (!components.is_array()) { result.failure = item.displayName + " is damaged."; return result; }
+
+    std::vector<Json> behaviors;
+    const Json* shape = nullptr;
+    for (const auto& component : components)
+    {
+        if (!component.is_object()) continue;
+        const auto type = component.value("type", std::string{});
+        if (type == "BehaviorAttachment") behaviors.push_back(component);
+        else if (type == "MeshRenderer") shape = &component;
+    }
+    if (behaviors.empty())
+    {
+        if (!shape)
+        {
+            result.failure = item.displayName + " has no behavior or look to give.";
+            return result;
+        }
+        SceneDocumentTransaction edit(*scene, journal);
+        if (!edit.SetAppearance(entityId, shape->value("meshAssetId", std::string{}),
+                                shape->value("materialAssetId", std::string{})))
+        {
+            result.failure = name + " already looks like " + item.displayName + ".";
+            return result;
+        }
+        result.entityId = entityId;
+        result.note = name + " now looks like " + item.displayName + " and keeps its behavior.";
+        return result;
+    }
+
+    // Each attachment needs an id of its own in the scene.
+    std::set<std::string> taken;
+    std::set<std::string> running;
+    for (const auto& other : scene->Entities())
+        for (const auto& component : other.components)
+        {
+            if (component.type != "BehaviorAttachment") continue;
+            Json fields;
+            try { fields = Json::parse(component.canonicalProperties); }
+            catch (const Json::exception&) { continue; }
+            if (fields.contains("attachmentId") && fields["attachmentId"].is_string())
+                taken.insert(fields["attachmentId"].get<std::string>());
+            if (other.entityId == entityId && fields.contains("behaviorModuleId"))
+                running.insert(fields.value("behaviorModuleId", std::string{}));
+        }
+    for (const auto& script : item.scripts)
+        if (!workspace.CreateOrOpenScript(script.fileName, script.source))
+        {
+            result.failure = "Couldn't make " + script.fileName + " in the project's script folder, so nothing changed.";
+            return result;
+        }
+    std::size_t given = 0;
+    for (auto behavior : behaviors)
+    {
+        if (running.contains(behavior.value("behaviorModuleId", std::string{}))) continue;
+        auto attachment = behavior.value("attachmentId", std::string{});
+        constexpr std::string_view placeholder = "{entity}";
+        if (const auto at = attachment.find(placeholder); at != std::string::npos)
+            attachment.replace(at, placeholder.size(), entityId);
+        std::string unique = attachment;
+        for (int number = 2; taken.contains(unique); ++number) unique = attachment + "-" + std::to_string(number);
+        taken.insert(unique);
+        behavior["attachmentId"] = unique;
+        SceneDocumentTransaction edit(*scene, journal);
+        if (!edit.AddComponent(entityId, behavior.dump()))
+        {
+            result.failure = "Couldn't give " + name + " the " + item.displayName + " behavior.";
+            return result;
+        }
+        ++given;
+    }
+    if (given == 0)
+    {
+        result.failure = name + " already does what " + item.displayName + " does.";
+        return result;
+    }
+    result.entityId = entityId;
+    result.note = name + " now does what " + item.displayName + " does" +
+        (item.tagline.empty() ? std::string(".") : ": " + item.tagline + ".") + " It keeps its look.";
+    if (item.steeredWithMove)
+    {
+        const auto& maps = workspace.InputMaps();
+        if (!maps.empty())
+            if (const auto withMove = InputMapWithMoveAction(maps.front()->Text()))
+                if (maps.front()->ReplaceText(*withMove))
+                    result.note += " W A S D and the arrow keys were added to the project's controls.";
+    }
+    return result;
+}
+
+KitItem KitItemWithoutBehavior(const KitItem& item)
+{
+    KitItem plain = item;
+    plain.scripts.clear();
+    plain.steeredWithMove = false;
+    for (auto& object : plain.objects)
+    {
+        Json components;
+        try { components = Json::parse(object.componentsJson); }
+        catch (const Json::exception&) { continue; }
+        if (!components.is_array()) continue;
+        Json kept = Json::array();
+        for (const auto& component : components)
+            if (!component.is_object() || component.value("type", std::string{}) != "BehaviorAttachment")
+                kept.push_back(component);
+        object.componentsJson = kept.dump();
+    }
+    return plain;
+}
+
 std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::string& entityId,
                            const std::string& name, const fs::path& folder)
 {

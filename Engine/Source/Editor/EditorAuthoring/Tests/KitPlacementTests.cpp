@@ -89,3 +89,25 @@ TEST(KitPlacementTests, TheMarkIsAsWideAsThePart)
     light.objects.push_back({"Light", R"([{"type":"Light"}])", {}});
     EXPECT_FLOAT_EQ(SagaEditor::KitItemFootprint(light, false), 1.0f);
 }
+
+TEST(KitPlacementTests, APartWithoutItsBehaviorKeepsOnlyItsLook)
+{
+    for (const auto& part : SagaEditor::SagaKitItems())
+    {
+        const auto plain = SagaEditor::KitItemWithoutBehavior(part);
+        EXPECT_TRUE(plain.scripts.empty()) << part.key;
+        EXPECT_FALSE(plain.steeredWithMove) << part.key;
+        ASSERT_EQ(plain.objects.size(), part.objects.size());
+        for (const auto& object : plain.objects)
+        {
+            bool shape = false;
+            for (const auto& component : Json::parse(object.componentsJson))
+            {
+                EXPECT_NE(component.value("type", std::string{}), "BehaviorAttachment") << part.key;
+                shape = shape || component.value("type", std::string{}) == "MeshRenderer";
+            }
+            if (part.key != "saga/object.camera" && part.key != "saga/object.light")
+                EXPECT_TRUE(shape) << part.key << " keeps its shape";
+        }
+    }
+}

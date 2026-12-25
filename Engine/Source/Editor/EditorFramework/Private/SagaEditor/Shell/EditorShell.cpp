@@ -1474,18 +1474,28 @@ void EditorShell::ApplyStudioLayout(bool restoreLayout)
                     if (!viewport) { if (ended) ended(); return; }
                     if (m_window)
                         m_window->SetStatusMessage("Placing " + name +
-                                                   ":  Click to place   R Rotate   Esc Cancel");
+                                                   ":  Click to place   R Rotate   Alt+click Give to object   Esc Cancel");
                     viewport->BeginPlacing(std::move(place), [this, ended = std::move(ended)]
                     {
                         if (m_window) m_window->SetStatusMessage({});
                         if (ended) ended();
-                    }, footprint);
+                    }, footprint, [this](const std::string& entityId)
+                    {
+                        auto* placingKit = dynamic_cast<KitPanel*>(FindPanel("saga.panel.kit"));
+                        return placingKit && placingKit->GiveToObject(entityId);
+                    });
                 },
                 [this]
                 {
                     if (auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")))
                         viewport->CancelPlacing();
                 });
+        // A double-clicked part goes where the scene view looks.
+        kit->SetViewCentre([this]() -> std::optional<std::array<float, 3>>
+        {
+            auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport"));
+            return viewport ? viewport->CentrePoint() : std::nullopt;
+        });
         // In a 2D scene a click on a Tiles card paints with it in the scene.
         kit->SetTilePainter([this](const std::string& tileId, const std::string& name)
         {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Panels/WorldViewportPanel.h"
+#include "SagaEditor/Panels/KitPanel.h"
 #include "SelectionLayoutMenu.h"
 #include "ObjectPaintTool.h"
 #include "ViewportBoxSelection.h"
@@ -45,6 +46,10 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QTextEdit>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPaintEngine>
 #include <QPaintEvent>
@@ -186,6 +191,7 @@ public:
     {
         setFocusPolicy(Qt::StrongFocus);
         setMouseTracking(true);
+        setAcceptDrops(true);
         setStatusTip(tr("WASD move | Q/E down/up | Shift boost | Right drag look | 1/2/3 tools | L axes | P pivot and placement | Ctrl snap | Insert edit pivot | F focus"));
         flightTimer.setTimerType(Qt::PreciseTimer);
         flightTimer.setInterval(16);
@@ -419,6 +425,8 @@ public:
         float turnDegrees = 0.0f;
         float footprint = 1.0f;
         bool rightDown = false;
+        /// Alt+click or an Alt drop on an object gives it what is placed.
+        std::function<bool(const std::string&)> onObject;
     };
     std::optional<PlacingState> placing;
 
@@ -426,7 +434,8 @@ public:
     { return observedScene && observedScene->Dimension() == SceneDimension::TwoD; }
 
     void BeginPlacing(std::function<bool(const std::array<float, 3>&, float)> place,
-                      std::function<void()> ended, float footprint)
+                      std::function<void()> ended, float footprint,
+                      std::function<bool(const std::string&)> onObject = {})
     {
         EndPlacing();
         StopTiles();
@@ -440,7 +449,7 @@ public:
         layoutClick = false;
         hoveredHandle = GizmoHandle::None;
         placing = PlacingState{std::move(place), std::move(ended), std::nullopt, 0.0f,
-                               footprint > 0.0f ? footprint : 1.0f, false};
+                               footprint > 0.0f ? footprint : 1.0f, false, std::move(onObject)};
         setCursor(Qt::CrossCursor);
         setFocus();
         const auto local = QPointF(mapFromGlobal(QCursor::pos()));
@@ -493,6 +502,79 @@ public:
             if (twoDimensional) point->y = round(point->y); else point->z = round(point->z);
         }
         return point;
+    }
+
+    /// The object under the pointer, if the scene view can tell.
+    std::optional<std::string> ObjectAt(const QPointF& position) const
+    {
+        if (!observedScene || !host.Status().backendReady || host.LoadedSceneId() != observedScene->SceneId())
+            return std::nullopt;
+        const auto ratio = static_cast<float>(devicePixelRatioF());
+        auto picked = host.Pick(static_cast<float>(position.x()) * ratio, static_cast<float>(position.y()) * ratio,
+                                camera);
+        if (picked && !observedScene->FindEntity(*picked)) picked.reset();
+        return picked;
+    }
+
+    /// Gives the object under the pointer what is being placed. True when
+    /// it took it; placing then ends.
+    bool GiveToObjectAt(const QPointF& position)
+    {
+        if (!placing || !placing->onObject) return false;
+        const auto target = ObjectAt(position);
+        if (!target) return false;
+        auto give = placing->onObject;
+        const bool given = give(*target);
+        if (given) EndPlacing();
+        RequestFrame();
+        return given;
+    }
+
+    /// The point a part would stand on under the middle of the view.
+    std::optional<std::array<float, 3>> CentrePoint()
+    {
+        const auto point = PlacementPoint(QPointF(width() / 2.0, height() / 2.0));
+        if (!point) return std::nullopt;
+        return std::array<float, 3>{point->x, point->y, point->z};
+    }
+
+    // A card dragged from the Kit: the mark follows it, a drop places it.
+    void dragEnterEvent(QDragEnterEvent* event) override
+    {
+        if (placing && event->mimeData()->hasFormat(QString::fromLatin1(kKitCardMime)))
+        {
+            placing->at = PlacementPoint(event->position());
+            RequestFrame();
+            event->acceptProposedAction();
+            return;
+        }
+        QWidget::dragEnterEvent(event);
+    }
+
+    void dragMoveEvent(QDragMoveEvent* event) override
+    {
+        if (!placing || !event->mimeData()->hasFormat(QString::fromLatin1(kKitCardMime)))
+        {
+            event->ignore();
+            return;
+        }
+        placing->at = PlacementPoint(event->position());
+        RequestFrame();
+        event->acceptProposedAction();
+    }
+
+    void dropEvent(QDropEvent* event) override
+    {
+        if (!placing || !event->mimeData()->hasFormat(QString::fromLatin1(kKitCardMime)))
+        {
+            event->ignore();
+            return;
+        }
+        event->acceptProposedAction();
+        if (event->modifiers().testFlag(Qt::AltModifier) && GiveToObjectAt(event->position())) return;
+        PlaceAt(event->position(), false);
+        // A drop places once; placing ends even when nothing could stand there.
+        EndPlacing();
     }
 
     void PlaceAt(const QPointF& position, bool keepPlacing)
@@ -786,6 +868,11 @@ protected:
             setFocus();
             if (event->button() == Qt::LeftButton)
             {
+                if (event->modifiers().testFlag(Qt::AltModifier) && GiveToObjectAt(event->position()))
+                {
+                    event->accept();
+                    return;
+                }
                 PlaceAt(event->position(), event->modifiers().testFlag(Qt::ShiftModifier));
                 event->accept();
                 return;
@@ -2540,9 +2627,14 @@ void WorldViewportPanel::ShowRange(const std::string& sceneEntityId, std::option
 }
 std::string WorldViewportPanel::RangeEntity() const { return m_impl->surface->rangeEntity; }
 void WorldViewportPanel::BeginPlacing(std::function<bool(const std::array<float, 3>&, float)> place,
-                                      std::function<void()> ended, float footprint)
+                                      std::function<void()> ended, float footprint,
+                                      std::function<bool(const std::string&)> giveToObject)
 {
-    m_impl->surface->BeginPlacing(std::move(place), std::move(ended), footprint);
+    m_impl->surface->BeginPlacing(std::move(place), std::move(ended), footprint, std::move(giveToObject));
+}
+std::optional<std::array<float, 3>> WorldViewportPanel::CentrePoint()
+{
+    return m_impl->surface->CentrePoint();
 }
 void WorldViewportPanel::CancelPlacing() { m_impl->surface->EndPlacing(); }
 void WorldViewportPanel::PaintTiles(const std::string& tileId, const std::string& tileName)

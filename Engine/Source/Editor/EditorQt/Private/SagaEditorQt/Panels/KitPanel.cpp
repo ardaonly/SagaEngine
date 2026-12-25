@@ -39,6 +39,9 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QApplication>
+#include <QDrag>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPixmap>
 #include <QPointer>
@@ -283,6 +286,45 @@ private:
     bool dragging_ = false;
 };
 
+/// Dragging a card out of the Kit: past the drag distance it calls `start`
+/// with the card under the press.
+class KitCardDragger final : public QObject
+{
+public:
+    KitCardDragger(QListWidget* cards, std::function<void(QListWidgetItem*)> start)
+        : QObject(cards), cards_(cards), start_(std::move(start)) {}
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::MouseButtonPress)
+        {
+            const auto* mouse = static_cast<QMouseEvent*>(event);
+            pressed_ = mouse->button() == Qt::LeftButton ? cards_->itemAt(mouse->position().toPoint()) : nullptr;
+            from_ = mouse->position().toPoint();
+        }
+        else if (event->type() == QEvent::MouseMove && pressed_)
+        {
+            const auto* mouse = static_cast<QMouseEvent*>(event);
+            if (mouse->buttons().testFlag(Qt::LeftButton) &&
+                (mouse->position().toPoint() - from_).manhattanLength() >= QApplication::startDragDistance())
+            {
+                auto* item = pressed_;
+                pressed_ = nullptr;
+                start_(item);
+                return true;
+            }
+        }
+        else if (event->type() == QEvent::MouseButtonRelease) pressed_ = nullptr;
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QListWidget* cards_;
+    std::function<void(QListWidgetItem*)> start_;
+    QListWidgetItem* pressed_ = nullptr;
+    QPoint from_;
+};
+
 QIcon IconFromPicture(const SagaModelImage& picture, int side)
 {
     const QImage image(picture.rgba8.data(), static_cast<int>(picture.width), static_cast<int>(picture.height),
@@ -364,6 +406,7 @@ struct KitPanel::Impl
     std::function<void(const std::string&)> runCommand;
     std::function<void(const std::string&, float, KitPanel::PlaceAtPoint, std::function<void()>)> beginPointing;
     std::function<void()> cancelPointing;
+    std::function<std::optional<std::array<float, 3>>()> viewCentre;
     std::string pointingKey; ///< The part being placed by pointing.
     std::function<void(const std::string&, const std::string&)> paintTiles;
     std::string chosenTile; ///< The Tiles card last clicked, kept chosen.
@@ -557,6 +600,7 @@ struct KitPanel::Impl
         // in a tall column the cards wrap.
         cards->setFlow(QListView::LeftToRight);
         cards->installEventFilter(new KitWrapWatcher(cards));
+        cards->viewport()->installEventFilter(new KitCardDragger(cards, [this](QListWidgetItem* item) { Drag(item); }));
         pages->addWidget(cards);
         auto* body = new QBoxLayout(QBoxLayout::LeftToRight);
         body->setSpacing(12);
@@ -1560,9 +1604,27 @@ struct KitPanel::Impl
     {
         if (key.empty()) return; // a shelf's heading
         if (key.rfind("tile/", 0) == 0) { ChooseTile(key); return; }
-        if (!beginPointing || key.rfind("asset/", 0) == 0) return;
-        const auto* part = FindPart(key);
-        if (!part) return;
+        if (!beginPointing) return;
+        std::string name;
+        float footprint = 1.0f;
+        const bool twoDimensional = SceneIsTwoDimensional().value_or(false);
+        if (key.rfind("asset/", 0) == 0)
+        {
+            // A model is placed the same way, in a 3D scene; a picture is copied.
+            const auto* catalog = Assets();
+            const auto* item = catalog ? catalog->Find(key.substr(6)) : nullptr;
+            if (!item || item->models.empty() || twoDimensional) return;
+            name = item->title;
+            const auto& size = item->models.front().dimensions;
+            footprint = static_cast<float>(std::clamp(std::max(size[0], size[2]), 0.5, 8.0));
+        }
+        else
+        {
+            const auto* part = FindPart(key);
+            if (!part) return;
+            name = part->displayName;
+            footprint = KitItemFootprint(*part, twoDimensional);
+        }
         if (!workspace || !workspace->ActiveScene() || !journal)
         {
             ShowNotice("Open a project with a scene to add parts.");
@@ -1570,11 +1632,11 @@ struct KitPanel::Impl
         }
         if (key == pointingKey) return; // a second click on the same card
         StopPointing();
-        const bool twoDimensional = workspace->ActiveScene()->Dimension() == SceneDimension::TwoD;
         pointingKey = key;
-        ShowNotice("Click in the scene to place " + part->displayName + ". R turns it, Esc cancels.");
+        ShowNotice("Click in the scene to place " + name +
+                   ". R turns it, Alt+click an object to give it this, Esc cancels.");
         auto begin = beginPointing;
-        begin(part->displayName, KitItemFootprint(*part, twoDimensional),
+        begin(name, footprint,
               [this, key](const std::array<float, 3>& position, float turnDegrees)
               { return PlaceAt(key, position, turnDegrees); },
               [this, key]
@@ -1595,6 +1657,13 @@ struct KitPanel::Impl
 
     bool PlaceAt(const std::string& key, const std::array<float, 3>& position, float turnDegrees)
     {
+        if (key.rfind("asset/", 0) == 0)
+        {
+            KitPlacementAt at;
+            at.position = position;
+            at.turnDegrees = turnDegrees;
+            return AddModel(key.substr(6), at);
+        }
         const auto* part = FindPart(key);
         if (!part || !workspace || !workspace->ActiveScene() || !journal) return false;
         KitPlacementAt at;
@@ -1627,6 +1696,13 @@ struct KitPanel::Impl
             ShowNotice("Open a project with a scene to add parts.");
             return;
         }
+        // A double-click puts it where the view looks, when the view can tell.
+        if (viewCentre)
+            if (const auto centre = viewCentre())
+            {
+                (void)PlaceAt(key, *centre, 0.0f);
+                return;
+            }
         std::string lookNote;
         const auto dressed = KitItemInScene(*workspace, *part, Assets(), DecodeModelPng, &lookNote);
         const auto placed = PlaceKitItem(*workspace, *journal, dressed, std::nullopt);
@@ -1651,21 +1727,21 @@ struct KitPanel::Impl
             runCommand("saga.command.package.refresh");
     }
 
-    void AddModel(const std::string& id)
+    bool AddModel(const std::string& id, std::optional<KitPlacementAt> at = std::nullopt)
     {
         const auto* catalog = Assets();
         const auto* item = catalog ? catalog->Find(id) : nullptr;
-        if (!item) return;
+        if (!item) return false;
         if (!workspace || !journal)
         {
             ShowNotice("Open a project with a 3D scene to add a model.");
-            return;
+            return false;
         }
-        const auto placed = PlaceSagaModel(*workspace, *journal, *catalog, *item, DecodeModelPng);
+        const auto placed = PlaceSagaModel(*workspace, *journal, *catalog, *item, DecodeModelPng, at);
         if (!placed.entityId)
         {
             ShowNotice(placed.failure);
-            return;
+            return false;
         }
         Used("asset/" + id);
         if (selection && workspace->ActiveScene())
@@ -1673,6 +1749,7 @@ struct KitPanel::Impl
         // The model is now listed in the project file, so the lock follows it.
         if (runCommand) runCommand("saga.command.package.refresh");
         ShowNotice(placed.note);
+        return true;
     }
 
     void CopyAsset(const std::string& id, SagaAssetParts parts)
@@ -1697,6 +1774,73 @@ struct KitPanel::Impl
                    ". Keep this credit with your game: " + copied.credit + ".");
     }
 
+    /// Gives the object the card's model look, the part's behaviors, or a
+    /// shape's look, as Alt+click or an Alt drop in the scene does.
+    bool Give(const std::string& key, const std::string& entityId)
+    {
+        if (!workspace || !workspace->ActiveScene() || !journal) return false;
+        KitPlacement given;
+        if (key.rfind("asset/", 0) == 0)
+        {
+            const auto* catalog = Assets();
+            const auto* item = catalog ? catalog->Find(key.substr(6)) : nullptr;
+            if (!item || item->models.empty()) return false;
+            given = ReplaceSagaModelAppearance(*workspace, *journal, *catalog, *item, entityId, DecodeModelPng);
+        }
+        else if (const auto* part = FindPart(key))
+            given = GiveKitItemTo(*workspace, *journal, KitItemInScene(*workspace, *part, Assets(), DecodeModelPng),
+                                  entityId);
+        else return false;
+        if (!given.entityId)
+        {
+            ShowNotice(given.failure);
+            return false;
+        }
+        Used(key);
+        if (runCommand) runCommand("saga.command.package.refresh");
+        if (selection)
+            selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), entityId));
+        ShowNotice(given.note);
+        return true;
+    }
+
+    /// A card dragged toward the scene: placing starts, so the mark follows
+    /// it there and a drop places it.
+    void Drag(QListWidgetItem* item)
+    {
+        const auto key = item ? item->data(kKeyRole).toString().toStdString() : std::string{};
+        if (key.empty() || key.rfind("tile/", 0) == 0) return;
+        Point(key);
+        if (pointingKey != key) return; // nothing to place here (a picture, no scene)
+        auto* drag = new QDrag(cards);
+        auto* data = new QMimeData();
+        data->setData(QString::fromLatin1(kKitCardMime), QByteArray::fromStdString(key));
+        drag->setMimeData(data);
+        drag->setPixmap(item->icon().pixmap(56, 56));
+        drag->setHotSpot(QPoint(28, 28));
+        (void)drag->exec(Qt::CopyAction);
+        // Let go anywhere else: nothing is placed.
+        if (pointingKey == key) StopPointing();
+    }
+
+    void PlaceWithoutBehavior(const std::string& key)
+    {
+        const auto* part = FindPart(key);
+        if (!part || !workspace || !workspace->ActiveScene() || !journal) return;
+        const auto plain = KitItemWithoutBehavior(KitItemInScene(*workspace, *part, Assets(), DecodeModelPng));
+        const auto placed = PlaceKitItem(*workspace, *journal, plain, std::nullopt);
+        if (!placed.entityId)
+        {
+            ShowNotice(placed.failure);
+            return;
+        }
+        Used(key);
+        ModelsChanged(*part, plain);
+        if (selection)
+            selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
+        ShowNotice(part->displayName + " added without its behavior. It is only its look now.");
+    }
+
     void ShowMenu(const std::string& key, const QPoint& at)
     {
         if (key.empty() || key.rfind("tile/", 0) == 0) return; // a heading or a tile has nothing more to do
@@ -1708,7 +1852,12 @@ struct KitPanel::Impl
             const auto* item = catalog ? catalog->Find(id) : nullptr;
             if (!item) return;
             if (!item->models.empty())
-                menu.addAction("Add to scene", [this, id] { AddModel(id); });
+                menu.addAction("Add to scene", [this, id] { (void)AddModel(id); });
+            const auto target = SelectedEntity();
+            const auto* entity = target.empty() || !workspace->ActiveScene() ? nullptr
+                                 : workspace->ActiveScene()->FindEntity(target);
+            if (!item->models.empty() && entity && !SceneIsTwoDimensional().value_or(true))
+                menu.addAction(Q("Give " + Named(*entity) + " this look"), [this, key, target] { (void)Give(key, target); });
             menu.addAction("Copy into project", [this, id] { CopyAsset(id, SagaAssetParts::All); });
             if (!item->models.empty() && !item->costumes.empty())
             {
@@ -1723,6 +1872,16 @@ struct KitPanel::Impl
         else
         {
             menu.addAction("Add to scene", [this, key] { Place(key); });
+            const auto* part = FindPart(key);
+            if (part && !part->scripts.empty())
+                menu.addAction("Add without its behavior", [this, key] { PlaceWithoutBehavior(key); });
+            const auto target = SelectedEntity();
+            const auto* entity = target.empty() || !workspace || !workspace->ActiveScene() ? nullptr
+                                 : workspace->ActiveScene()->FindEntity(target);
+            if (part && entity)
+                menu.addAction(Q((part->scripts.empty() ? "Give " + Named(*entity) + " this look"
+                                                        : "Give " + Named(*entity) + " this behavior")),
+                               [this, key, target] { (void)Give(key, target); });
         }
         menu.addSeparator();
         const bool favorite = history.IsFavorite(key);
@@ -1881,6 +2040,18 @@ void KitPanel::SetTilePainter(std::function<void(const std::string&, const std::
 }
 
 std::string KitPanel::PlacingKey() const { return m_impl->pointingKey; }
+
+bool KitPanel::GiveToObject(const std::string& sceneEntityId)
+{
+    const auto key = m_impl->pointingKey;
+    if (key.empty()) return false;
+    return m_impl->Give(key, sceneEntityId);
+}
+
+void KitPanel::SetViewCentre(std::function<std::optional<std::array<float, 3>>()> centre)
+{
+    m_impl->viewCentre = std::move(centre);
+}
 
 bool KitPanel::ObjectsTab() const noexcept
 {
