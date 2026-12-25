@@ -737,7 +737,7 @@ TEST(BehaviorBlocksCanvasTests, QuicksPaletteListsTheCategoriesBesideTheBlocks)
     ASSERT_NE(list, nullptr);
     EXPECT_TRUE(list->isVisibleTo(&canvas));
     EXPECT_FALSE(Find<QWidget>(canvas, QStringLiteral("SagaBlocksChips"))->isVisibleTo(&canvas));
-    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Add a block")));
+    EXPECT_FALSE(HasLabel(canvas, QStringLiteral("Add a block"))) << "the search heads the list";
     // One category at a time, the events first.
     auto* events = list->findChild<QToolButton*>(QStringLiteral("saga.blocks.chip.Events"));
     ASSERT_NE(events, nullptr);
@@ -1223,4 +1223,40 @@ TEST(BehaviorBlocksCanvasTests, ATextInsideAValueBlockIsTypedInPlace)
     ASSERT_EQ(applied.size(), 1u);
     EXPECT_EQ(applied[0].kind, "setSlot");
     EXPECT_EQ(applied[0].value, "DistanceTo(\"Big \\\"Coin\\\"\")") << "only the text changed, written as C# text";
+}
+
+TEST(BehaviorBlocksCanvasTests, TheListDrawsContainersWithTheirMouthsAndKeepsEveryBlockInItsWidth)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetTheme(SagaEditor::BlockTheme::CodeLine);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.SetPaletteSideList(true);
+    canvas.resize(900, 500);
+    canvas.show();
+
+    for (const char* category : {"Control", "Motion", "Looks"})
+    {
+        canvas.SetPaletteCategory(category);
+        QCoreApplication::processEvents();
+        auto* palette = Find<QWidget>(canvas, QStringLiteral("SagaBlocksPalette"));
+        ASSERT_NE(palette, nullptr);
+        for (auto* block : palette->findChildren<QPushButton*>())
+        {
+            if (!block->isVisibleTo(&canvas)) continue;
+            EXPECT_LE(block->geometry().right(), palette->parentWidget()->width())
+                << block->objectName().toStdString() << " runs past the list";
+        }
+    }
+
+    canvas.SetPaletteCategory("Control");
+    QCoreApplication::processEvents();
+    auto* ifElse = Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.control.if-else"));
+    ASSERT_NE(ifElse, nullptr);
+    EXPECT_EQ(ifElse->property("mouths").toInt(), 2) << "an if with an otherwise shows both places for blocks";
+    canvas.SetPaletteCategory("Motion");
+    QCoreApplication::processEvents();
+    auto* rotate = Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate"));
+    ASSERT_NE(rotate, nullptr);
+    EXPECT_FALSE(rotate->property("mouths").isValid()) << "a plain block has no mouth";
 }

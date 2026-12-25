@@ -110,8 +110,8 @@ public:
     void EditNote(const std::string& blockId, const std::string& current);
     /// Shows only palette blocks whose words, description or C# contain `text`.
     void SetPaletteFilter(const QString& text);
-    /// Quick's palette: "Add a block" over the search, the categories as a
-    /// list beside the blocks, one category at a time, and a + on each block.
+    /// Quick's palette: the search over the categories, listed beside the
+    /// blocks one category at a time, and a + on each block.
     /// Off, the categories are chips over the canvas.
     void SetPaletteSideList(bool sideList);
     [[nodiscard]] bool PaletteSideList() const noexcept { return sideList_; }
@@ -171,8 +171,8 @@ private:
     QWidget* BuildSlot(const std::string& ownerId, const BehaviorBlockSlot& slot, int index, int category,
         QWidget* parent);
     /// A small picture before a block's words, such as a flag; none in C#.
-    void AddIcon(QHBoxLayout* row, QWidget* owner, const char* path, const QColor& color);
-    void AddTokens(QHBoxLayout* row, QWidget* owner, const std::vector<BehaviorBlockToken>& tokens,
+    void AddIcon(QLayout* row, QWidget* owner, const char* path, const QColor& color);
+    void AddTokens(QLayout* row, QWidget* owner, const std::vector<BehaviorBlockToken>& tokens,
         const std::string& ownerId, const std::vector<BehaviorBlockSlot>& inputs, int category, bool hat,
         bool editable);
     void ShowSelection();
@@ -208,7 +208,6 @@ private:
     std::function<void(std::size_t)> openObjectScript_;
     void BuildObjectScripts();
     QWidget* paletteColumn_ = nullptr;
-    QLabel* paletteTitle_ = nullptr;
     QWidget* categoryList_ = nullptr;
     /// Scrolls the side list when the blocks sit in a short drawer.
     QScrollArea* categoryScroll_ = nullptr;

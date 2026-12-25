@@ -226,6 +226,11 @@ class WrapLayout final : public QLayout
 {
 public:
     explicit WrapLayout(QWidget* parent) : QLayout(parent) {}
+    /// The gap between lines; by default the same as between items.
+    void SetLineSpacing(int spacing) { lineSpacing_ = spacing; }
+    /// Puts each item in the middle of its line, and the lines in the
+    /// middle of the height they are given, as the words of a block sit.
+    void SetCentered(bool centered) { centered_ = centered; }
     ~WrapLayout() override
     {
         while (auto* item = takeAt(0)) delete item;
@@ -267,27 +272,83 @@ private:
     {
         const auto margins = contentsMargins();
         const auto area = rect.adjusted(margins.left(), margins.top(), -margins.right(), -margins.bottom());
+        const int between = lineSpacing_ >= 0 ? lineSpacing_ : spacing();
+        // The lines first, so the items of one line can share its middle.
+        std::vector<std::pair<std::size_t, int>> lines; // first item, height
         int x = area.x();
-        int y = area.y();
-        int rowHeight = 0;
-        for (auto* item : items_)
+        for (std::size_t index = 0; index < items_.size(); ++index)
         {
-            const auto hint = item->sizeHint();
-            if (x > area.x() && x + hint.width() > area.right() + 1)
+            const auto hint = items_[index]->sizeHint();
+            if (lines.empty() || (x > area.x() && x + hint.width() > area.right() + 1))
             {
+                lines.emplace_back(index, 0);
                 x = area.x();
-                y += rowHeight + spacing();
-                rowHeight = 0;
             }
-            if (place) item->setGeometry(QRect(QPoint(x, y), hint));
+            lines.back().second = std::max(lines.back().second, hint.height());
             x += hint.width() + spacing();
-            rowHeight = std::max(rowHeight, hint.height());
         }
-        return y + rowHeight - rect.y() + margins.bottom();
+        int total = 0;
+        for (const auto& line : lines) total += line.second;
+        if (!lines.empty()) total += between * static_cast<int>(lines.size() - 1);
+        if (place)
+        {
+            int y = area.y();
+            if (centered_ && area.height() > total) y += (area.height() - total) / 2;
+            for (std::size_t line = 0; line < lines.size(); ++line)
+            {
+                const auto end = line + 1 < lines.size() ? lines[line + 1].first : items_.size();
+                const int height = lines[line].second;
+                x = area.x();
+                for (auto index = lines[line].first; index < end; ++index)
+                {
+                    const auto hint = items_[index]->sizeHint();
+                    const int down = centered_ ? (height - hint.height()) / 2 : 0;
+                    items_[index]->setGeometry(QRect(QPoint(x, y + down), hint));
+                    x += hint.width() + spacing();
+                }
+                y += height + between;
+            }
+        }
+        return total + margins.top() + margins.bottom();
     }
 
     std::vector<QLayoutItem*> items_;
+    int lineSpacing_ = -1;
+    bool centered_ = false;
 };
+
+/// Adds a part of a block's row: in the middle of a straight row, or as the
+/// next item of a row that wraps.
+void AddPart(QLayout* row, QWidget* part)
+{
+    if (auto* straight = qobject_cast<QBoxLayout*>(row)) straight->addWidget(part, 0, Qt::AlignVCenter);
+    else row->addWidget(part);
+}
+
+/// A gap in a straight row; a row that wraps keeps its own gaps.
+void AddGap(QLayout* row, int gap)
+{
+    if (auto* straight = qobject_cast<QBoxLayout*>(row)) straight->addSpacing(gap);
+}
+
+/// The words of a palette block, in a box that puts them on a second line
+/// when the list is narrower than the sentence. Clicks and drags go through
+/// to the block.
+std::pair<QWidget*, WrapLayout*> WordsBox(QWidget* owner)
+{
+    auto* box = new QWidget(owner);
+    box->setObjectName(QStringLiteral("SagaBlocksPaletteWords"));
+    box->setAttribute(Qt::WA_TransparentForMouseEvents);
+    QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    policy.setHeightForWidth(true);
+    box->setSizePolicy(policy);
+    auto* words = new WrapLayout(box);
+    words->setContentsMargins(0, 7, 0, 7);
+    words->setSpacing(7);
+    words->SetLineSpacing(5);
+    words->SetCentered(true);
+    return {box, words};
+}
 
 int CategoryOf(const std::string& id)
 {
@@ -437,7 +498,8 @@ StripLook ArmFor(BlockTheme theme, int category)
     switch (theme)
     {
     case BlockTheme::SoftPuzzle: return {Hex(kSoftFill[category]), QColor(), {}, false};
-    case BlockTheme::CodeLine: return {Hex("#1D1F23"), Hex("#30343B"), {}, true};
+    // The arm and foot share the block's fill, so a container reads as one C.
+    case BlockTheme::CodeLine: return {Hex("#22252A"), Hex("#30343B"), {}, true};
     case BlockTheme::SwissLabel: break;
     }
     return {Hex("#FFFFFF"), Hex("#CFCFCA"), {}, true};
@@ -448,7 +510,7 @@ StripLook FootFor(BlockTheme theme, int category)
     switch (theme)
     {
     case BlockTheme::SoftPuzzle: return {Hex(kSoftFill[category]), QColor(), {0, 8, 8, 8}, false};
-    case BlockTheme::CodeLine: return {Hex("#1D1F23"), Hex("#30343B"), {0, 0, 4, 4}, false};
+    case BlockTheme::CodeLine: return {Hex("#22252A"), Hex("#30343B"), {0, 0, 4, 4}, false};
     case BlockTheme::SwissLabel: break;
     }
     return {Hex("#FFFFFF"), Hex("#CFCFCA"), {}, false};
@@ -493,6 +555,60 @@ void PaintBlock(QWidget& widget, const Look& look, const QColor& accent)
         painter.drawPath(RoundedPath(body.adjusted(1, 1, -1, -1), look.radius));
     }
     if (widget.property("sagaDropHover").toBool()) painter.fillRect(QRectF(0, 0, body.width(), 3), accent);
+}
+
+// A container block in the palette is drawn whole, as it will sit on the
+// canvas: its top, an arm down the left with an open mouth beside it for
+// the blocks it holds, a short bar between two mouths and a foot.
+constexpr int kMouthArm = 16;
+constexpr int kMouth = 14;
+constexpr int kMouthBar = 24;
+constexpr int kMouthFoot = 14;
+constexpr int kMouthNarrow = 132;
+
+/// The height under a container's top: its mouths, the bars between them and its foot.
+int MouthsHeight(int mouths)
+{
+    return mouths <= 0 ? 0 : mouths * kMouth + (mouths - 1) * kMouthBar + kMouthFoot;
+}
+
+void PaintContainer(QWidget& widget, const Look& look, int mouths, const QString& between)
+{
+    QPainter painter(&widget);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const qreal notch = look.notch ? 6 : 0;
+    const qreal width = widget.width();
+    const qreal narrow = std::min<qreal>(width, kMouthNarrow);
+    const qreal top = widget.height() - notch - MouthsHeight(mouths);
+    const QPointF half = look.border.isValid() ? QPointF(0.5, 0.5) : QPointF();
+    const auto piece = [&](QRectF area, Radii radius)
+    { return RoundedPath(area.adjusted(half.x(), half.y(), -half.x(), -half.y()), radius); };
+    auto shape = piece(QRectF(0, 0, width, top), look.radius);
+    std::vector<QRectF> bars;
+    qreal y = top;
+    for (int index = 0; index < mouths; ++index)
+    {
+        // The arm reaches into the part above and below so the joins are square.
+        shape = shape.united(piece(QRectF(0, y - 8, kMouthArm, kMouth + 16), {}));
+        y += kMouth;
+        const qreal height = index + 1 < mouths ? kMouthBar : kMouthFoot;
+        bars.emplace_back(0, y, narrow, height);
+        shape = shape.united(piece(bars.back(), look.radius));
+        y += height;
+    }
+    shape = shape.simplified();
+    painter.fillPath(shape, look.fill);
+    if (look.notch) painter.fillPath(RoundedPath(QRectF(20, y - 1, 20, 7), {0, 0, 5, 5}), look.fill);
+    if (look.border.isValid())
+    {
+        painter.setPen(QPen(look.border, 1));
+        painter.drawPath(shape);
+    }
+    if (between.isEmpty()) return;
+    painter.setPen(look.text);
+    painter.setFont(SansFont(13, 700));
+    for (std::size_t index = 0; index + 1 < bars.size(); ++index)
+        painter.drawText(bars[index].adjusted(look.padLeft, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, between);
 }
 
 bool AcceptsDrop(const QMimeData& mime, const QString& self)
@@ -879,9 +995,31 @@ public:
         return layout() ? layout()->sizeHint().expandedTo(QSize(0, minimumHeight())) : QPushButton::sizeHint();
     }
     [[nodiscard]] QSize minimumSizeHint() const override { return sizeHint(); }
+    [[nodiscard]] int heightForWidth(int width) const override
+    {
+        return layout() ? std::max(layout()->totalHeightForWidth(width), minimumHeight())
+                        : QPushButton::heightForWidth(width);
+    }
+
+    /// Draws the block as a container with `mouths` open mouths, the word
+    /// `between` on the bar between two of them. Its row then needs
+    /// MouthsHeight(mouths) more room at the bottom.
+    void SetMouths(int mouths, QString between)
+    {
+        mouths_ = mouths;
+        between_ = std::move(between);
+        setProperty("mouths", mouths_);
+        setMinimumHeight(look_.minHeight + (look_.notch ? 6 : 0) + MouthsHeight(mouths_));
+        update();
+    }
+    [[nodiscard]] int Mouths() const noexcept { return mouths_; }
 
 protected:
-    void paintEvent(QPaintEvent*) override { PaintBlock(*this, look_, QColor()); }
+    void paintEvent(QPaintEvent*) override
+    {
+        if (mouths_ > 0) PaintContainer(*this, look_, mouths_, between_);
+        else PaintBlock(*this, look_, QColor());
+    }
     void mousePressEvent(QMouseEvent* event) override
     {
         if (event->button() == Qt::LeftButton) pressed_ = event->position().toPoint();
@@ -900,6 +1038,8 @@ private:
     Look look_;
     QString templateId_;
     QPoint pressed_;
+    int mouths_ = 0;
+    QString between_;
 };
 
 /// A value block in the palette: drag it onto a value box to use it there.
@@ -1403,11 +1543,6 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     auto* paletteColumnLayout = new QVBoxLayout(paletteColumn);
     paletteColumnLayout->setContentsMargins(0, 0, 0, 0);
     paletteColumnLayout->setSpacing(0);
-    paletteTitle_ = new QLabel(QStringLiteral("Add a block"), paletteColumn);
-    paletteTitle_->setObjectName(QStringLiteral("SagaBlocksPaletteTitle"));
-    paletteTitle_->setContentsMargins(14, 14, 10, 0);
-    paletteTitle_->setVisible(false);
-    paletteColumnLayout->addWidget(paletteTitle_);
     paletteSearch_ = new QLineEdit(paletteColumn);
     paletteSearch_->setObjectName(QStringLiteral("SagaBlocksSearch"));
     paletteSearch_->setAccessibleName(QStringLiteral("Find a block"));
@@ -1653,7 +1788,6 @@ void BehaviorBlocksCanvas::SetPaletteSideList(bool sideList)
     FillEventPicker();
     categoryList_->setVisible(sideList);
     categoryScroll_->setVisible(sideList);
-    paletteTitle_->setVisible(sideList);
     paletteColumn_->setFixedWidth(sideList ? 420 : 300);
     addPackage_->setVisible(sideList && openPackages_);
     paletteSearch_->setPlaceholderText(sideList ? QStringLiteral("Search blocks")
@@ -1995,7 +2129,6 @@ void BehaviorBlocksCanvas::ApplyChrome()
     static_cast<DotCanvas*>(events_)->SetColors(chrome.canvas, chrome.dots);
     footerTitle_->setFont(SansFont(11, 600));
     footerTitle_->setText(FooterTitle(sourceName_));
-    paletteTitle_->setFont(SansFont(14, 600));
     categoryList_->setStyleSheet(QStringLiteral("QWidget#SagaBlocksCategoryList { background: %1;"
         " border-right: 1px solid %2; }").arg(chrome.footer.name(), border));
     addPackage_->setFont(SansFont(12, 600));
@@ -2082,17 +2215,39 @@ void BehaviorBlocksCanvas::BuildChips()
     }
 }
 
-void BehaviorBlocksCanvas::AddIcon(QHBoxLayout* row, QWidget* owner, const char* path, const QColor& color)
+namespace
+{
+/// The mark of a block's category before its words: a square in the Swiss
+/// label, a small drawing in the code line.
+void AddMarker(QHBoxLayout* row, QWidget* owner, const Look& look, int category, const char* picture, bool code)
+{
+    if (!look.marker.isValid()) return;
+    // A look that marks the category with a small drawing gives that color
+    // to the block's own picture instead: one drawing per block.
+    if (look.glyph && picture && !code) return;
+    row->addWidget(new Swatch(owner, look.marker, look.glyph ? 14 : 8,
+        look.glyph ? QString::fromLatin1(kGlyphs[category]) : QString()));
+    row->addSpacing(7);
+}
+
+/// The color of a block's picture: its category's, where the picture takes the place of the mark.
+QColor PictureColor(const Look& look, const char* picture, bool code)
+{
+    return look.glyph && picture && !code && look.marker.isValid() ? look.marker : look.text;
+}
+} // namespace
+
+void BehaviorBlocksCanvas::AddIcon(QLayout* row, QWidget* owner, const char* path, const QColor& color)
 {
     // C# reads without pictures.
     if (!path || ShowsCode()) return;
     auto* icon = new Swatch(owner, color, 16, QString::fromLatin1(path));
     icon->setObjectName(QStringLiteral("saga.blocks.icon"));
-    row->addWidget(icon, 0, Qt::AlignVCenter);
-    row->addSpacing(6);
+    AddPart(row, icon);
+    AddGap(row, 6);
 }
 
-void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std::vector<BehaviorBlockToken>& tokens,
+void BehaviorBlocksCanvas::AddTokens(QLayout* row, QWidget* owner, const std::vector<BehaviorBlockToken>& tokens,
     const std::string& ownerId, const std::vector<BehaviorBlockSlot>& inputs, int category, bool hat, bool editable)
 {
     // Low depth reads as C#, every other depth as a sentence, in any look.
@@ -2118,7 +2273,7 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
             piece.text = QString::fromStdString(piece.text).trimmed().toStdString();
             if (piece.text.empty() && piece.kind != "slot") continue;
         }
-        if (!first && !code) row->addSpacing(7);
+        if (!first && !code) AddGap(row, 7);
         // A block reads as a sentence: its first word starts with a capital.
         const bool opening = first && !code && piece.kind != "slot" && piece.kind != "code" &&
             piece.kind != "var" && piece.kind != "num" && piece.kind != "str";
@@ -2139,13 +2294,13 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
             if (hat && theme_ == BlockTheme::SwissLabel)
                 widget->setStyleSheet(widget->styleSheet() + QStringLiteral(
                     " QFrame#SagaSlotBox { background: #2B2B2B; border: 1px solid #444444; }"));
-            row->addWidget(widget, 0, Qt::AlignVCenter);
+            AddPart(row, widget);
             continue;
         }
         const auto text = QString::fromStdString(piece.text);
         if (!code && piece.kind == "choice")
         {
-            row->addWidget(BuildChoice(ownerId, text, category, hat, editable, owner, mark++), 0, Qt::AlignVCenter);
+            AddPart(row, BuildChoice(ownerId, text, category, hat, editable, owner, mark++));
             continue;
         }
         if (!code && (piece.kind == "var" || piece.kind == "num" || piece.kind == "str"))
@@ -2159,7 +2314,7 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
                 category, owner);
             box->setToolTip(shown == piece.text ? QString() : QStringLiteral("In C#: %1").arg(text));
             if (auto* label = box->findChild<QLabel*>()) label->setObjectName({});
-            row->addWidget(box, 0, Qt::AlignVCenter);
+            AddPart(row, box);
             continue;
         }
         auto* label = new QLabel(text, owner);
@@ -2182,7 +2337,7 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
             label->setFont(SansFont(13, weight));
             label->setStyleSheet(QStringLiteral("color: %1;").arg(look.text.name()));
         }
-        row->addWidget(label, 0, Qt::AlignVCenter);
+        AddPart(row, label);
     }
 }
 
@@ -2656,8 +2811,10 @@ void BehaviorBlocksCanvas::BuildPalette()
     const auto addPlus = [&](QPushButton* button, QHBoxLayout* row, const QColor& color)
     {
         if (!sideList_) return;
-        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        row->addStretch(1);
+        // The words take the width and wrap there; the + stays at the end.
+        QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        policy.setHeightForWidth(true);
+        button->setSizePolicy(policy);
         auto* plus = new QLabel(QStringLiteral("+"), button);
         plus->setObjectName(QStringLiteral("SagaBlocksPaletteAdd"));
         plus->setFont(SansFont(16, 500));
@@ -2703,16 +2860,14 @@ void BehaviorBlocksCanvas::BuildPalette()
                 const auto look = LookFor(theme_, kEvents, Part::Hat);
                 row->setContentsMargins(look.padLeft, 0, look.padRight, look.notch ? 6 : 0);
                 row->setSpacing(0);
-                if (look.marker.isValid())
-                {
-                    row->addWidget(new Swatch(entry, look.marker, look.glyph ? 14 : 8,
-                        look.glyph ? QString::fromLatin1(kGlyphs[kEvents]) : QString()));
-                    row->addSpacing(7);
-                }
-                AddIcon(row, entry, BlockIcons::ForEvent(missing), look.text);
+                const auto* picture = BlockIcons::ForEvent(missing);
+                AddMarker(row, entry, look, kEvents, picture, ShowsCode());
+                auto [box, words] = WordsBox(entry);
+                AddIcon(words, box, picture, PictureColor(look, picture, ShowsCode()));
                 // Low depth names the C# method the event adds, as its stacks do.
-                AddTokens(row, entry, {{ShowsCode() ? "fn" : "w", ShowsCode() ? missing : EventLabel(missing).toStdString(), -1}},
+                AddTokens(words, box, {{ShowsCode() ? "fn" : "w", ShowsCode() ? missing : EventLabel(missing).toStdString(), -1}},
                     {}, {}, kEvents, true, false);
+                row->addWidget(box, 1);
                 addPlus(entry, row, look.text);
                 QObject::connect(entry, &QPushButton::clicked, this, [this, name = type.type, missing]
                 { (void)Apply({.kind = "addEvent", .typeName = name, .event = missing}); });
@@ -2763,19 +2918,18 @@ void BehaviorBlocksCanvas::BuildPalette()
         auto* button = new PaletteBlock(palette_, look, QString::fromStdString(entry.templateId));
         button->setObjectName(QString::fromStdString("saga.blocks.palette." + entry.templateId));
         button->setToolTip(PaletteToolTip(entry, depth_ != BlockDepth::High));
+        // A container shows its mouths, so an if reads as a block that holds
+        // blocks, and an if with an otherwise shows both places.
+        const int mouths = entry.container ? std::max(1, entry.bodies) : 0;
+        if (mouths > 0) button->SetMouths(mouths, ShowsCode() ? QStringLiteral("else") : QStringLiteral("Otherwise"));
         auto* row = new QHBoxLayout(button);
-        row->setContentsMargins(look.padLeft, 0, look.padRight, look.notch ? 6 : 0);
+        row->setContentsMargins(look.padLeft, 0, look.padRight, (look.notch ? 6 : 0) + MouthsHeight(mouths));
         row->setSpacing(0);
-        if (look.marker.isValid())
-        {
-            row->addWidget(new Swatch(button, look.marker, look.glyph ? 14 : 8,
-                look.glyph ? QString::fromLatin1(kGlyphs[entryCategory]) : QString()));
-            row->addSpacing(7);
-        }
-        AddIcon(row, button, BlockIcons::ForBlock(entry.templateId, BlockIcons::FirstChoice(entry.words)), look.text);
+        const auto* picture = BlockIcons::ForBlock(entry.templateId, BlockIcons::FirstChoice(entry.words));
+        AddMarker(row, button, look, entryCategory, picture, ShowsCode());
+        auto [box, words] = WordsBox(button);
+        AddIcon(words, box, picture, PictureColor(look, picture, ShowsCode()));
         auto tokens = ShowsCode() ? entry.tokens : entry.words;
-        // An if with an else reads differently from a plain if.
-        if (entry.bodies > 1) tokens.push_back({"kw", ShowsCode() ? " ... else" : "... else", -1});
         // A box that starts with a known value, such as Time.Elapsed, reads
         // as that value block (the game time), as it will once placed.
         auto inputs = entry.inputs;
@@ -2787,7 +2941,8 @@ void BehaviorBlocksCanvas::BuildPalette()
                     input.valueCondition = value.condition;
                     input.valueWords = value.words;
                 }
-        AddTokens(row, button, tokens, entry.templateId, inputs, entryCategory, false, false);
+        AddTokens(words, box, tokens, entry.templateId, inputs, entryCategory, false, false);
+        row->addWidget(box, 1);
         addPlus(button, row, look.text);
         QObject::connect(button, &QPushButton::clicked, this, [this, id = entry.templateId] { (void)AddFromPalette(id); });
         if (sideList_) target->addWidget(button);
@@ -3235,13 +3390,9 @@ QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
         row->addWidget(new HandleDots(hat, look.handle));
         row->addSpacing(7);
     }
-    if (look.marker.isValid())
-    {
-        row->addWidget(new Swatch(hat, look.marker, look.glyph ? 14 : 8,
-            look.glyph ? QString::fromLatin1(kGlyphs[kEvents]) : QString()));
-        row->addSpacing(7);
-    }
-    AddIcon(row, hat, BlockIcons::ForEvent(event.event), look.text);
+    const auto* picture = BlockIcons::ForEvent(event.event);
+    AddMarker(row, hat, look, kEvents, picture, ShowsCode());
+    AddIcon(row, hat, picture, PictureColor(look, picture, ShowsCode()));
     // Low depth names the C# method the stack is, such as OnUpdate.
     const auto& hatText = ShowsCode() && !event.event.empty() ? event.event : event.label;
     AddTokens(row, hat, {{ShowsCode() || event.kind == "function" ? "fn" : "w", hatText, -1}}, event.id, {}, kEvents, true, false);
@@ -3337,14 +3488,9 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
         row->addWidget(new HandleDots(frame, look.handle));
         row->addSpacing(7);
     }
-    if (look.marker.isValid())
-    {
-        row->addWidget(new Swatch(frame, look.marker, look.glyph ? 14 : 8,
-            look.glyph ? QString::fromLatin1(kGlyphs[category]) : QString()));
-        row->addSpacing(7);
-    }
-    AddIcon(row, frame, BlockIcons::ForBlock(block.templateId, BlockIcons::FirstChoice(block.words)),
-        look.text);
+    const auto* picture = BlockIcons::ForBlock(block.templateId, BlockIcons::FirstChoice(block.words));
+    AddMarker(row, frame, look, category, picture, ShowsCode());
+    AddIcon(row, frame, picture, PictureColor(look, picture, ShowsCode()));
     AddTokens(row, frame, ShowsCode() ? block.tokens : block.words, block.id, block.inputs,
         category, false, true);
     frame->clicked = [this, id = block.id] { Select(id); };
