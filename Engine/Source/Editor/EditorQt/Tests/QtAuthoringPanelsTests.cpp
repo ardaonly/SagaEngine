@@ -2804,6 +2804,16 @@ TEST(QtAuthoringPanelsTests, StudioStacksThePropertiesUnderTheObjects)
     EXPECT_EQ(owner.dockWidgetArea(dock("saga.panel.code_box")), Qt::BottomDockWidgetArea);
 }
 
+/// Shows every category of the Kit's Library instead of its first page.
+void ShowWholeLibrary(QWidget* kit)
+{
+    auto* category = kit->findChild<QComboBox*>(QStringLiteral("SagaKitCategory"));
+    ASSERT_NE(category, nullptr);
+    const int everything = category->findData(QString());
+    ASSERT_GE(everything, 0);
+    category->setCurrentIndex(everything);
+}
+
 TEST(QtAuthoringPanelsTests, TheKitFitsAColumnBesideTheScene)
 {
     (void)Application();
@@ -2818,6 +2828,7 @@ TEST(QtAuthoringPanelsTests, TheKitFitsAColumnBesideTheScene)
     kit.SetSagaAssetsFolder(fs::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor" / "SagaAssets");
     kit.OnInit();
     auto* widget = kit.Widget();
+    ShowWholeLibrary(widget);
     auto* sections = widget->findChild<QTabBar*>(QStringLiteral("SagaKitSections"));
     auto* search = widget->findChild<QLineEdit*>(QStringLiteral("SagaKitSearch"));
     auto* packages = widget->findChild<QToolButton*>(QStringLiteral("SagaKitPackages"));
@@ -2833,7 +2844,8 @@ TEST(QtAuthoringPanelsTests, TheKitFitsAColumnBesideTheScene)
     EXPECT_FALSE(caption->isVisible()) << "the sections already say what they hold";
     auto* cards = widget->findChild<QListWidget*>(QStringLiteral("SagaKitCards"));
     ASSERT_NE(cards, nullptr);
-    EXPECT_GE(cards->viewport()->width(), 3 * cards->gridSize().width()) << "three cards to a row";
+    EXPECT_GE(cards->viewport()->width(), 3 * SagaEditor::KitCardDelegate::CompactCardSize().width())
+        << "three cards to a row";
     QString cubeTag, playerTag;
     for (int row = 0; row < cards->count(); ++row)
     {
@@ -3513,7 +3525,7 @@ TEST(QtAuthoringPanelsTests, KitPlacesPearlAsReusableUndoableGeometry)
     auto* notice = kit.Widget()->findChild<QLabel*>("SagaKitNotice");
     ASSERT_TRUE(cards && tabs && preview && add && notice);
     EXPECT_TRUE(preview->isHidden());
-    tabs->setCurrentIndex(1);
+    ShowWholeLibrary(kit.Widget());
     const auto pearl = cards->findItems(QStringLiteral("Pearl"), Qt::MatchExactly);
     ASSERT_EQ(pearl.size(), 1);
     cards->setCurrentItem(pearl.front());
@@ -3600,7 +3612,7 @@ TEST(QtAuthoringPanelsTests, KitAssetPreviewGivesTheSelectedObjectAModelsLook)
     auto* notice = widget->findChild<QLabel*>("SagaKitNotice");
     ASSERT_TRUE(cards && tabs && preview && title && kind && credit && addNew && replace && replaceText && place &&
                 notice);
-    tabs->setCurrentIndex(1);
+    ShowWholeLibrary(widget);
     const auto barrel = cards->findItems(QStringLiteral("Barrel"), Qt::MatchExactly);
     ASSERT_EQ(barrel.size(), 1);
     cards->setCurrentItem(barrel.front());
@@ -3641,8 +3653,8 @@ TEST(QtAuthoringPanelsTests, KitAssetPreviewGivesTheSelectedObjectAModelsLook)
     selection.ClearSelection();
     EXPECT_FALSE(replace->isEnabled());
     EXPECT_TRUE(addNew->isChecked()) << "with no object to change, the choice goes back to a new one";
-    tabs->setCurrentIndex(0);
-    EXPECT_TRUE(preview->isHidden());
+    tabs->setCurrentIndex(1);
+    EXPECT_TRUE(preview->isHidden()) << "My Kit does not hold the model";
     kit.OnShutdown();
 }
 
@@ -3776,9 +3788,10 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     ASSERT_NE(save, nullptr);
     ASSERT_NE(notice, nullptr);
     ASSERT_EQ(sections->count(), 3);
-    EXPECT_EQ(sections->tabText(0), QStringLiteral("Kit"));
-    EXPECT_EQ(sections->tabText(1), QStringLiteral("Assets"));
-    EXPECT_EQ(sections->tabText(2), QStringLiteral("My Kit"));
+    EXPECT_EQ(sections->tabText(0), QStringLiteral("Library"));
+    EXPECT_EQ(sections->tabText(1), QStringLiteral("My Kit"));
+    EXPECT_EQ(sections->tabText(2), QStringLiteral("Recent"));
+    ShowWholeLibrary(kit.Widget());
 
     // Saga: a double-click on a card adds the part as one undoable step
     // and selects it.
@@ -3803,8 +3816,7 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     search->clear();
 
     // Assets: a double-click copies the art into the project with its credit.
-    sections->setCurrentIndex(1);
-    EXPECT_FALSE(save->isVisibleTo(kit.Widget())) << "assets are copied, not saved";
+    EXPECT_FALSE(save->isVisibleTo(kit.Widget())) << "saving belongs to My Kit";
     search->setText(QStringLiteral("pearl"));
     const auto pearl = cards->findItems(QStringLiteral("Pearl"), Qt::MatchExactly);
     ASSERT_EQ(pearl.size(), 1);
@@ -3814,27 +3826,33 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     EXPECT_TRUE(notice->text().contains(QStringLiteral("CC BY 4.0")));
     search->clear();
 
-    // My Kit: the selected object is saved and listed in every project.
+    // Recent: what was added lately, newest first, in every project.
     sections->setCurrentIndex(2);
+    ASSERT_GE(cards->count(), 2);
+    EXPECT_EQ(cards->item(0)->text(), QStringLiteral("Pearl"));
+    EXPECT_EQ(cards->item(1)->text(), QStringLiteral("Coin"));
+
+    // My Kit: the selected object is saved and listed in every project.
+    sections->setCurrentIndex(1);
     EXPECT_FALSE(save->isEnabled()) << "nothing is selected";
     selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
     EXPECT_TRUE(save->isEnabled());
     save->click();
-    EXPECT_EQ(sections->currentIndex(), 2);
+    EXPECT_EQ(sections->currentIndex(), 1);
     EXPECT_EQ(cards->findItems(QStringLiteral("Door"), Qt::MatchExactly).size(), 1);
     save->click();
     EXPECT_EQ(cards->findItems(QStringLiteral("Door 2"), Qt::MatchExactly).size(), 1)
         << "a second save keeps the first";
 
     // With the objects tab, the scene's objects are the strip's first tab, so Objects,
-    // Kit, Assets and My Kit are one row. The Kit stays the tab shown.
+    // Library, My Kit and Recent are one row. The Library stays the tab shown.
     sections->setCurrentIndex(0);
     search->clear();
     kit.SetObjectsTab(true);
     EXPECT_TRUE(kit.ObjectsTab());
     ASSERT_EQ(sections->count(), 4);
     EXPECT_EQ(sections->tabText(0), QStringLiteral("Objects"));
-    EXPECT_EQ(sections->tabText(sections->currentIndex()), QStringLiteral("Kit"));
+    EXPECT_EQ(sections->tabText(sections->currentIndex()), QStringLiteral("Library"));
     auto* objects = kit.Widget()->findChild<QListWidget*>("SagaHierarchyCards");
     auto* duplicate = kit.Widget()->findChild<QToolButton*>("SagaHierarchyStripDuplicate");
     ASSERT_NE(objects, nullptr);
@@ -3854,7 +3872,7 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     EXPECT_TRUE(root.front()->isHidden()) << "Find in scene narrows the objects";
     sections->setCurrentIndex(1);
     EXPECT_TRUE(search->text().isEmpty()) << "each tab keeps its own search";
-    EXPECT_EQ(search->placeholderText(), QStringLiteral("Search the Kit"));
+    EXPECT_EQ(search->placeholderText(), QStringLiteral("Search the Library"));
     sections->setCurrentIndex(0);
     EXPECT_EQ(search->text(), QStringLiteral("door"));
     // Choosing a card chooses the object; Duplicate copies it in one step.
@@ -3868,10 +3886,101 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     EXPECT_EQ(scene->Entities().size(), before);
     kit.SetObjectsTab(false);
     ASSERT_EQ(sections->count(), 3);
-    EXPECT_EQ(sections->tabText(sections->currentIndex()), QStringLiteral("Kit"));
+    EXPECT_EQ(sections->tabText(sections->currentIndex()), QStringLiteral("Library"));
 
     kit.OnShutdown();
     fs::remove_all(backpack);
+}
+
+TEST(QtAuthoringPanelsTests, TheKitsLibraryShowsShelvesFavoritesFiltersAndWhatFitsTheScene)
+{
+    (void)Application();
+    Fixture fixture;
+    const auto backpack = fixture.root / "Backpack";
+    // A favorite starred in another project.
+    fs::create_directories(backpack / ".toolbox");
+    Write(backpack / ".toolbox" / "history.json", R"({"schemaVersion":1,"recent":[],"favorites":["saga/lava"]})");
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::KitPanel kit;
+    kit.SetDocumentWorkspace(&fixture.workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.SetBackpackFolder(backpack);
+    kit.SetSagaAssetsFolder(fs::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor" / "SagaAssets");
+    kit.OnInit();
+    auto* widget = kit.Widget();
+    auto* cards = widget->findChild<QListWidget*>(QStringLiteral("SagaKitCards"));
+    auto* category = widget->findChild<QComboBox*>(QStringLiteral("SagaKitCategory"));
+    auto* filter = widget->findChild<QToolButton*>(QStringLiteral("SagaKitFilter"));
+    auto* behaviorOnly = widget->findChild<QAction*>(QStringLiteral("SagaKitBehaviorOnly"));
+    auto* search = widget->findChild<QLineEdit*>(QStringLiteral("SagaKitSearch"));
+    auto* notice = widget->findChild<QLabel*>(QStringLiteral("SagaKitNotice"));
+    ASSERT_TRUE(cards && category && filter && behaviorOnly && search && notice);
+    const auto headings = [&]
+    {
+        QStringList names;
+        for (int row = 0; row < cards->count(); ++row)
+            if (cards->item(row)->data(SagaEditor::kKitCardHeaderRole).toBool()) names << cards->item(row)->text();
+        return names;
+    };
+    const auto named = [&](const char* text)
+    {
+        QList<QListWidgetItem*> found;
+        for (auto* item : cards->findItems(QString::fromLatin1(text), Qt::MatchExactly))
+            if (!item->data(SagaEditor::kKitCardHeaderRole).toBool()) found << item;
+        return found;
+    };
+
+    // The first page: favorites first, then shelves for making a game.
+    EXPECT_EQ(category->currentData().toString(), QStringLiteral("home"));
+    ASSERT_FALSE(headings().isEmpty());
+    EXPECT_EQ(headings().front(), QStringLiteral("Favorites"));
+    EXPECT_TRUE(headings().contains(QStringLiteral("Start a game")));
+    EXPECT_TRUE(headings().contains(QStringLiteral("Things to collect")));
+    const auto lava = named("Lava");
+    ASSERT_FALSE(lava.isEmpty());
+    EXPECT_TRUE(lava.front()->data(SagaEditor::kKitCardFavoriteRole).toBool());
+    EXPECT_FALSE(cards->item(0)->flags().testFlag(Qt::ItemIsSelectable)) << "a heading is not a card";
+
+    // A subcategory shows only its own cards, under its heading.
+    const int pickups = category->findData(QStringLiteral("gameplay/pickups"));
+    ASSERT_GE(pickups, 0);
+    category->setCurrentIndex(pickups);
+    EXPECT_EQ(headings(), QStringList{QStringLiteral("Pickups")});
+    EXPECT_EQ(named("Coin").size(), 1);
+    EXPECT_EQ(cards->count(), 2);
+
+    // Everything, one shelf for each category, then only parts that run C#.
+    ShowWholeLibrary(widget);
+    EXPECT_TRUE(headings().contains(QStringLiteral("Gameplay")));
+    EXPECT_TRUE(headings().contains(QStringLiteral("Models")));
+    EXPECT_EQ(named("Barrel").size(), 1);
+    behaviorOnly->setChecked(true);
+    EXPECT_TRUE(named("Barrel").isEmpty());
+    EXPECT_TRUE(named("Cube").isEmpty());
+    EXPECT_EQ(named("Coin").size(), 1);
+    EXPECT_EQ(filter->text(), QStringLiteral("Filter (1)"));
+    behaviorOnly->setChecked(false);
+
+    // A 2D scene shows pictures, not 3D-only models.
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::TwoD));
+    QApplication::processEvents();
+    EXPECT_TRUE(named("Barrel").isEmpty()) << "a model without 2D looks";
+    EXPECT_EQ(named("Hills").size(), 1);
+    EXPECT_EQ(named("Coin").size(), 1) << "parts work in both";
+
+    // Search reaches every category; nothing found says what to try.
+    search->setText(QStringLiteral("rabbit"));
+    EXPECT_EQ(named("Pearl").size(), 1);
+    search->setText(QStringLiteral("zzzz nothing"));
+    EXPECT_EQ(cards->count(), 0);
+    EXPECT_TRUE(notice->text().contains(QStringLiteral("Nothing in the Library matches")));
+    search->clear();
+    EXPECT_FALSE(notice->isVisibleTo(widget)) << "the note goes with the empty list";
+    kit.OnShutdown();
 }
 
 TEST(QtAuthoringPanelsTests, ProblemsReportedFromAnotherThreadReachTheListOnItsOwnThread)
@@ -4219,8 +4328,8 @@ TEST(QtAuthoringPanelsTests, TheKitsTilesTabPaintsWithTheTileClickedInA2DScene)
     QApplication::processEvents();
     const auto names = tabNames();
     ASSERT_TRUE(names.contains(QStringLiteral("Tiles"))) << names.join(", ").toStdString();
-    EXPECT_EQ(names.indexOf(QStringLiteral("Tiles")), names.indexOf(QStringLiteral("Kit")) + 1)
-        << "Kit, Tiles, Assets, as in the design";
+    EXPECT_EQ(names.indexOf(QStringLiteral("Tiles")), names.indexOf(QStringLiteral("Library")) + 1)
+        << "Library, Tiles, My Kit";
     tabs->setCurrentIndex(names.indexOf(QStringLiteral("Tiles")));
     QStringList shown;
     for (int row = 0; row < cards->count(); ++row) shown << cards->item(row)->text();

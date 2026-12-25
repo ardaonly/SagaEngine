@@ -18,8 +18,9 @@ Every file's SHA-256 is recorded in `catalog.json`.
 
 ## Place a 3D model
 
-Open a 3D scene, choose **Kit → Assets** and select a model such as
-Pearl. Its preview shows beside the cards, with its source and credit.
+Open a 3D scene, choose **Kit → Library**, pick **Characters** (or search
+for it) and select a model such as Pearl. Its preview shows beside the
+cards, with its source and credit.
 Under **Use this model**, keep **Add a new object** and click
 **Place Pearl**. The model appears selected at the origin. Move it with
 the gizmo and save the scene. Double-click still copies the original

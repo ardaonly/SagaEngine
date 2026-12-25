@@ -12,6 +12,14 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- The Kit's Library: Saga's ready-made parts and the Saga Assets in one
+  list, sorted into Gameplay, Basics, Models, Characters and Images with
+  their subcategories. It opens on a first page with your favorites, what you
+  used lately and shelves such as "Start a game" and "Build an obstacle
+  course". Search looks through every category; Filter keeps parts with a
+  behavior, what fits the open 2D or 3D scene, your favorites or one theme;
+  Sort orders by name or by recent use. Right-click a card to add it to your
+  favorites. The Recent tab lists what you added lately, in every project.
 - Several scenes in one project. **+ Scene** above your objects (or File >
   New 2D Scene / New 3D Scene) names and adds a scene and opens it, and the
   scene picker beside it switches between them. Play starts in the scene you

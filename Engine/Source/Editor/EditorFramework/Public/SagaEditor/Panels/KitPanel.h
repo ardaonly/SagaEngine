@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file KitPanel.h
-/// @brief The Kit: ready-made parts to drop into the scene (Kit), ready-made
-///        art to copy into the project (Saga Assets) and the creator's own
-///        saved parts (My Kit), as cards with a search box.
+/// @brief The Kit: everything Saga brings in one Library (parts with their
+///        behavior, models, characters and pictures, by category, with
+///        search, filters and favorites), the creator's own saved parts (My
+///        Kit) and what they used lately (Recent), as cards.
 ///
 /// Qt-free header. All widget internals live in the Impl (KitPanel.cpp).
 
@@ -74,6 +75,10 @@ public:
 
     /// Where My Kit keeps saved parts. Defaults to DefaultBackpackFolder().
     void SetBackpackFolder(const std::filesystem::path& folder);
+    /// Where the Toolbox keeps favorites and Recent, for every project.
+    /// Defaults to DefaultToolboxFolder() next to the default My Kit, and to
+    /// a .toolbox folder inside any other My Kit folder.
+    void SetToolboxFolder(const std::filesystem::path& folder);
     /// Where the Saga Assets catalog is. Defaults to the editor's content
     /// folder (content/editor/sagaassets).
     void SetSagaAssetsFolder(const std::filesystem::path& folder);

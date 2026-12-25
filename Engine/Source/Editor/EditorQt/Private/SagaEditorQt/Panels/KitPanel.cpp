@@ -8,6 +8,7 @@
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Kit/SagaAssets.h"
+#include "SagaEditor/Kit/Toolbox.h"
 #include "SagaEditor/Panels/HierarchyPanel.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
@@ -22,6 +23,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QAction>
+#include <QActionGroup>
 #include <QButtonGroup>
 #include <QBuffer>
 #include <QByteArray>
@@ -64,8 +66,8 @@ namespace
 /// the Objects tab can come and go in front of them.
 enum Section : int
 {
-    kSagaTab = 0,
-    kAssetsTab = 1,
+    kLibraryTab = 0, ///< Everything Saga brings, by category.
+    kRecentTab = 1,  ///< What was added lately, in any project.
     kMineTab = 2,
     kObjectsTab = 3,
     kTilesTab = 4, ///< Shown in a 2D scene, after the Kit tab.
@@ -271,6 +273,14 @@ struct KitPanel::Impl
     QLineEdit* search = nullptr;
     QTabBar* sections = nullptr;
     QComboBox* category = nullptr;
+    QToolButton* filter = nullptr;
+    QToolButton* sorting = nullptr;
+    QAction* behaviorOnly = nullptr;
+    QAction* fitsScene = nullptr;
+    QAction* favoritesOnly = nullptr;
+    QActionGroup* themes = nullptr;
+    QMenu* themeMenu = nullptr;
+    QActionGroup* sortOrders = nullptr;
     QListWidget* cards = nullptr;
     KitCardDelegate* cardDelegate = nullptr;
     QLabel* notice = nullptr;
@@ -309,7 +319,7 @@ struct KitPanel::Impl
     QPointer<QWidget> objectsPage;
     /// What was typed in the search box on each tab.
     std::map<int, QString> searchTexts;
-    int shownSection = kSagaTab;
+    int shownSection = kLibraryTab;
 
     EditorDocumentWorkspace* workspace = nullptr;
     UndoRedoStack* journal = nullptr;
@@ -327,6 +337,12 @@ struct KitPanel::Impl
     std::string assetsProblem;
     bool assetsLoaded = false;
     std::map<std::string, QIcon> pictures; ///< Asset card pictures, by item id.
+    /// The library: Saga's parts, the Saga Assets and My Kit, as one list.
+    std::vector<ToolboxEntry> entries;
+    std::optional<std::filesystem::path> toolboxFolder;
+    ToolboxHistory history{DefaultToolboxFolder()};
+    bool emptyNotice = false; ///< The notice says that nothing is shown.
+    std::optional<bool> shownDimension; ///< Whether the scene the cards were made for is 2D.
 
     Impl()
     {
@@ -353,9 +369,11 @@ struct KitPanel::Impl
             sections->setTabData(index, static_cast<int>(section));
             sections->setTabToolTip(index, QString::fromLatin1(tip));
         };
-        addSection(kSagaTab, "Kit", "Ready-made parts with their behavior. Double-click to add one.");
-        addSection(kAssetsTab, "Assets", "Characters, props, models and backdrops to copy into your project.");
+        addSection(kLibraryTab, "Library",
+                   "Everything Saga brings: parts with their behavior, models, characters and pictures. "
+                   "Click a part to place it, double-click to add it.");
         addSection(kMineTab, "My Kit", "Parts you saved. They are here in every project.");
+        addSection(kRecentTab, "Recent", "What you added lately, in any project.");
         top->addWidget(sections);
         divider = new QFrame(widget);
         SetStyleRole(divider, "kitDivider");
@@ -368,8 +386,57 @@ struct KitPanel::Impl
         top->addStretch(1);
         category = new QComboBox(widget);
         category->setObjectName("SagaKitCategory");
-        category->setToolTip("Show one kind of asset");
+        category->setToolTip("Show one category, or the Library's first page");
+        category->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        category->setMinimumContentsLength(12);
         top->addWidget(category);
+        filter = new QToolButton(widget);
+        filter->setObjectName("SagaKitFilter");
+        filter->setText("Filter");
+        filter->setToolTip("Keep only some of the Library: parts with a behavior, what fits this scene, "
+                           "your favorites or one theme");
+        filter->setPopupMode(QToolButton::InstantPopup);
+        auto* filters = new QMenu(filter);
+        filters->setObjectName("SagaKitFilterMenu");
+        fitsScene = filters->addAction("Only what fits this scene");
+        fitsScene->setObjectName("SagaKitFitsScene");
+        fitsScene->setCheckable(true);
+        fitsScene->setChecked(true);
+        fitsScene->setToolTip("A 3D scene shows models, a 2D scene shows pictures");
+        behaviorOnly = filters->addAction("Only parts with a behavior");
+        behaviorOnly->setObjectName("SagaKitBehaviorOnly");
+        behaviorOnly->setCheckable(true);
+        favoritesOnly = filters->addAction("Only my favorites");
+        favoritesOnly->setObjectName("SagaKitFavoritesOnly");
+        favoritesOnly->setCheckable(true);
+        filters->addSeparator();
+        themeMenu = filters->addMenu("Theme");
+        themeMenu->setObjectName("SagaKitThemeMenu");
+        themes = new QActionGroup(themeMenu);
+        themes->setExclusive(true);
+        filter->setMenu(filters);
+        top->addWidget(filter);
+        sorting = new QToolButton(widget);
+        sorting->setObjectName("SagaKitSort");
+        sorting->setText("Sort");
+        sorting->setToolTip("The order of the cards");
+        sorting->setPopupMode(QToolButton::InstantPopup);
+        auto* sorts = new QMenu(sorting);
+        sorts->setObjectName("SagaKitSortMenu");
+        sortOrders = new QActionGroup(sorts);
+        sortOrders->setExclusive(true);
+        for (const auto& [title, order] : {std::pair{"Recommended", ToolboxSort::Recommended},
+                                           std::pair{"Name, A to Z", ToolboxSort::Name},
+                                           std::pair{"Used lately first", ToolboxSort::RecentlyUsed}})
+        {
+            auto* action = sorts->addAction(QString::fromLatin1(title));
+            action->setCheckable(true);
+            action->setData(static_cast<int>(order));
+            action->setChecked(order == ToolboxSort::Recommended);
+            sortOrders->addAction(action);
+        }
+        sorting->setMenu(sorts);
+        top->addWidget(sorting);
         save = new QToolButton(widget);
         save->setObjectName("SagaKitSave");
         save->setText("Save selected to My Kit");
@@ -381,7 +448,7 @@ struct KitPanel::Impl
         top->addWidget(save);
         search = new QLineEdit(widget);
         search->setObjectName("SagaKitSearch");
-        search->setPlaceholderText("Search the Kit");
+        search->setPlaceholderText("Search the Library");
         search->setClearButtonEnabled(true);
         search->setMinimumWidth(160);
         search->setMaximumWidth(220);
@@ -403,6 +470,10 @@ struct KitPanel::Impl
         auto* findRow = new QHBoxLayout();
         findRow->setSpacing(8);
         layout->addLayout(findRow);
+        // ... and the category, Filter and Sort a row under the search.
+        auto* browseRow = new QHBoxLayout();
+        browseRow->setSpacing(8);
+        layout->addLayout(browseRow);
 
         pages = new QStackedWidget(widget);
         pages->setObjectName("SagaKitPages");
@@ -411,11 +482,12 @@ struct KitPanel::Impl
         cards->setViewMode(QListWidget::IconMode);
         cardDelegate = new KitCardDelegate(cards);
         cards->setItemDelegate(cardDelegate);
-        cards->setGridSize(KitCardDelegate::CardSize());
+        // Cards and shelf headings differ in size, so the cards take the
+        // delegate's sizes and no grid.
         cards->setIconSize(QSize(36, 36));
         cards->setResizeMode(QListWidget::Adjust);
         cards->setMovement(QListWidget::Static);
-        cards->setUniformItemSizes(true);
+        cards->setSpacing(0);
         cards->setMouseTracking(true);
         cards->setFrameShape(QFrame::NoFrame);
         cards->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -437,19 +509,21 @@ struct KitPanel::Impl
         // the preview stands under the cards, one part above the next, so
         // the Kit fits beside the scene, as in the editor design.
         widget->installEventFilter(new KitShapeWatcher(widget,
-            [this, top, findRow, body, parts](bool tall)
+            [this, top, findRow, browseRow, body, parts](bool tall)
             {
                 // Three narrow cards to a row in the column, the wide ones in the strip.
                 cardDelegate->SetCompact(tall);
-                cards->setGridSize(tall ? KitCardDelegate::CompactCardSize() : KitCardDelegate::CardSize());
+                cards->doItemsLayout();
                 body->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
                 parts->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-                QBoxLayout* row = tall ? findRow : top;
-                for (QWidget* item : std::initializer_list<QWidget*>{category, save, search, packages})
+                for (QWidget* item : std::initializer_list<QWidget*>{category, filter, sorting, save, search, packages})
                 {
                     top->removeWidget(item);
                     findRow->removeWidget(item);
-                    row->addWidget(item, item == search ? 1 : 0);
+                    browseRow->removeWidget(item);
+                    const bool browsing = item == category || item == filter || item == sorting;
+                    QBoxLayout* row = !tall ? top : browsing ? browseRow : findRow;
+                    row->addWidget(item, item == search || (tall && item == category) ? 1 : 0);
                 }
                 search->setMaximumWidth(tall ? QWIDGETSIZE_MAX : 220);
                 column = tall;
@@ -472,6 +546,10 @@ struct KitPanel::Impl
         QObject::connect(search, &QLineEdit::textChanged, [this] { Populate(); });
         QObject::connect(sections, &QTabBar::currentChanged, [this] { SwitchSection(); });
         QObject::connect(category, &QComboBox::currentIndexChanged, [this] { Populate(); });
+        for (QAction* action : {fitsScene, behaviorOnly, favoritesOnly})
+            QObject::connect(action, &QAction::toggled, [this] { Populate(); });
+        QObject::connect(themes, &QActionGroup::triggered, [this] { Populate(); });
+        QObject::connect(sortOrders, &QActionGroup::triggered, [this] { Populate(); });
         QObject::connect(cards, &QListWidget::itemActivated,
                          [this](QListWidgetItem* item) { Use(item->data(kKeyRole).toString().toStdString()); });
         QObject::connect(cards, &QListWidget::itemClicked,
@@ -722,6 +800,7 @@ struct KitPanel::Impl
         }
         const auto placed = ReplaceSagaModelAppearance(*workspace, *journal, *Assets(), *item,
                                                        target->entityId, DecodeModelPng);
+        if (placed.entityId) Used("asset/" + item->id);
         ShowNotice(placed.entityId ? placed.note : placed.failure);
     }
 
@@ -730,7 +809,7 @@ struct KitPanel::Impl
     [[nodiscard]] int Current() const
     {
         const int index = sections->currentIndex();
-        return index < 0 ? kSagaTab : sections->tabData(index).toInt();
+        return index < 0 ? kLibraryTab : sections->tabData(index).toInt();
     }
 
     void Show(Section section)
@@ -778,7 +857,7 @@ struct KitPanel::Impl
         }
         else
         {
-            if (Current() == kObjectsTab) Show(kSagaTab);
+            if (Current() == kObjectsTab) Show(kLibraryTab);
             const QSignalBlocker blocker(sections);
             sections->removeTab(0);
         }
@@ -794,7 +873,7 @@ struct KitPanel::Impl
         for (int index = 0; index < sections->count(); ++index)
         {
             if (sections->tabData(index).toInt() == kTilesTab) at = index;
-            if (sections->tabData(index).toInt() == kSagaTab) kit = index;
+            if (sections->tabData(index).toInt() == kLibraryTab) kit = index;
         }
         if (on == (at >= 0)) return;
         if (on)
@@ -807,7 +886,7 @@ struct KitPanel::Impl
         else
         {
             // Leaving the tab shows the Kit; the tab shown otherwise stays as it is.
-            if (Current() == kTilesTab) Show(kSagaTab);
+            if (Current() == kTilesTab) Show(kLibraryTab);
             const QSignalBlocker blocker(sections);
             sections->removeTab(at);
             chosenTile.clear();
@@ -817,8 +896,13 @@ struct KitPanel::Impl
     void WorkspaceChanged()
     {
         SyncTilesTab();
+        // The Library shows what fits the scene, so a scene that turns 2D or
+        // 3D, or another scene, changes the cards.
+        const auto dimension = SceneIsTwoDimensional();
+        const bool otherKind = dimension != shownDimension;
+        shownDimension = dimension;
         // The tiles follow the scene's tilemap, so a new tile shows at once.
-        if (Current() == kTilesTab) Populate();
+        if (Current() == kTilesTab || (otherKind && Current() == kLibraryTab)) Populate();
         else UpdateSave();
     }
 
@@ -876,13 +960,7 @@ struct KitPanel::Impl
             const auto folder = assetsFolder ? *assetsFolder : EditorSagaAssetsFolder();
             assets = folder.empty() ? std::nullopt : LoadSagaAssetCatalog(folder, &assetsProblem);
             if (folder.empty()) assetsProblem = "Saga Assets were not found next to the editor.";
-            category->blockSignals(true);
-            category->clear();
-            category->addItem("All kinds", QString());
-            if (assets)
-                for (const auto& group : assets->categories)
-                    category->addItem(Q(group.title), Q(group.id));
-            category->blockSignals(false);
+            RebuildEntries();
         }
         return assets ? &*assets : nullptr;
     }
@@ -893,6 +971,73 @@ struct KitPanel::Impl
         backpack = LoadBackpack(backpackFolder, &problems);
         if (!problems.empty())
             ShowNotice("Some saved parts could not be read: " + problems.front());
+        RebuildEntries();
+    }
+
+    /// The library follows the parts, the catalog and My Kit; the
+    /// category list shows the categories that hold something.
+    void RebuildEntries()
+    {
+        entries = BuildToolboxEntries(sagaItems, assets ? &*assets : nullptr, backpack);
+        // The Library opens on its first page; later it keeps the category shown.
+        const QString chosen = category->count() > 0 ? category->currentData().toString() : QStringLiteral("home");
+        const QSignalBlocker blocker(category);
+        category->clear();
+        category->addItem("Home", QStringLiteral("home"));
+        category->addItem("Everything", QString());
+        for (const auto& group : ToolboxCategories())
+        {
+            if (group.id == "my-kit") continue;
+            std::set<std::string> held;
+            bool any = false;
+            for (const auto& entry : entries)
+                if (entry.category == group.id)
+                {
+                    any = true;
+                    held.insert(entry.subcategory);
+                }
+            if (!any) continue;
+            category->addItem(Q(group.title), Q(group.id));
+            for (const auto& sub : group.subcategories)
+                if (held.contains(sub.id))
+                    category->addItem(QStringLiteral("    ") + Q(sub.title), Q(group.id + "/" + sub.id));
+        }
+        const int again = category->findData(chosen);
+        category->setCurrentIndex(again >= 0 ? again : 0);
+
+        const QString theme = themes->checkedAction() ? themes->checkedAction()->data().toString() : QString();
+        themeMenu->clear(); // its actions go, and leave the group with them
+        const auto addTheme = [this, &theme](const QString& title, const QString& id)
+        {
+            auto* action = themeMenu->addAction(title);
+            action->setCheckable(true);
+            action->setData(id);
+            action->setChecked(id == theme);
+            themes->addAction(action);
+        };
+        addTheme("Any theme", QString());
+        for (const auto& group : ToolboxThemes(entries)) addTheme(Q(group.title), Q(group.id));
+        if (!themes->checkedAction()) themes->actions().front()->setChecked(true);
+    }
+
+    [[nodiscard]] std::filesystem::path HistoryFolder() const
+    {
+        // Favorites and Recent live next to My Kit's folder; a My Kit kept
+        // elsewhere keeps them in a folder of its own inside it.
+        if (toolboxFolder) return *toolboxFolder;
+        return backpackFolder == DefaultBackpackFolder() ? DefaultToolboxFolder() : backpackFolder / ".toolbox";
+    }
+
+    void ReloadHistory()
+    {
+        history = ToolboxHistory(HistoryFolder());
+        history.Load();
+    }
+
+    /// The card was used: it goes first in Recent, in every project.
+    void Used(const std::string& key)
+    {
+        history.Use(key);
     }
 
     const KitItem* FindPart(const std::string& key) const
@@ -943,25 +1088,141 @@ struct KitPanel::Impl
         card->setData(kKeyRole, Q(key));
         card->setData(kKitCardTaglineRole, Q(tagline));
         card->setData(kKitCardTagRole, tag);
-        card->setToolTip(tip);
+        card->setData(kKitCardFavoriteRole, history.IsFavorite(key));
+        card->setToolTip(history.IsFavorite(key) ? tip + "<br><i>One of your favorites.</i>" : tip);
         card->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
     }
 
-    void AddParts(const std::vector<KitItem>& parts, const QString& text)
+    /// A shelf's heading, in front of its cards. It is not a card: it can
+    /// not be chosen and has no key.
+    void AddHeader(const std::string& title, std::size_t count)
     {
-        for (const auto& part : parts)
+        auto* header = new QListWidgetItem(Q(title), cards);
+        header->setData(kKitCardHeaderRole, true);
+        header->setData(kKitCardCountRole, static_cast<int>(count));
+        header->setFlags(Qt::ItemIsEnabled);
+    }
+
+    void AddPartCard(const KitItem& part)
+    {
+        QString tip = "<b>" + Q(part.displayName).toHtmlEscaped() + "</b>";
+        if (!part.tagline.empty()) tip += "<br>" + Q(part.tagline).toHtmlEscaped();
+        if (!part.description.empty()) tip += "<br>" + Q(part.description).toHtmlEscaped();
+        if (part.objects.size() > 1) tip += "<br>" + QString::number(part.objects.size()) + " objects";
+        if (!part.scripts.empty())
+            tip += "<br>Comes with " + QString::number(part.scripts.size()) +
+                   (part.scripts.size() == 1 ? " C# file" : " C# files") + " that you can read and change.";
+        tip += "<br><i>Click, then click in the scene to place it. Double-click adds it at once.</i>";
+        AddCard(MakeEditorIcon(IconForPart(part), EditorIconSurface::Theme, EditorIconColor::Category, 48),
+                part.displayName, part.key, tip, part.tagline, PartTag(part));
+    }
+
+    void AddAssetCard(const SagaAssetCatalog& catalog, const SagaAssetItem& item)
+    {
+        const auto* source = catalog.Source(item.source);
+        QString tip = "<b>" + Q(item.title).toHtmlEscaped() + "</b><br>" +
+            Q(catalog.CategoryTitle(item.category)).toHtmlEscaped();
+        QStringList parts;
+        if (!item.models.empty()) parts << "3D model";
+        if (!item.costumes.empty())
+            parts << (item.costumes.size() == 1 ? QString("2D picture")
+                                                : QString::number(item.costumes.size()) + " 2D looks");
+        if (!item.clips.empty()) parts << QString::number(item.clips.size()) + " animations";
+        tip += " · " + parts.join(", ");
+        if (source) tip += "<br>" + Q(source->title).toHtmlEscaped() + ", " + Q(source->license);
+        if (!item.models.empty()) tip += "<br>Select it to see how to use the model in a 3D scene.";
+        tip += "<br><i>Double-click to copy it into your project.</i>";
+        AddCard(Picture(catalog, item), item.title, "asset/" + item.id, tip,
+                parts.isEmpty() ? std::string{} : parts.front().toStdString(),
+                item.models.empty() ? QStringLiteral("PICTURE") : QStringLiteral("MODEL"));
+    }
+
+    void AddEntryCard(const ToolboxEntry& entry)
+    {
+        if (entry.kind == ToolboxKind::Model || entry.kind == ToolboxKind::Picture)
         {
-            if (!text.isEmpty() && !Q(part.displayName).contains(text, Qt::CaseInsensitive) &&
-                !Q(part.description).contains(text, Qt::CaseInsensitive)) continue;
-            QString tip = "<b>" + Q(part.displayName).toHtmlEscaped() + "</b>";
-            if (!part.tagline.empty()) tip += "<br>" + Q(part.tagline).toHtmlEscaped();
-            if (!part.description.empty()) tip += "<br>" + Q(part.description).toHtmlEscaped();
-            if (part.objects.size() > 1) tip += "<br>" + QString::number(part.objects.size()) + " objects";
-            tip += "<br><i>Double-click to add it to the scene.</i>";
-            AddCard(MakeEditorIcon(IconForPart(part), EditorIconSurface::Theme,
-                                   EditorIconColor::Category, 48),
-                    part.displayName, part.key, tip, part.tagline, PartTag(part));
+            const auto* catalog = Assets();
+            if (const auto* item = catalog ? catalog->Find(entry.key.substr(6)) : nullptr)
+                AddAssetCard(*catalog, *item);
+            return;
         }
+        if (const auto* part = FindPart(entry.key)) AddPartCard(*part);
+    }
+
+    /// "Nothing matches ..." in the notice, taken away with the next list.
+    void ShowEmpty(const std::string& text)
+    {
+        ShowNotice(text);
+        emptyNotice = true;
+    }
+
+    [[nodiscard]] std::optional<bool> SceneIsTwoDimensional() const
+    {
+        const auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+        if (!scene) return std::nullopt;
+        return scene->Dimension() == SceneDimension::TwoD;
+    }
+
+    void AddLibrary(const QString& text)
+    {
+        const QString choice = category->currentData().toString();
+        const auto twoD = fitsScene->isChecked() ? SceneIsTwoDimensional() : std::nullopt;
+        const QString theme = themes->checkedAction() ? themes->checkedAction()->data().toString() : QString();
+        const bool narrowed = behaviorOnly->isChecked() || favoritesOnly->isChecked() || !theme.isEmpty();
+        std::vector<ToolboxShelf> shelves;
+        if (choice == QLatin1String("home") && text.isEmpty() && !narrowed)
+            shelves = ToolboxHome(entries, &history, twoD);
+        else
+        {
+            ToolboxQuery query;
+            query.text = text.toStdString();
+            if (choice != QLatin1String("home"))
+            {
+                const auto parts = choice.split('/');
+                query.category = parts.value(0).toStdString();
+                query.subcategory = parts.value(1).toStdString();
+            }
+            query.theme = theme.toStdString();
+            query.behaviorOnly = behaviorOnly->isChecked();
+            query.favoritesOnly = favoritesOnly->isChecked();
+            query.fitsTwoDimensional = twoD;
+            if (sortOrders->checkedAction())
+                query.sort = static_cast<ToolboxSort>(sortOrders->checkedAction()->data().toInt());
+            shelves = SearchToolbox(entries, query, &history);
+        }
+        for (const auto& shelf : shelves)
+        {
+            AddHeader(shelf.title, shelf.entries.size());
+            for (const auto* entry : shelf.entries) AddEntryCard(*entry);
+        }
+        int active = (behaviorOnly->isChecked() ? 1 : 0) + (favoritesOnly->isChecked() ? 1 : 0) +
+                     (theme.isEmpty() ? 0 : 1);
+        filter->setText(active ? QStringLiteral("Filter (%1)").arg(active) : QStringLiteral("Filter"));
+        if (!shelves.empty()) return;
+        if (!text.isEmpty())
+            ShowEmpty("Nothing in the Library matches \"" + text.toStdString() +
+                      "\". Try fewer words, or choose Everything.");
+        else if (!Assets() && choice != QLatin1String("home"))
+            ShowEmpty(assetsProblem);
+        else
+            ShowEmpty("Nothing here fits these filters. Turn some of them off under Filter.");
+    }
+
+    void AddRecent(const QString& text)
+    {
+        std::size_t shown = 0;
+        for (const auto& key : history.Recent())
+        {
+            const auto* entry = FindToolboxEntry(entries, key);
+            if (!entry || !ToolboxMatches(*entry, text.toStdString())) continue;
+            AddEntryCard(*entry);
+            ++shown;
+        }
+        if (shown > 0) return;
+        if (text.isEmpty())
+            ShowEmpty("What you add from the Library and My Kit shows here, in every project.");
+        else
+            ShowEmpty("Nothing you used lately matches \"" + text.toStdString() + "\".");
     }
 
     void Populate()
@@ -973,10 +1234,21 @@ struct KitPanel::Impl
         divider->setVisible(!onObjects && !column);
         caption->setVisible(!onObjects && !column);
         packages->setVisible(!onObjects);
-        search->setPlaceholderText(onObjects ? "Find in scene" : "Search the Kit");
+        const bool library = tab == kLibraryTab;
+        category->setVisible(library);
+        filter->setVisible(library);
+        sorting->setVisible(library);
+        search->setPlaceholderText(onObjects ? "Find in scene" :
+                                   tab == kMineTab ? "Search My Kit" :
+                                   tab == kRecentTab ? "Search Recent" :
+                                   tab == kTilesTab ? "Search tiles" : "Search the Library");
+        if (emptyNotice)
+        {
+            ShowNotice({});
+            emptyNotice = false;
+        }
         if (onObjects)
         {
-            category->setVisible(false);
             ShowNotice({});
             objects->SetSearchText(search->text().trimmed().toStdString());
             pages->setCurrentWidget(objectsPage);
@@ -984,50 +1256,45 @@ struct KitPanel::Impl
             return;
         }
         pages->setCurrentWidget(cards);
-        cards->clear();
-        category->setVisible(tab == kAssetsTab);
-        caption->setText(tab == kSagaTab ? "Ready-to-use objects" :
+        // The chosen card stays chosen when the list is made again.
+        const QString chosen = cards->currentItem() ? cards->currentItem()->data(kKeyRole).toString() : QString();
+        {
+            const QSignalBlocker quiet(cards);
+            cards->clear();
+        }
+        (void)Assets(); // the library holds the catalog's items
+        caption->setText(tab == kLibraryTab ? "Parts, models and pictures" :
                          tab == kTilesTab ? "Paint the floor and walls" :
-                         tab == kAssetsTab ? "Models and pictures" : "Parts you saved");
+                         tab == kRecentTab ? "Used lately, in every project" : "Parts you saved");
         const QString text = search->text().trimmed();
-        if (tab == kSagaTab) AddParts(sagaItems, text);
-        else if (tab == kTilesTab) AddTiles(text);
+        if (tab == kTilesTab) AddTiles(text);
+        else if (tab == kRecentTab) AddRecent(text);
         else if (tab == kMineTab)
         {
-            AddParts(backpack, text);
+            for (const auto& entry : entries)
+                if (entry.kind == ToolboxKind::Saved && ToolboxMatches(entry, text.toStdString()))
+                    AddEntryCard(entry);
             if (backpack.empty() && text.isEmpty())
-                ShowNotice("Nothing saved yet. Select an object and press Save selected to My Kit.");
+                ShowEmpty("Nothing saved yet. Select an object and press Save selected to My Kit.");
+            else if (cards->count() == 0)
+                ShowEmpty("Nothing in My Kit matches \"" + text.toStdString() + "\".");
         }
-        else if (const auto* catalog = Assets())
-        {
-            const auto filter = category->currentData().toString().toStdString();
-            for (const auto* item : SearchSagaAssets(*catalog, text.toStdString(), filter))
-            {
-                const auto* source = catalog->Source(item->source);
-                QString tip = "<b>" + Q(item->title).toHtmlEscaped() + "</b><br>" +
-                    Q(catalog->CategoryTitle(item->category)).toHtmlEscaped();
-                QStringList parts;
-                if (!item->models.empty()) parts << "3D model";
-                if (!item->costumes.empty())
-                    parts << (item->costumes.size() == 1 ? QString("2D picture")
-                                                         : QString::number(item->costumes.size()) + " 2D looks");
-                if (!item->clips.empty()) parts << QString::number(item->clips.size()) + " animations";
-                tip += " · " + parts.join(", ");
-                if (source) tip += "<br>" + Q(source->title).toHtmlEscaped() + ", " + Q(source->license);
-                if (!item->models.empty())
-                    tip += "<br>Select it to see how to use the model in a 3D scene.";
-                tip += "<br><i>Double-click to copy it into your project.</i>";
-                AddCard(Picture(*catalog, *item), item->title, "asset/" + item->id, tip,
-                        parts.isEmpty() ? std::string{} : parts.front().toStdString());
-            }
-        }
-        else ShowNotice(assetsProblem);
+        else AddLibrary(text);
+        if (!chosen.isEmpty())
+            for (int row = 0; row < cards->count(); ++row)
+                if (cards->item(row)->data(kKeyRole).toString() == chosen)
+                {
+                    const QSignalBlocker quiet(cards);
+                    cards->setCurrentRow(row);
+                    break;
+                }
         UpdateSave();
     }
 
     const SagaAssetItem* CurrentModel() const
     {
-        if (Current() != kAssetsTab || !assets || !cards->currentItem()) return nullptr;
+        if (Current() == kObjectsTab || Current() == kTilesTab || !assets || !cards->currentItem())
+            return nullptr;
         const auto key = cards->currentItem()->data(kKeyRole).toString().toStdString();
         const auto* item = key.starts_with("asset/") ? assets->Find(key.substr(6)) : nullptr;
         return item && !item->models.empty() ? item : nullptr;
@@ -1036,7 +1303,7 @@ struct KitPanel::Impl
     void UpdateSave()
     {
         UpdatePreview();
-        const bool canSave = Current() != kAssetsTab && !SelectedEntity().empty();
+        const bool canSave = !SelectedEntity().empty();
         // Saving belongs to My Kit, where the saved parts show.
         save->setVisible(Current() == kMineTab);
         save->setEnabled(canSave);
@@ -1052,6 +1319,7 @@ struct KitPanel::Impl
 
     void Use(const std::string& key)
     {
+        if (key.empty()) return; // a shelf's heading
         if (key.rfind("tile/", 0) == 0) { ChooseTile(key); return; }
         StopPointing();
         if (key.rfind("asset/", 0) == 0) CopyAsset(key.substr(6), SagaAssetParts::All);
@@ -1061,6 +1329,7 @@ struct KitPanel::Impl
     /// One click on a part's card: place it by pointing in the scene.
     void Point(const std::string& key)
     {
+        if (key.empty()) return; // a shelf's heading
         if (key.rfind("tile/", 0) == 0) { ChooseTile(key); return; }
         if (!beginPointing || key.rfind("asset/", 0) == 0) return;
         const auto* part = FindPart(key);
@@ -1109,6 +1378,7 @@ struct KitPanel::Impl
             ShowNotice(placed.failure);
             return false;
         }
+        Used(key);
         if (selection && workspace->ActiveScene())
             selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
         if (!placed.note.empty()) ShowNotice(placed.note);
@@ -1130,6 +1400,7 @@ struct KitPanel::Impl
             ShowNotice(placed.failure);
             return;
         }
+        Used(key);
         if (selection && workspace->ActiveScene())
             selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
         ShowNotice(placed.note);
@@ -1151,6 +1422,7 @@ struct KitPanel::Impl
             ShowNotice(placed.failure);
             return;
         }
+        Used("asset/" + id);
         if (selection && workspace->ActiveScene())
             selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
         // The model is now listed in the project file, so the lock follows it.
@@ -1175,13 +1447,14 @@ struct KitPanel::Impl
             ShowNotice(copied.failure);
             return;
         }
+        Used("asset/" + id);
         ShowNotice(item->title + " is in your project at " + copied.folder.generic_string() +
                    ". Keep this credit with your game: " + copied.credit + ".");
     }
 
     void ShowMenu(const std::string& key, const QPoint& at)
     {
-        if (key.rfind("tile/", 0) == 0) return; // a tile has nothing more to do
+        if (key.empty() || key.rfind("tile/", 0) == 0) return; // a heading or a tile has nothing more to do
         QMenu menu(cards);
         if (key.rfind("asset/", 0) == 0)
         {
@@ -1206,6 +1479,18 @@ struct KitPanel::Impl
         {
             menu.addAction("Add to scene", [this, key] { Place(key); });
         }
+        menu.addSeparator();
+        const bool favorite = history.IsFavorite(key);
+        auto* star = menu.addAction(favorite ? "Remove from favorites" : "Add to favorites", [this, key]
+        {
+            const bool now = history.ToggleFavorite(key);
+            Populate();
+            ShowNotice(now ? "Added to your favorites. They are on the Library's first page, in every project."
+                           : "Taken out of your favorites.");
+        });
+        star->setObjectName(QStringLiteral("SagaKitFavoriteAction"));
+        if (Current() == kRecentTab)
+            menu.addAction("Remove from Recent", [this, key] { history.Forget(key); Populate(); });
         menu.exec(at);
     }
 
@@ -1241,6 +1526,7 @@ QWidget* KitPanel::Widget() const noexcept { return m_impl->widget; }
 
 void KitPanel::OnInit()
 {
+    m_impl->ReloadHistory();
     m_impl->ReloadBackpack();
     m_impl->Populate();
 }
@@ -1296,7 +1582,15 @@ void KitPanel::SetCommandRunner(std::function<void(const std::string&)> run)
 void KitPanel::SetBackpackFolder(const std::filesystem::path& folder)
 {
     m_impl->backpackFolder = folder;
+    m_impl->ReloadHistory();
     m_impl->ReloadBackpack();
+    m_impl->Populate();
+}
+
+void KitPanel::SetToolboxFolder(const std::filesystem::path& folder)
+{
+    m_impl->toolboxFolder = folder;
+    m_impl->ReloadHistory();
     m_impl->Populate();
 }
 
@@ -1305,7 +1599,8 @@ void KitPanel::SetSagaAssetsFolder(const std::filesystem::path& folder)
     m_impl->assetsFolder = folder;
     m_impl->assetsLoaded = false;
     m_impl->pictures.clear();
-    if (m_impl->Current() == kAssetsTab) m_impl->Populate();
+    m_impl->assets.reset();
+    m_impl->Populate();
 }
 
 void KitPanel::SetObjectsTab(bool on) { m_impl->ShowObjectsTab(on); }
