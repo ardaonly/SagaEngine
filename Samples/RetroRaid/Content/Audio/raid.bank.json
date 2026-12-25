@@ -1,0 +1,257 @@
+{
+  "version": 1,
+  "events": {
+    "door.close": {
+      "clips": [
+        "clunk.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "door.locked": {
+      "clips": [
+        "buzz.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "door.open": {
+      "clips": [
+        "door.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "exit.switch": {
+      "clips": [
+        "switch.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "grunt.bite": {
+      "clips": [
+        "bite.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "grunt.die": {
+      "clips": [
+        "fall.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "grunt.pain": {
+      "clips": [
+        "pain.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "grunt.shot": {
+      "clips": [
+        "spit.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "grunt.wake": {
+      "clips": [
+        "growl.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "imp.bite": {
+      "clips": [
+        "bite.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "imp.die": {
+      "clips": [
+        "fall.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "imp.pain": {
+      "clips": [
+        "pain.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "imp.shot": {
+      "clips": [
+        "spit.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "imp.wake": {
+      "clips": [
+        "growl.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "pickup.item": {
+      "clips": [
+        "item.wav"
+      ],
+      "gain": 0.8
+    },
+    "pickup.key": {
+      "clips": [
+        "key.wav"
+      ],
+      "gain": 0.8
+    },
+    "puff.bite": {
+      "clips": [
+        "bite.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "puff.die": {
+      "clips": [
+        "fall.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "puff.pain": {
+      "clips": [
+        "pain.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "puff.shot": {
+      "clips": [
+        "spit.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "puff.wake": {
+      "clips": [
+        "squeak.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "raider.die": {
+      "clips": [
+        "die.wav"
+      ],
+      "gain": 0.8
+    },
+    "raider.empty": {
+      "clips": [
+        "empty.wav"
+      ],
+      "gain": 0.8
+    },
+    "raider.hurt": {
+      "clips": [
+        "hurt.wav"
+      ],
+      "gain": 0.8
+    },
+    "raider.shot": {
+      "clips": [
+        "shot.wav"
+      ],
+      "gain": 0.7
+    },
+    "thorn.bite": {
+      "clips": [
+        "bite.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "thorn.die": {
+      "clips": [
+        "fall.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "thorn.pain": {
+      "clips": [
+        "pain.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "thorn.shot": {
+      "clips": [
+        "spit.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    },
+    "thorn.wake": {
+      "clips": [
+        "growl.wav"
+      ],
+      "gain": 0.8,
+      "spatial": true,
+      "minDistance": 2,
+      "maxDistance": 40
+    }
+  }
+}

@@ -1,0 +1,214 @@
+{
+  "assets": [
+    {
+      "id": "retro-raid.floor",
+      "kind": "primitive",
+      "path": "Assets/floor.asset.json"
+    },
+    {
+      "id": "retro-raid.wall",
+      "kind": "primitive",
+      "path": "Assets/wall.asset.json"
+    },
+    {
+      "id": "retro-raid.door",
+      "kind": "primitive",
+      "path": "Assets/door.asset.json"
+    },
+    {
+      "id": "retro-raid.door-yellow",
+      "kind": "primitive",
+      "path": "Assets/door-yellow.asset.json"
+    },
+    {
+      "id": "retro-raid.switch",
+      "kind": "primitive",
+      "path": "Assets/switch.asset.json"
+    },
+    {
+      "id": "retro-raid.grunt",
+      "kind": "primitive",
+      "path": "Assets/grunt.asset.json"
+    },
+    {
+      "id": "retro-raid.imp",
+      "kind": "primitive",
+      "path": "Assets/imp.asset.json"
+    },
+    {
+      "id": "retro-raid.rose-floor",
+      "kind": "primitive",
+      "path": "Assets/rose-floor.asset.json"
+    },
+    {
+      "id": "retro-raid.rose-wall",
+      "kind": "primitive",
+      "path": "Assets/rose-wall.asset.json"
+    },
+    {
+      "id": "retro-raid.rose-door",
+      "kind": "primitive",
+      "path": "Assets/rose-door.asset.json"
+    },
+    {
+      "id": "retro-raid.rose-door-heart",
+      "kind": "primitive",
+      "path": "Assets/rose-door-heart.asset.json"
+    },
+    {
+      "id": "retro-raid.puff",
+      "kind": "primitive",
+      "path": "Assets/puff.asset.json"
+    },
+    {
+      "id": "retro-raid.thorn",
+      "kind": "primitive",
+      "path": "Assets/thorn.asset.json"
+    },
+    {
+      "id": "retro-raid.health",
+      "kind": "primitive",
+      "path": "Assets/health.asset.json"
+    },
+    {
+      "id": "retro-raid.ammo",
+      "kind": "primitive",
+      "path": "Assets/ammo.asset.json"
+    },
+    {
+      "id": "retro-raid.armor",
+      "kind": "primitive",
+      "path": "Assets/armor.asset.json"
+    },
+    {
+      "id": "retro-raid.key-yellow",
+      "kind": "primitive",
+      "path": "Assets/key-yellow.asset.json"
+    },
+    {
+      "id": "retro-raid.key-heart",
+      "kind": "primitive",
+      "path": "Assets/key-heart.asset.json"
+    },
+    {
+      "id": "retro-raid.gun",
+      "kind": "primitive",
+      "path": "Assets/gun.asset.json"
+    }
+  ],
+  "audioBanks": [
+    {
+      "id": "retro-raid.sounds",
+      "kind": "audio-bank",
+      "path": "Content/Audio/raid.bank.json"
+    }
+  ],
+  "dependencies": [
+    {
+      "modules": [
+        "gameplay.highlevel"
+      ],
+      "packageId": "com.saga.gameplay.foundation",
+      "version": "0.0.11"
+    }
+  ],
+  "displayName": "Retro Raid",
+  "engineCompatibility": {
+    "channel": "stable",
+    "minimumVersion": "0.0.11",
+    "targetVersion": "0.0.11"
+  },
+  "inputMaps": [
+    {
+      "id": "retro-raid.input",
+      "kind": "input-map",
+      "path": "Input/Input.saga.json"
+    }
+  ],
+  "launchProfiles": [],
+  "packageProfiles": [],
+  "paths": {
+    "diagnostics": "Build/Diagnostics",
+    "generatedReports": "Build/Reports",
+    "generatedState": "Build",
+    "personalState": ".saga/user",
+    "sharedWorkspaceState": ".saga/shared",
+    "sourceTruth": "."
+  },
+  "projectId": "7a3f9c2e-41d8-4b6a-a5e0-2c9d8b1f6e34",
+  "scenes": [
+    {
+      "id": "retro-raid.bunker",
+      "kind": "scene",
+      "path": "Scenes/Bunker.sagascene"
+    },
+    {
+      "id": "retro-raid.rose-hollow",
+      "kind": "scene",
+      "path": "Scenes/RoseHollow.sagascene"
+    }
+  ],
+  "schemaVersion": 0,
+  "scriptFolders": [
+    {
+      "id": "retro-raid.scripts",
+      "kind": "csharp",
+      "path": "Scripts"
+    }
+  ],
+  "statePolicies": [
+    {
+      "classification": "SourceTruth",
+      "path": ".",
+      "tracked": true
+    },
+    {
+      "classification": "GeneratedState",
+      "path": "Build",
+      "tracked": false
+    },
+    {
+      "classification": "GeneratedState",
+      "exception": "Sole tracked generated-build exception; verifies the exact offline package graph.",
+      "path": "SagaPackage.lock",
+      "tracked": true
+    },
+    {
+      "classification": "PersonalState",
+      "path": ".saga/user",
+      "tracked": false
+    },
+    {
+      "classification": "SharedWorkspaceState",
+      "path": ".saga/shared",
+      "tracked": false
+    }
+  ],
+  "uiDocuments": [
+    {
+      "id": "retro-raid.theme",
+      "kind": "rcss",
+      "path": "Content/UI/theme.rcss"
+    },
+    {
+      "id": "retro-raid.ui",
+      "kind": "ui-config",
+      "path": "Content/UI/runtime.ui.json"
+    },
+    {
+      "id": "retro-raid.hud.document",
+      "kind": "rml",
+      "path": "Content/UI/HUD/hud.rml"
+    },
+    {
+      "id": "retro-raid.hud.styles",
+      "kind": "rcss",
+      "path": "Content/UI/HUD/hud.rcss"
+    },
+    {
+      "id": "retro-raid.ui.font",
+      "kind": "font",
+      "path": "Content/UI/ThirdParty/DejaVu/DejaVuSans.ttf"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+<!--
+SPDX-License-Identifier: MIT
+-->
+<rml>
+<head>
+  <title>Retro Raid HUD</title>
+  <link type="text/rcss" href="../theme.rcss"/>
+  <link type="text/rcss" href="hud.rcss"/>
+</head>
+<body>
+  <div id="crosshair">+</div>
+  <div id="hud-message"></div>
+  <div class="hud-bar">
+    <div class="stat"><span class="label">HEALTH</span><span id="hud-health"></span></div>
+    <div class="stat"><span class="label">AMMO</span><span id="hud-ammo"></span></div>
+    <div class="stat"><span class="label">KEYS</span><span id="hud-keys"></span></div>
+    <div class="stat" id="leave-key"></div>
+  </div>
+</body>
+</rml>

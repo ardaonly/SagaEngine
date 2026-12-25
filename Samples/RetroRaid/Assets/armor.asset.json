@@ -1,0 +1,27 @@
+{
+  "assetId": "retro-raid.armor",
+  "geometry": {
+    "dimensions": [
+      0.6,
+      0.6,
+      0.2
+    ],
+    "shape": "box"
+  },
+  "kind": "primitive",
+  "material": {
+    "baseColor": [
+      0.2,
+      0.75,
+      0.3,
+      1
+    ],
+    "shaderDependency": "renderer.solid"
+  },
+  "provenance": {
+    "author": "SagaEngine contributors",
+    "license": "MIT",
+    "origin": "SagaEngine RetroRaid sample"
+  },
+  "schemaVersion": 1
+}

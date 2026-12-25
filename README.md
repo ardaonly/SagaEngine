@@ -167,6 +167,7 @@ Published versions can be found on the
 | [Empty Project](Samples/EmptyProject/) | A starting point for your own game. |
 | [Starter Arena](Samples/StarterArena/) | Interactive objects, scripting and gameplay fundamentals. |
 | [Coin Rush Arena](Samples/CoinRushArena/) | Multiplayer gameplay, player ownership and synchronized scores. |
+| [Retro Raid](Samples/RetroRaid/) | A first-person shooter in plain C#: mouse look, ray shots, monsters, keys, doors and sound, plus a pink second episode made only with new settings and colors. |
 | [Arena Rush](Samples/ArenaRush/) | Gameplay systems, packages and authoring workflows. |
 | [Multiplayer Sandbox](Samples/MultiplayerSandbox/) | Headless multiplayer integration and testing. |
 

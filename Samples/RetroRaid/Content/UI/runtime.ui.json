@@ -1,0 +1,80 @@
+{
+  "documents": [
+    {
+      "documentId": "retro-raid.hud.document",
+      "path": "HUD/hud.rml",
+      "visibility": {
+        "behaviorId": "behavior://project/retro-raid.raider",
+        "entityId": "raider",
+        "equalsAny": [
+          "Playing",
+          "Dead"
+        ],
+        "stateKey": "raid.view",
+        "valueType": "String"
+      }
+    }
+  ],
+  "fonts": [
+    {
+      "family": "DejaVu Sans",
+      "path": "ThirdParty/DejaVu/DejaVuSans.ttf"
+    }
+  ],
+  "inputLabelBindings": [
+    {
+      "actionId": "Exit",
+      "documentId": "retro-raid.hud.document",
+      "elementId": "leave-key",
+      "format": "{label}: Leave"
+    }
+  ],
+  "schemaVersion": 2,
+  "screenId": "retro-raid.ui",
+  "stylesheets": [
+    {
+      "path": "theme.rcss"
+    },
+    {
+      "path": "HUD/hud.rcss"
+    }
+  ],
+  "textBindings": [
+    {
+      "behaviorId": "behavior://project/retro-raid.raider",
+      "documentId": "retro-raid.hud.document",
+      "elementId": "hud-health",
+      "entityId": "raider",
+      "format": "{value}",
+      "stateKey": "raid.health",
+      "valueType": "String"
+    },
+    {
+      "behaviorId": "behavior://project/retro-raid.raider",
+      "documentId": "retro-raid.hud.document",
+      "elementId": "hud-ammo",
+      "entityId": "raider",
+      "format": "{value}",
+      "stateKey": "raid.ammo",
+      "valueType": "String"
+    },
+    {
+      "behaviorId": "behavior://project/retro-raid.raider",
+      "documentId": "retro-raid.hud.document",
+      "elementId": "hud-keys",
+      "entityId": "raider",
+      "format": "{value}",
+      "stateKey": "raid.keys",
+      "valueType": "String"
+    },
+    {
+      "behaviorId": "behavior://project/retro-raid.raider",
+      "documentId": "retro-raid.hud.document",
+      "elementId": "hud-message",
+      "entityId": "raider",
+      "format": "{value}",
+      "stateKey": "raid.message",
+      "valueType": "String"
+    }
+  ]
+}

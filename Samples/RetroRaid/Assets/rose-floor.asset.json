@@ -1,0 +1,27 @@
+{
+  "assetId": "retro-raid.rose-floor",
+  "geometry": {
+    "dimensions": [
+      1,
+      1,
+      1
+    ],
+    "shape": "box"
+  },
+  "kind": "primitive",
+  "material": {
+    "baseColor": [
+      0.55,
+      0.32,
+      0.42,
+      1
+    ],
+    "shaderDependency": "renderer.solid"
+  },
+  "provenance": {
+    "author": "SagaEngine contributors",
+    "license": "MIT",
+    "origin": "SagaEngine RetroRaid sample"
+  },
+  "schemaVersion": 1
+}

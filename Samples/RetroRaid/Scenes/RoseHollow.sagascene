@@ -1,0 +1,3220 @@
+{
+  "entities": [
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            -0.2,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            38.0,
+            0.4,
+            24.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-floor.material",
+          "meshAssetId": "retro-raid.rose-floor.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "floor",
+      "name": "Floor"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0.0,
+            1.5,
+            -11.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            38.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-01",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -18.0,
+            1.5,
+            -9.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-02",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -6.0,
+            1.5,
+            -9.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-03",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6.0,
+            1.5,
+            -9.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-04",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            18.0,
+            1.5,
+            -9.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-05",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -18.0,
+            1.5,
+            -7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-06",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -6.0,
+            1.5,
+            -7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-07",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6.0,
+            1.5,
+            -7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-08",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            18.0,
+            1.5,
+            -7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-09",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -18.0,
+            1.5,
+            -5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-10",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            18.0,
+            1.5,
+            -5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-11",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -18.0,
+            1.5,
+            -3.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-12",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -6.0,
+            1.5,
+            -3.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-13",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6.0,
+            1.5,
+            -3.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-14",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            18.0,
+            1.5,
+            -3.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-15",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -16.0,
+            1.5,
+            -1.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            6.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-16",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -6.0,
+            1.5,
+            -1.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            10.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-17",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6.0,
+            1.5,
+            -1.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            10.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-18",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            16.0,
+            1.5,
+            -1.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            6.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-19",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -18.0,
+            1.5,
+            1.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-20",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -6.0,
+            1.5,
+            1.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-21",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6.0,
+            1.5,
+            1.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-22",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            18.0,
+            1.5,
+            1.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-23",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -18.0,
+            1.5,
+            3.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-24",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -6.0,
+            1.5,
+            3.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-25",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6.0,
+            1.5,
+            3.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-26",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            18.0,
+            1.5,
+            3.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-27",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -18.0,
+            1.5,
+            5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-28",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            18.0,
+            1.5,
+            5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-29",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -18.0,
+            1.5,
+            7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-30",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -6.0,
+            1.5,
+            7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-31",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6.0,
+            1.5,
+            7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-32",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            18.0,
+            1.5,
+            7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-33",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -4.0,
+            1.5,
+            9.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            30.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-34",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            16.0,
+            1.5,
+            9.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            6.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-35",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -18.0,
+            1.5,
+            11.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-36",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            18.0,
+            1.5,
+            11.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-37",
+      "name": "Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -12.0,
+            0.9,
+            -9.0
+          ],
+          "rotation": [
+            0,
+            1.0,
+            0,
+            0.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Capsule",
+          "size": [
+            0.7,
+            1.8,
+            0.7
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/raider",
+          "behaviorModuleId": "behavior://project/retro-raid.raider",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Level": "RoseHollow",
+            "WalkSpeed": 7.5,
+            "DeathMessage": "The valley got you. Fire to try again."
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.Input.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "Gameplay.World.LoadScene",
+            "Runtime.Exit",
+            "World.Appearance.ReadWrite",
+            "World.Audio.Play",
+            "World.Physics.ReadWrite",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "raider",
+      "name": "Raider"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0.65,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "farClip": 120,
+          "nearClip": 0.05,
+          "primary": true,
+          "projection": "Perspective",
+          "type": "Camera",
+          "verticalFovDegrees": 70
+        }
+      ],
+      "entityId": "raider-eyes",
+      "name": "Raider Eyes",
+      "parentEntityId": "raider"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0.22,
+            -0.2,
+            -0.45
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.gun.material",
+          "meshAssetId": "retro-raid.gun.mesh",
+          "type": "MeshRenderer"
+        }
+      ],
+      "entityId": "raider-gun",
+      "name": "Raider Gun",
+      "parentEntityId": "raider-eyes"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0.22,
+            -0.1,
+            -0.9
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            1,
+            0.85,
+            0.55
+          ],
+          "intensity": 0,
+          "range": 9,
+          "type": "PointLight"
+        }
+      ],
+      "entityId": "raider-flash",
+      "name": "Muzzle Flash",
+      "parentEntityId": "raider-eyes"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -12.0,
+            0.45,
+            -7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.ammo.material",
+          "meshAssetId": "retro-raid.ammo.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/ammo-01",
+          "behaviorModuleId": "behavior://project/retro-raid.pickup",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Kind": "ammo",
+            "Amount": 20
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.Entity.Active",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Audio.Play",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "ammo-01",
+      "name": "Ammo"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0.0,
+            0.6,
+            -7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.puff.material",
+          "meshAssetId": "retro-raid.puff.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            0.9,
+            1.2,
+            0.9
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/puff-01",
+          "behaviorModuleId": "behavior://project/retro-raid.monster",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Health": 22,
+            "Speed": 4.6,
+            "AttackRange": 1.6,
+            "Damage": 6,
+            "AttackInterval": 0.8,
+            "SightRange": 18,
+            "Voice": "puff"
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.Entity.Active",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Appearance.ReadWrite",
+            "World.Audio.Play",
+            "World.Physics.ReadWrite",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "puff-01",
+      "name": "Puff"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            12.0,
+            0.95,
+            -7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.thorn.material",
+          "meshAssetId": "retro-raid.thorn.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            0.8,
+            1.9,
+            0.8
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/thorn-01",
+          "behaviorModuleId": "behavior://project/retro-raid.monster",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Health": 60,
+            "Speed": 2.4,
+            "AttackRange": 16,
+            "Damage": 9,
+            "AttackInterval": 1.8,
+            "Aim": 0.45,
+            "Voice": "thorn"
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.Entity.Active",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Appearance.ReadWrite",
+            "World.Audio.Play",
+            "World.Physics.ReadWrite",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "thorn-01",
+      "name": "Thorn"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -12.0,
+            2.6,
+            -5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            1,
+            0.6,
+            0.85
+          ],
+          "intensity": 7,
+          "range": 10,
+          "type": "PointLight"
+        }
+      ],
+      "entityId": "lamp-01",
+      "name": "Lamp"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -6.0,
+            1.5,
+            -5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-door.material",
+          "meshAssetId": "retro-raid.rose-door.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/door-01",
+          "behaviorModuleId": "behavior://project/retro-raid.door",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Speed": 4
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Audio.Play",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "door-01",
+      "name": "Door"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6.0,
+            1.5,
+            -5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-door.material",
+          "meshAssetId": "retro-raid.rose-door.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/door-02",
+          "behaviorModuleId": "behavior://project/retro-raid.door",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Speed": 4
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Audio.Play",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "door-02",
+      "name": "Door"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            12.0,
+            2.6,
+            -5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            1,
+            0.6,
+            0.85
+          ],
+          "intensity": 7,
+          "range": 10,
+          "type": "PointLight"
+        }
+      ],
+      "entityId": "lamp-02",
+      "name": "Lamp"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0.0,
+            2.6,
+            -3.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            1,
+            0.6,
+            0.85
+          ],
+          "intensity": 7,
+          "range": 10,
+          "type": "PointLight"
+        }
+      ],
+      "entityId": "lamp-03",
+      "name": "Lamp"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0.0,
+            0.45,
+            1.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.health.material",
+          "meshAssetId": "retro-raid.health.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/health-01",
+          "behaviorModuleId": "behavior://project/retro-raid.pickup",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Kind": "health",
+            "Amount": 25
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.Entity.Active",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Audio.Play",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "health-01",
+      "name": "Health"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -12.0,
+            0.45,
+            3.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.key-heart.material",
+          "meshAssetId": "retro-raid.key-heart.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/key-heart-01",
+          "behaviorModuleId": "behavior://project/retro-raid.pickup",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Kind": "key",
+            "Key": "heart"
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.Entity.Active",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Audio.Play",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "key-heart-01",
+      "name": "Key Heart"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0.0,
+            0.6,
+            3.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.puff.material",
+          "meshAssetId": "retro-raid.puff.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            0.9,
+            1.2,
+            0.9
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/puff-02",
+          "behaviorModuleId": "behavior://project/retro-raid.monster",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Health": 22,
+            "Speed": 4.6,
+            "AttackRange": 1.6,
+            "Damage": 6,
+            "AttackInterval": 0.8,
+            "SightRange": 18,
+            "Voice": "puff"
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.Entity.Active",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Appearance.ReadWrite",
+            "World.Audio.Play",
+            "World.Physics.ReadWrite",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "puff-02",
+      "name": "Puff"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            12.0,
+            0.45,
+            3.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.armor.material",
+          "meshAssetId": "retro-raid.armor.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/armor-01",
+          "behaviorModuleId": "behavior://project/retro-raid.pickup",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Kind": "armor",
+            "Amount": 50
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.Entity.Active",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Audio.Play",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "armor-01",
+      "name": "Armor"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -12.0,
+            0.6,
+            5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.puff.material",
+          "meshAssetId": "retro-raid.puff.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            0.9,
+            1.2,
+            0.9
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/puff-03",
+          "behaviorModuleId": "behavior://project/retro-raid.monster",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Health": 22,
+            "Speed": 4.6,
+            "AttackRange": 1.6,
+            "Damage": 6,
+            "AttackInterval": 0.8,
+            "SightRange": 18,
+            "Voice": "puff"
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.Entity.Active",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Appearance.ReadWrite",
+            "World.Audio.Play",
+            "World.Physics.ReadWrite",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "puff-03",
+      "name": "Puff"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -6.0,
+            1.5,
+            5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-door.material",
+          "meshAssetId": "retro-raid.rose-door.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/door-03",
+          "behaviorModuleId": "behavior://project/retro-raid.door",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Speed": 4
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Audio.Play",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "door-03",
+      "name": "Door"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0.0,
+            0.95,
+            5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.thorn.material",
+          "meshAssetId": "retro-raid.thorn.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            0.8,
+            1.9,
+            0.8
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/thorn-02",
+          "behaviorModuleId": "behavior://project/retro-raid.monster",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Health": 60,
+            "Speed": 2.4,
+            "AttackRange": 16,
+            "Damage": 9,
+            "AttackInterval": 1.8,
+            "Aim": 0.45,
+            "Voice": "thorn"
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.Entity.Active",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Appearance.ReadWrite",
+            "World.Audio.Play",
+            "World.Physics.ReadWrite",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "thorn-02",
+      "name": "Thorn"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6.0,
+            1.5,
+            5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-door.material",
+          "meshAssetId": "retro-raid.rose-door.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/door-04",
+          "behaviorModuleId": "behavior://project/retro-raid.door",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Speed": 4
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Audio.Play",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "door-04",
+      "name": "Door"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            12.0,
+            0.6,
+            5.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.puff.material",
+          "meshAssetId": "retro-raid.puff.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            0.9,
+            1.2,
+            0.9
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/puff-04",
+          "behaviorModuleId": "behavior://project/retro-raid.monster",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Health": 22,
+            "Speed": 4.6,
+            "AttackRange": 1.6,
+            "Damage": 6,
+            "AttackInterval": 0.8,
+            "SightRange": 18,
+            "Voice": "puff"
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.Entity.Active",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Appearance.ReadWrite",
+            "World.Audio.Play",
+            "World.Physics.ReadWrite",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "puff-04",
+      "name": "Puff"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0.0,
+            2.6,
+            7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            1,
+            0.6,
+            0.85
+          ],
+          "intensity": 7,
+          "range": 10,
+          "type": "PointLight"
+        }
+      ],
+      "entityId": "lamp-04",
+      "name": "Lamp"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            12.0,
+            2.6,
+            7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            1,
+            0.6,
+            0.85
+          ],
+          "intensity": 7,
+          "range": 10,
+          "type": "PointLight"
+        }
+      ],
+      "entityId": "lamp-05",
+      "name": "Lamp"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            12.0,
+            1.5,
+            9.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-door-heart.material",
+          "meshAssetId": "retro-raid.rose-door-heart.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/door-05",
+          "behaviorModuleId": "behavior://project/retro-raid.door",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Key": "heart"
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Audio.Play",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "door-05",
+      "name": "Door"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            16.0,
+            1.4,
+            11.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.9,
+            0.9,
+            0.9
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.switch.material",
+          "meshAssetId": "retro-raid.switch.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://retro-raid/exit-switch",
+          "behaviorModuleId": "behavior://project/retro-raid.exit-switch",
+          "enabled": true,
+          "instanceConfiguration": {
+            "NextLevel": ""
+          },
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "Gameplay.World.LoadScene"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "exit-switch",
+      "name": "Exit Switch"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -0.382683,
+            0.353553,
+            0.146447,
+            0.840896
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "castsShadows": true,
+          "color": [
+            1,
+            0.75,
+            0.9
+          ],
+          "intensity": 1.6,
+          "type": "DirectionalLight"
+        }
+      ],
+      "entityId": "sky-light",
+      "name": "Sky Light"
+    }
+  ],
+  "sceneId": "retro-raid.rose-hollow",
+  "schemaVersion": 2
+}

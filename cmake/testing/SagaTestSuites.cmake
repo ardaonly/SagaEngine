@@ -171,7 +171,7 @@ function(saga_register_local_test_suites)
     # A tracked sample lock pins engine-distribution artifact hashes. Verify it
     # with the staged private packager so a distribution change that was not
     # re-resolved fails here instead of deep inside product workflows.
-    foreach(_sample IN ITEMS StarterArena ArenaRush CoinRushArena)
+    foreach(_sample IN ITEMS StarterArena ArenaRush CoinRushArena RetroRaid)
         add_test(NAME "Saga${_sample}LockCurrent"
             COMMAND "${SAGA_DOTNET_EXECUTABLE}"
                 "${SAGA_MANAGED_TOOL_RUNTIME_STAGE}/tools/${SAGA_MANAGED_PACKAGER_DIRECTORY}/${SAGA_MANAGED_PACKAGER_ASSEMBLY}.dll"
@@ -242,6 +242,7 @@ function(saga_register_local_test_suites)
             SagaScriptStagedCliSmoke SagaPackagerStagedCliSmoke
             SagaScriptRuntimeContractTests SagaStarterArenaLockCurrent
             SagaArenaRushLockCurrent SagaCoinRushArenaLockCurrent
+            SagaRetroRaidLockCurrent
         TARGETS
             SagaCoreModuleTests SagaMathModuleTests SagaDiagnosticsModuleTests
             SagaArchitectureTests SagaScriptRuntimeBridge SagaManagedToolRuntimeStage)
@@ -283,7 +284,7 @@ function(saga_register_local_test_suites)
         TESTS SagaProjectKitStagedCliSmoke SagaScriptStagedCliSmoke
             SagaPackagerStagedCliSmoke SagaScriptRuntimeContractTests
             SagaStarterArenaLockCurrent SagaArenaRushLockCurrent
-            SagaCoinRushArenaLockCurrent
+            SagaCoinRushArenaLockCurrent SagaRetroRaidLockCurrent
         TARGETS SagaManagedToolRuntimeStage SagaScriptRuntimeBridge)
 
     set(_saga_linux_package_tests)

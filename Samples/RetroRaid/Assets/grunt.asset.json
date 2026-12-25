@@ -1,0 +1,27 @@
+{
+  "assetId": "retro-raid.grunt",
+  "geometry": {
+    "dimensions": [
+      0.8,
+      1.6,
+      0.8
+    ],
+    "shape": "box"
+  },
+  "kind": "primitive",
+  "material": {
+    "baseColor": [
+      0.42,
+      0.48,
+      0.24,
+      1
+    ],
+    "shaderDependency": "renderer.solid"
+  },
+  "provenance": {
+    "author": "SagaEngine contributors",
+    "license": "MIT",
+    "origin": "SagaEngine RetroRaid sample"
+  },
+  "schemaVersion": 1
+}

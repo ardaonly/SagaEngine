@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: MIT */
+body { width: 100%; height: 100%; margin: 0; font-family: DejaVu Sans; font-size: 16dp; color: #ffffff; pointer-events: none; }
+#crosshair { position: absolute; top: 48%; left: 0; width: 100%; text-align: center; font-size: 28dp; color: #ffffffc0; }
+#hud-message { position: absolute; top: 30%; left: 0; width: 100%; text-align: center; font-size: 30dp; color: #ffe9a8; }
+.hud-bar { position: absolute; bottom: 3%; left: 0; width: 100%; text-align: center; }
+.stat { display: inline-block; margin: 0 8dp; padding: 8dp 16dp; background-color: rgba(18, 16, 20, 225); font-size: 24dp; }
+.label { margin-right: 10dp; color: #ff9a5c; font-size: 14dp; }
+#leave-key { font-size: 14dp; color: #c8c8cc; }

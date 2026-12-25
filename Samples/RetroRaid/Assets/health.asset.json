@@ -1,0 +1,27 @@
+{
+  "assetId": "retro-raid.health",
+  "geometry": {
+    "dimensions": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "shape": "box"
+  },
+  "kind": "primitive",
+  "material": {
+    "baseColor": [
+      0.95,
+      0.95,
+      0.95,
+      1
+    ],
+    "shaderDependency": "renderer.solid"
+  },
+  "provenance": {
+    "author": "SagaEngine contributors",
+    "license": "MIT",
+    "origin": "SagaEngine RetroRaid sample"
+  },
+  "schemaVersion": 1
+}

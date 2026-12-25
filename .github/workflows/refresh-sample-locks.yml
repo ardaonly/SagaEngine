@@ -63,7 +63,7 @@ jobs:
       - name: Prepare and verify the sample locks
         run: |
           status=0
-          for sample in StarterArena ArenaRush CoinRushArena; do
+          for sample in StarterArena ArenaRush CoinRushArena RetroRaid; do
             lock="Samples/$sample/SagaPackage.lock"
             cp "$lock" "$RUNNER_TEMP/$sample.old.lock"
             dotnet "$RUNNER_TEMP/packager/sagapack.dll" "$LOCK_COMMAND" \
@@ -135,7 +135,7 @@ jobs:
         shell: pwsh
         run: |
           $status = 0
-          foreach ($sample in 'StarterArena', 'ArenaRush', 'CoinRushArena') {
+          foreach ($sample in 'StarterArena', 'ArenaRush', 'CoinRushArena', 'RetroRaid') {
             $lock = "Samples/$sample/SagaPackage.lock"
             dotnet "$env:RUNNER_TEMP/packager/sagapack.dll" $env:LOCK_COMMAND `
               --project "Samples/$sample/$sample.sagaproj" --engine-root . `

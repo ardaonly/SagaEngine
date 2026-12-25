@@ -1,0 +1,27 @@
+{
+  "assetId": "retro-raid.thorn",
+  "geometry": {
+    "dimensions": [
+      0.8,
+      1.9,
+      0.8
+    ],
+    "shape": "box"
+  },
+  "kind": "primitive",
+  "material": {
+    "baseColor": [
+      0.62,
+      0.1,
+      0.42,
+      1
+    ],
+    "shaderDependency": "renderer.solid"
+  },
+  "provenance": {
+    "author": "SagaEngine contributors",
+    "license": "MIT",
+    "origin": "SagaEngine RetroRaid sample"
+  },
+  "schemaVersion": 1
+}

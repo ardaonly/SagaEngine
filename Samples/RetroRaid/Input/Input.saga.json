@@ -1,0 +1,81 @@
+{
+  "contexts": [
+    { "contextId": "Global", "priority": 200, "enabled": true, "exclusive": false }
+  ],
+  "actions": [
+    {
+      "actionId": "Exit",
+      "context": "Global",
+      "bindings": [{ "control": "Escape", "device": "Keyboard", "displayName": "Keyboard Escape" }],
+      "displayName": "Leave",
+      "runtimeRole": "Gameplay"
+    },
+    {
+      "actionId": "Move",
+      "valueType": "Axis2D",
+      "bindings": [
+        { "control": "W", "device": "Keyboard", "displayName": "Keyboard W", "direction": "PositiveY" },
+        { "control": "S", "device": "Keyboard", "displayName": "Keyboard S", "direction": "NegativeY" },
+        { "control": "A", "device": "Keyboard", "displayName": "Keyboard A", "direction": "NegativeX" },
+        { "control": "D", "device": "Keyboard", "displayName": "Keyboard D", "direction": "PositiveX" },
+        { "control": "Up", "device": "Keyboard", "displayName": "Keyboard Up", "direction": "PositiveY" },
+        { "control": "Down", "device": "Keyboard", "displayName": "Keyboard Down", "direction": "NegativeY" },
+        {
+          "control": "LeftStick",
+          "device": "Gamepad",
+          "displayName": "Gamepad LeftStick",
+          "processor": { "deadZone": 0.16, "saturation": 0.96, "exponent": 1.25 }
+        }
+      ],
+      "displayName": "Move",
+      "runtimeRole": "Gameplay"
+    },
+    {
+      "actionId": "Turn",
+      "valueType": "Axis1D",
+      "bindings": [
+        { "control": "Left", "device": "Keyboard", "displayName": "Keyboard Left", "direction": "NegativeX" },
+        { "control": "Right", "device": "Keyboard", "displayName": "Keyboard Right", "direction": "PositiveX" },
+        {
+          "control": "RightX",
+          "device": "Gamepad",
+          "displayName": "Gamepad RightX",
+          "processor": { "deadZone": 0.18, "saturation": 0.96, "exponent": 1.5 }
+        }
+      ],
+      "displayName": "Turn",
+      "runtimeRole": "Gameplay"
+    },
+    {
+      "actionId": "Look",
+      "valueType": "Axis2D",
+      "bindings": [{ "control": "Motion", "device": "Mouse", "displayName": "Mouse Motion" }],
+      "displayName": "Look",
+      "runtimeRole": "Gameplay"
+    },
+    {
+      "actionId": "Fire",
+      "bindings": [
+        { "control": "Left", "device": "Mouse", "displayName": "Mouse Left" },
+        { "control": "Space", "device": "Keyboard", "displayName": "Keyboard Space" },
+        { "control": "F", "device": "Keyboard", "displayName": "Keyboard F" },
+        { "control": "RightBumper", "device": "Gamepad", "displayName": "Gamepad RightBumper" }
+      ],
+      "displayName": "Fire",
+      "runtimeRole": "Gameplay"
+    },
+    {
+      "actionId": "Use",
+      "bindings": [
+        { "control": "E", "device": "Keyboard", "displayName": "Keyboard E" },
+        { "control": "Enter", "device": "Keyboard", "displayName": "Keyboard Enter" },
+        { "control": "Right", "device": "Mouse", "displayName": "Mouse Right" },
+        { "control": "South", "device": "Gamepad", "displayName": "Gamepad South" }
+      ],
+      "displayName": "Use",
+      "runtimeRole": "Gameplay"
+    }
+  ],
+  "inputMapId": "retro-raid.input",
+  "schemaVersion": 1
+}
