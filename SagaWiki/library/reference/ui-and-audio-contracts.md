@@ -379,6 +379,20 @@ An audio event is semantic intent: play, stop, update, or another declared opera
 
 `IAudioBackend` owns the narrow interaction with the selected audio implementation. `AudioEngine` coordinates the event path and backend lifetime; it should not expose vendor objects to gameplay callers. Asset decoding, resource streaming, and package identity remain Assets/Resources responsibilities even when Audio consumes their results.
 
+### Sound banks in Play and exported games
+
+A project's `audioBanks` are compiled by `sagapack compile-content` into one
+`runtime.audio-set` artifact (`audio.banks`): every bank and clip is copied
+into a content-addressed generation and listed with its hash. The launch
+manifest names it as `audioSet` when the project has banks. The runtime checks
+each file against its hash before the first frame and refuses a changed clip.
+
+The runtime's sound session owns one `AudioEngine`. It loads the banks, puts
+the listener on the primary camera every frame and moves spatial sounds with
+the object that played them. Scripts reach it through `ISagaScriptSoundPort`
+(`Play`, `Stop`, `IsPlaying`), guarded by the `World.Audio.Play` capability.
+A headless run uses no device. Tests render the same session offline.
+
 ## Threading and lifetime
 
 UI resources and backend document handles have explicit screen-manager lifetime. Callbacks must not retain a screen, script instance, or UI element after unload without an owning handle protocol. Event queues should be drained at a defined point so the same event is not dispatched twice.

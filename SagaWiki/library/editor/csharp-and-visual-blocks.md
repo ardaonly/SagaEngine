@@ -297,6 +297,61 @@ falls, `WalkWithInput(6, jumpAction: "Hop")` takes other input names, and
 whether it hit the ground, a wall or a ceiling. Walking needs the physics
 capability, and the input it reads, which the script tool grants on its own.
 
+### Looking with the mouse
+
+A game seen through the player's eyes turns with the mouse. In the input map,
+an `Axis2D` action can read how far the mouse moved:
+
+```json
+{ "actionId": "Look", "valueType": "Axis2D",
+  "bindings": [{ "device": "Mouse", "control": "Motion", "displayName": "Mouse" }] }
+```
+
+`Input.Vector("Look")` is then the distance the mouse moved since the last
+frame, in pixels, with up positive. It is zero when the mouse stays still, so
+turning by it needs no `deltaTime`. `"processor": { "invertY": true }` turns the
+up and down direction around. An `Axis1D` action can read the wheel the same
+way with `"control": "Wheel"`.
+
+`Input.LockCursor()` hides the pointer and keeps it in the window while the
+window has focus, and `Input.LockCursor(false)` gives it back. The pointer comes
+back by itself when the window loses focus or the game stops, and locks again
+when the window gets focus back. `Input.IsCursorLocked()` says whether it is
+locked now.
+
+### Sounds
+
+A project lists its sound banks under `audioBanks` in the project file:
+
+```json
+"audioBanks": [{ "id": "my-game.sounds", "kind": "audio-bank", "path": "Content/Audio/game.bank.json" }]
+```
+
+A bank names sound events and the clips each one plays (`.wav`, `.ogg`,
+`.flac` or `.mp3`, next to the bank or below it). An event with
+`"spatial": true` sounds from where its object is and gets quieter with
+distance; `"loop": true` repeats it until it is stopped:
+
+```json
+{ "version": 1, "events": {
+    "door.open": { "clips": ["door-open.wav"], "gain": 0.8, "spatial": true, "minDistance": 2, "maxDistance": 30 },
+    "rain": { "clips": ["rain.ogg"], "loop": true } } }
+```
+
+| C# | What it does |
+| --- | --- |
+| `Self.PlaySound("door.open");` | Plays the event from this object. A spatial sound follows the object while it plays. |
+| `var rain = Sound.Play("rain");` | Plays the event without a place, for music and the player's own sounds. |
+| `Sound.Stop(rain);` | Stops a sound that is playing. |
+| `Sound.IsPlaying(rain)` | Whether it still plays. |
+
+Play and the exported game check every bank when the game starts and carry
+the clips along. The listener is the main camera, so sounds pan as the camera
+turns. A misspelled event plays nothing and the log names it once; the game
+goes on. Without speakers, or with `--headless`, the game runs silent and
+`PlaySound` returns 0. Playing sounds needs the `World.Audio.Play`
+capability, which the script tool grants on its own.
+
 ### Detect, math and lists
 
 Three more categories cover what a game asks and works out. A block in them

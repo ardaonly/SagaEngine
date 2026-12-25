@@ -81,7 +81,7 @@ CanonicalRuntimeLaunchManifest Launch()
     manifest.scriptSourceRevision = hash;
     manifest.scriptSourceSetHash = hash;
     manifest.runtimeBridge = {"runtime.bridge", hash,
-                              "NativeCallbackTable.v18+NamedAction.v1",
+                              "NativeCallbackTable.v19+NamedAction.v1",
                               "net10.0", "0.0.11", "TrustedEngineDistribution"};
     manifest.requiredRuntimeCapabilities = {"World.Transform.ReadWrite"};
     manifest.toolVersions = {{"sagapack", "0.0.11"}, {"sagascript", "0.0.11"}};
@@ -230,6 +230,65 @@ TEST(RuntimeLaunchManifestDeterminismTests, ProjectWithoutInputOrUiLaunchesWitho
     halfPresent["artifacts"]["uiSet"] = {{"hash", ""}, {"logicalId", ""}};
     EXPECT_FALSE(ParseCanonicalManifest(halfPresent.dump()).Succeeded())
         << "an absent artifact is left out, not written empty";
+}
+
+TEST(RuntimeLaunchManifestDeterminismTests, SoundBanksAreOptionalInEverySchema)
+{
+    const auto hash = "sha256:" + std::string(64, 'e');
+    for (const std::uint32_t schema : {1u, 2u})
+    {
+        auto launch = Launch();
+        launch.schemaVersion = schema;
+        // A game without sound banks keeps the bytes it had before sound existed.
+        const auto silent = SerializeCanonical(launch);
+        EXPECT_FALSE(Json::parse(silent)["artifacts"].contains("audioSet"));
+        launch.audioSet = {"audio.banks", hash};
+        const auto bytes = SerializeCanonical(launch);
+        EXPECT_NE(bytes, silent);
+        const auto parsed = ParseCanonicalManifest(bytes, Sha256Bytes(bytes));
+        ASSERT_TRUE(parsed.Succeeded()) << parsed.diagnostics.front().code;
+        EXPECT_EQ(parsed.manifest->audioSet.logicalId, "audio.banks");
+        EXPECT_EQ(parsed.manifest->audioSet.hash, hash);
+    }
+}
+
+TEST(RuntimeAudioSetArtifactTests, LoadsBanksAndClipsAndRejectsAChangedClip)
+{
+    const auto root = Temporary("audio");
+    const std::string bank = R"({"version":1,"events":{"door.open":{"clips":["open.wav"]}}})";
+    const std::string clip = "RIFF-not-really-a-wave";
+    const auto folder = std::string("audio/generations/0123456789abcdef/resources/Content/Audio/");
+    Write(root / (folder + "door.bank.json"), bank);
+    Write(root / (folder + "open.wav"), clip);
+    const Json payload = {
+        {"aggregateManifestHash", "sha256:" + std::string(64, '2')},
+        {"banks", Json::array({{{"bankId", "game.sounds"}, {"hash", Sha256Bytes(bank)},
+                                {"path", folder + "door.bank.json"}}})},
+        {"clips", Json::array({{{"hash", Sha256Bytes(clip)}, {"path", folder + "open.wav"}}})},
+        {"events", Json::array({"door.open"})},
+        {"schemaVersion", 1},
+        {"tool", {{"name", "sagapack"}, {"version", "0.0.11"}}},
+    };
+    const auto artifact = root / "objects" / "audio.json";
+    Write(artifact, ArtifactBytes("audio.banks", "runtime.audio-set", payload));
+    const auto loaded = LoadRuntimeAudioSetArtifact(artifact);
+    ASSERT_TRUE(loaded.Succeeded()) << loaded.diagnostics.front().code;
+    ASSERT_EQ(loaded.value->banks.size(), 1u);
+    EXPECT_EQ(loaded.value->banks.front().bankId, "game.sounds");
+    EXPECT_EQ(loaded.value->banks.front().path, root / (folder + "door.bank.json"));
+    EXPECT_EQ(loaded.value->events, std::vector<std::string>{"door.open"});
+
+    Write(root / (folder + "open.wav"), clip + "!");
+    const auto changed = LoadRuntimeAudioSetArtifact(artifact);
+    ASSERT_FALSE(changed.Succeeded());
+    EXPECT_EQ(changed.diagnostics.front().code, "Runtime.Audio.ResourceHashMismatch");
+
+    auto escaping = payload;
+    escaping["clips"][0]["path"] = "../outside.wav";
+    Write(artifact, ArtifactBytes("audio.banks", "runtime.audio-set", escaping));
+    EXPECT_FALSE(LoadRuntimeAudioSetArtifact(artifact).Succeeded());
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
 }
 
 TEST(RuntimeLaunchManifestDeterminismTests, SingleSceneLaunchHasNoSceneList)

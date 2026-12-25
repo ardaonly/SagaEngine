@@ -213,6 +213,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     }();
     const auto inputRecord = OneArtifact(contentCurrent, "artifactType", "runtime.input-map");
     const auto uiRecord = OneArtifact(contentCurrent, "artifactType", "runtime.ui-set");
+    const auto audioRecord = OneArtifact(contentCurrent, "artifactType", "runtime.audio-set");
     const auto assemblyRecord = OneArtifact(scriptCurrent, "artifactId", "scripts.assembly");
     const auto runtimeConfigRecord = OneArtifact(scriptCurrent, "artifactId", "scripts.runtime-config");
     const auto behaviorRecord = OneArtifact(scriptCurrent, "artifactId", "scripts.behaviors");
@@ -230,7 +231,9 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     const bool hasInput =
         CountArtifacts(contentCurrent, "artifactType", "runtime.input-map") > 0;
     const bool hasUi = CountArtifacts(contentCurrent, "artifactType", "runtime.ui-set") > 0;
-    if (!sceneRecord || (hasInput && !inputRecord) || (hasUi && !uiRecord) ||
+    // Sound banks are optional too; a game without them plays silently.
+    const bool hasAudio = CountArtifacts(contentCurrent, "artifactType", "runtime.audio-set") > 0;
+    if (!sceneRecord || (hasInput && !inputRecord) || (hasUi && !uiRecord) || (hasAudio && !audioRecord) ||
         !assemblyRecord || !runtimeConfigRecord ||
         !behaviorRecord || !behaviorModuleRecord || !behaviorArtifactRecord ||
         !apiOperationRecord || !actionRecord ||
@@ -247,12 +250,15 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     const auto scenePath = contentPath(*sceneRecord);
     const auto inputPath = hasInput ? contentPath(*inputRecord) : std::filesystem::path{};
     const auto uiPath = hasUi ? contentPath(*uiRecord) : std::filesystem::path{};
+    const auto audioPath = hasAudio ? contentPath(*audioRecord) : std::filesystem::path{};
     if (!IsContained(contentRoot, scenePath) ||
         !RuntimePlay::LoadRuntimeSceneArtifact(scenePath).Succeeded() ||
         (hasInput && (!IsContained(contentRoot, inputPath) ||
             !RuntimePlay::LoadRuntimeInputMapArtifact(inputPath).Succeeded())) ||
         (hasUi && (!IsContained(contentRoot, uiPath) ||
-            !RuntimePlay::LoadRuntimeUiSetArtifact(uiPath).Succeeded())))
+            !RuntimePlay::LoadRuntimeUiSetArtifact(uiPath).Succeeded())) ||
+        (hasAudio && (!IsContained(contentRoot, audioPath) ||
+            !RuntimePlay::LoadRuntimeAudioSetArtifact(audioPath).Succeeded())))
     {
         result.diagnostics.push_back(Diagnostic("Play.Prepare.RuntimeArtifactInvalid",
             "Runtime scene, input, or UI artifact failed containment/schema/hash validation."));
@@ -446,6 +452,9 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     if (hasUi)
         launch.uiSet = {uiRecord->value("artifactId", std::string{}),
             uiRecord->value("fileHash", std::string{})};
+    if (hasAudio)
+        launch.audioSet = {audioRecord->value("artifactId", std::string{}),
+            audioRecord->value("fileHash", std::string{})};
     launch.scriptAssembly = {"scripts.assembly", assemblyRecord->value("artifactHash", std::string{})};
     launch.scriptRuntimeConfig = {"scripts.runtime-config",
         runtimeConfigRecord->value("artifactHash", std::string{})};
@@ -467,7 +476,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     launch.scriptSourceRevision = scriptCurrent.value("sourceRevision", std::string{});
     launch.scriptSourceSetHash = scriptCurrent.value("sourceSetHash", std::string{});
     launch.runtimeBridge = {bridgeReference.value("artifactId", std::string{}), bridgeHash,
-        "NativeCallbackTable.v18+NamedAction.v1",
+        "NativeCallbackTable.v19+NamedAction.v1",
         bridgeReference.value("targetFramework", std::string{}),
         bridgeReference.value("runtimeCompatibility", std::string{}),
         bridgeReference.value("trust", std::string{})};
@@ -620,7 +629,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     result.resultPath = envelope.resultPath;
     result.stopPath = envelope.stopPath;
     result.canonicalHashes = {{"scene", launch.scene.hash}, {"input", launch.input.hash},
-        {"uiSet", launch.uiSet.hash},
+        {"uiSet", launch.uiSet.hash}, {"audioSet", launch.audioSet.hash},
         {"scriptAssembly", launch.scriptAssembly.hash},
         {"scriptRuntimeConfig", launch.scriptRuntimeConfig.hash},
         {"scriptAssemblyManifest", launch.scriptAssemblyManifest.hash},
@@ -634,6 +643,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
         {"launchManifest", result.canonicalManifestHash}};
     if (!hasInput) result.canonicalHashes.erase("input");
     if (!hasUi) result.canonicalHashes.erase("uiSet");
+    if (!hasAudio) result.canonicalHashes.erase("audioSet");
     result.passed = true;
     if (request.progress) request.progress("Prepared");
     return result;

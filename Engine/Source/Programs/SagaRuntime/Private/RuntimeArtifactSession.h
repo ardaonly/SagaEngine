@@ -33,6 +33,8 @@ struct RuntimePlayArtifacts
     std::vector<RuntimePlayScene> scenes;
     SagaRuntime::Play::RuntimeInputMapArtifact input;
     std::optional<SagaRuntime::Play::RuntimeUiSetArtifact> ui;
+    /// The sound banks; none for a game without sound.
+    std::optional<SagaRuntime::Play::RuntimeAudioSetArtifact> audio;
     std::filesystem::path nativeScriptLibrary;
 };
 

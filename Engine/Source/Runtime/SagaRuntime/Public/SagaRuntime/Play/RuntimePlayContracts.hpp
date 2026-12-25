@@ -59,6 +59,9 @@ struct CanonicalRuntimeLaunchManifest
     std::vector<LaunchSceneIdentity> otherScenes;
     ArtifactIdentity input;
     ArtifactIdentity uiSet;
+    /// The project's sound banks. Optional in every schema version; empty
+    /// for a game without sound banks, which then plays no sound.
+    ArtifactIdentity audioSet;
     ArtifactIdentity scriptAssembly;
     ArtifactIdentity scriptRuntimeConfig;
     ArtifactIdentity scriptAssemblyManifest;
@@ -479,6 +482,24 @@ struct RuntimeUiSetArtifact
     std::map<std::string, std::map<std::string, std::string>> localizedText;
 };
 
+/// The project's sound banks as published by sagapack: each bank file and
+/// clip checked against its hash, in the folders the banks expect.
+struct RuntimeAudioSetArtifact
+{
+    std::string artifactId;
+    std::string contentHash;
+    std::string aggregateManifestHash;
+    struct Bank
+    {
+        std::string bankId;
+        std::filesystem::path path;
+    };
+    std::vector<Bank> banks;
+    std::vector<std::filesystem::path> clips;
+    /// Every event the banks define, sorted.
+    std::vector<std::string> events;
+};
+
 template <typename T>
 struct ArtifactLoadResult
 {
@@ -493,6 +514,8 @@ struct ArtifactLoadResult
 [[nodiscard]] ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
     const std::filesystem::path& path);
 [[nodiscard]] ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
+    const std::filesystem::path& path);
+[[nodiscard]] ArtifactLoadResult<RuntimeAudioSetArtifact> LoadRuntimeAudioSetArtifact(
     const std::filesystem::path& path);
 
 class INamedActionTarget

@@ -670,6 +670,12 @@ internal static class ProjectWorker
                                 entityCapabilities.Add("Gameplay.Input.Rebind");
                                 continue;
                             }
+                            // The mouse cursor belongs to the whole game, not to one action.
+                            if (target.Name is "LockCursor" or "IsCursorLocked")
+                            {
+                                entityCapabilities.Add("Gameplay.Input.Read");
+                                continue;
+                            }
                             var access = target.Name switch
                             {
                                 "PushContext" or "PopContext" or "IsContextActive" => (target.Name, "Bool"),
@@ -787,6 +793,12 @@ internal static class ProjectWorker
                             }
                             else if (target.Name != "Is")
                                 entityCapabilities.Add("World.Transform.ReadWrite");
+                            continue;
+                        }
+                        // Sounds play through the game's sound engine.
+                        if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptSound")
+                        {
+                            entityCapabilities.Add("World.Audio.Play");
                             continue;
                         }
                         if (target.ContainingType.ToDisplayString() ==
@@ -1271,6 +1283,7 @@ internal static class ProjectWorker
             "World.Physics.ReadWrite",
         "Active" or "ActiveInHierarchy" or "TryGetActive" or "TrySetActive" => "Gameplay.Entity.Active",
         "RequestUse" => "Gameplay.Interaction.Request",
+        "PlaySound" => "World.Audio.Play",
         "Destroy" => "Gameplay.World.DestroyEntity",
         "Clone" => "Gameplay.World.CreateEntity",
         _ => null,

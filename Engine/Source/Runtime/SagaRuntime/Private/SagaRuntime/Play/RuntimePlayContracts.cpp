@@ -243,6 +243,9 @@ std::string SerializeCanonical(const CanonicalRuntimeLaunchManifest& manifest)
         root["artifacts"]["input"] = ArtifactJson(manifest.input);
     if (manifest.schemaVersion >= 2 && !manifest.uiSet.logicalId.empty())
         root["artifacts"]["uiSet"] = ArtifactJson(manifest.uiSet);
+    // A game without sound banks keeps the bytes it had before sound existed.
+    if (!manifest.audioSet.logicalId.empty())
+        root["artifacts"]["audioSet"] = ArtifactJson(manifest.audioSet);
     if (manifest.schemaVersion >= 3)
     {
         root["artifacts"]["behaviorModules"] = ArtifactJson(manifest.behaviorModules);
@@ -313,15 +316,15 @@ CanonicalManifestResult ParseCanonicalManifest(std::string_view bytes,
     manifest.runtimeProfile = root["runtimeProfile"].get<std::string>();
     const auto& artifacts = root["artifacts"];
     const bool artifactFieldsValid = schemaVersion == 1
-        ? ExactFields(artifacts, {"behaviors", "capabilities", "input", "namedActions", "packageGeneration",
+        ? ExactFields(artifacts, {"audioSet", "behaviors", "capabilities", "input", "namedActions", "packageGeneration",
                                  "scene", "scriptAssembly", "scriptAssemblyManifest", "scriptReferenceManifest", "scriptRuntimeConfig"})
         : schemaVersion == 2
-        ? ExactFields(artifacts, {"behaviors", "capabilities", "input", "namedActions", "packageGeneration",
+        ? ExactFields(artifacts, {"audioSet", "behaviors", "capabilities", "input", "namedActions", "packageGeneration",
                                  "scene", "scriptAssembly", "scriptAssemblyManifest", "scriptReferenceManifest", "scriptRuntimeConfig", "uiSet"})
         : schemaVersion == 3
-        ? ExactFields(artifacts, {"behaviorArtifacts", "behaviorModules", "behaviors", "capabilities", "input",
+        ? ExactFields(artifacts, {"audioSet", "behaviorArtifacts", "behaviorModules", "behaviors", "capabilities", "input",
                                  "namedActions", "packageGeneration", "scene", "scriptAssembly", "scriptAssemblyManifest", "scriptReferenceManifest", "scriptRuntimeConfig", "uiSet"})
-        : ExactFields(artifacts, {"apiOperations", "behaviorArtifacts", "behaviorModules", "behaviors", "capabilities",
+        : ExactFields(artifacts, {"apiOperations", "audioSet", "behaviorArtifacts", "behaviorModules", "behaviors", "capabilities",
                                  "input", "namedActions", "packageGeneration", "scene", "scriptAssembly", "scriptAssemblyManifest", "scriptReferenceManifest", "scriptRuntimeConfig", "uiSet"});
     if (!artifactFieldsValid)
         result.diagnostics.push_back(Error("Runtime.Launch.ArtifactSetInvalid",
@@ -340,6 +343,8 @@ CanonicalManifestResult ParseCanonicalManifest(std::string_view bytes,
         manifest.input = ParseArtifact(artifacts, "input", result.diagnostics);
     if (schemaVersion >= 2 && artifacts.contains("uiSet"))
         manifest.uiSet = ParseArtifact(artifacts, "uiSet", result.diagnostics);
+    if (artifacts.contains("audioSet"))
+        manifest.audioSet = ParseArtifact(artifacts, "audioSet", result.diagnostics);
     manifest.namedActions = ParseArtifact(artifacts, "namedActions", result.diagnostics);
     manifest.packageGeneration = ParseArtifact(artifacts, "packageGeneration", result.diagnostics);
     manifest.scene = ParseArtifact(artifacts, "scene", result.diagnostics);
@@ -356,7 +361,7 @@ CanonicalManifestResult ParseCanonicalManifest(std::string_view bytes,
                               "runtimeCompatibility", "targetFramework", "trust"}) ||
         !NonEmptyString(bridge, "abi") || !NonEmptyString(bridge, "logicalReferenceId") ||
         !NonEmptyString(bridge, "targetFramework") || !NonEmptyString(bridge, "runtimeCompatibility") ||
-        bridge.value("abi", std::string{}) != "NativeCallbackTable.v18+NamedAction.v1" ||
+        bridge.value("abi", std::string{}) != "NativeCallbackTable.v19+NamedAction.v1" ||
         bridge.value("targetFramework", std::string{}) != "net10.0" ||
         bridge.value("runtimeCompatibility", std::string{}) != "0.0.11" ||
         bridge.value("trust", std::string{}) != "TrustedEngineDistribution" ||
@@ -1459,6 +1464,80 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
         }
     }
     if (result.diagnostics.empty()) result.value = std::move(ui);
+    return result;
+}
+
+ArtifactLoadResult<RuntimeAudioSetArtifact> LoadRuntimeAudioSetArtifact(
+    const std::filesystem::path& path)
+{
+    std::error_code error;
+    const auto bytes = ReadFile(path, error);
+    if (error) return ArtifactFailure<RuntimeAudioSetArtifact>(
+        "Runtime.Audio.ReadFailed", SagaEngine::Core::ErrorText(error), path);
+    Json root;
+    try { root = Json::parse(bytes); }
+    catch (const Json::exception& exception)
+    { return ArtifactFailure<RuntimeAudioSetArtifact>("Runtime.Audio.JsonInvalid", exception.what(), path); }
+    ArtifactLoadResult<RuntimeAudioSetArtifact> result;
+    if (!ValidateWrapper(root, "runtime.audio-set", result.diagnostics)) return result;
+    const auto& payload = root["payload"];
+    if (!ExactFields(payload, {"aggregateManifestHash", "banks", "clips", "events", "schemaVersion", "tool"}) ||
+        payload.value("schemaVersion", -1) != 1 ||
+        !IsSha256(payload.value("aggregateManifestHash", std::string{})) ||
+        !payload.contains("banks") || !payload["banks"].is_array() || payload["banks"].empty() ||
+        !payload.contains("clips") || !payload["clips"].is_array() ||
+        !payload.contains("events") || !payload["events"].is_array() ||
+        !payload.contains("tool") || !ExactFields(payload["tool"], {"name", "version"}) ||
+        payload["tool"].value("name", std::string{}) != "sagapack")
+    {
+        result.diagnostics.push_back(Error("Runtime.Audio.PayloadInvalid",
+            "runtime.audio-set payload is incomplete or malformed."));
+        return result;
+    }
+    RuntimeAudioSetArtifact audio;
+    audio.artifactId = root["artifactId"].get<std::string>();
+    audio.contentHash = root["contentHash"].get<std::string>();
+    audio.aggregateManifestHash = payload["aggregateManifestHash"].get<std::string>();
+    const auto contentRoot = path.parent_path().parent_path();
+    // Each file must stay inside the published content and match its hash.
+    const auto verify = [&](const Json& item, bool bank) -> std::optional<std::filesystem::path>
+    {
+        const bool fieldsValid = bank ? ExactFields(item, {"bankId", "hash", "path"})
+                                      : ExactFields(item, {"hash", "path"});
+        if (!fieldsValid || !NonEmptyString(item, "path") || !IsSha256(item.value("hash", std::string{})) ||
+            (bank && !NonEmptyString(item, "bankId")))
+        {
+            result.diagnostics.push_back(Error("Runtime.Audio.ResourceInvalid",
+                "Sound bank or clip identity, path, or hash is invalid."));
+            return std::nullopt;
+        }
+        const auto resolved = contentRoot / item["path"].get<std::string>();
+        std::error_code readError;
+        if (!Contained(contentRoot, resolved) ||
+            Sha256Bytes(ReadFile(resolved, readError)) != item["hash"].get<std::string>() || readError)
+        {
+            result.diagnostics.push_back(Error("Runtime.Audio.ResourceHashMismatch",
+                "A sound file is outside the package or failed hash verification.",
+                resolved.generic_string()));
+            return std::nullopt;
+        }
+        return resolved;
+    };
+    for (const auto& item : payload["banks"])
+        if (const auto resolved = verify(item, true))
+            audio.banks.push_back({item["bankId"].get<std::string>(), *resolved});
+    for (const auto& item : payload["clips"])
+        if (const auto resolved = verify(item, false)) audio.clips.push_back(*resolved);
+    for (const auto& event : payload["events"])
+    {
+        if (!event.is_string() || event.get_ref<const std::string&>().empty())
+        {
+            result.diagnostics.push_back(Error("Runtime.Audio.EventInvalid", "Sound event names must be strings."));
+            continue;
+        }
+        audio.events.push_back(event.get<std::string>());
+    }
+    if (result.diagnostics.empty()) result.value = std::move(audio);
     return result;
 }
 

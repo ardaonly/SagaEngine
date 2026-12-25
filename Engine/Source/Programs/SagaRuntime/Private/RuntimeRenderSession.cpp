@@ -58,6 +58,8 @@ struct RuntimeRenderSession::Impl
     Input::RawInputFrame raw;
     bool focused = true;
     bool focusLost = false;
+    /// Whether this session holds the cursor in the window for a script.
+    bool cursorLocked = false;
     Saga::WindowMetrics metrics;
     /// Set by UseGraphicsSettings; the choice is made in Initialize.
     bool useGraphicsSettings = false;
@@ -230,6 +232,7 @@ bool RuntimeRenderSession::Initialize()
             session->input->SetCursorLocked(false);
             session->input->SetCursorVisible(true);
         }
+        session->cursorLocked = false;
     });
     return impl_->UploadResources();
 }
@@ -275,6 +278,15 @@ const Input::InputActionSet& RuntimeRenderSession::PollLogicalActions(
     const bool inactive = !impl_->focused || impl_->focusLost;
     if (auto* mixer = Haptics()) mixer->SetFocused(!inactive && metrics.Drawable());
     impl_->input->PollRawEvents(impl_->raw);
+    // A script locks the cursor for mouse look; the window holds it only while
+    // it has focus, so another window can still be clicked, and takes it back on return.
+    if (const bool lock = port.CursorLockWanted() && !inactive && metrics.Drawable();
+        lock != impl_->cursorLocked)
+    {
+        impl_->input->SetCursorLocked(lock);
+        impl_->input->SetCursorVisible(!lock);
+        impl_->cursorLocked = lock;
+    }
     if (!ui) return port.Poll(impl_->raw, inactive, injectedAction);
 
     SagaEngine::UI::UiInputFrameOptions options;
@@ -308,6 +320,7 @@ void RuntimeRenderSession::ReleaseCursor() noexcept
     if (!impl_->input) return;
     impl_->input->SetCursorLocked(false);
     impl_->input->SetCursorVisible(true);
+    impl_->cursorLocked = false;
 }
 
 SagaEngine::Render::Backend::IRenderOverlaySubmission*

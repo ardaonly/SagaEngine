@@ -116,6 +116,19 @@ struct GamepadAnalogChord
 struct TouchButtonChord { TouchButton button; };
 struct TouchAxisChord { TouchAxis axis; AxisProcessor processor{}; };
 
+/// How far the mouse moved this frame. Motion is two-dimensional, in pixels,
+/// with up positive like a stick; Wheel is the scroll wheel's notches, up
+/// positive. Unlike a stick there is no dead zone: every pixel counts, and
+/// the value is zero again on the next frame the mouse stays still.
+enum class MouseAxis : uint8_t { Unknown, Motion, Wheel, COUNT };
+
+struct MouseAxisChord
+{
+    MouseAxis axis;
+    bool invertX = false;
+    bool invertY = false;
+};
+
 using InputChord = std::variant<
     KeyChord,
     MouseButtonChord,
@@ -123,7 +136,8 @@ using InputChord = std::variant<
     GamepadAxisChord,
     GamepadAnalogChord,
     TouchButtonChord,
-    TouchAxisChord
+    TouchAxisChord,
+    MouseAxisChord
 >;
 
 // Action Event

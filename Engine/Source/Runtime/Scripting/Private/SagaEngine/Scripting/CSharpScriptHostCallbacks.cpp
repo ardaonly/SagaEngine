@@ -489,13 +489,15 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
     const std::int64_t contextHandle, const char* actionId, const int inputState, int* value)
 {
     if (actionId == nullptr || value == nullptr || inputState < 0 ||
-        inputState > static_cast<int>(ScriptInputContextOperation::IsActive))
+        inputState > static_cast<int>(ScriptInputContextOperation::IsCursorLocked))
         return NativeCallbackStatus::InvalidArgument;
     auto* state = FindInstanceByContext(contextHandle);
     if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
     const bool context = inputState >= static_cast<int>(ScriptInputContextOperation::Push);
-    if (!RequireCapability(*state, context ? "Gameplay.Input.Context" : kCapabilityInput,
-                           context ? "Input.Context" : "Input.Query"))
+    // Locking the cursor reads the mouse; it opens no input context.
+    const bool cursor = inputState >= static_cast<int>(ScriptInputContextOperation::LockCursor);
+    if (!RequireCapability(*state, context && !cursor ? "Gameplay.Input.Context" : kCapabilityInput,
+                           cursor ? "Input.Cursor" : context ? "Input.Context" : "Input.Query"))
         return NativeCallbackStatus::CapabilityDenied;
     if (options.inputPort == nullptr) return NativeCallbackStatus::WorldUnavailable;
     const auto result = context
@@ -1025,6 +1027,45 @@ namespace
     return options.runtimePort != nullptr &&
         options.runtimePort->LoadScene(StateContext(*state), scene).Succeeded()
         ? NativeCallbackStatus::Ok : NativeCallbackStatus::OperationFailed;
+}
+
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::SoundFromManaged(
+    const std::int64_t contextHandle, const char* event, const int operation,
+    const std::int64_t entityHandle, const int play, int* result)
+{
+    auto* state = FindInstanceByContext(contextHandle);
+    if (state == nullptr || event == nullptr || result == nullptr || entityHandle < 0 ||
+        operation < static_cast<int>(ScriptSoundOperation::Play) ||
+        operation > static_cast<int>(ScriptSoundOperation::IsPlaying))
+        return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilitySound, "Sound"))
+        return NativeCallbackStatus::CapabilityDenied;
+    *result = 0;
+    // A game without sound plays nothing, quietly, like one without a speaker.
+    if (options.soundPort == nullptr) return NativeCallbackStatus::Ok;
+    switch (static_cast<ScriptSoundOperation>(operation))
+    {
+    case ScriptSoundOperation::Play:
+    case ScriptSoundOperation::PlayAt:
+    {
+        ScriptEntityHandle entity{};
+        if (static_cast<ScriptSoundOperation>(operation) == ScriptSoundOperation::PlayAt)
+        {
+            if (!RequireWorld(*state, "Sound.PlayAt")) return NativeCallbackStatus::WorldUnavailable;
+            entity = ScriptEntityHandle{static_cast<std::uint64_t>(entityHandle)};
+            if (!options.world->Exists(entity)) return NativeCallbackStatus::InvalidEntity;
+        }
+        *result = static_cast<int>(options.soundPort->Play(event, entity) & 0x7FFFFFFFu);
+        return NativeCallbackStatus::Ok;
+    }
+    case ScriptSoundOperation::Stop:
+        *result = play > 0 && options.soundPort->Stop(static_cast<std::uint32_t>(play)) ? 1 : 0;
+        return NativeCallbackStatus::Ok;
+    case ScriptSoundOperation::IsPlaying:
+        *result = play > 0 && options.soundPort->IsPlaying(static_cast<std::uint32_t>(play)) ? 1 : 0;
+        return NativeCallbackStatus::Ok;
+    }
+    return NativeCallbackStatus::InvalidArgument;
 }
 
 int CSharpScriptHost::Impl::LogCallback(const std::int64_t contextHandle,
@@ -1612,6 +1653,12 @@ int CSharpScriptHost::Impl::LoadSceneCallback(
     const std::int64_t contextHandle, const char* scene) noexcept
 {
     SAGA_CALLBACK_BODY(impl->LoadSceneFromManaged(contextHandle, scene))
+}
+
+int CSharpScriptHost::Impl::SoundCallback(const std::int64_t contextHandle, const char* event,
+    const int operation, const std::int64_t entityHandle, const int play, int* result) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->SoundFromManaged(contextHandle, event, operation, entityHandle, play, result))
 }
 
 int CSharpScriptHost::Impl::SetEntityVectorCallback(const std::int64_t contextHandle,

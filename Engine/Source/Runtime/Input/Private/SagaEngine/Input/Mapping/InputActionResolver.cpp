@@ -26,7 +26,8 @@ constexpr size_t padBase = mouseBase + MouseState::kButtonCount;
 constexpr size_t axisBase = padBase + GamepadState::kButtonCount;
 constexpr size_t touchBase = axisBase + GamepadState::kAxisCount;
 constexpr size_t gestureBase = touchBase + static_cast<size_t>(TouchButton::COUNT);
-constexpr size_t slotCount = gestureBase + static_cast<size_t>(TouchAxis::COUNT);
+constexpr size_t mouseAxisBase = gestureBase + static_cast<size_t>(TouchAxis::COUNT);
+constexpr size_t slotCount = mouseAxisBase + static_cast<size_t>(MouseAxis::COUNT);
 using Claims = std::bitset<slotCount>;
 
 template<class Code>
@@ -39,6 +40,7 @@ size_t Slot(Code code)
     if constexpr (std::is_same_v<Code, GamepadButton>) return padBase + index;
     if constexpr (std::is_same_v<Code, TouchButton>) return touchBase + index;
     if constexpr (std::is_same_v<Code, TouchAxis>) return gestureBase + index;
+    if constexpr (std::is_same_v<Code, MouseAxis>) return mouseAxisBase + index;
     return axisBase + index;
 }
 
@@ -53,6 +55,9 @@ struct PhysicalState
     bool previous;
     const TouchGestures* touch = nullptr;
     TouchButton pulse = TouchButton::Unknown;
+    /// How far the mouse moved and scrolled over the poll, up positive.
+    AxisValue mouseMotion{};
+    float mouseWheel = 0.f;
 
     bool Down(TouchButton button) const
     {
@@ -154,6 +159,29 @@ void Sample(Maps maps, PhysicalState physical, std::vector<InputActionId>& down,
                     {
                         if (routing) routing->Neutral(slot, binding.id);
                         if (trace && sample.LengthSquared()) decision(TraceReason::DeadZone);
+                        return;
+                    }
+                    if (blocked.test(slot))
+                    {
+                        if (trace) decision(TraceReason::Consumed);
+                        return;
+                    }
+                    if (binding.consumeInput) claims.set(slot);
+                    if (routing && !routing->Allow(slot, binding.id)) return;
+                    if (trace) decision(binding.consumeInput ? TraceReason::Routed : TraceReason::Shared, value.x, value.y);
+                    analog->push_back({binding.id, ActionState::Analog, value.x, tick, value.y});
+                }
+                else if constexpr (std::is_same_v<T, MouseAxisChord>)
+                {
+                    const auto slot = Slot(chord.axis);
+                    if (physical.previous || slot == slotCount || !analog) return;
+                    auto value = chord.axis == MouseAxis::Motion ? physical.mouseMotion
+                                                                 : AxisValue{physical.mouseWheel, 0.f};
+                    if (chord.invertX) value.x = -value.x;
+                    if (chord.invertY) value.y = -value.y;
+                    if (!value.LengthSquared() || !std::isfinite(value.x) || !std::isfinite(value.y))
+                    {
+                        if (routing) routing->Neutral(slot, binding.id);
                         return;
                     }
                     if (blocked.test(slot))
@@ -307,7 +335,9 @@ void Snapshot(Maps maps, const InputState& state, uint32_t tick,
 {
     std::vector<InputActionId> before, after;
     Sample(maps, {state, true}, before, tick, nullptr);
-    Sample(maps, {state, false}, after, tick, &events);
+    const PhysicalState current{state, false, nullptr, TouchButton::Unknown,
+        {static_cast<float>(state.mouse.relX), -static_cast<float>(state.mouse.relY)}, state.mouse.scrollY};
+    Sample(maps, current, after, tick, &events);
     Transitions(before, after, tick, events, true);
 }
 
@@ -338,6 +368,8 @@ struct InputActionResolver::Poll
     std::vector<InputActionEvent>& events;
     InputTraceScope* trace = InputTraceScope::Current();
     size_t reported = events.size();
+    AxisValue mouseMotion{};
+    float mouseWheel = 0.f;
 
     void Report()
     {
@@ -358,7 +390,10 @@ struct InputActionResolver::Poll
     {
         if (final) stream.routes_.clear();
         Routing routes{stream.routes_, stream.suppressed_, switching, final};
-        Sample(maps, {stream.state_, false, &stream.touch_, pulse}, stream.next_, tick, final ? &events : nullptr,
+        // Mouse motion is the sum over the whole poll, so only the final pass reports it.
+        const PhysicalState physical{stream.state_, false, &stream.touch_, pulse,
+            final ? mouseMotion : AxisValue{}, final ? mouseWheel : 0.f};
+        Sample(maps, physical, stream.next_, tick, final ? &events : nullptr,
                pressed, &stream.preferredDevice_, &routes, trace);
         Transitions(stream.active_, stream.next_, tick, events, false,
                     stream.interactions_.Empty() ? nullptr : &stream.interactions_, switching || cancelled);
@@ -545,6 +580,16 @@ struct InputActionResolver::Poll
                 }
                 break;
             }
+            case Type::MouseMove: {
+                const auto& move = raw.mouseMoves.at(index);
+                // Screen rows grow downward; moving the mouse up is positive, like a stick.
+                mouseMotion.x += static_cast<float>(move.relX);
+                mouseMotion.y -= static_cast<float>(move.relY);
+                break;
+            }
+            case Type::MouseScroll:
+                mouseWheel += raw.mouseScrolls.at(index).deltaY;
+                break;
             case Type::GamepadAxis: {
                 const auto& axis = raw.gamepadAxes.at(index);
                 if (axis.deviceId == kInvalidDeviceId || Slot(axis.axis) == slotCount)

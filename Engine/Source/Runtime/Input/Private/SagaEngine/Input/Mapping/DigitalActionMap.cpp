@@ -134,6 +134,15 @@ std::optional<AxisBinding> ParseAxisBinding(ActionValueType type, std::string_vi
         if (axis == TouchAxis::Unknown || vector != (axis == TouchAxis::Drag || axis == TouchAxis::Pan)) return {};
         return AxisBinding{TouchAxisChord{axis, processor}, AxisDirection::Analog};
     }
+    if (device == "Mouse")
+    {
+        // Mouse motion counts pixels, so a stick's dead zone and curve do not
+        // apply; only turning an axis around does.
+        const auto axis = control == "Motion" ? MouseAxis::Motion : control == "Wheel" ? MouseAxis::Wheel
+                                                                                         : MouseAxis::Unknown;
+        if (axis == MouseAxis::Unknown || vector != (axis == MouseAxis::Motion)) return {};
+        return AxisBinding{MouseAxisChord{axis, processor.invertX, processor.invertY}, AxisDirection::Analog};
+    }
     if (device != "Gamepad") return {};
     using A = GamepadAxis;
     GamepadAnalogChord chord{A::Unknown, A::Unknown, processor};
@@ -259,6 +268,12 @@ bool InputActionSet::BindAxis(std::string action, ActionValueType type, AxisBind
             gesture->axis == TouchAxis::Unknown || gesture->axis >= TouchAxis::COUNT ||
             (type == ActionValueType::Axis2D) !=
                 (gesture->axis == TouchAxis::Drag || gesture->axis == TouchAxis::Pan)) return false;
+    }
+    else if (const auto* mouse = std::get_if<MouseAxisChord>(&binding.chord))
+    {
+        if (binding.direction != AxisDirection::Analog || mouse->axis == MouseAxis::Unknown ||
+            mouse->axis >= MouseAxis::COUNT ||
+            (type == ActionValueType::Axis2D) != (mouse->axis == MouseAxis::Motion)) return false;
     }
     else if (binding.direction == AxisDirection::Analog || binding.direction > AxisDirection::PositiveY ||
              std::holds_alternative<GamepadAxisChord>(binding.chord) ||

@@ -31,6 +31,7 @@ public sealed class ScriptContext
         State = new ScriptStatePort(host);
         Self = new GameObject(host, selfEntityHandle);
         Log = new ScriptLogger(host);
+        Sound = new ScriptSound(host);
     }
 
     public ScriptWorld World { get; }
@@ -41,6 +42,7 @@ public sealed class ScriptContext
     public ScriptRuntimePort Runtime { get; }
     public GameObject Self { get; }
     public ScriptLogger Log { get; }
+    public ScriptSound Sound { get; }
 
     internal NativeScriptHost? Host { get; }
 
@@ -124,6 +126,18 @@ public sealed class ScriptInputPort
     public bool PushContext(string contextId) => Host?.InputOperation(contextId, 3) == true;
     public bool PopContext(string contextId) => Host?.InputOperation(contextId, 4) == true;
     public bool IsContextActive(string contextId) => Host?.InputOperation(contextId, 5) == true;
+
+    /// <summary>
+    /// Holds the mouse cursor in the game window and hides it, so moving the
+    /// mouse turns the view instead of leaving the window: an action bound to
+    /// Mouse Motion then reports how far it moved. False lets it go again. The
+    /// game lets go by itself while its window is in the background.
+    /// </summary>
+    public bool LockCursor(bool locked = true) =>
+        Host?.InputOperation("cursor", locked ? 6 : 7) == locked;
+
+    /// <summary>Whether a script asked to hold the mouse cursor in the window.</summary>
+    public bool IsCursorLocked() => Host?.InputOperation("cursor", 8) == true;
 
     public bool IsPressed(string actionId) => Query(actionId, LogicalInputState.Pressed);
     public bool IsHeld(string actionId) => Query(actionId, LogicalInputState.Held);
@@ -749,6 +763,17 @@ public sealed class GameObject
         Description = "Asks the server to use this object. Wait for the replicated change.")]
     public bool RequestUse() => Handle != 0 && Host is not null && Host.RequestUse(Handle);
 
+    /// <summary>
+    /// Plays the sound event <paramref name="soundEvent"/> from one of the
+    /// project's sound banks at this object, so it is louder nearby and comes
+    /// from its side. A sound that keeps playing follows the object. Returns
+    /// the playing sound, which <see cref="ScriptSound.Stop"/> can stop, or 0
+    /// when there is no such event or the game has no sound.
+    /// </summary>
+    public int PlaySound(string soundEvent) =>
+        Handle != 0 && Host is not null &&
+        Host.Sound(SoundOperation.PlayAt, soundEvent, Handle, 0, out var play) ? play : 0;
+
     public bool TryGetActive(out bool active)
     {
         active = false;
@@ -953,8 +978,11 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl]<long, long, int*, int> GetVisibleInHierarchy;
     public delegate* unmanaged[Cdecl]<long, byte*, int> LoadScene;
 
+    // Version 19: a sound event by name (operation, entity, play id, result).
+    public delegate* unmanaged[Cdecl]<long, byte*, int, long, int, int*, int> Sound;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 18;
+    public const int CurrentVersion = 19;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1482,6 +1510,29 @@ internal unsafe sealed class NativeScriptHost
     public bool RequestExit() =>
         Callbacks.RequestExit != null &&
         Callbacks.RequestExit(ContextHandle) == NativeCallbackStatus.Ok;
+
+    /// <summary>
+    /// Plays, stops or asks about a sound; <paramref name="soundEvent"/> is used by
+    /// the play operations only. Returns the native result, such as a play id.
+    /// </summary>
+    public bool Sound(SoundOperation operation, string soundEvent, long entity, int play, out int result)
+    {
+        result = 0;
+        if (Callbacks.Sound == null || soundEvent is null || soundEvent.Length > 256 ||
+            soundEvent.Contains('\0'))
+            return false;
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(soundEvent, scratch);
+        var value = 0;
+        fixed (byte* pointer = argument.Bytes)
+        {
+            if (Callbacks.Sound(ContextHandle, pointer, (int)operation, entity, play, &value) !=
+                NativeCallbackStatus.Ok)
+                return false;
+        }
+        result = value;
+        return true;
+    }
 
     public bool LoadScene(string scene)
     {

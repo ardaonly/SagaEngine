@@ -184,6 +184,9 @@ public:
     SagaEngine::Scripting::ScriptStateDoubleResult GetValue(
         const SagaEngine::Scripting::ScriptStateContext&,
         const std::string&) const override;
+    /// Whether a script asked to hold the mouse cursor in the window. The
+    /// window applies it while it has focus and lets go when it loses focus.
+    [[nodiscard]] bool CursorLockWanted() const noexcept { return cursorLocked_; }
 private:
     [[nodiscard]] bool Allowed(
         const SagaEngine::Scripting::ScriptStateContext&, const std::string&) const;
@@ -229,6 +232,7 @@ private:
     SagaEngine::Input::InputActionSet actions_;
     std::set<std::string> vectors_;
     bool sampled_ = false;
+    bool cursorLocked_ = false;
     std::map<std::string, SagaEngine::Input::DigitalControl, std::less<>> primary_;
     std::set<std::string> pressed_;
     std::set<std::string> held_;
@@ -312,7 +316,8 @@ public:
     RuntimeScriptSession(const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
         const RuntimePlayArtifacts& artifacts, RuntimeWorld& world,
         RuntimeStateStore& stateStore, RuntimeScriptInputPort& inputPort, RuntimeControlPort& controlPort,
-        SagaEngine::Scripting::ISagaScriptNetPort* netPort = nullptr);
+        SagaEngine::Scripting::ISagaScriptNetPort* netPort = nullptr,
+        SagaEngine::Scripting::ISagaScriptSoundPort* soundPort = nullptr);
     [[nodiscard]] std::optional<RuntimePlayError> Start(
         const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
         const RuntimePlayArtifacts& artifacts, RuntimeWorld& world,

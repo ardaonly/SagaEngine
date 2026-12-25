@@ -33,6 +33,7 @@ struct CSharpScriptHostOptions
     ISagaScriptInputPort* inputPort = nullptr;   ///< Optional verified logical input snapshot.
     ISagaScriptRuntimePort* runtimePort = nullptr; ///< Optional generic runtime requests.
     ISagaScriptNetPort* netPort = nullptr;       ///< Optional multiplayer session.
+    ISagaScriptSoundPort* soundPort = nullptr;   ///< Optional sound engine; silent without one.
 };
 
 /// Explicit native request for one public instance int Method(int, int) call.

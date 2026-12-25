@@ -321,6 +321,16 @@ Scripting::ScriptStateBoolResult RuntimeScriptInputPort::Context(
     const Scripting::ScriptStateContext& caller, const std::string& name, Operation operation)
 {
     Scripting::ScriptStateBoolResult result;
+    // The cursor is the game's, not a context's: the host checked that the
+    // behavior reads input, and the name is not looked at.
+    if (operation == Operation::LockCursor || operation == Operation::UnlockCursor ||
+        operation == Operation::IsCursorLocked)
+    {
+        if (operation != Operation::IsCursorLocked) cursorLocked_ = operation == Operation::LockCursor;
+        result.succeeded = true;
+        result.value = cursorLocked_;
+        return result;
+    }
     const auto behavior = contexts_.find(caller.behaviorId);
     if (behavior == contexts_.end()) return result;
     const auto grant = behavior->second.find(name);
@@ -497,7 +507,7 @@ Scripting::CSharpScriptHostOptions MakeHostOptions(
     const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
     RuntimeWorld& world, RuntimeStateStore& stateStore,
     RuntimeScriptInputPort& inputPort, RuntimeControlPort& controlPort,
-    Scripting::ISagaScriptNetPort* netPort)
+    Scripting::ISagaScriptNetPort* netPort, Scripting::ISagaScriptSoundPort* soundPort)
 {
     const auto& launch = artifacts.launch;
     const auto& nativeScriptLibrary = artifacts.nativeScriptLibrary;
@@ -512,6 +522,7 @@ Scripting::CSharpScriptHostOptions MakeHostOptions(
     hostOptions.inputPort = &inputPort;
     hostOptions.runtimePort = &controlPort;
     hostOptions.netPort = netPort;
+    hostOptions.soundPort = soundPort;
     // What behaviors say (Log.Info and the Say block) goes to standard output,
     // which Play keeps as SagaRuntime.log. A game that says something every
     // frame is cut off after a while so the log stays readable.
@@ -552,8 +563,9 @@ RuntimeScriptSession::RuntimeScriptSession(
     const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
     RuntimeWorld& world, RuntimeStateStore& stateStore,
     RuntimeScriptInputPort& inputPort, RuntimeControlPort& controlPort,
-    Scripting::ISagaScriptNetPort* netPort)
-    : host(MakeHostOptions(envelope, artifacts, world, stateStore, inputPort, controlPort, netPort)),
+    Scripting::ISagaScriptNetPort* netPort, Scripting::ISagaScriptSoundPort* soundPort)
+    : host(MakeHostOptions(envelope, artifacts, world, stateStore, inputPort, controlPort, netPort,
+          soundPort)),
       lifecycle(host)
 {
 }

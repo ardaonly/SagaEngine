@@ -3,6 +3,7 @@
 #include "RuntimeFrameExecution.h"
 
 #include "RuntimeArtifactSession.h"
+#include "RuntimeAudioSession.h"
 #include "RuntimeEvidenceSession.h"
 #include "RuntimeLaunchSession.h"
 #include "RuntimePhysicsSession.h"
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <iterator>
 #include <set>
@@ -167,6 +169,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
             "Named graphical evidence requires a verified display label.",
             "RendererFailure"};
     }
+    auto lastSoundUpdate = std::chrono::steady_clock::now();
     while (!render.ShouldClose())
     {
         if (std::filesystem::exists(envelope.stopPath)) { proof.gracefulStop = true; break; }
@@ -217,6 +220,13 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         {
             return RuntimePlayError{"Runtime.Script.UpdateFailed",
                 "Script OnUpdate failed.", "ScriptLifecycleFailure"};
+        }
+        if (audio)
+        {
+            // Sounds follow the objects and the camera where this frame left them.
+            const auto now = std::chrono::steady_clock::now();
+            audio->Update(std::chrono::duration<float>(now - lastSoundUpdate).count());
+            lastSoundUpdate = now;
         }
         if (!controlPort.Requested() && SceneChangeWaiting()) { ++proof.frames; break; }
         std::optional<RuntimeEvidenceCaptureRequest> captureRequest;

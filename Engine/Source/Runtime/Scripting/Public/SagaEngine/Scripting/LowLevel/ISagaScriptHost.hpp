@@ -530,6 +530,11 @@ enum class ScriptInputContextOperation : std::uint8_t
     Push = 3,
     Pop = 4,
     IsActive = 5,
+    // The mouse cursor: locked, it is hidden and held in the window, and the
+    // mouse only reports how far it moves. These ignore the context name.
+    LockCursor = 6,
+    UnlockCursor = 7,
+    IsCursorLocked = 8,
 };
 
 struct ScriptInputVectorResult : ScriptHostOperationResult
@@ -554,6 +559,29 @@ public:
         const ScriptStateContext&, const std::string& actionId) const = 0;
     [[nodiscard]] virtual ScriptInputVectorResult GetVector(
         const ScriptStateContext&, const std::string&) const { return {}; }
+};
+
+/// What a script asks of the game's sounds.
+enum class ScriptSoundOperation : int
+{
+    Play = 0,      ///< The event for the player, from no place.
+    PlayAt = 1,    ///< The event at an entity, following it while it plays.
+    Stop = 2,
+    IsPlaying = 3,
+};
+
+/// Optional sound engine supplied by the runtime. Events come from the
+/// project's sound banks; ids are never 0, and 0 means nothing played.
+class ISagaScriptSoundPort
+{
+public:
+    virtual ~ISagaScriptSoundPort() = default;
+    /// Plays an event, at `entity` when it is valid. Returns its play id, or
+    /// 0 for an unknown event or when nothing can play.
+    [[nodiscard]] virtual std::uint32_t Play(const std::string& event, ScriptEntityHandle entity) = 0;
+    /// Stops a sound; false when it had already ended.
+    virtual bool Stop(std::uint32_t play) = 0;
+    [[nodiscard]] virtual bool IsPlaying(std::uint32_t play) const = 0;
 };
 
 /// Generic runtime control requests, intentionally free of game-specific policy.

@@ -47,7 +47,7 @@ namespace
                 {
                     return a.button == b.button;
                 }
-                else if constexpr (std::is_same_v<A, TouchAxisChord>)
+                else if constexpr (std::is_same_v<A, TouchAxisChord> || std::is_same_v<A, MouseAxisChord>)
                     return a.axis == b.axis;
                 else if constexpr (std::is_same_v<A, GamepadAnalogChord>)
                 {

@@ -4,6 +4,7 @@
 #include "RuntimeZoneInput.h"
 
 #include "RuntimeArtifactSession.h"
+#include "RuntimeAudioSession.h"
 #include "RuntimeFrameExecution.h"
 #include "RuntimeGameplayResultWriter.h"
 #include "RuntimeLaunchSession.h"
@@ -174,6 +175,15 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     if (!inputPort.Configure(artifacts.input, profile))
         return fail({"Runtime.Input.BindingInvalid", "Could not configure input contexts.",
                      "ArtifactFailure", false});
+    // Sound stays across scenes: music plays on while the next level loads.
+    RuntimeAudioSession audio;
+    if (const auto problem = audio.Start(artifacts.audio,
+            headless ? RuntimeAudioSession::Output::Silent : RuntimeAudioSession::Output::Speakers))
+    {
+        std::printf("[sound] %s The game plays without sound.\n", problem->c_str());
+        std::fflush(stdout);
+    }
+    audio.SetWorld(world.get());
     RuntimeControlPort controlPort;
     controlPort.SetScenes(SceneChoices(artifacts),
         smokeInteractions ? RuntimeSceneRule::EvidenceRun
@@ -246,7 +256,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 
     // Behaviors read the session to decide where they run (com.saga.net).
     RuntimeScriptSession scripts(envelope, artifacts, *world, stateStore, inputPort, controlPort,
-        net.Role() == RuntimeNetRole::Offline ? nullptr : &net);
+        net.Role() == RuntimeNetRole::Offline ? nullptr : &net, &audio);
     if (auto error = scripts.Start(envelope, artifacts, *world, contracts)) return fail(*error);
     RuntimeZoneInput zone(inputPort);
     if (inputOptions.localZone && !zone.Start(inputOptions.recording))
@@ -328,7 +338,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 
             RuntimeFrameExecution execution{envelope, artifacts, *world, stateStore, gameplay,
                 physics, dispatcher, binding, *proof, smokeInteractions, controlPort, net,
-                proof->sceneChanges == 0, graphicsOptions};
+                proof->sceneChanges == 0, graphicsOptions, &audio};
             const auto failure = headless
                 ? execution.RunHeadless()
                 : execution.RunGraphical(render, diagnostics, inputPort, eventDispatcher);
@@ -356,8 +366,10 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         // What OnDestroy asked for came too late: the next scene is chosen.
         controlPort.ClearScene();
         if (render) (void)render->SetWorld(nullptr);
+        audio.SetWorld(nullptr);
         if (auto error = scripts.BeginScene(nullptr)) return fail(*error);
         enterScene(*next);
+        audio.SetWorld(world.get());
         if (auto error = joinWorld()) return fail(*error);
         std::printf("[scene] Now playing %s.\n", artifacts.scene.artifactId.c_str());
         std::fflush(stdout);
@@ -372,6 +384,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         if (auto error = scripts.StartScene(envelope, *world, contracts)) return fail(*error);
     }
     render.reset();
+    audio.Shutdown();
     net.Stop();
     if (auto error = recording.Finish(world->Script())) return fail(*error);
     if (!zone.Error().empty())

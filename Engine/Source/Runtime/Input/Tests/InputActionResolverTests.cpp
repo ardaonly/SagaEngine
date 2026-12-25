@@ -610,6 +610,53 @@ TEST(InputAxisTests, TriggerAndSignedAxisStayDistinctAndStableAcrossPolls)
     EXPECT_FLOAT_EQ(map.Axis("Steer")->x, 0.f);
 }
 
+TEST(InputAxisTests, MouseMotionSumsAPollAndIsZeroWhenTheMouseStaysStill)
+{
+    InputActionSet map;
+    constexpr auto vector = ActionValueType::Axis2D;
+    constexpr auto single = ActionValueType::Axis1D;
+    ASSERT_TRUE(map.BindAxis("Look", vector, ParseAxisBinding(vector, "Mouse", "Motion", "").value()));
+    ASSERT_TRUE(map.BindAxis("Zoom", single, ParseAxisBinding(single, "Mouse", "Wheel", "").value()));
+    // Motion is two-dimensional and the wheel one; neither takes a direction.
+    EXPECT_FALSE(ParseAxisBinding(single, "Mouse", "Motion", ""));
+    EXPECT_FALSE(ParseAxisBinding(vector, "Mouse", "Wheel", ""));
+    EXPECT_FALSE(ParseAxisBinding(vector, "Mouse", "Motion", "PositiveX"));
+    EXPECT_FALSE(ParseAxisBinding(vector, "Mouse", "Shake", ""));
+    EXPECT_FALSE(map.BindAxis("Look", vector, ParseAxisBinding(vector, "Mouse", "Motion", "").value()));
+    RawInputFrame raw;
+    // Rows grow downward on screen, so moving the mouse up is positive.
+    raw.mouseMoves = {{10, 10, 3, -2, 1}, {14, 6, 4, -4, 2}};
+    raw.mouseScrolls = {{0.f, 1.f, false, 3}, {0.f, 2.f, false, 4}};
+    map.Advance(raw);
+    EXPECT_FLOAT_EQ(map.Axis("Look")->x, 7.f);
+    EXPECT_FLOAT_EQ(map.Axis("Look")->y, 6.f);
+    EXPECT_FLOAT_EQ(map.Axis("Zoom")->x, 3.f);
+    EXPECT_TRUE(map.Held().empty());
+    map.Advance({});
+    EXPECT_FLOAT_EQ(map.Axis("Look")->LengthSquared(), 0.f);
+    EXPECT_FLOAT_EQ(map.Axis("Zoom")->x, 0.f);
+}
+
+TEST(InputAxisTests, MouseMotionCanBeTurnedAroundAndSharesNoSlotWithButtons)
+{
+    InputActionSet map;
+    constexpr auto vector = ActionValueType::Axis2D;
+    AxisProcessor inverted{};
+    inverted.invertY = true;
+    ASSERT_TRUE(map.BindAxis("Look", vector, ParseAxisBinding(vector, "Mouse", "Motion", "", inverted).value()));
+    ASSERT_TRUE(map.Bind("Fire", MouseButton::Left));
+    RawInputFrame raw;
+    raw.mouseMoves = {{0, 0, -5, 8, 1}};
+    raw.mouseButtons = {{MouseButton::Left, true, 0, 0, 1, 2}};
+    map.Advance(raw);
+    EXPECT_FLOAT_EQ(map.Axis("Look")->x, -5.f);
+    EXPECT_FLOAT_EQ(map.Axis("Look")->y, 8.f);
+    ASSERT_EQ(map.Presses().size(), 1u);
+    EXPECT_EQ(map.Presses().front(), "Fire");
+    map.Cancel();
+    EXPECT_FLOAT_EQ(map.Axis("Look")->LengthSquared(), 0.f);
+}
+
 TEST(InputAxisTests, AStickNeverCombinesComponentsAcrossDevicesOrKeyboard)
 {
     InputActionSet map;

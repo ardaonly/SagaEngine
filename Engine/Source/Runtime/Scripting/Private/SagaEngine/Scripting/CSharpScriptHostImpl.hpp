@@ -31,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 18;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 19;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -47,6 +47,7 @@ inline constexpr std::string_view kCapabilityDestroyEntity = "Gameplay.World.Des
 inline constexpr std::string_view kCapabilityLoadScene = "Gameplay.World.LoadScene";
 inline constexpr std::string_view kCapabilityInteraction = "Gameplay.Interaction.Request";
 inline constexpr std::string_view kCapabilityPhysics = "World.Physics.ReadWrite";
+inline constexpr std::string_view kCapabilitySound = "World.Audio.Play";
 
 /// Four-float entity properties reached through one callback pair.
 enum class EntityVectorProperty : int
@@ -236,6 +237,11 @@ struct NativeCallbackTable
     NativeGetEntityActiveCallbackFn getVisibleInHierarchy = nullptr;
     /// Scene id or scene file name to switch the game to after this tick.
     int (*loadScene)(std::int64_t, const char*) = nullptr;
+
+    // ── Sound (version 19) ──
+    /// Event name, ScriptSoundOperation, entity (0 for none), play id; writes
+    /// the play id for a play, or 1/0 for stop and is-playing.
+    int (*sound)(std::int64_t, const char*, int, std::int64_t, int, int*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -466,6 +472,8 @@ struct CSharpScriptHost::Impl
         std::int64_t, const char*, double);
     [[nodiscard]] NativeCallbackStatus RequestExitFromManaged(std::int64_t);
     [[nodiscard]] NativeCallbackStatus LoadSceneFromManaged(std::int64_t, const char*);
+    [[nodiscard]] NativeCallbackStatus SoundFromManaged(
+        std::int64_t, const char*, int, std::int64_t, int, int*);
     [[nodiscard]] NativeCallbackStatus SetEntityVectorFromManaged(
         std::int64_t, std::int64_t, int, float, float, float, float);
     [[nodiscard]] NativeCallbackStatus GetEntityVectorFromManaged(
@@ -579,6 +587,7 @@ struct CSharpScriptHost::Impl
     static int SetStateDoubleCallback(std::int64_t, const char*, double) noexcept;
     static int RequestExitCallback(std::int64_t) noexcept;
     static int LoadSceneCallback(std::int64_t, const char*) noexcept;
+    static int SoundCallback(std::int64_t, const char*, int, std::int64_t, int, int*) noexcept;
     static int SetEntityVectorCallback(
         std::int64_t, std::int64_t, int, float, float, float, float) noexcept;
     static int GetEntityVectorCallback(std::int64_t, std::int64_t, int, float*) noexcept;

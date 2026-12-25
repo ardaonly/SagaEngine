@@ -86,6 +86,14 @@ internal static partial class ContentCompiler
                     AddArtifact(uiArtifact, artifacts, null);
                 }
             }
+            if (domain is "audio" or "all")
+            {
+                var audioArtifact = AudioContentCompiler.Compile(load, outputRoot, diagnostics);
+                if (audioArtifact is not null)
+                {
+                    AddArtifact(audioArtifact, artifacts, null);
+                }
+            }
         }
         catch (Exception exception)
         {
@@ -1042,6 +1050,12 @@ internal static partial class ContentCompiler
                 {
                     "Axis1D" => control is "Pinch" or "Rotate",
                     "Axis2D" => control is "Drag" or "Pan",
+                    _ => false,
+                }) || device == "Mouse" && (valueType switch
+                {
+                    // How far the mouse moved or scrolled this frame.
+                    "Axis1D" => control == "Wheel",
+                    "Axis2D" => control == "Motion",
                     _ => false,
                 });
                 var hasDirection = binding.TryGetProperty("direction", out _);

@@ -23,6 +23,7 @@ class RuntimeRenderSession;
 struct RuntimePlayArtifacts;
 struct RuntimePlayEvidence;
 struct RuntimeUiBinding;
+class RuntimeAudioSession;
 
 /// Both adapters borrow one simulation and run one scene: they return when
 /// the game ends or moves to another scene. No window or render resources in
@@ -44,6 +45,8 @@ struct RuntimeFrameExecution final
     bool firstScene;
     /// This run's graphics options. Evidence runs keep the defaults.
     RuntimeGraphicsOptions graphics{};
+    /// The game's sounds, heard from the camera; none in tests.
+    RuntimeAudioSession* audio = nullptr;
 
     [[nodiscard]] std::optional<RuntimePlayError> RunHeadless();
     /// Opens the window into an empty session; a later scene draws in it.

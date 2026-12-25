@@ -30,6 +30,8 @@ A raw frame records what the input layer observed during a bounded update. A gam
 
 Action maps turn physical controls into semantic names. Duplicate or missing mappings and unsupported input values should produce deterministic outcomes. UI capture is a separate decision described in [UI and audio contracts](ui-and-audio-contracts.md): it can block selected gameplay categories without rewriting device truth.
 
+Mouse motion and the wheel are analog bindings (`Mouse`/`Motion` for `Axis2D`, `Mouse`/`Wheel` for `Axis1D`). The resolver sums one poll's relative motion with up positive and reports zero when the mouse did not move; it never carries motion into the next frame. A behavior may ask to lock the cursor; the runtime applies the lock only while the window has focus and releases it on focus loss and shutdown.
+
 ## Commands and serialization
 
 `InputCommandBuffer` orders commands for simulation or transport. `InputCommandSerializer` converts the command vocabulary to and from bytes. Serialization must validate sizes, identifiers, sequence/tick values, and malformed input before a command reaches gameplay state.

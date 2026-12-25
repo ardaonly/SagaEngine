@@ -31,7 +31,7 @@ void VerifyDependencies(const Play::ResolvedLocalLaunchEnvelope& envelope,
     std::vector<Play::RuntimeDiagnostic>& diagnostics,
     std::filesystem::path& nativeScriptLibrary)
 {
-    if (launch.runtimeBridge.abi != "NativeCallbackTable.v18+NamedAction.v1" ||
+    if (launch.runtimeBridge.abi != "NativeCallbackTable.v19+NamedAction.v1" ||
         launch.runtimeBridge.targetFramework != "net10.0")
     {
         diagnostics.push_back({"Runtime.Bridge.AbiMismatch",
@@ -81,6 +81,7 @@ void VerifyDependencies(const Play::ResolvedLocalLaunchEnvelope& envelope,
     for (const auto& scene : launch.otherScenes) launchArtifacts.push_back(scene.artifact);
     if (hasInput) launchArtifacts.push_back(launch.input);
     if (hasUi) launchArtifacts.push_back(launch.uiSet);
+    if (!launch.audioSet.logicalId.empty()) launchArtifacts.push_back(launch.audioSet);
     if (launch.schemaVersion >= 3)
     {
         launchArtifacts.push_back(launch.behaviorModules);
@@ -199,6 +200,18 @@ std::optional<RuntimePlayError> RuntimeArtifactSession::Load(
     }
     artifacts.input = std::move(*inputResult.value);
     artifacts.ui = std::move(uiResult.value);
+    if (!launch.audioSet.logicalId.empty())
+    {
+        auto audioResult = Play::LoadRuntimeAudioSetArtifact(envelope.artifacts.at(launch.audioSet.logicalId));
+        if (!audioResult.Succeeded())
+        {
+            diagnostics.insert(diagnostics.end(),
+                audioResult.diagnostics.begin(), audioResult.diagnostics.end());
+            return RuntimePlayError{"Runtime.Play.ArtifactLoadFailed",
+                "The game's sound banks failed strict loading.", "ArtifactFailure", false};
+        }
+        artifacts.audio = std::move(audioResult.value);
+    }
     return std::nullopt;
 }
 

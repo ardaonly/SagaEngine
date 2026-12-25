@@ -31,6 +31,9 @@ public abstract class SagaScript : IQueryTerm
     /// <summary>Messages shown in Saga's output.</summary>
     protected ScriptLogger Log => Context.Log;
 
+    /// <summary>Sounds from the project's sound banks, by event name.</summary>
+    protected ScriptSound Sound => Context.Sound;
+
     /// <summary>Numbers every behavior in the game can read and change, such as a score.</summary>
     protected SharedValues Shared => Session.Values;
 
