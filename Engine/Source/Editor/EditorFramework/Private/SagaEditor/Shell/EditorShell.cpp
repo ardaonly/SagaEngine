@@ -1404,7 +1404,19 @@ void EditorShell::StartGameExport()
     }
     m_window->SetStatusMessage("Exporting your game...");
     m_gameExport = std::async(std::launch::async, [request = std::move(*plan.request)]
-    { return StandaloneBuildCoordinator{}.Build(request); });
+    {
+        auto build = StandaloneBuildCoordinator{}.Build(request);
+        // One file to send: the same folder, packed, with a note on how to start it.
+        GameZipResult zip;
+        if (build.Succeeded())
+            zip = ZipExportedGame(build.outputDirectory,
+                "Unpack this folder anywhere, then double-click " +
+                StandaloneLauncherFileName().string() + " to play.\n\n"
+                "To play together, one player runs " +
+                StandaloneServerLauncherPath().make_preferred().string() +
+                " to host the game and the others join it.\n");
+        return std::pair{std::move(build), std::move(zip)};
+    });
     SyncWorkflowCommandState();
 }
 
@@ -1412,15 +1424,19 @@ void EditorShell::FinishGameExport()
 {
     using namespace std::chrono_literals;
     if (!m_gameExport.valid() || m_gameExport.wait_for(0s) != std::future_status::ready) return;
-    const auto result = m_gameExport.get();
+    const auto [result, zip] = m_gameExport.get();
     if (!result.Succeeded())
     {
         ShowProblems(kExportDiagnosticSource, result.diagnostics, "Export stopped");
         return;
     }
-    const bool opened = m_window->RevealFolder(result.outputDirectory);
+    // The zip is what a creator sends; it sits beside the game's folder.
+    const bool opened = m_window->RevealFolder(result.outputDirectory.parent_path());
     m_window->SetStatusMessage("Your game is exported" +
         (opened ? std::string{} : " to " + result.outputDirectory.string()) +
+        (zip.Succeeded() ? ", and " + zip.zip.filename().string() +
+                               " beside it is the whole game in one file to send to friends"
+                         : ". " + zip.problem + " The folder itself is complete") +
         ". Double-click " + StandaloneLauncherFileName().string() + " to play it, or " +
         StandaloneServerLauncherPath().make_preferred().string() +
         " to host it for other players." +

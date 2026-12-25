@@ -40,4 +40,20 @@ struct GameExportPlan
     const std::filesystem::path& runtimeExecutable,
     ScriptAnalysisToolchain toolchain,
     std::filesystem::path exportsRoot = {});
+
+/// What zipping an exported game made.
+struct GameZipResult
+{
+    std::filesystem::path zip; ///< Beside the game's folder, named after it.
+    std::string problem;       ///< Empty when the zip was written.
+    [[nodiscard]] bool Succeeded() const noexcept { return problem.empty(); }
+};
+
+/// Packs an exported game's folder into one zip beside it, so it can be sent
+/// as a single file: unpacked, it is the same folder, with `howToPlay` added
+/// as "How to play.txt". The files are stored as they are, without
+/// compression, and keep whether they can be run. An older zip of the same
+/// game is replaced only once the new one is complete.
+[[nodiscard]] GameZipResult ZipExportedGame(const std::filesystem::path& gameFolder,
+                                            const std::string& howToPlay);
 } // namespace SagaEditor

@@ -9,6 +9,7 @@
 #include "SagaEditor/Play/LocalSession.h"
 #include "SagaEditor/Project/EditorProjectWorkflowController.h"
 #include "SagaEditor/Shell/ShellLayout.h"
+#include "SagaEditor/Standalone/GameExport.h"
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
 #include <memory>
@@ -197,7 +198,8 @@ private:
     /// True while the Code Box is in view under the scene.
     bool m_codeBoxShown = false;
     std::filesystem::path m_runtimeExecutable;
-    std::future<StandaloneBuildResult> m_gameExport; ///< Valid while an export runs.
+    /// Valid while an export runs: the build, then the zip made from it.
+    std::future<std::pair<StandaloneBuildResult, GameZipResult>> m_gameExport;
 };
 
 } // namespace SagaEditor

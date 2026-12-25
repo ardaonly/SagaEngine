@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+#include "SagaEditor/Standalone/GameExport.h"
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 #include "SagaEditor/Project/GenerationPaths.h"
 
@@ -9,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <stdexcept>
 
@@ -487,5 +489,47 @@ TEST_F(StandaloneBuildCoordinatorTests, MissingRuntimeStagingCollisionAndPublish
     EXPECT_EQ(Hash(request.outputDirectory / "valid.txt"),
               HashDocumentBytes("previous\n"));
     EXPECT_FALSE(fs::exists(collision));
+}
+TEST(GameZipTests, PacksTheExportedFolderIntoOneZipBesideIt)
+{
+    const auto root = fs::temp_directory_path() / ("saga-game-zip-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto game = root / "Coin Rush";
+    fs::create_directories(game / "Data");
+    { std::ofstream(game / "Data/level.json", std::ios::binary) << "{\"coins\":3}"; }
+    { std::ofstream(game / "Play", std::ios::binary) << "start"; }
+    const auto read = [](const fs::path& file)
+    {
+        std::ifstream input(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(input), {});
+    };
+
+    const auto first = ZipExportedGame(game, "Double-click Play.\n");
+    ASSERT_TRUE(first.Succeeded()) << first.problem;
+    EXPECT_EQ(first.zip, root / "Coin Rush.zip");
+    auto bytes = read(first.zip);
+    ASSERT_GE(bytes.size(), 22U);
+    EXPECT_EQ(bytes.substr(0, 4), std::string("PK\x03\x04", 4));
+    // The end record counts three files: the two and the note on how to play.
+    const auto end = bytes.size() - 22;
+    EXPECT_EQ(bytes.substr(end, 4), std::string("PK\x05\x06", 4));
+    EXPECT_EQ(static_cast<unsigned char>(bytes[end + 10]), 3U);
+    // Unpacked, it is the game's own folder.
+    EXPECT_NE(bytes.find("Coin Rush/Data/level.json"), std::string::npos);
+    EXPECT_NE(bytes.find("Coin Rush/How to play.txt"), std::string::npos);
+    EXPECT_NE(bytes.find("Double-click Play."), std::string::npos);
+    EXPECT_FALSE(fs::exists(root / "Coin Rush.zip.partial"));
+
+    // Exporting again replaces the zip with the game as it is now.
+    { std::ofstream(game / "Data/level.json", std::ios::binary) << "{\"coins\":9}"; }
+    const auto second = ZipExportedGame(game, "Double-click Play.\n");
+    ASSERT_TRUE(second.Succeeded()) << second.problem;
+    bytes = read(second.zip);
+    EXPECT_NE(bytes.find("{\"coins\":9}"), std::string::npos);
+    EXPECT_EQ(bytes.find("{\"coins\":3}"), std::string::npos);
+
+    EXPECT_FALSE(ZipExportedGame(root / "missing", "").Succeeded());
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
 }
 } // namespace SagaEditor::Tests

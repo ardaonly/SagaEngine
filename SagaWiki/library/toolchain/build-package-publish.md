@@ -33,8 +33,13 @@ Compilation consumes one materialized snapshot through the existing SagaProjectK
 the project's first `Standalone` profile (writing the default
 `BuildProfiles.saga.json` when the project has none), and runs the same
 coordinator in the background. The game is published to
-`Saga Exports/<game name>` in the user's home folder and that folder opens when
-the build is done; double-click `Play.cmd` (Windows) or `run` to play. A failed
+`Saga Exports/<game name>` in the user's home folder, and `Saga Exports` opens
+when the build is done; double-click `Play.cmd` (Windows) or `run` to play.
+Beside the folder the export writes `<game name>.zip`, the same folder packed
+into one file to send to friends, with a short `How to play.txt` added. Its
+files are stored without compression and keep whether they can be run, so the
+game starts the same way once unpacked. A zip that cannot be written, such as
+one over 4 GB, leaves the folder complete and says why. A failed
 export lists its problems under the `export` source in Problems and opens the
 first C# line (or block) that needs fixing, like a failed Play. The exports
 folder sits in the home folder and not inside the project because the build
