@@ -17,6 +17,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMouseEvent>
+#include <QPainterPath>
 #include <QPainter>
 #include <QPointer>
 #include <QPushButton>
@@ -136,6 +138,9 @@ bool ReachesOut(const std::string& capability)
 constexpr int kDescriptionRole = Qt::UserRole + 1;
 constexpr int kKindRole = Qt::UserRole + 2;
 constexpr int kGroupRole = Qt::UserRole + 3; ///< A group's title row, as "Built in".
+constexpr int kTintRole = Qt::UserRole + 4;   ///< The colour behind a card's picture.
+constexpr int kActionRole = Qt::UserRole + 5; ///< 0 nothing, 1 can be added, 2 in the project.
+constexpr int kFlavourRole = Qt::UserRole + 6; ///< "Advanced" under a lower-level module.
 
 /// Where a package comes from, as Full Control names its group.
 bool BuiltIn(const PackagesPanelRow& row) { return row.trust == "TrustedEngineDistribution"; }
@@ -218,6 +223,147 @@ public:
         painter->restore();
     }
 };
+
+/// One package as a card in the library: a picture, its name, what it does
+/// and a button to add it. Pressing the button runs `add` with the row.
+class PackageCardDelegate final : public QStyledItemDelegate
+{
+public:
+    static constexpr int kWidth = 212;
+    static constexpr int kHeight = 214;
+
+    PackageCardDelegate(QObject* parent, std::function<void(int)> add)
+        : QStyledItemDelegate(parent), add_(std::move(add)) {}
+
+    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override
+    {
+        return {kWidth, kHeight};
+    }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        const auto& palette = option.palette;
+        const QColor text = palette.color(QPalette::WindowText);
+        const QColor surface = palette.color(QPalette::Base);
+        const QColor accent = palette.color(QPalette::Link);
+        const QColor muted = Mix(text, surface, 0.45);
+        const bool selected = option.state & QStyle::State_Selected;
+        const bool hovered = option.state & QStyle::State_MouseOver;
+        const QRectF card = QRectF(option.rect).adjusted(6.5, 6.5, -6.5, -6.5);
+
+        QPainterPath shape;
+        shape.addRoundedRect(card, 10, 10);
+        painter->fillPath(shape, hovered ? Mix(text, surface, 0.96) : surface);
+
+        // The picture: the package's icon, large, on its own colour.
+        const QRectF picture(card.left(), card.top(), card.width(), 86);
+        painter->save();
+        painter->setClipPath(shape);
+        painter->fillRect(picture, Mix(index.data(kTintRole).value<QColor>(), surface, 0.72));
+        painter->restore();
+        const auto icon = index.data(Qt::DecorationRole).value<QIcon>();
+        icon.paint(painter, QRect(int(picture.center().x()) - 24, int(picture.center().y()) - 24, 48, 48),
+                   Qt::AlignCenter);
+
+        painter->setPen(QPen(selected ? accent : Mix(text, surface, 0.86), selected ? 2.0 : 1.0));
+        painter->drawPath(shape);
+
+        const int left = int(card.left()) + 12;
+        const int width = int(card.width()) - 24;
+        int y = int(picture.bottom()) + 10;
+        QFont bold = option.font;
+        bold.setWeight(QFont::DemiBold);
+        const QFontMetrics boldMetrics(bold);
+        painter->setFont(bold);
+        painter->setPen(text);
+        painter->drawText(QRect(left, y, width, boldMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                          boldMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, width));
+        const QString flavour = index.data(kFlavourRole).toString();
+        if (!flavour.isEmpty())
+        {
+            const int nameWidth = std::min(width, boldMetrics.horizontalAdvance(
+                index.data(Qt::DisplayRole).toString()));
+            painter->setFont(option.font);
+            painter->setPen(muted);
+            painter->drawText(QRect(left + nameWidth + 6, y, width - nameWidth - 6, boldMetrics.height()),
+                              Qt::AlignLeft | Qt::AlignVCenter, flavour);
+        }
+        y += boldMetrics.height() + 4;
+        painter->setFont(option.font);
+        painter->setPen(muted);
+        const int lineHeight = option.fontMetrics.height();
+        painter->drawText(QRect(left, y, width, 2 * lineHeight), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
+                          index.data(kDescriptionRole).toString());
+
+        const int action = index.data(kActionRole).toInt();
+        if (action != 0)
+        {
+            const QRectF pill = Pill(option, action);
+            QPainterPath round;
+            round.addRoundedRect(pill, pill.height() / 2, pill.height() / 2);
+            if (action == 1)
+            {
+                painter->fillPath(round, accent);
+                painter->setPen(palette.color(QPalette::HighlightedText));
+            }
+            else
+            {
+                painter->fillPath(round, Mix(accent, surface, 0.86));
+                painter->setPen(accent);
+            }
+            painter->setFont(bold);
+            painter->drawText(pill, Qt::AlignCenter, PillText(action));
+        }
+        painter->restore();
+    }
+
+    bool editorEvent(QEvent* event, QAbstractItemModel* model, const QStyleOptionViewItem& option,
+                     const QModelIndex& index) override
+    {
+        if (event->type() == QEvent::MouseButtonRelease && index.data(kActionRole).toInt() == 1)
+        {
+            const auto* mouse = static_cast<QMouseEvent*>(event);
+            if (mouse->button() == Qt::LeftButton &&
+                Pill(option, 1).contains(mouse->position()) && add_)
+            {
+                add_(index.data(Qt::UserRole).toInt());
+                return true;
+            }
+        }
+        return QStyledItemDelegate::editorEvent(event, model, option, index);
+    }
+
+private:
+    static QString PillText(int action)
+    {
+        return action == 1 ? QStringLiteral("+  Add") : QStringLiteral("\u2713  In project");
+    }
+
+    static QRectF Pill(const QStyleOptionViewItem& option, int action)
+    {
+        QFont bold = option.font;
+        bold.setWeight(QFont::DemiBold);
+        const QFontMetrics metrics(bold);
+        const QRectF card = QRectF(option.rect).adjusted(6.5, 6.5, -6.5, -6.5);
+        const qreal height = metrics.height() + 10;
+        const qreal width = metrics.horizontalAdvance(PillText(action)) + 28;
+        return {card.left() + 12, card.bottom() - 12 - height, width, height};
+    }
+
+    std::function<void(int)> add_;
+};
+
+/// The colour a card's picture sits on, by what the package is about.
+QColor TintOf(const QString& kind)
+{
+    if (kind == QLatin1String("Physics")) return QColor(0x3B, 0x82, 0xF6);
+    if (kind == QLatin1String("Multiplayer")) return QColor(0x10, 0xB9, 0x81);
+    if (kind == QLatin1String("Gameplay")) return QColor(0xF5, 0x9E, 0x0B);
+    if (kind == QLatin1String("Data")) return QColor(0x14, 0xB8, 0xA6);
+    return QColor(0x8B, 0x5C, 0xF6);
+}
 
 QString OperationName(PackageModuleOperation operation)
 {
@@ -380,6 +526,9 @@ struct PackagesPanel::Impl
     QListWidget* kinds = nullptr; ///< All packages, block libraries or local data.
     QLineEdit* search = nullptr;
     QListWidget* browser = nullptr;
+    QStyledItemDelegate* rowDelegate = nullptr;  ///< Full Control's one row per package.
+    QStyledItemDelegate* cardDelegate = nullptr; ///< The library's picture cards.
+    QSplitter* columns = nullptr;
     QLabel* count = nullptr;
     // What the browsed package brings, as in the editor design.
     QWidget* preview = nullptr;
@@ -553,7 +702,9 @@ struct PackagesPanel::Impl
         // Full Control puts a short title row above each group.
         browser->setUniformItemSizes(false);
         browser->setFrameShape(QFrame::NoFrame);
-        browser->setItemDelegate(new PackageRowDelegate(browser));
+        rowDelegate = new PackageRowDelegate(browser);
+        cardDelegate = new PackageCardDelegate(browser, [this](int row) { AddFromCard(row); });
+        ApplyBrowserMode();
         listLayout->addWidget(browser, 1);
         count = new QLabel(list);
         count->setObjectName(QStringLiteral("PackageCount"));
@@ -695,9 +846,8 @@ struct PackagesPanel::Impl
         right->addStretch(1);
         scroll->setWidget(preview);
         split->addWidget(scroll);
-        split->setStretchFactor(0, 0);
-        split->setStretchFactor(1, 2);
-        split->setStretchFactor(2, 3);
+        columns = split;
+        ApplyBrowserMode();
         // The pages keep most of the height above Full Control's module table.
         layout->addWidget(split, 3);
         QObject::connect(tabs, &QTabBar::currentChanged, widget, [this] { RebuildBrowser(); });
@@ -1370,9 +1520,16 @@ struct PackagesPanel::Impl
             auto* item = new QListWidgetItem(MakeEditorIcon(look.icon,
                 EditorIconSurface::Theme, EditorIconColor::Category, 24), look.name, browser);
             item->setData(Qt::UserRole, static_cast<int>(i));
-            item->setData(kDescriptionRole, row.enabled ? QStringLiteral("In project  \u00B7  ") + look.description
-                                                        : look.description);
+            // A card says "In project" on its button instead.
+            item->setData(kDescriptionRole, row.enabled && technicalDetails
+                                                ? QStringLiteral("In project  \u00B7  ") + look.description
+                                                : look.description);
             item->setData(kKindRole, KindOf(row, look));
+            item->setData(kTintRole, TintOf(KindOf(row, look)));
+            item->setData(kActionRole, row.enabled ? 2 : (row.canEnable ? 1 : 0));
+            if (row.module.size() >= 9 &&
+                row.module.compare(row.module.size() - 9, 9, ".lowlevel") == 0)
+                item->setData(kFlavourRole, QStringLiteral("Advanced"));
             item->setToolTip(QString::fromStdString(row.packageId + " / " + row.module));
             if (row.packageId == browsing.packageId && row.module == browsing.module)
                 restore = browser->count() - 1;
@@ -1516,6 +1673,52 @@ struct PackagesPanel::Impl
         ShowPage();
     }
 
+    /// The library shows packages as picture cards; Full Control keeps the
+    /// denser one-row list beside its module table.
+    void ApplyBrowserMode()
+    {
+        if (technicalDetails)
+        {
+            browser->setViewMode(QListView::ListMode);
+            browser->setFlow(QListView::TopToBottom);
+            browser->setWrapping(false);
+            browser->setGridSize(QSize());
+            browser->setUniformItemSizes(false);
+            browser->setItemDelegate(rowDelegate);
+        }
+        else
+        {
+            browser->setViewMode(QListView::IconMode);
+            browser->setFlow(QListView::LeftToRight);
+            browser->setWrapping(true);
+            browser->setResizeMode(QListView::Adjust);
+            browser->setMovement(QListView::Static);
+            browser->setGridSize(QSize(PackageCardDelegate::kWidth, PackageCardDelegate::kHeight));
+            browser->setUniformItemSizes(true);
+            browser->setItemDelegate(cardDelegate);
+        }
+        browser->setMouseTracking(true);
+        // The cards take the room; Full Control gives it to the details.
+        if (columns && columns->count() == 3)
+        {
+            columns->setStretchFactor(0, 0);
+            columns->setStretchFactor(1, technicalDetails ? 2 : 4);
+            columns->setStretchFactor(2, technicalDetails ? 3 : 2);
+        }
+    }
+
+    void AddFromCard(int row)
+    {
+        if (row < 0 || static_cast<std::size_t>(row) >= model.Rows().size()) return;
+        for (int i = 0; i < browser->count(); ++i)
+            if (browser->item(i)->data(Qt::UserRole).toInt() == row)
+            {
+                browser->setCurrentRow(i);
+                break;
+            }
+        ReviewModule();
+    }
+
     void ReviewModule()
     {
         const auto* row = BrowsedRow();
@@ -1608,6 +1811,7 @@ void PackagesPanel::SetTechnicalDetails(bool technicalDetails)
 {
     impl_->technicalDetails = technicalDetails;
     impl_->technical->setVisible(technicalDetails);
+    impl_->ApplyBrowserMode();
     impl_->RebuildBrowser();
 }
 }
