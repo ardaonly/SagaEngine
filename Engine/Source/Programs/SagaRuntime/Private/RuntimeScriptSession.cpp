@@ -471,7 +471,8 @@ Scripting::ScriptHostOperationResult RuntimeControlPort::LoadScene(
         Report(context.behaviorId, scene, "only the server changes the scene; players follow it.");
     else if (rule_ == RuntimeSceneRule::EvidenceRun)
         Report(context.behaviorId, scene, "a scripted evidence run stays in its scene.");
-    else if (const auto found = FindScene(scene))
+    // No name means the scene that is running, for a script that restarts it.
+    else if (const auto found = FindScene(scene.empty() ? current_ : scene))
     {
         scene_ = found;
         result.succeeded = true;

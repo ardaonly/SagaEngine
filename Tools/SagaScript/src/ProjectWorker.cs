@@ -826,7 +826,7 @@ internal static class ProjectWorker
                         }
                         if (target.ContainingType.ToDisplayString() ==
                                 "SagaEngine.Scripting.ScriptWorld" &&
-                            target.Name == "LoadScene")
+                            target.Name is "LoadScene" or "RestartScene")
                         {
                             entityCapabilities.Add("Gameplay.World.LoadScene");
                             continue;

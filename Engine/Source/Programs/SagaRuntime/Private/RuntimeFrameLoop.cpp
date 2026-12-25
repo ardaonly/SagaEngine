@@ -189,6 +189,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         smokeInteractions ? RuntimeSceneRule::EvidenceRun
         : netOptions.role == RuntimeNetRole::Client ? RuntimeSceneRule::PlayersFollowServer
         : RuntimeSceneRule::Allowed);
+    controlPort.SetCurrentScene(artifacts.scene.artifactId);
 
     // Multiplayer: the server runs the rules and each player runs their own
     // character. A player joins and receives the world before any behavior
@@ -210,6 +211,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     const auto enterScene = [&](const std::size_t index)
     {
         artifacts.scene = artifacts.scenes[index].artifact;
+        controlPort.SetCurrentScene(artifacts.scene.artifactId);
         stateStore.BeginScene();
         world = std::make_unique<RuntimeWorld>(artifacts.scene);
         net.BeginScene(world->Script(), world->EntityCount(), artifacts.scene.artifactId);

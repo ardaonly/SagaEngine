@@ -273,6 +273,8 @@ public:
         const std::string& scene) override;
 
     void SetScenes(std::vector<RuntimeSceneChoice> scenes, RuntimeSceneRule rule);
+    /// The scene running now, by id: LoadScene with no name starts it again.
+    void SetCurrentScene(std::string id) { current_ = std::move(id); }
     /// Index of the scene with this id or, failing that, this name.
     [[nodiscard]] std::optional<std::size_t> FindScene(std::string_view scene) const;
     /// The scene to switch to, as an index into the known scenes.
@@ -289,6 +291,7 @@ private:
     std::vector<RuntimeSceneChoice> scenes_;
     RuntimeSceneRule rule_ = RuntimeSceneRule::Allowed;
     std::optional<std::size_t> scene_;
+    std::string current_;
     std::set<std::pair<std::string, std::string>> reported_;
 };
 

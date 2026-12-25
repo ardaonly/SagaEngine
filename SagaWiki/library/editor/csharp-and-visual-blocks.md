@@ -297,12 +297,15 @@ with one block:
 | Block | C# | What it does |
 | --- | --- | --- |
 | go to scene "Level2" | `World.LoadScene("Level2");` | Switches the game to that scene of the project. |
+| start this scene again | `World.RestartScene();` | Starts the scene that is running from the beginning, as after a game over. |
 
 The name is the scene file's name without its ending, or the scene id
 (`level-2.scene`). The switch happens when the frame's update is done, so the
 rest of the code still runs in the old scene. Then "When I am removed" runs for
 every behavior, the old scene's objects go away, and the new scene starts from
-the beginning. Naming the scene that is running starts it again.
+the beginning. Naming the scene that is running starts it again, and "start
+this scene again" does that without naming it, so the same behavior works in
+every level.
 
 Shared values stay, so a score goes along from level to level. Everything
 that belongs to an object, such as its place and its behaviors' fields and

@@ -188,6 +188,9 @@ internal static partial class BehaviorBlocks
         new("game.load-scene", Game, "go to scene {name}", "World.LoadScene", BlockTemplateShape.Call,
             "World.LoadScene({0});", [Text("name", "Level2")])
             { Description = "Shared values stay. In multiplayer the server decides and everyone moves together." },
+        new("game.restart-scene", Game, "start this scene again", "World.RestartScene", BlockTemplateShape.Call,
+            "World.RestartScene();", [])
+            { Description = "Everything goes back to how the scene starts. Shared values, such as a best score, stay." },
         // The same per-behavior motion take is shared by blocks and C#.
         new("replay.record", Game, "record this object's motion", "Replay.StartRecording", BlockTemplateShape.Call,
             "Replay.StartRecording();", []),

@@ -315,6 +315,15 @@ public sealed class ScriptWorld
     public bool LoadScene(string scene) => Host is not null && Host.LoadScene(scene);
 
     /// <summary>
+    /// Starts the scene that is running again, once this frame's update is
+    /// done: every object is back where the scene puts it, and Shared values,
+    /// such as a best score, stay. A game over or a "try again" button uses
+    /// this. In multiplayer only the server can do it, and every player
+    /// starts again with it.
+    /// </summary>
+    public bool RestartScene() => Host is not null && Host.LoadScene("");
+
+    /// <summary>
     /// Casts a ray from <paramref name="origin"/> along <paramref name="direction"/>
     /// and finds the closest object with a Collider within <paramref name="maxDistance"/>
     /// meters. Trigger colliders are skipped. Returns false when nothing is hit.

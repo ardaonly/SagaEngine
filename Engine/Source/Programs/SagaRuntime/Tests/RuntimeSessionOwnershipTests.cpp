@@ -742,6 +742,18 @@ TEST(RuntimeControlPortTests, FindsASceneByIdOrFileNameAndRefusesTheRest)
     EXPECT_FALSE(port.Requested());
 }
 
+TEST(RuntimeControlPortTests, NoNameStartsTheRunningSceneAgain)
+{
+    using namespace SagaRuntimeApp;
+    RuntimeControlPort port;
+    port.SetScenes({{"main.scene", "Main"}, {"level-2.scene", "Level2"}}, RuntimeSceneRule::Allowed);
+    port.SetCurrentScene("level-2.scene");
+    SagaEngine::Scripting::ScriptStateContext context;
+    context.behaviorId = "Game.Retry";
+    EXPECT_TRUE(port.LoadScene(context, "").Succeeded());
+    EXPECT_EQ(port.RequestedScene(), std::optional<std::size_t>(1));
+}
+
 TEST(RuntimeControlPortTests, PlayersFollowTheServerInsteadOfChoosing)
 {
     using namespace SagaRuntimeApp;
