@@ -361,7 +361,7 @@ CanonicalManifestResult ParseCanonicalManifest(std::string_view bytes,
                               "runtimeCompatibility", "targetFramework", "trust"}) ||
         !NonEmptyString(bridge, "abi") || !NonEmptyString(bridge, "logicalReferenceId") ||
         !NonEmptyString(bridge, "targetFramework") || !NonEmptyString(bridge, "runtimeCompatibility") ||
-        bridge.value("abi", std::string{}) != "NativeCallbackTable.v19+NamedAction.v1" ||
+        bridge.value("abi", std::string{}) != "NativeCallbackTable.v20+NamedAction.v1" ||
         bridge.value("targetFramework", std::string{}) != "net10.0" ||
         bridge.value("runtimeCompatibility", std::string{}) != "0.0.11" ||
         bridge.value("trust", std::string{}) != "TrustedEngineDistribution" ||

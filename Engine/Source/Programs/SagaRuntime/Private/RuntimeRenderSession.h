@@ -6,7 +6,9 @@
 
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -52,6 +54,16 @@ public:
     [[nodiscard]] bool ConsumeFocusLost() noexcept;
     [[nodiscard]] SagaEngine::Input::HapticMixer* Haptics() noexcept;
     void ReleaseCursor() noexcept;
+    /// A ray from the camera through where the player clicked in the last
+    /// poll, or through the middle of the view while the cursor is locked.
+    struct ClickRay
+    {
+        std::array<float, 3> origin{};
+        std::array<float, 3> direction{}; ///< Unit length.
+        float length = 0.0f;              ///< To the camera's far plane.
+    };
+    /// The last poll's click, once: the next call returns none until another.
+    [[nodiscard]] std::optional<ClickRay> TakeClick() noexcept;
     [[nodiscard]] SagaEngine::Render::Backend::IRenderOverlaySubmission*
         OverlaySubmission() noexcept;
     [[nodiscard]] std::uint32_t Width() const noexcept;

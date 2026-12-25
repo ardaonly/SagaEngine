@@ -514,6 +514,12 @@ internal static class ProjectWorker
                         item.Symbol.Name is "OnTouch" or "OnTouchEnd")
                     .Select(item => item.Symbol)
                     .ToArray();
+                // So is a click, which the runtime finds from the player's mouse.
+                var clickMethods = declaredMethods
+                    .Where(item => item.Symbol.IsOverride && item.Symbol.Name == "OnClick" &&
+                        item.Symbol.Parameters.Length == 0)
+                    .Select(item => item.Symbol)
+                    .ToArray();
                 // So are player joins and leaves, and RPCs another machine calls.
                 var networkMethods = declaredMethods
                     .Where(item => (item.Symbol.IsOverride &&
@@ -571,6 +577,7 @@ internal static class ProjectWorker
                 foreach (var item in declaredMethods)
                     methodNodes[item.Symbol.OriginalDefinition] = item.Syntax;
                 var roots = lifecycleMethods.Select(item => item.Symbol).Concat(touchMethods)
+                    .Concat(clickMethods)
                     .Concat(networkMethods).Concat(actionRoots)
                     .OrderBy(item => item.Locations.FirstOrDefault()?.SourceSpan.Start ?? int.MaxValue)
                     .ThenBy(item => item.ToDisplayString(), StringComparer.Ordinal)
@@ -586,6 +593,8 @@ internal static class ProjectWorker
                 var entityCapabilities = new SortedSet<string>(StringComparer.Ordinal);
                 // Touches are found by the physics world.
                 if (touchMethods.Length > 0) entityCapabilities.Add("World.Physics.ReadWrite");
+                // Clicks are read from the player's input.
+                if (clickMethods.Length > 0) entityCapabilities.Add("Gameplay.Input.Read");
                 void Visit(IMethodSymbol methodSymbol)
                 {
                     methodSymbol = methodSymbol.OriginalDefinition;
@@ -671,7 +680,7 @@ internal static class ProjectWorker
                                 continue;
                             }
                             // The mouse cursor belongs to the whole game, not to one action.
-                            if (target.Name is "LockCursor" or "IsCursorLocked")
+                            if (target.Name is "LockCursor" or "IsCursorLocked" or "Clicked")
                             {
                                 entityCapabilities.Add("Gameplay.Input.Read");
                                 continue;

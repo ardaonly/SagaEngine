@@ -139,6 +139,16 @@ public sealed class ScriptInputPort
     /// <summary>Whether a script asked to hold the mouse cursor in the window.</summary>
     public bool IsCursorLocked() => Host?.InputOperation("cursor", 8) == true;
 
+    /// <summary>
+    /// The object the player clicked this frame with the left mouse button:
+    /// the nearest one with a collider under the cursor, or under the middle
+    /// of the view while the cursor is locked. Invalid when nothing was
+    /// clicked. A behavior on the object itself can use OnClick instead.
+    /// </summary>
+    public GameObject Clicked() =>
+        Host is not null && Host.ClickedEntity() is var entity and not 0
+            ? new GameObject(Host, entity) : GameObject.Invalid;
+
     public bool IsPressed(string actionId) => Query(actionId, LogicalInputState.Pressed);
     public bool IsHeld(string actionId) => Query(actionId, LogicalInputState.Held);
     public bool IsReleased(string actionId) => Query(actionId, LogicalInputState.Released);
@@ -981,8 +991,11 @@ public unsafe struct NativeCallbackTable
     // Version 19: a sound event by name (operation, entity, play id, result).
     public delegate* unmanaged[Cdecl]<long, byte*, int, long, int, int*, int> Sound;
 
+    // Version 20: the object clicked this frame, or 0.
+    public delegate* unmanaged[Cdecl]<long, long*, int> Clicked;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 19;
+    public const int CurrentVersion = 20;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1532,6 +1545,14 @@ internal unsafe sealed class NativeScriptHost
         }
         result = value;
         return true;
+    }
+
+    /// <summary>The object clicked this frame, or 0; 0 also when the host has no clicks.</summary>
+    public long ClickedEntity()
+    {
+        if (Callbacks.Clicked == null) return 0;
+        long entity = 0;
+        return Callbacks.Clicked(ContextHandle, &entity) == NativeCallbackStatus.Ok ? entity : 0;
     }
 
     public bool LoadScene(string scene)

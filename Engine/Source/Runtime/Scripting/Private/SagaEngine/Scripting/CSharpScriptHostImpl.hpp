@@ -31,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 19;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 20;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -242,6 +242,10 @@ struct NativeCallbackTable
     /// Event name, ScriptSoundOperation, entity (0 for none), play id; writes
     /// the play id for a play, or 1/0 for stop and is-playing.
     int (*sound)(std::int64_t, const char*, int, std::int64_t, int, int*) = nullptr;
+
+    // ── Pointer (version 20) ──
+    /// Writes the object clicked this frame, or 0.
+    int (*clicked)(std::int64_t, std::int64_t*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -474,6 +478,7 @@ struct CSharpScriptHost::Impl
     [[nodiscard]] NativeCallbackStatus LoadSceneFromManaged(std::int64_t, const char*);
     [[nodiscard]] NativeCallbackStatus SoundFromManaged(
         std::int64_t, const char*, int, std::int64_t, int, int*);
+    [[nodiscard]] NativeCallbackStatus ClickedFromManaged(std::int64_t, std::int64_t*);
     [[nodiscard]] NativeCallbackStatus SetEntityVectorFromManaged(
         std::int64_t, std::int64_t, int, float, float, float, float);
     [[nodiscard]] NativeCallbackStatus GetEntityVectorFromManaged(
@@ -588,6 +593,7 @@ struct CSharpScriptHost::Impl
     static int RequestExitCallback(std::int64_t) noexcept;
     static int LoadSceneCallback(std::int64_t, const char*) noexcept;
     static int SoundCallback(std::int64_t, const char*, int, std::int64_t, int, int*) noexcept;
+    static int ClickedCallback(std::int64_t, std::int64_t*) noexcept;
     static int SetEntityVectorCallback(
         std::int64_t, std::int64_t, int, float, float, float, float) noexcept;
     static int GetEntityVectorCallback(std::int64_t, std::int64_t, int, float*) noexcept;

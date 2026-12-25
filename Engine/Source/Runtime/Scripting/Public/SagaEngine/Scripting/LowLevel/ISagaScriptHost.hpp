@@ -559,6 +559,10 @@ public:
         const ScriptStateContext&, const std::string& actionId) const = 0;
     [[nodiscard]] virtual ScriptInputVectorResult GetVector(
         const ScriptStateContext&, const std::string&) const { return {}; }
+    /// The object the player clicked this frame: the one under the cursor,
+    /// or under the middle of the view while the cursor is locked. Invalid
+    /// when there was no click or it hit nothing with a collider.
+    [[nodiscard]] virtual ScriptEntityHandle Clicked() const { return {}; }
 };
 
 /// What a script asks of the game's sounds.

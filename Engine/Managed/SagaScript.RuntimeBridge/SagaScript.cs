@@ -246,7 +246,8 @@ public abstract class SagaScript : IQueryTerm
 
     /// <summary>
     /// Called by the runtime once per frame: advances Time, calls OnTouch and
-    /// OnTouchEnd for touches that began or ended, then runs OnUpdate.
+    /// OnTouchEnd for touches that began or ended, OnClick for a click on this
+    /// object, then runs OnUpdate.
     /// </summary>
     internal void RunUpdate(float deltaTime)
     {
@@ -260,6 +261,9 @@ public abstract class SagaScript : IQueryTerm
         messagesTo = Session.Messages.End;
         var replayVersion = replay?.Version;
         if (HandlesTouches(GetType())) DispatchTouches();
+        if (HandlesClicks(GetType()) && Context.Host?.ClickedEntity() is var clicked &&
+            clicked != 0 && clicked == Self.EntityHandle)
+            OnClick();
         OnUpdate(deltaTime);
         // A command issued this update already placed its initial pose.
         if (replay is not null && replay.Version == replayVersion) replay.Advance(deltaTime);
@@ -322,6 +326,11 @@ public abstract class SagaScript : IQueryTerm
     private static bool HandlesTouches(Type type) => touchTypes.GetOrAdd(type, static t =>
         Overrides(t, nameof(OnTouch)) || Overrides(t, nameof(OnTouchEnd)));
 
+    /// <summary>Whether the behavior type overrides OnClick; asked once per type.</summary>
+    private static bool HandlesClicks(Type type) => clickTypes.GetOrAdd(type, static t =>
+        t.GetMethod(nameof(OnClick), BindingFlags.Instance | BindingFlags.Public, Type.EmptyTypes)
+            ?.DeclaringType != typeof(SagaScript));
+
     private static bool Overrides(Type type, string name) =>
         type.GetMethod(name, BindingFlags.Instance | BindingFlags.Public, [typeof(GameObject)])
             ?.DeclaringType != typeof(SagaScript);
@@ -351,6 +360,7 @@ public abstract class SagaScript : IQueryTerm
     private ScriptBodies? bodies;
     private ScriptReplay? replay;
     private static readonly ConcurrentDictionary<Type, bool> touchTypes = new();
+    private static readonly ConcurrentDictionary<Type, bool> clickTypes = new();
 
     public virtual void OnCreate()
     {
@@ -378,6 +388,16 @@ public abstract class SagaScript : IQueryTerm
 
     /// <summary>Called when this object stops touching <paramref name="other"/>.</summary>
     public virtual void OnTouchEnd(GameObject other)
+    {
+    }
+
+    /// <summary>
+    /// Called when the player clicks this object with the left mouse button,
+    /// once per click, just before OnUpdate. The object needs a collider; the
+    /// nearest one under the cursor gets the click, so a wall in front hides
+    /// what is behind it. While the cursor is locked the middle of the view aims.
+    /// </summary>
+    public virtual void OnClick()
     {
     }
 

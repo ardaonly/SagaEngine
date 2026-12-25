@@ -227,6 +227,49 @@ physics. `Self.Touching()` lists every object touching this one, and
 `Self.IsTouching(other)` asks about any object. A behavior that uses touches
 needs the physics capability, which the script tool grants on its own.
 
+### Clicking
+
+A click is the left mouse button going down over an object in the game. The
+runtime follows a ray from the camera through the cursor and gives the click
+to the nearest object with a Collider, a trigger included, so a wall in front
+hides what is behind it. While a script has locked the cursor for mouse look,
+the middle of the view aims instead, which suits a crosshair. A click on a
+button of the game's screen stays with the screen and reaches no object.
+
+| Block | C# | What it does |
+| --- | --- | --- |
+| When I am clicked | `public override void OnClick()` | An event: runs once per click on this object, just before Forever. |
+| the clicked object | `Input.Clicked()` | Anywhere: the object clicked this frame, or an invalid one when there was no click. Lets one behavior, such as the game's rules, handle clicks on many objects. |
+
+A button in the world that opens a door, and a game rule that scores a click
+on the target:
+
+```csharp
+public sealed class DoorButton : SagaBehavior
+{
+    public override void OnClick()
+    {
+        World.Find("Door").TrySetActive(false);
+    }
+}
+
+public sealed class TargetRules : SagaBehavior
+{
+    public override void OnUpdate(float deltaTime)
+    {
+        var clicked = Input.Clicked();
+        if (clicked.Is("Target"))
+        {
+            Shared.Change("hits", 1);
+            clicked.Destroy();
+        }
+    }
+}
+```
+
+A behavior that reacts to clicks needs the input capability, which the script
+tool grants on its own. A headless server has no mouse, so there OnClick never runs.
+
 ### Copies
 
 A game often needs many of one thing: coins, enemies, bullets. Make one in
@@ -402,7 +445,8 @@ The production `Code Box` has three tabs: `C#`, `Blocks` and `Values`.
 **Blocks** shows each behavior class as its variables (fields) and its event
 methods (`OnStart` reads "When the game starts", `OnUpdate` "Forever" (it runs every frame),
 `OnCreate` "When I appear", `OnDestroy` "When I am removed", `OnTouch` "When I
-touch something", `OnTouchEnd` "When I stop touching something", a `[SagaAction("Jump")]`
+touch something", `OnTouchEnd` "When I stop touching something", `OnClick` "When I
+am clicked", a `[SagaAction("Jump")]`
 method "When Jump happens", and each of the behavior's own methods as
 "Function Name()"). Every statement becomes a block:
 

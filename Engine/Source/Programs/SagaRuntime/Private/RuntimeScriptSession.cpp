@@ -378,6 +378,7 @@ void RuntimeScriptInputPort::Clear()
     sampled_ = false;
     ClearEdges();
     held_.clear();
+    clicked_ = {};
 }
 
 bool RuntimeScriptInputPort::Allowed(

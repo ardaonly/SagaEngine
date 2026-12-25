@@ -427,6 +427,7 @@ internal static partial class BehaviorBlocks
         ("OnDestroy", "When I am removed", "public override void OnDestroy()"),
         ("OnTouch", "When I touch something", "public override void OnTouch(GameObject other)"),
         ("OnTouchEnd", "When I stop touching something", "public override void OnTouchEnd(GameObject other)"),
+        ("OnClick", "When I am clicked", "public override void OnClick()"),
         // Qualified, because games often have a behavior called Player.
         ("OnPlayerJoined", "When a player joins", "public override void OnPlayerJoined(SagaEngine.Scripting.Player player)"),
         ("OnPlayerLeft", "When a player leaves", "public override void OnPlayerLeft(SagaEngine.Scripting.Player player)"),

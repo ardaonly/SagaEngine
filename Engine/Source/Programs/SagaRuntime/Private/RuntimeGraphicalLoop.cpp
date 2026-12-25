@@ -183,6 +183,16 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
             ? InjectedAction(proof.challengeMicrogame, proof.frames) : std::string_view{};
         const auto& input = render.PollLogicalActions(inputPort, injectedAction, artifacts.ui ? &ui : nullptr);
         const auto& actions = input.Presses();
+        // What a click landed on, for OnClick: the nearest collider along the
+        // ray from the camera, triggers included, so a pickup can be clicked too.
+        SagaEngine::Scripting::ScriptEntityHandle clicked{};
+        if (const auto ray = render.TakeClick())
+            if (const auto hit = physics.Raycast(
+                    {ray->origin[0], ray->origin[1], ray->origin[2]},
+                    {ray->direction[0], ray->direction[1], ray->direction[2]},
+                    ray->length, {}, true))
+                clicked = world.Handle(hit->entityId);
+        inputPort.SetClicked(clicked);
         if (render.ConsumeFocusLost())
         {
             inputPort.Clear();

@@ -165,6 +165,7 @@ std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
         &CSharpScriptHost::Impl::GetVisibleInHierarchyCallback,
         &CSharpScriptHost::Impl::LoadSceneCallback,
         &CSharpScriptHost::Impl::SoundCallback,
+        &CSharpScriptHost::Impl::ClickedCallback,
     };
 
     for (const auto& managedPackage : packageIterator->second.managedPackages)

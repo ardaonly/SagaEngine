@@ -71,6 +71,34 @@ struct RuntimeRenderSession::Impl
     /// The entity whose camera drew the previous frame: a switch to another
     /// one is a cut, so nothing of the old view lingers in the new one.
     std::optional<std::size_t> lastCamera;
+    /// The camera that drew the previous frame, as a click needs it: what the
+    /// player clicked on is what they saw.
+    struct ClickCamera
+    {
+        std::array<float, 3> position{}, forward{}, up{}, right{};
+        float tanHalfFov = 0.0f; ///< 0 for an orthographic camera.
+        float orthoHalfHeight = 0.0f;
+        float aspect = 1.0f;
+        float nearClip = 0.0f;
+        float farClip = 0.0f;
+    };
+    std::optional<ClickCamera> clickCamera;
+    /// Where the last poll's first left click went down, in window points.
+    std::optional<std::array<float, 2>> click;
+
+    void NoteClick(const Input::RawInputFrame& frame)
+    {
+        click.reset();
+        for (const auto& button : frame.mouseButtons)
+            if (button.button == Input::MouseButton::Left && button.pressed && !button.cancelled)
+            {
+                // A locked cursor aims with the middle of the view.
+                click = cursorLocked
+                    ? std::array<float, 2>{metrics.width * 0.5f, metrics.height * 0.5f}
+                    : std::array<float, 2>{static_cast<float>(button.x), static_cast<float>(button.y)};
+                return;
+            }
+    }
 
     void RefreshSurface()
     {
@@ -287,7 +315,11 @@ const Input::InputActionSet& RuntimeRenderSession::PollLogicalActions(
         impl_->input->SetCursorVisible(!lock);
         impl_->cursorLocked = lock;
     }
-    if (!ui) return port.Poll(impl_->raw, inactive, injectedAction);
+    if (!ui)
+    {
+        if (!inactive) impl_->NoteClick(impl_->raw); else impl_->click.reset();
+        return port.Poll(impl_->raw, inactive, injectedAction);
+    }
 
     SagaEngine::UI::UiInputFrameOptions options;
     options.focused = !inactive && metrics.Drawable();
@@ -300,7 +332,56 @@ const Input::InputActionSet& RuntimeRenderSession::PollLogicalActions(
         metrics.pixelWidth, metrics.pixelHeight);
     const auto& routed = ui->RouteInput(impl_->raw, options);
     impl_->input->SetTextInputEnabled(routed.wantsTextInput);
+    // A click on a button of the game's screen is the screen's, not the world's.
+    if (options.focused) impl_->NoteClick(routed.gameplay); else impl_->click.reset();
     return port.Poll(routed.gameplay, !options.focused, injectedAction, &impl_->raw, ui->ButtonActions());
+}
+
+std::optional<RuntimeRenderSession::ClickRay> RuntimeRenderSession::TakeClick() noexcept
+{
+    const auto click = impl_->click;
+    impl_->click.reset();
+    const auto& metrics = impl_->metrics;
+    if (!click || !impl_->clickCamera || metrics.width == 0 || metrics.height == 0)
+        return std::nullopt;
+    const auto& aim = *impl_->clickCamera;
+    // The click in the view's terms: -1 at the left and bottom edges, 1 at the others.
+    const float x = 2.0f * (*click)[0] / static_cast<float>(metrics.width) - 1.0f;
+    const float y = 1.0f - 2.0f * (*click)[1] / static_cast<float>(metrics.height);
+    ClickRay ray;
+    std::array<float, 3> direction{};
+    if (aim.tanHalfFov > 0.0f)
+    {
+        const float sideways = x * aim.tanHalfFov * aim.aspect;
+        const float upward = y * aim.tanHalfFov;
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            direction[i] = aim.forward[i] + aim.right[i] * sideways + aim.up[i] * upward;
+            ray.origin[i] = aim.position[i];
+        }
+    }
+    else
+    {
+        // An orthographic camera looks the same way everywhere; the ray moves instead.
+        const float sideways = x * aim.orthoHalfHeight * aim.aspect;
+        const float upward = y * aim.orthoHalfHeight;
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            direction[i] = aim.forward[i];
+            ray.origin[i] = aim.position[i] + aim.right[i] * sideways + aim.up[i] * upward +
+                aim.forward[i] * aim.nearClip;
+        }
+    }
+    const float size = std::sqrt(direction[0] * direction[0] + direction[1] * direction[1] +
+                                 direction[2] * direction[2]);
+    if (!(size > 0.0f) || !std::isfinite(size)) return std::nullopt;
+    for (std::size_t i = 0; i < 3; ++i) ray.direction[i] = direction[i] / size;
+    // Along a slanted ray the far plane is further away than straight ahead.
+    const float ahead = ray.direction[0] * aim.forward[0] + ray.direction[1] * aim.forward[1] +
+                        ray.direction[2] * aim.forward[2];
+    ray.length = ahead > 0.0f ? aim.farClip / ahead : aim.farClip;
+    if (!std::isfinite(ray.length) || ray.length <= 0.0f) return std::nullopt;
+    return ray;
 }
 
 bool RuntimeRenderSession::ConsumeFocusLost() noexcept
@@ -449,6 +530,23 @@ bool RuntimeRenderSession::RenderFrame(
             static_cast<float>(cameraEntity->nearClip), static_cast<float>(cameraEntity->farClip));
     camera.RecomputeViewProj();
     camera.RecomputeFrustum();
+    {
+        Impl::ClickCamera aim;
+        aim.position = {camera.position.x, camera.position.y, camera.position.z};
+        aim.forward = {forward.x, forward.y, forward.z};
+        aim.up = {up.x, up.y, up.z};
+        // forward x up points right in a right-handed view.
+        aim.right = {forward.y * up.z - forward.z * up.y, forward.z * up.x - forward.x * up.z,
+                     forward.x * up.y - forward.y * up.x};
+        aim.aspect = aspect;
+        aim.nearClip = static_cast<float>(cameraEntity->nearClip);
+        aim.farClip = static_cast<float>(cameraEntity->farClip);
+        if (cameraEntity->orthographicSize > 0.0)
+            aim.orthoHalfHeight = static_cast<float>(cameraEntity->orthographicSize);
+        else
+            aim.tanHalfFov = std::tan(static_cast<float>(cameraEntity->verticalFovDegrees) * pi / 360.0f);
+        impl_->clickCamera = aim;
+    }
     if (directional)
     {
         const auto& lightTransform = transforms[lightIndex];

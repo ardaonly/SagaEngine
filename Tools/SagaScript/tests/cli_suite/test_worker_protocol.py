@@ -433,6 +433,17 @@ public sealed class Collector : SagaBehavior
         if (other.Is("Coin")) other.Destroy();
     }
 }
+public sealed class Button : SagaBehavior
+{
+    public override void OnClick() => Shared.Change("presses", 1);
+}
+public sealed class Picker : SagaBehavior
+{
+    public override void OnUpdate(float dt)
+    {
+        if (Input.Clicked().IsValid) Shared.Change("picks", 1);
+    }
+}
 public sealed class Swimmer : SagaBehavior
 {
     public override void OnUpdate(float dt)
@@ -502,6 +513,11 @@ public sealed class Walker : SagaBehavior
             "World.Physics.ReadWrite"]
         assert behaviors["StarterArena.Collector"]["entityIds"] == ["Coin"]
         assert [item["name"] for item in behaviors["StarterArena.Collector"]["lifecycleMethods"]] == []
+        # A click is read from the player's input, by event or by asking.
+        assert behaviors["StarterArena.Button"]["capabilities"] == [
+            "Gameplay.Input.Read", "Gameplay.State.ReadWrite"]
+        assert behaviors["StarterArena.Picker"]["capabilities"] == [
+            "Gameplay.Input.Read", "Gameplay.State.ReadWrite"]
         assert behaviors["StarterArena.Swimmer"]["capabilities"] == [
             "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Physics.ReadWrite"]
         assert behaviors["StarterArena.Swimmer"]["entityIds"] == ["Water"]

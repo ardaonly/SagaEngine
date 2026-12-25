@@ -187,6 +187,10 @@ public:
     /// Whether a script asked to hold the mouse cursor in the window. The
     /// window applies it while it has focus and lets go when it loses focus.
     [[nodiscard]] bool CursorLockWanted() const noexcept { return cursorLocked_; }
+    /// The object the player clicked this frame, found by the frame loop; it
+    /// stays until the next frame sets another or none.
+    void SetClicked(SagaEngine::Scripting::ScriptEntityHandle entity) noexcept { clicked_ = entity; }
+    [[nodiscard]] SagaEngine::Scripting::ScriptEntityHandle Clicked() const override { return clicked_; }
 private:
     [[nodiscard]] bool Allowed(
         const SagaEngine::Scripting::ScriptStateContext&, const std::string&) const;
@@ -233,6 +237,7 @@ private:
     std::set<std::string> vectors_;
     bool sampled_ = false;
     bool cursorLocked_ = false;
+    SagaEngine::Scripting::ScriptEntityHandle clicked_{};
     std::map<std::string, SagaEngine::Input::DigitalControl, std::less<>> primary_;
     std::set<std::string> pressed_;
     std::set<std::string> held_;

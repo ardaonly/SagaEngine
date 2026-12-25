@@ -1068,6 +1068,22 @@ namespace
     return NativeCallbackStatus::InvalidArgument;
 }
 
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::ClickedFromManaged(
+    const std::int64_t contextHandle, std::int64_t* entity)
+{
+    auto* state = FindInstanceByContext(contextHandle);
+    if (state == nullptr || entity == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityInput, "Input.Clicked"))
+        return NativeCallbackStatus::CapabilityDenied;
+    *entity = 0;
+    // A game without an input port, such as a headless server, has no clicks.
+    if (options.inputPort == nullptr) return NativeCallbackStatus::Ok;
+    const auto clicked = options.inputPort->Clicked();
+    if (clicked.value != 0 && options.world != nullptr && options.world->Exists(clicked))
+        *entity = static_cast<std::int64_t>(clicked.value);
+    return NativeCallbackStatus::Ok;
+}
+
 int CSharpScriptHost::Impl::LogCallback(const std::int64_t contextHandle,
                                         const int level,
                                         const char* message) noexcept
@@ -1659,6 +1675,12 @@ int CSharpScriptHost::Impl::SoundCallback(const std::int64_t contextHandle, cons
     const int operation, const std::int64_t entityHandle, const int play, int* result) noexcept
 {
     SAGA_CALLBACK_BODY(impl->SoundFromManaged(contextHandle, event, operation, entityHandle, play, result))
+}
+
+int CSharpScriptHost::Impl::ClickedCallback(const std::int64_t contextHandle,
+    std::int64_t* entity) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->ClickedFromManaged(contextHandle, entity))
 }
 
 int CSharpScriptHost::Impl::SetEntityVectorCallback(const std::int64_t contextHandle,

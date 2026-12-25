@@ -236,6 +236,7 @@ TOUCH_STUBS = GAME_STUBS.replace(
     "public virtual void OnStart() { }",
     "protected bool IsTouching(string target) => false; "
     "public virtual void OnTouch(GameObject other) { } public virtual void OnTouchEnd(GameObject other) { } "
+    "public virtual void OnClick() { } "
     "public virtual void OnStart() { }",
 ) + "public sealed class GameObject { public bool Is(string id) => false; public void Destroy() { } }\n"
 
@@ -277,6 +278,7 @@ def test_touch_events_and_blocks() -> None:
             13: {"kind": "insert", "parentId": "Player/OnUpdate", "templateId": "control.if-touching"},
             # Only a touch event has a touched object.
             14: {"kind": "insert", "parentId": "Player/OnUpdate", "templateId": "game.destroy-touched"},
+            15: {"kind": "addEvent", "typeName": "Player", "event": "OnClick"},
         }
         messages = [
             _request(1, "initialize", root),
@@ -294,7 +296,7 @@ def test_touch_events_and_blocks() -> None:
         by_id = {item["requestId"]: item for item in responses}
 
         player = by_id[4]["payload"]["behaviors"][0]
-        assert player["missingEvents"] == ["OnCreate", "OnStart", "OnDestroy", "OnTouchEnd", "OnPlayerJoined", "OnPlayerLeft"]
+        assert player["missingEvents"] == ["OnCreate", "OnStart", "OnDestroy", "OnTouchEnd", "OnClick", "OnPlayerJoined", "OnPlayerLeft"]
         events = {item["event"]: item for item in player["events"]}
         assert events["OnTouch"]["label"] == "When I touch something"
         (touched,) = events["OnTouch"]["blocks"]
@@ -316,6 +318,8 @@ def test_touch_events_and_blocks() -> None:
         assert "        other.Destroy();\n    }\n" in candidate(12)
         assert "        if (IsTouching(\"Coin\"))\n        {\n        }\n    }\n" in candidate(13)
         assert by_id[14]["payload"]["accepted"] is False
+        # A click is an event of its own, with nothing passed in.
+        assert "public override void OnClick()\n    {\n    }" in candidate(15)
 
 
 def test_replay_round_trips_through_the_game_palette() -> None:

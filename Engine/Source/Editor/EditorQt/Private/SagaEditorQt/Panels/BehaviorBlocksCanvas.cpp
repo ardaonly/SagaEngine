@@ -141,6 +141,7 @@ constexpr const char* kLight = "M9 18H15M10 21H14M12 3A6 6 0 0 0 8 13.5V16H16V13
 constexpr const char* kNumber = "M9 4L7 20M17 4L15 20M4 9H20M3 15H19";
 constexpr const char* kReplay = "M4 5H20V19H4ZM4 9H20M4 15H20M8 5V9M16 5V9M8 15V19M16 15V19";
 constexpr const char* kForce = "M3 12H16M11 7L16 12L11 17M20 5V19";
+constexpr const char* kClick = "M6 3L18 12L12.5 13L15.5 19.5L13 20.5L10 14L6 18Z";
 constexpr const char* kList = "M3 5H5V7H3ZM3 11H5V13H3ZM3 17H5V19H3ZM8 6H21M8 12H21M8 18H21";
 
 /// The picture for an event's hat, such as the flag for OnStart.
@@ -152,6 +153,7 @@ const char* ForEvent(std::string_view event)
     if (event == "OnDestroy") return kRemoved;
     if (event == "OnTouch") return kTouch;
     if (event == "OnTouchEnd") return kApart;
+    if (event == "OnClick") return kClick;
     if (event == "OnPlayerJoined" || event == "OnPlayerLeft") return kPlayer;
     return nullptr;
 }
@@ -1230,6 +1232,7 @@ QString EventLabel(const std::string& event)
         {"OnCreate", "When I appear"}, {"OnStart", "When the game starts"},
         {"OnUpdate", "Forever"}, {"OnDestroy", "When I am removed"},
         {"OnTouch", "When I touch something"}, {"OnTouchEnd", "When I stop touching something"},
+        {"OnClick", "When I am clicked"},
         {"OnPlayerJoined", "When a player joins"}, {"OnPlayerLeft", "When a player leaves"}};
     const auto found = labels.find(event);
     return found == labels.end() ? QString::fromStdString(event) : QString::fromLatin1(found->second);
