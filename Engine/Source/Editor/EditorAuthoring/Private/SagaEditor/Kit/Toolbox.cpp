@@ -1,0 +1,514 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file Toolbox.cpp
+/// @brief The Toolbox's library: categories, search, shelves and history.
+
+#include "SagaEditor/Kit/Toolbox.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <system_error>
+#include <utility>
+
+namespace SagaEditor
+{
+namespace
+{
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+
+constexpr const char* kHistoryFile = "history.json";
+
+/// Where each ready-made part sits, by its id.
+struct PartPlace
+{
+    const char* id;
+    const char* category;
+    const char* subcategory;
+};
+
+constexpr PartPlace kPartPlaces[] = {
+    {"player", "gameplay", "players"},
+    {"coin", "gameplay", "pickups"},
+    {"door", "gameplay", "doors"},
+    {"checkpoint", "gameplay", "goals"},
+    {"goal", "gameplay", "goals"},
+    {"lava", "gameplay", "hazards"},
+    {"chaser", "gameplay", "hazards"},
+    {"jump-pad", "gameplay", "movement"},
+    {"speed-pad", "gameplay", "movement"},
+    {"moving-platform", "gameplay", "movement"},
+    {"spinning-cube", "gameplay", "movement"},
+    {"floating-cube", "gameplay", "movement"},
+    {"cube", "basics", "shapes"},
+    {"plane", "basics", "shapes"},
+    {"light", "basics", "lights"},
+    {"camera", "basics", "cameras"},
+};
+
+/// Words a search for a part should find besides its name.
+constexpr std::pair<const char*, const char*> kPartWords[] = {
+    {"player", "character hero avatar controls walk spawn"},
+    {"coin", "money collectible pickup score gold"},
+    {"door", "gate entrance open slide"},
+    {"checkpoint", "save respawn spawn flag"},
+    {"goal", "finish end win flag level"},
+    {"lava", "kill brick danger floor hazard trap fire"},
+    {"chaser", "enemy monster follow danger npc"},
+    {"jump-pad", "bounce trampoline spring launch boost"},
+    {"speed-pad", "boost dash conveyor push"},
+    {"moving-platform", "elevator lift slide obby"},
+    {"spinning-cube", "rotate turn spin"},
+    {"floating-cube", "hover bob float"},
+    {"cube", "block box part brick wall"},
+    {"plane", "floor ground baseplate"},
+    {"light", "sun daylight lighting"},
+    {"camera", "view look"},
+};
+
+/// The catalog's categories, as the Toolbox files them.
+const PartPlace kAssetPlaces[] = {
+    {"characters", "characters", ""},
+    {"backgrounds", "images", "backgrounds"},
+    {"interface", "images", "interface"},
+    {"pickups", "models", "collectibles"},
+};
+
+/// The hand-picked shelves of the first page, by entry key.
+struct HomeShelf
+{
+    const char* id;
+    const char* title;
+    std::vector<const char*> keys;
+    const char* category = nullptr; ///< Or the first entries of this category.
+};
+
+const std::vector<HomeShelf>& HomeShelves()
+{
+    static const std::vector<HomeShelf> shelves{
+        {"start", "Start a game",
+         {"saga/player", "saga/object.plane", "saga/object.light", "saga/object.camera", "saga/checkpoint",
+          "saga/goal"}},
+        {"obstacles", "Build an obstacle course",
+         {"saga/jump-pad", "saga/speed-pad", "saga/moving-platform", "saga/lava", "saga/spinning-cube",
+          "saga/floating-cube", "saga/chaser", "asset/kaykit.Primitive_Slope", "asset/kaykit.Primitive_Stairs",
+          "asset/saga.island", "asset/saga.spring", "asset/kenney.saw_rest", "asset/kenney.bridge"}},
+        {"collect", "Things to collect",
+         {"saga/coin", "asset/saga.coin", "asset/saga.star", "asset/saga.heart", "asset/saga.key",
+          "asset/kenney.gem_blue", "asset/saga.cell", "asset/mix.trophy", "asset/mix.crown", "asset/saga.chest"}},
+        {"dress", "Dress up the scene",
+         {"asset/saga.tree", "asset/saga.palm", "asset/mix.shrub", "asset/mix.rocks", "asset/saga.lamp",
+          "asset/saga.seat", "asset/saga.lighthouse", "asset/saga.cafe", "asset/kaykit.Barrel_A",
+          "asset/kaykit.Box_A", "asset/kenney.cactus", "asset/kenney.background_color_hills"}},
+        {"characters", "Characters", {}, "characters"},
+    };
+    return shelves;
+}
+
+std::string Lower(std::string_view text)
+{
+    std::string lower(text);
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower;
+}
+
+std::vector<std::string> Words(std::string_view text)
+{
+    std::vector<std::string> words;
+    std::istringstream stream{std::string(text)};
+    for (std::string word; stream >> word;) words.push_back(Lower(word));
+    return words;
+}
+
+std::string GroupTitle(const std::vector<SagaAssetGroup>& groups, const std::string& id)
+{
+    for (const auto& group : groups)
+        if (group.id == id) return group.title;
+    return {};
+}
+
+const PartPlace* PlaceOfPart(const std::string& id)
+{
+    for (const auto& place : kPartPlaces)
+        if (id == place.id) return &place;
+    return nullptr;
+}
+
+std::string PartWords(const std::string& id)
+{
+    for (const auto& [key, words] : kPartWords)
+        if (id == key) return words;
+    return {};
+}
+
+/// "saga/object.cube" and "saga/cube" both name the part "cube".
+std::string PartId(const std::string& key)
+{
+    std::string id = key.rfind("saga/", 0) == 0 ? key.substr(5) : key;
+    if (id.rfind("object.", 0) == 0) id = id.substr(7);
+    return id;
+}
+
+std::string SubcategoryTitle(const ToolboxCategory& category, const std::string& id)
+{
+    for (const auto& group : category.subcategories)
+        if (group.id == id) return group.title;
+    return {};
+}
+
+std::size_t SubcategoryIndex(const ToolboxCategory& category, const std::string& id)
+{
+    for (std::size_t index = 0; index < category.subcategories.size(); ++index)
+        if (category.subcategories[index].id == id) return index;
+    return category.subcategories.size();
+}
+
+void Sort(std::vector<const ToolboxEntry*>& entries, ToolboxSort sort, const ToolboxHistory* history)
+{
+    const auto byOrder = [](const ToolboxEntry* a, const ToolboxEntry* b) { return a->order < b->order; };
+    if (sort == ToolboxSort::Name)
+    {
+        std::stable_sort(entries.begin(), entries.end(), [](const ToolboxEntry* a, const ToolboxEntry* b)
+            { return Lower(a->title) < Lower(b->title); });
+        return;
+    }
+    std::stable_sort(entries.begin(), entries.end(), byOrder);
+    if (sort != ToolboxSort::RecentlyUsed || !history) return;
+    std::stable_sort(entries.begin(), entries.end(), [history](const ToolboxEntry* a, const ToolboxEntry* b)
+    {
+        const auto ra = history->RecentRank(a->key);
+        const auto rb = history->RecentRank(b->key);
+        if (ra && rb) return *ra < *rb;
+        return ra.has_value() && !rb.has_value();
+    });
+}
+
+bool Fits(const ToolboxEntry& entry, std::optional<bool> twoDimensional)
+{
+    if (!twoDimensional) return true;
+    return *twoDimensional ? entry.fits2D : entry.fits3D;
+}
+} // namespace
+
+const std::vector<ToolboxCategory>& ToolboxCategories()
+{
+    static const std::vector<ToolboxCategory> categories{
+        {"gameplay", "Gameplay",
+         {{"players", "Players"}, {"pickups", "Pickups"}, {"doors", "Doors and switches"},
+          {"hazards", "Hazards and enemies"}, {"movement", "Moving parts"}, {"goals", "Checkpoints and goals"},
+          {"rules", "Game rules"}}},
+        {"basics", "Basics", {{"shapes", "Shapes"}, {"lights", "Lights"}, {"cameras", "Cameras"}}},
+        {"models", "Models",
+         {{"buildings", "Buildings"}, {"props", "Props"}, {"platforming", "Platforming"}, {"nature", "Nature"},
+          {"collectibles", "Collectibles"}, {"vehicles", "Vehicles"}, {"roads", "Roads"}, {"street", "Street"},
+          {"equipment", "Equipment"}, {"interactive", "Interactive"}}},
+        {"characters", "Characters", {}},
+        {"effects", "Effects", {{"sky", "Sky and weather"}, {"particles", "Particles"}, {"lighting", "Lighting"}}},
+        {"audio", "Audio", {{"music", "Music"}, {"sounds", "Sounds"}}},
+        {"ui", "UI", {{"hud", "Score and timers"}, {"messages", "Messages"}}},
+        {"images", "Images", {{"backgrounds", "Backgrounds"}, {"interface", "Interface"}}},
+        {"templates", "Templates", {}},
+        {"my-kit", "My Kit", {}},
+    };
+    return categories;
+}
+
+const ToolboxCategory* FindToolboxCategory(std::string_view id)
+{
+    for (const auto& category : ToolboxCategories())
+        if (category.id == id) return &category;
+    return nullptr;
+}
+
+std::vector<ToolboxEntry> BuildToolboxEntries(const std::vector<KitItem>& parts,
+                                              const SagaAssetCatalog* catalog,
+                                              const std::vector<KitItem>& saved)
+{
+    std::vector<ToolboxEntry> entries;
+    const auto addPart = [&entries](const KitItem& part, bool mine)
+    {
+        ToolboxEntry entry;
+        entry.key = part.key;
+        entry.title = part.displayName;
+        entry.tagline = part.tagline;
+        entry.description = part.description;
+        entry.hasBehavior = !part.scripts.empty();
+        if (mine)
+        {
+            entry.kind = ToolboxKind::Saved;
+            entry.category = "my-kit";
+        }
+        else
+        {
+            const auto id = PartId(part.key);
+            const auto* place = PlaceOfPart(id);
+            entry.kind = part.scripts.empty() ? ToolboxKind::Object : ToolboxKind::Piece;
+            entry.category = place ? place->category : (part.scripts.empty() ? "basics" : "gameplay");
+            entry.subcategory = place ? place->subcategory : "";
+            entry.keywords = Words(PartWords(id));
+            if (part.section == KitSection::Packages) entry.source = "Package";
+        }
+        entry.order = entries.size();
+        entries.push_back(std::move(entry));
+    };
+    for (const auto& part : parts) addPart(part, false);
+    if (catalog)
+        for (const auto& item : catalog->items)
+        {
+            ToolboxEntry entry;
+            entry.key = "asset/" + item.id;
+            entry.kind = item.models.empty() ? ToolboxKind::Picture : ToolboxKind::Model;
+            entry.title = item.title;
+            entry.tagline = item.models.empty() ? (item.costumes.size() > 1 ? "2D looks" : "2D picture")
+                                                : "3D model";
+            entry.category = "models";
+            entry.subcategory = item.category;
+            for (const auto& place : kAssetPlaces)
+                if (item.category == place.id)
+                {
+                    entry.category = place.category;
+                    entry.subcategory = place.subcategory;
+                }
+            entry.theme = item.collection;
+            entry.themeTitle = GroupTitle(catalog->collections, item.collection);
+            entry.keywords = item.keywords;
+            entry.keywords.push_back(Lower(GroupTitle(catalog->categories, item.category)));
+            for (const auto& source : catalog->sources)
+                if (source.id == item.source) entry.source = source.title;
+            entry.fits3D = !item.models.empty();
+            entry.fits2D = !item.costumes.empty();
+            entry.order = entries.size();
+            entries.push_back(std::move(entry));
+        }
+    for (const auto& part : saved) addPart(part, true);
+    return entries;
+}
+
+// ─── History ─────────────────────────────────────────────────────────────────
+
+ToolboxHistory::ToolboxHistory(fs::path folder) : folder_(std::move(folder)) {}
+
+void ToolboxHistory::Load()
+{
+    recent_.clear();
+    favoriteOrder_.clear();
+    favorites_.clear();
+    std::ifstream file(folder_ / kHistoryFile, std::ios::binary);
+    if (!file) return;
+    Json json;
+    try { json = Json::parse(file); }
+    catch (const Json::exception&) { return; }
+    if (!json.is_object()) return;
+    const auto read = [&json](const char* name, std::vector<std::string>& into)
+    {
+        if (!json.contains(name) || !json[name].is_array()) return;
+        for (const auto& key : json[name])
+            if (key.is_string() && !key.get<std::string>().empty() &&
+                std::find(into.begin(), into.end(), key.get<std::string>()) == into.end())
+                into.push_back(key.get<std::string>());
+    };
+    read("recent", recent_);
+    read("favorites", favoriteOrder_);
+    if (recent_.size() > kRecentLimit) recent_.resize(kRecentLimit);
+    favorites_.insert(favoriteOrder_.begin(), favoriteOrder_.end());
+}
+
+bool ToolboxHistory::Save() const
+{
+    if (folder_.empty()) return false;
+    std::error_code error;
+    fs::create_directories(folder_, error);
+    const Json json = {{"schemaVersion", 1}, {"recent", recent_}, {"favorites", favoriteOrder_}};
+    std::ofstream file(folder_ / kHistoryFile, std::ios::binary | std::ios::trunc);
+    file << json.dump(2) << "\n";
+    return static_cast<bool>(file);
+}
+
+void ToolboxHistory::Use(const std::string& key)
+{
+    if (key.empty()) return;
+    recent_.erase(std::remove(recent_.begin(), recent_.end(), key), recent_.end());
+    recent_.insert(recent_.begin(), key);
+    if (recent_.size() > kRecentLimit) recent_.resize(kRecentLimit);
+    (void)Save();
+}
+
+bool ToolboxHistory::ToggleFavorite(const std::string& key)
+{
+    if (key.empty()) return false;
+    const bool now = !favorites_.contains(key);
+    if (now)
+    {
+        favorites_.insert(key);
+        favoriteOrder_.push_back(key);
+    }
+    else
+    {
+        favorites_.erase(key);
+        favoriteOrder_.erase(std::remove(favoriteOrder_.begin(), favoriteOrder_.end(), key), favoriteOrder_.end());
+    }
+    (void)Save();
+    return now;
+}
+
+void ToolboxHistory::Forget(const std::string& key)
+{
+    const auto before = recent_.size() + favoriteOrder_.size();
+    recent_.erase(std::remove(recent_.begin(), recent_.end(), key), recent_.end());
+    favoriteOrder_.erase(std::remove(favoriteOrder_.begin(), favoriteOrder_.end(), key), favoriteOrder_.end());
+    favorites_.erase(key);
+    if (recent_.size() + favoriteOrder_.size() != before) (void)Save();
+}
+
+std::optional<std::size_t> ToolboxHistory::RecentRank(const std::string& key) const
+{
+    const auto found = std::find(recent_.begin(), recent_.end(), key);
+    if (found == recent_.end()) return std::nullopt;
+    return static_cast<std::size_t>(found - recent_.begin());
+}
+
+fs::path DefaultToolboxFolder()
+{
+    return DefaultBackpackFolder().parent_path() / "Toolbox";
+}
+
+// ─── Search ──────────────────────────────────────────────────────────────────
+
+bool ToolboxMatches(const ToolboxEntry& entry, std::string_view text)
+{
+    const auto words = Words(text);
+    if (words.empty()) return true;
+    std::string haystack = Lower(entry.title + " " + entry.tagline + " " + entry.description + " " +
+                                 entry.category + " " + entry.subcategory + " " + entry.themeTitle + " " +
+                                 entry.source);
+    if (const auto* category = FindToolboxCategory(entry.category))
+        haystack += " " + Lower(category->title + " " + SubcategoryTitle(*category, entry.subcategory));
+    for (const auto& keyword : entry.keywords) haystack += " " + Lower(keyword);
+    for (const auto& word : words)
+    {
+        if (haystack.find(word) != std::string::npos) continue;
+        // "coins" finds the coin, "doors" the door.
+        if (word.size() > 3 && word.back() == 's' &&
+            haystack.find(word.substr(0, word.size() - 1)) != std::string::npos)
+            continue;
+        return false;
+    }
+    return true;
+}
+
+std::vector<ToolboxShelf> SearchToolbox(const std::vector<ToolboxEntry>& entries, const ToolboxQuery& query,
+                                        const ToolboxHistory* history)
+{
+    std::vector<const ToolboxEntry*> found;
+    for (const auto& entry : entries)
+    {
+        // My Kit has its own tab; the library holds what Saga brings.
+        if (entry.kind == ToolboxKind::Saved && query.category != "my-kit") continue;
+        if (!query.category.empty() && entry.category != query.category) continue;
+        if (!query.subcategory.empty() && entry.subcategory != query.subcategory) continue;
+        if (!query.theme.empty() && entry.theme != query.theme) continue;
+        if (query.behaviorOnly && !entry.hasBehavior) continue;
+        if (!Fits(entry, query.fitsTwoDimensional)) continue;
+        if (query.favoritesOnly && (!history || !history->IsFavorite(entry.key))) continue;
+        if (!ToolboxMatches(entry, query.text)) continue;
+        found.push_back(&entry);
+    }
+    Sort(found, query.sort, history);
+
+    std::vector<ToolboxShelf> shelves;
+    if (query.category.empty())
+    {
+        for (const auto& category : ToolboxCategories())
+        {
+            ToolboxShelf shelf{category.id, category.title, {}};
+            for (const auto* entry : found)
+                if (entry->category == category.id) shelf.entries.push_back(entry);
+            if (!shelf.entries.empty()) shelves.push_back(std::move(shelf));
+        }
+        return shelves;
+    }
+    const auto* category = FindToolboxCategory(query.category);
+    if (!category) return shelves;
+    if (!query.subcategory.empty() || category->subcategories.empty())
+    {
+        const auto title = query.subcategory.empty() ? category->title
+                                                     : SubcategoryTitle(*category, query.subcategory);
+        ToolboxShelf shelf{query.subcategory.empty() ? category->id : query.subcategory, title, found};
+        if (!shelf.entries.empty()) shelves.push_back(std::move(shelf));
+        return shelves;
+    }
+    // One shelf for each subcategory, in their order; entries with none last.
+    std::map<std::size_t, ToolboxShelf> bySubcategory;
+    for (const auto* entry : found)
+    {
+        const auto index = SubcategoryIndex(*category, entry->subcategory);
+        auto& shelf = bySubcategory[index];
+        if (shelf.id.empty())
+        {
+            shelf.id = index < category->subcategories.size() ? category->subcategories[index].id : category->id;
+            shelf.title = index < category->subcategories.size() ? category->subcategories[index].title
+                                                                 : "More " + Lower(category->title);
+        }
+        shelf.entries.push_back(entry);
+    }
+    for (auto& [index, shelf] : bySubcategory) shelves.push_back(std::move(shelf));
+    return shelves;
+}
+
+std::vector<ToolboxShelf> ToolboxHome(const std::vector<ToolboxEntry>& entries, const ToolboxHistory* history,
+                                      std::optional<bool> twoDimensional)
+{
+    std::vector<ToolboxShelf> shelves;
+    const auto fromKeys = [&](const char* id, const char* title, const std::vector<std::string>& keys,
+                              std::size_t limit)
+    {
+        ToolboxShelf shelf{id, title, {}};
+        for (const auto& key : keys)
+        {
+            const auto* entry = FindToolboxEntry(entries, key);
+            if (entry && Fits(*entry, twoDimensional)) shelf.entries.push_back(entry);
+            if (shelf.entries.size() == limit) break;
+        }
+        if (!shelf.entries.empty()) shelves.push_back(std::move(shelf));
+    };
+    if (history)
+    {
+        fromKeys("favorites", "Favorites", history->Favorites(), ToolboxHistory::kRecentLimit);
+        fromKeys("recent", "Recently used", history->Recent(), 12);
+    }
+    for (const auto& home : HomeShelves())
+    {
+        std::vector<std::string> keys(home.keys.begin(), home.keys.end());
+        if (home.category)
+            for (const auto& entry : entries)
+                if (entry.category == home.category) keys.push_back(entry.key);
+        fromKeys(home.id, home.title, keys, 12);
+    }
+    return shelves;
+}
+
+std::vector<ToolboxGroup> ToolboxThemes(const std::vector<ToolboxEntry>& entries)
+{
+    std::vector<ToolboxGroup> themes;
+    for (const auto& entry : entries)
+    {
+        if (entry.theme.empty()) continue;
+        if (std::none_of(themes.begin(), themes.end(), [&](const ToolboxGroup& group) { return group.id == entry.theme; }))
+            themes.push_back({entry.theme, entry.themeTitle.empty() ? entry.theme : entry.themeTitle});
+    }
+    return themes;
+}
+
+const ToolboxEntry* FindToolboxEntry(const std::vector<ToolboxEntry>& entries, std::string_view key)
+{
+    for (const auto& entry : entries)
+        if (entry.key == key) return &entry;
+    return nullptr;
+}
+
+} // namespace SagaEditor
