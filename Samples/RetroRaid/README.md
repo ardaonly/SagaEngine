@@ -18,7 +18,7 @@ A first-person shooter in the old style: walk a maze of rooms, shoot monsters, p
 
 Press Play in the editor. Bunker starts first, and its exit switch takes you to Rose Hollow.
 
-Controls: the mouse looks around, WASD or the arrow keys move, the left mouse button or Space shoots, E or the right mouse button opens doors and presses switches, Escape leaves. A gamepad works too.
+Controls (see `Input/Input.saga.json`, explained in the wiki page *Input maps*): the mouse looks around, WASD or the arrow keys move, the left mouse button or Space shoots, E or the right mouse button opens doors and presses switches, Escape leaves. A gamepad works too.
 
 ## Make your own episode
 

@@ -1,0 +1,144 @@
+---
+title: Input maps
+status: current
+owner: SagaWiki
+reviewed_against: 0.0.11-post-cutover
+---
+
+# Input maps
+
+A game reads actions, not keys. The project's input map, usually
+`Input/Input.saga.json`, gives each action a name and lists the keys, buttons,
+sticks and mouse moves that drive it. Scripts then ask about the name, so a
+player can rebind a key without anyone changing code.
+
+The project file points to the map, and the map's `inputMapId` must match the
+id there:
+
+```json
+"inputMaps": [{ "id": "my-game.input", "kind": "input-map", "path": "Input/Input.saga.json" }]
+```
+
+## A small map
+
+```json
+{
+  "schemaVersion": 1,
+  "inputMapId": "my-game.input",
+  "contexts": [
+    { "contextId": "Global", "priority": 200, "enabled": true, "exclusive": false }
+  ],
+  "actions": [
+    {
+      "actionId": "Jump", "displayName": "Jump", "runtimeRole": "Gameplay", "context": "Global",
+      "bindings": [
+        { "device": "Keyboard", "control": "Space", "displayName": "Keyboard Space" },
+        { "device": "Gamepad", "control": "South", "displayName": "Gamepad South" }
+      ]
+    },
+    {
+      "actionId": "Move", "displayName": "Move", "runtimeRole": "Gameplay", "valueType": "Axis2D",
+      "bindings": [
+        { "device": "Keyboard", "control": "W", "displayName": "Keyboard W", "direction": "PositiveY" },
+        { "device": "Keyboard", "control": "S", "displayName": "Keyboard S", "direction": "NegativeY" },
+        { "device": "Keyboard", "control": "A", "displayName": "Keyboard A", "direction": "NegativeX" },
+        { "device": "Keyboard", "control": "D", "displayName": "Keyboard D", "direction": "PositiveX" },
+        { "device": "Gamepad", "control": "LeftStick", "displayName": "Gamepad LeftStick",
+          "processor": { "deadZone": 0.16, "saturation": 0.96, "exponent": 1.25 } }
+      ]
+    },
+    {
+      "actionId": "Look", "displayName": "Look", "runtimeRole": "Gameplay", "valueType": "Axis2D",
+      "bindings": [{ "device": "Mouse", "control": "Motion", "displayName": "Mouse Motion" }]
+    }
+  ]
+}
+```
+
+## Actions
+
+| Field | What it holds |
+| --- | --- |
+| `actionId` | The name scripts use. Each one appears once in the map. |
+| `displayName` | The name a player sees, for example on a rebinding screen. |
+| `runtimeRole` | `Gameplay` for the game, `UI` for menus and screens. |
+| `valueType` | `Button` (the default), `Axis1D` for one number or `Axis2D` for two. |
+| `context` | Optional: the context the action belongs to. |
+| `consumeInput` | Optional, `true` by default: whether this action takes the key so that a lower context does not see it. |
+| `bindings` | The controls that drive the action. An axis needs at least one. |
+
+## Bindings
+
+Every binding has a `device`, a `control` and a `displayName`, which is always
+the device and the control with a space between them, such as
+`"Keyboard Space"`. A control can drive only one action in each context.
+
+| Device | Button controls | Analog controls |
+| --- | --- | --- |
+| `Keyboard` | `A` to `Z`, `0` to `9`, `Enter`, `Space`, `Escape`, `Tab`, `Backspace`, `Up`, `Down`, `Left`, `Right` | none |
+| `Mouse` | `Left`, `Right`, `Middle`, `X1`, `X2` | `Motion` (Axis2D), `Wheel` (Axis1D) |
+| `Gamepad` | `South`, `North`, `East`, `West`, `Start`, `Select`, `LeftBumper`, `RightBumper`, `LeftThumb`, `RightThumb`, `DPadUp`, `DPadDown`, `DPadLeft`, `DPadRight` | `LeftStick`, `RightStick` (Axis2D); `LeftX`, `LeftY`, `RightX`, `RightY`, `LeftTrigger`, `RightTrigger` (Axis1D) |
+| `Touch` | `Contact`, `Tap`, `DoubleTap`, `LongPress`, `SwipeLeft`, `SwipeRight`, `SwipeUp`, `SwipeDown` | `Drag`, `Pan` (Axis2D); `Pinch`, `Rotate` (Axis1D) |
+
+A button can also drive an axis. It then needs a `direction`: `PositiveX` or
+`NegativeX`, and for an `Axis2D` also `PositiveY` or `NegativeY`. Up is
+positive Y. Analog controls take no direction.
+
+An analog binding may have a `processor`:
+
+- `deadZone` (0.15 when left out) ignores small pushes of a stick.
+- `saturation` (1) is how far the stick must go to count as fully pushed.
+- `exponent` (1, from 0.1 to 8) bends the curve, so small pushes give finer control.
+- `invertX`, and on an `Axis2D` also `invertY`, turn a direction around.
+
+Mouse motion and the wheel use only `invertX` and `invertY`. They report how far
+the mouse moved or scrolled since the last frame, in pixels, and zero when it
+stays still. That is why a script turns by them without `deltaTime`.
+
+## Contexts
+
+A context is a group of actions that can be switched on and off, such as the
+game's controls and a pause menu. `priority` decides which context sees a
+key first when two want it, and the context declared first wins a tie.
+`exclusive: true` hides every context below it while it is active, which suits
+a menu over the game. `enabled` says whether it is active when the game starts.
+Scripts switch them with `Input.PushContext("Menu")`, `Input.PopContext("Menu")`
+and `Input.IsContextActive("Menu")`.
+
+## Taps, holds and combos
+
+`interactions` makes new button actions out of existing buttons. Each one has
+its own `actionId`, a `type` and the `inputs` it watches:
+
+| Type | Inputs | Timing | Fires when |
+| --- | --- | --- | --- |
+| `Tap` | 1 | `durationMs` | the button is let go before `durationMs`. |
+| `Hold` | 1 | `durationMs` | the button has been held for `durationMs`. |
+| `DoubleTap` | 1 | `durationMs`, `windowMs` | the button is pressed again within `windowMs` of letting it go. |
+| `Chord` | 2 to 16 | optional | the buttons are down together. |
+| `Combo` | 2 to 16 | `windowMs` | the buttons are pressed in that order, each within `windowMs` of the last. |
+
+```json
+"interactions": [
+  { "actionId": "Dash", "type": "DoubleTap", "inputs": ["Jump"], "durationMs": 200, "windowMs": 250 }
+]
+```
+
+Times are whole milliseconds from 1 to 60000.
+
+## Reading actions in C#
+
+| C# | Answers |
+| --- | --- |
+| `Input.IsPressed("Jump")` | whether it went down this frame. |
+| `Input.IsHeld("Jump")` | whether it is down now. |
+| `Input.IsReleased("Jump")` | whether it came up this frame. |
+| `Input.Value("Throttle")` | how far an `Axis1D` is pushed, usually -1 to 1. |
+| `Input.Vector("Move")` | the two numbers of an `Axis2D`. |
+| `Input.LockCursor()` | holds and hides the mouse pointer in the window, for looking around with the mouse. |
+
+The script tool sees which actions a behavior reads and grants the input
+capability on its own. A misspelled action reads as not pressed and zero.
+[C# and Visual Blocks](csharp-and-visual-blocks.md) shows these in use, and
+[Input and platform contracts](../reference/input-and-platform-contracts.md)
+explains how the engine resolves them.

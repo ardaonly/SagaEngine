@@ -643,6 +643,21 @@
       ]
     },
     {
+      "id": "input-maps",
+      "source": "library/editor/input-maps.md",
+      "title": "Input maps",
+      "section": "Editor and scripting",
+      "summary": "Writing a project's input map: actions, bindings, mouse and stick axes, contexts, taps and combos, and reading them from C#.",
+      "status": "current",
+      "tags": [
+        "input",
+        "csharp",
+        "bindings",
+        "mouse"
+      ],
+      "source_docs": []
+    },
+    {
       "id": "collaboration",
       "source": "library/editor/collaboration.md",
       "title": "Collaboration semantics",

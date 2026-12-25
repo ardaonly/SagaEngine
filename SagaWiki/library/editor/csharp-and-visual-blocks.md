@@ -316,8 +316,9 @@ way with `"control": "Wheel"`.
 `Input.LockCursor()` hides the pointer and keeps it in the window while the
 window has focus, and `Input.LockCursor(false)` gives it back. The pointer comes
 back by itself when the window loses focus or the game stops, and locks again
-when the window gets focus back. `Input.IsCursorLocked()` says whether it is
-locked now.
+when the window gets focus back. `Input.IsCursorLocked()` says whether a
+script asked for the lock. [Input maps](input-maps.md) lists every control an
+action can read.
 
 ### Sounds
 
