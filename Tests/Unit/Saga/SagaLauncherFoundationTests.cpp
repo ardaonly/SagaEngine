@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -50,26 +51,52 @@ void Write(const fs::path& path, const std::string& text)
     return manifest;
 }
 
-void MakeExecutable(const fs::path& path)
+[[nodiscard]] fs::path FindPython()
 {
-    fs::path source;
+#ifdef _WIN32
+    // Windows has no /usr/bin: take python.exe from PATH, as the CI runner has it.
+    if (const char* pathValue = std::getenv("PATH"))
+    {
+        std::string paths = pathValue;
+        std::size_t start = 0;
+        while (start <= paths.size())
+        {
+            const auto end = paths.find(';', start);
+            const auto folder = paths.substr(start, end == std::string::npos ? std::string::npos : end - start);
+            if (!folder.empty() && fs::is_regular_file(fs::path(folder) / "python.exe"))
+                return fs::path(folder) / "python.exe";
+            if (end == std::string::npos) break;
+            start = end + 1;
+        }
+    }
+    return {};
+#else
     for (const auto& candidate : {fs::path("/run/current-system/sw/bin/python3"),
                                   fs::path("/usr/bin/python3"),
                                   fs::path("/bin/python3")})
     {
-        if (fs::is_regular_file(candidate))
-        {
-            source = candidate;
-            break;
-        }
+        if (fs::is_regular_file(candidate)) return candidate;
     }
+    return {};
+#endif
+}
+
+/// Puts a real program at path (".exe" added on Windows, as the launcher
+/// looks for it) and returns where it went.
+fs::path MakeExecutable(fs::path path)
+{
+    const auto source = FindPython();
     if (source.empty())
         throw std::runtime_error("python executable is unavailable");
+#ifdef _WIN32
+    if (!path.has_extension()) path += ".exe";
+#endif
     fs::create_directories(path.parent_path());
     fs::copy_file(source, path, fs::copy_options::overwrite_existing);
     fs::permissions(path,
                     fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
                         fs::perms::others_read | fs::perms::others_exec);
+    return path;
 }
 
 class ManualTaskRunner final : public ISagaLauncherTaskRunner
@@ -494,8 +521,7 @@ TEST(SagaProcessServiceTest, SagaProjectIdentityAndCancellationAreBounded)
         SagaProcessService::IsExecutableAllowed(SagaProcessTargetId::SagaProject, "/bin/sh"));
 
     const auto root = Temp("saga_launcher_process_cancel");
-    const auto runtime = root / "SagaRuntime";
-    MakeExecutable(runtime);
+    const auto runtime = MakeExecutable(root / "SagaRuntime");
     std::stop_source source;
     SagaProductProcessRequest request;
     request.target = SagaProcessTargetId::Runtime;
