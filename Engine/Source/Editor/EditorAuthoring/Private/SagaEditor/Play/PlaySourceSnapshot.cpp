@@ -113,7 +113,21 @@ PlaySourceSnapshotResult CapturePlaySourceSnapshot(
     for (const auto& source : workspace.Project()->sources)
     {
         if (std::filesystem::is_regular_file(source.absolutePath, error))
+        {
             addSourceFile(source, source.absolutePath);
+            // A sound bank names its clips relative to its own folder, and the
+            // content compiler reads them from there, so an export snapshot
+            // needs the clips beside the bank, not only the bank file.
+            if (source.kind == "audio-bank")
+            {
+                std::vector<std::filesystem::path> clips;
+                for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                         source.absolutePath.parent_path(), error))
+                    if (entry.is_regular_file()) clips.push_back(entry.path());
+                std::sort(clips.begin(), clips.end());
+                for (const auto& clip : clips) addSourceFile(source, clip);
+            }
+        }
         else if (!error && std::filesystem::is_directory(source.absolutePath, error))
         {
             std::vector<std::filesystem::path> paths;
