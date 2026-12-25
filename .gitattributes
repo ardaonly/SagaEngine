@@ -6,3 +6,15 @@ Samples/**/SagaPackage.lock text eol=lf
 Engine/Distribution/Packages/**/*.json text eol=lf
 # Third-party files are checksummed byte for byte in their SHA256SUMS.
 Samples/**/ThirdParty/** -text
+# Config/licensing/SHA256SUMS and LICENSE_TEXT_SOURCES.toml hash these files
+# byte for byte, so they keep LF on Windows checkouts too.
+.reuse/dep5 text eol=lf
+Config/licensing/** text eol=lf
+DCO text eol=lf
+LICENSE text eol=lf
+LICENSES/** text eol=lf
+LICENSING.md text eol=lf
+SagaWiki/pages/licensing.html text eol=lf
+Tools/Developer/BoundaryCheck/Policies/path_rules.json text eol=lf
+Tools/Developer/BoundaryCheck/Policies/path_rules.json.license text eol=lf
+Tools/Licensing/** text eol=lf
