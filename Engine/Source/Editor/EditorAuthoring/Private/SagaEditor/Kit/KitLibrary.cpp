@@ -1842,15 +1842,114 @@ public sealed class Lives : SagaBehavior
 constexpr const char* kGameRules = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// The rules of the whole game. It runs on the server, so a game with many
-/// players has one copy of it. The game numbers set here start the game,
-/// and every player reads the same ones.
+/// The rules of the whole game. No player owns the Game object, so in a
+/// game with many players this runs once, on the server. The game numbers
+/// set here start the game, and every player reads the same ones.
 /// </summary>
-[Server]
 public sealed class GameRules : SagaBehavior
 {
     public override void OnStart()
     {
+    }
+}
+)cs";
+
+constexpr const char* kRacer = R"cs(using SagaEngine.Scripting;
+
+/// <summary>
+/// A racer for a game with several players: each player gets a copy of it
+/// at a player start, and moves their own with W A S D and Space. The main
+/// camera follows it on its player's screen. Falling off the track sends it
+/// back to where it started.
+/// </summary>
+public sealed class Racer : SagaBehavior
+{
+    /// <summary>How fast the racer runs.</summary>
+    [SagaSetting("m/s", Min = 1, Max = 20)]
+    public float MoveSpeed = 7;
+
+    /// <summary>How high one jump goes.</summary>
+    [SagaSetting("m", Min = 0, Max = 10)]
+    public float JumpHeight = 1.6f;
+
+    /// <summary>Below this height the racer has fallen off the track.</summary>
+    [SagaSetting("m", Min = -100, Max = 0)]
+    public float FallHeight = -20;
+
+    private GameObject? view;
+    private Vector3 viewOffset;
+    private Vector3 start;
+    private bool finished;
+
+    public override void OnStart()
+    {
+        start = Self.Position;
+        view = World.Find("main-camera");
+        if (view.IsValid)
+        {
+            viewOffset = view.Position - Self.Position;
+        }
+    }
+
+    public override void OnTouch(GameObject other)
+    {
+        if (finished || !other.Is("finish"))
+        {
+            return;
+        }
+        finished = true;
+        Log.Info("You crossed the finish line after " + Shared.Get("race.time").ToString("0.0") + " s!");
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        WalkWithInput(MoveSpeed, JumpHeight);
+        if (Self.Position.Y < FallHeight)
+        {
+            Self.Position = start;
+        }
+        if (view is { IsValid: true })
+        {
+            view.Position = Self.Position + viewOffset;
+        }
+    }
+}
+)cs";
+
+constexpr const char* kRaceFinish = R"cs(using SagaEngine.Scripting;
+
+/// <summary>
+/// The end of a race for several players. It keeps the race's clock in the
+/// game number "race.time" and counts who is home in "race.finished", so
+/// every player sees the same. The first racer to touch it wins the race:
+/// it turns green and sends "race-won".
+/// </summary>
+public sealed class RaceFinish : SagaBehavior
+{
+    public override void OnStart()
+    {
+        Self.Color = Color.White;
+        Shared.Set("race.time", 0);
+        Shared.Set("race.finished", 0);
+    }
+
+    public override void OnTouch(GameObject other)
+    {
+        Shared.Change("race.finished", 1);
+        if (Shared.Get("race.finished") == 1)
+        {
+            Self.Color = Color.Green;
+            Broadcast("race-won");
+            Log.Info("The race is won in " + Shared.Get("race.time").ToString("0.0") + " s!");
+        }
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        if (Shared.Get("race.finished") == 0)
+        {
+            Shared.Change("race.time", deltaTime);
+        }
     }
 }
 )cs";
@@ -1970,6 +2069,8 @@ constexpr NamedScript kScripts[] = {
     {"Lives", kLives},
     {"RestartKey", kRestartKey},
     {"GameRules", kGameRules},
+    {"Racer", kRacer},
+    {"RaceFinish", kRaceFinish},
     {"DayNightCycle", kDayNightCycle},
     {"FlickeringLight", kFlickeringLight},
 };
@@ -2045,6 +2146,26 @@ KitItem Part(const PartText& text, Json components, const char* className, const
     return item;
 }
 
+/// A collider that only notices what passes through it, for a finish or a zone.
+Json Trigger()
+{
+    return {{"type", "Collider"}, {"shape", "Box"}, {"size", {1, 1, 1}}, {"center", {0, 0, 0}},
+            {"isTrigger", true}, {"layer", 0}, {"friction", 0.6}, {"restitution", 0}};
+}
+
+/// Goes in the Player Template: every player who joins gets a copy of it,
+/// as their character, at a player start.
+KitItem ForEveryPlayer(KitItem item)
+{
+    for (auto& object : item.objects)
+        if (!object.parent)
+        {
+            object.kind = "Character";
+            object.place = "PlayerTemplate";
+        }
+    return item;
+}
+
 KitItem Tinted(KitItem item, float r, float g, float b)
 {
     item.cardTint = {r, g, b};
@@ -2085,6 +2206,12 @@ std::vector<KitItem> BuildParts()
         "2d platformer side scroller character jump run controls"},
         Components({Place(0, 1, 0, 0.8, 1.6, 0.8), Cube(), Solid("Capsule")}), "SideScrollerPlayer", "Player"),
         {"Jump"}), "saga.ace"));
+
+    add(Reading(ForEveryPlayer(Part({"racer", "Racer", "players", "Every player's own runner",
+        "Goes in the Player Template, so each player who joins races their own copy from a player start; "
+        "W A S D runs and Space jumps.",
+        "multiplayer players race runner character template every player copy"},
+        Components({Place(0, 1, 0, 0.8, 1.6, 0.8), Cube(), Solid("Capsule")}), "Racer", "Racer")), {"Jump"}));
 
     // ─── Pickups ────────────────────────────────────────────────────────
     add(Wearing(Part({"big-star", "Big Star", "pickups", "Worth five coins",
@@ -2212,6 +2339,12 @@ std::vector<KitItem> BuildParts()
         "finish line race end win timer lap"},
         Components({Place(0, 0.05, 0, 6, 0.1, 1), Cube()}), "FinishLine"), 0.95f, 0.95f, 0.95f));
 
+    add(Tinted(Part({"race-finish", "Race Finish", "goals", "First one home wins",
+        "The end of a race for several players: keeps the race's clock and counts who is home, "
+        "the same for every player, and turns green for the winner.",
+        "finish race multiplayer win first players clock"},
+        Components({Place(0, 1.1, 0, 6, 2, 0.5), Cube(), Trigger()}), "RaceFinish", "Finish"), 0.95f, 0.95f, 0.95f));
+
     // ─── Game rules ─────────────────────────────────────────────────────
     add(Tinted(Part({"game", "Game", "rules", "Rules every player shares",
         "Holds the rules of the whole game and the numbers every player sees, such as a score. "
@@ -2326,6 +2459,25 @@ public:
         return *this;
     }
 
+    /// A copy of the part `id` in the Player Template, outside the template's
+    /// object: each player who joins gets their own, at a player start.
+    TemplateBuilder& ForEveryPlayer(std::string_view id, double x, double y, double z)
+    {
+        Add(id, x, y, z);
+        auto& object = item_.objects.back();
+        object.parent.reset();
+        object.kind = "Character";
+        object.place = "PlayerTemplate";
+        return *this;
+    }
+
+    /// Where a joining player's character starts; players take them in turn.
+    TemplateBuilder& Start(const char* name, double x, double y, double z)
+    {
+        item_.objects.push_back({name, Components({Place(x, y, z)}).dump(), std::size_t{0}, "PlayerStart", {}});
+        return *this;
+    }
+
     /// A solid block: ground, a wall or a platform.
     TemplateBuilder& Block(const char* name, double x, double y, double z, double sx, double sy, double sz)
     {
@@ -2414,6 +2566,25 @@ std::vector<KitItem> BuildTemplates(const std::vector<KitItem>& parts)
         .Controls({});
     collect.Card("saga.coin");
     templates.push_back(collect.Done(1.0f, 0.78f, 0.25f));
+
+    // A race for two or more players, each running their own racer.
+    TemplateBuilder duel(parts, {"template-race-for-two", "Race for Two", "", "First one home wins",
+        "Two or more players race their own runners from the start to the finish; everyone sees the same "
+        "clock, and the first one home wins.",
+        "multiplayer race two players versus duel finish template starter"});
+    duel.Block("Track", 0, -0.5, 30, 10, 1, 64)
+        .Start("Player Start 1", -2, 0.1, 0)
+        .Start("Player Start 2", 2, 0.1, 0)
+        .Block("Hurdle", 0, 0.4, 14, 10, 0.8, 0.6)
+        .Block("Hurdle", 0, 0.6, 28, 10, 1.2, 0.6)
+        .Block("Step", -3, 0.5, 40, 4, 1, 4)
+        .Block("Step", 3, 1, 46, 4, 2, 4)
+        .Add("race-finish", 0, 1.1, 58)
+        .Add("game", 0, 0, -6)
+        .ForEveryPlayer("racer", 0, 1, 0)
+        .Controls({"Jump"});
+    duel.Card("mix.trophy");
+    templates.push_back(duel.Done(0.35f, 0.75f, 0.95f));
 
     // Survive in a walled arena.
     TemplateBuilder arena(parts, {"template-arena", "Survival Arena", "", "Outlast the enemies",

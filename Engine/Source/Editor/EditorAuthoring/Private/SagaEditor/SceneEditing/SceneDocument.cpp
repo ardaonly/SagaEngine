@@ -936,6 +936,9 @@ std::optional<std::string> SceneDocument::CreateEntityTree(
         const auto name = item["name"].get<std::string>();
         const auto kind = item.contains("kind") && item["kind"].is_string()
             ? item["kind"].get<std::string>() : std::string{};
+        // A top item may say where it goes, such as the Player Template; a child goes with its parent.
+        const auto place = item.contains("place") && item["place"].is_string()
+            ? item["place"].get<std::string>() : std::string{};
         const auto id = UniqueValue(SlugFromName(name), takenIds);
         takenIds.insert(id);
         auto components = std::move(item["components"]);
@@ -962,7 +965,7 @@ std::optional<std::string> SceneDocument::CreateEntityTree(
             // the place of a parent made in the same step.
             Json scene = {{"schemaVersion", 3}, {"entities", impl_->root.at("entities")}};
             for (std::size_t earlier = 0; earlier < index; ++earlier) scene["entities"].push_back(tree[earlier]);
-            if (!GiveKindAndPlace(scene, item, kind, {})) return std::nullopt;
+            if (!GiveKindAndPlace(scene, item, kind, place)) return std::nullopt;
         }
         ids.push_back(id);
     }

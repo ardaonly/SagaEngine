@@ -114,7 +114,8 @@ public:
     /// children. `treeJson` is an array of {"name", "components", "parent"},
     /// where "parent" is the place of an earlier item, or absent for one
     /// under `parentEntityId`. An item may say its "kind"; one that does
-    /// not gets the kind its components make it. "{entity}" in an
+    /// not gets the kind its components make it. A top item may say its
+    /// "place", such as "PlayerTemplate"; a child goes where its parent is. "{entity}" in an
     /// attachmentId becomes that object's new id. Returns the first object's id.
     [[nodiscard]] std::optional<std::string> CreateEntityTree(
         std::optional<std::string> parentEntityId, std::string_view treeJson);

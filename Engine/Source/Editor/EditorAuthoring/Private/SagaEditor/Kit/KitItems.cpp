@@ -479,6 +479,8 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
         try { entry["components"] = Json::parse(components); }
         catch (const Json::exception&) { placement.failure = item.displayName + " is damaged."; return placement; }
         if (object.parent) entry["parent"] = *object.parent;
+        if (!object.kind.empty()) entry["kind"] = object.kind;
+        if (!object.place.empty() && !object.parent) entry["place"] = object.place;
         tree.push_back(std::move(entry));
     }
     SceneDocumentTransaction edit(*scene, journal);

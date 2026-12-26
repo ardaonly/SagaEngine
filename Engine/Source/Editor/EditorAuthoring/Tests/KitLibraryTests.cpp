@@ -49,6 +49,8 @@ std::string TreeOf(const SagaEditor::KitItem& item)
     {
         Json entry{{"name", object.name}, {"components", Json::parse(object.componentsJson)}};
         if (object.parent) entry["parent"] = *object.parent;
+        if (!object.kind.empty()) entry["kind"] = object.kind;
+        if (!object.place.empty()) entry["place"] = object.place;
         tree.push_back(std::move(entry));
     }
     return tree.dump();
@@ -116,14 +118,25 @@ TEST(KitLibraryTests, EveryLookIsASagaAssetsModel)
 
 TEST(KitLibraryTests, EveryTemplateIsOneObjectHoldingAWholeGame)
 {
-    ASSERT_EQ(SagaEditor::KitTemplates().size(), 6u);
+    ASSERT_EQ(SagaEditor::KitTemplates().size(), 7u);
     for (const auto& game : SagaEditor::KitTemplates())
     {
         EXPECT_EQ(game.category, "templates");
         ASSERT_GT(game.objects.size(), 8u) << game.key;
         EXPECT_FALSE(game.objects.front().parent) << game.key;
+        // Every object is the template's, but a player's character: that goes in the Player Template.
+        bool everyPlayer = false;
         for (std::size_t index = 1; index < game.objects.size(); ++index)
-            EXPECT_EQ(game.objects[index].parent, std::size_t{0}) << game.key << " " << game.objects[index].name;
+        {
+            const auto& object = game.objects[index];
+            if (object.place == "PlayerTemplate")
+            {
+                everyPlayer = true;
+                EXPECT_FALSE(object.parent) << game.key << " " << object.name;
+                continue;
+            }
+            EXPECT_EQ(object.parent, std::size_t{0}) << game.key << " " << object.name;
+        }
 
         // Each behavior's C# comes along, once.
         std::set<std::string> files;
@@ -146,9 +159,19 @@ TEST(KitLibraryTests, EveryTemplateIsOneObjectHoldingAWholeGame)
                     ADD_FAILURE() << game.key << ": " << object.name << " " << object.componentsJson;
         ASSERT_TRUE(root.has_value()) << game.key;
         EXPECT_EQ(scene.Entities().size(), game.objects.size());
-        const auto* player = scene.FindEntity("player");
-        ASSERT_NE(player, nullptr) << game.key;
-        EXPECT_EQ(player->parentEntityId, *root);
+        if (everyPlayer)
+        {
+            // Each player races their own: there is no one "player" to look for.
+            EXPECT_EQ(scene.FindEntity("player"), nullptr) << game.key;
+            EXPECT_NE(scene.FindEntity("racer"), nullptr) << game.key;
+            EXPECT_NE(scene.FindEntity("finish"), nullptr) << game.key;
+        }
+        else
+        {
+            const auto* player = scene.FindEntity("player");
+            ASSERT_NE(player, nullptr) << game.key;
+            EXPECT_EQ(player->parentEntityId, *root);
+        }
         EXPECT_TRUE(scene.CanUndo());
         // Its solid ground keeps its colliders, though the scene was made before them.
         EXPECT_TRUE(std::any_of(scene.Entities().begin(), scene.Entities().end(), [](const auto& entity)
@@ -218,7 +241,7 @@ TEST(KitLibraryTests, TheLibraryShelvesTheNewPartsAndOffersTemplatesFirst)
     const auto home = SagaEditor::ToolboxHome(entries, nullptr, std::nullopt);
     ASSERT_FALSE(home.empty());
     EXPECT_EQ(home.front().id, "templates");
-    EXPECT_EQ(home.front().entries.size(), 6u);
+    EXPECT_EQ(home.front().entries.size(), 7u);
 }
 
 TEST(KitLibraryTests, SuggestionsOfferWhatWorksWithTheLastPartAndWhatTheSceneLacks)
@@ -254,4 +277,38 @@ TEST(KitLibraryTests, SuggestionsOfferWhatWorksWithTheLastPartAndWhatTheSceneLac
     EXPECT_TRUE(SagaEditor::ToolboxSuggestions(entries, {}, {}).empty());
     EXPECT_TRUE(SagaEditor::ToolboxSuggestions(entries, {"saga/object.cube"}, {}).empty());
     EXPECT_LE(SagaEditor::ToolboxSuggestions(entries, {"saga/coin", "saga/lava", "saga/chaser"}, "saga/coin", {}, 3).size(), 3u);
+}
+
+TEST(KitLibraryTests, RaceForTwoGivesEveryPlayerTheirOwnRacer)
+{
+    const auto& templates = SagaEditor::KitTemplates();
+    const auto race = std::find_if(templates.begin(), templates.end(),
+        [](const auto& item) { return item.key == "saga/template-race-for-two"; });
+    ASSERT_NE(race, templates.end());
+    const auto path = std::filesystem::temp_directory_path() /
+        ("saga-kit-race-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    std::ofstream(path) << R"({"schemaVersion":3,"sceneId":"main","dimension":"3D","entities":[]})";
+    SagaEditor::SceneDocument scene(path);
+    ASSERT_TRUE(scene.Load());
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::SceneDocumentTransaction edit(scene, journal);
+    ASSERT_TRUE(edit.CreateEntityTree(std::nullopt, TreeOf(*race)).has_value());
+    const auto* racer = scene.FindEntity("racer");
+    ASSERT_NE(racer, nullptr);
+    EXPECT_EQ(racer->place, "PlayerTemplate") << "each player who joins gets a copy";
+    EXPECT_EQ(racer->kind, "Character");
+    EXPECT_FALSE(racer->parentEntityId);
+    int starts = 0;
+    for (const auto& entity : scene.Entities())
+        if (entity.kind == "PlayerStart")
+        {
+            ++starts;
+            EXPECT_EQ(entity.place, "World");
+        }
+    EXPECT_EQ(starts, 2);
+    const auto* finish = scene.FindEntity("finish");
+    ASSERT_NE(finish, nullptr) << "the racers look for the finish by its id";
+    EXPECT_EQ(finish->place, "World");
+    EXPECT_NE(scene.FindEntity("game"), nullptr) << "the Game object keeps the rules every player shares";
+    std::filesystem::remove(path);
 }

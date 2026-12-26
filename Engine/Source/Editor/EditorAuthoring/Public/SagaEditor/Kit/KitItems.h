@@ -41,6 +41,8 @@ struct KitObject
     std::string name;
     std::string componentsJson;            ///< JSON array, Transform first.
     std::optional<std::size_t> parent;     ///< Place of the parent in the part.
+    std::string kind;  ///< Its kind, such as "Character"; empty: what its components make it.
+    std::string place; ///< For a top object: "PlayerTemplate" to be every player's own; empty: the World.
 };
 
 /// A model a saved part wears, carried with it so another project gets it:

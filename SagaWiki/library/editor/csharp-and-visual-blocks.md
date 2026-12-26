@@ -219,6 +219,15 @@ file, `Content/UI/runtime.ui.json`, made and named in the project when it
 has none, and has the Game object show the panel when the game starts.
 Clicking the open eye takes the value off the panel; the block stays.
 
+Library > Templates > Race for Two is a whole game for several players made
+this way. Its Racer goes in the Player Template, so every player who joins
+races their own copy from one of the two player starts, and the Race Finish
+keeps the clock in the game number `race.time` and counts the racers home in
+`race.finished`, the same for everyone; the first one home wins. Racer and
+Race Finish are also parts of their own, under Players and Checkpoints and
+goals. Kit parts made for one player look for the object with the scene id
+`player`, which a game with several players does not have.
+
 ### Touching
 
 Two objects touch when their colliders overlap or their surfaces meet,
