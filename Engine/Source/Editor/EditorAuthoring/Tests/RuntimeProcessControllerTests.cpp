@@ -3,6 +3,7 @@
 #include "SagaEditor/Play/RuntimeProcessController.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Diagnostics/EditorDiagnosticsService.h"
+#include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Packages/PackageWorkflowController.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
@@ -901,6 +902,94 @@ TEST(RuntimeProcessControllerTests, CubeBehaviorBuiltWithBlocksRunsInPlay)
         }
     EXPECT_NE(log.find("Spinner started"), std::string::npos) << log;
     EXPECT_NE(log.find("cube turned"), std::string::npos) << log;
+    workspace.Close();
+    std::error_code ignored;
+    std::filesystem::remove_all(parent, ignored);
+}
+
+/// Presses Play on the open project the way the editor does, lets the game
+/// run for a moment and stops it. The game should have played the whole time.
+SagaEditor::RuntimeProcessSnapshot PlayForAMoment(SagaEditor::EditorDocumentWorkspace& workspace,
+                                                  const std::string& session)
+{
+    SagaEditor::RuntimeProcessController controller;
+    SagaEditor::RuntimeProcessLaunchRequest request;
+    request.playSessionId = session;
+    request.runtimeExecutable = RuntimeExecutable();
+    request.headless = true;
+    request.startupTimeout = std::chrono::seconds(60);
+    request.runtimeTimeout = std::chrono::seconds(60);
+    EXPECT_TRUE(controller.Start(workspace, request));
+    const auto runningDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while ((controller.Snapshot().state == SagaEditor::RuntimePlayState::Preparing ||
+            controller.Snapshot().state == SagaEditor::RuntimePlayState::Starting) &&
+           std::chrono::steady_clock::now() < runningDeadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_EQ(controller.Snapshot().state, SagaEditor::RuntimePlayState::Running)
+        << session << ": " << controller.Snapshot().diagnosticCode << ": " << controller.Snapshot().message;
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    controller.Stop();
+    controller.Shutdown();
+    return controller.Snapshot();
+}
+
+std::string ListWarnings(const SagaEditor::RuntimeProcessSnapshot& snapshot)
+{
+    std::string list;
+    for (const auto& warning : snapshot.warnings) list += "\n  " + warning.code + ": " + warning.message;
+    return list;
+}
+
+TEST(RuntimeProcessControllerTests, EverySampleGamePlaysAndStopsWithNothingLeftOut)
+{
+    // Each sample is pressed Play on as a creator would. A commit that makes
+    // one stop, or quietly leaves out a control, a screen or a behavior, fails
+    // here and names the sample.
+    for (const char* sample : {"StarterArena", "ArenaRush", "CoinRushArena", "RetroRaid"})
+    {
+        SCOPED_TRACE(sample);
+        const auto project = TestSourceRoot() / "Samples" / sample / (std::string(sample) + ".sagaproj");
+        auto workspace = MakeProductWorkspace();
+        ASSERT_TRUE(workspace.OpenProject(project));
+        auto session = std::string("sample-play-") + sample;
+        std::transform(session.begin(), session.end(), session.begin(),
+            [](const unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+        const auto snapshot = PlayForAMoment(workspace, session);
+        EXPECT_EQ(snapshot.state, SagaEditor::RuntimePlayState::Completed)
+            << snapshot.diagnosticCode << ": " << snapshot.message;
+        ASSERT_TRUE(snapshot.runtimeResult.has_value());
+        EXPECT_TRUE(snapshot.runtimeResult->Successful());
+        EXPECT_GT(snapshot.runtimeResult->framesExecuted, 1u);
+        EXPECT_TRUE(snapshot.warnings.empty()) << "the sample plays with warnings:" << ListWarnings(snapshot);
+        workspace.Close();
+    }
+}
+
+TEST(RuntimeProcessControllerTests, AKitPlayerInANewEmptyProjectPlaysWithItsControls)
+{
+    // A new Empty project has no controls file. The Kit's player brings the
+    // controls it reads, so Play finds every one of them.
+    const auto parent = TemporaryParent("saga-kit-player-");
+    auto workspace = MakeProductWorkspace();
+    const auto product = std::filesystem::path(SAGA_BUILD_ROOT) / "bin/Saga";
+    const auto created = workspace.CreateProject(SagaEditor::MakeProjectTemplateRequest(
+        SagaEditor::ProjectTemplateId::Empty, parent / "KitPlayer", "Kit Player", product));
+    ASSERT_TRUE(created.passed) << (created.diagnostics.empty() ? "" :
+        created.diagnostics.front().code + ": " + created.diagnostics.front().message);
+    const auto items = SagaEditor::SagaKitItems();
+    const auto player = std::find_if(items.begin(), items.end(),
+        [](const SagaEditor::KitItem& item) { return item.key == "saga/player"; });
+    ASSERT_NE(player, items.end());
+    SagaEditor::UndoRedoStack journal;
+    const auto placed = SagaEditor::PlaceKitItem(workspace, journal, *player, std::nullopt);
+    ASSERT_TRUE(placed.entityId.has_value()) << placed.failure;
+    ASSERT_TRUE(workspace.SaveAll());
+
+    const auto snapshot = PlayForAMoment(workspace, "kit-player-play");
+    EXPECT_EQ(snapshot.state, SagaEditor::RuntimePlayState::Completed)
+        << snapshot.diagnosticCode << ": " << snapshot.message;
+    for (const auto& warning : snapshot.warnings)
+        EXPECT_NE(warning.code.rfind("Runtime.Input.", 0), 0u) << warning.message;
     workspace.Close();
     std::error_code ignored;
     std::filesystem::remove_all(parent, ignored);
