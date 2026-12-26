@@ -438,7 +438,8 @@ internal static class ProjectWorker
         // resolve to their actual method and participate in capability discovery.
         var compilation = CSharpCompilation.Create("SagaScriptSemanticEvidence",
             sourceData.Select(item => item.tree).Append(SagaScriptCompiler.AttributeShimTree()),
-            trustedAssemblies, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            trustedAssemblies, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+                nullableContextOptions: NullableContextOptions.Enable));
         foreach (var (sourceFile, relative, text, tree) in sourceData)
         {
             foreach (var parseError in tree.GetDiagnostics().Where(item => item.Severity == DiagnosticSeverity.Error))

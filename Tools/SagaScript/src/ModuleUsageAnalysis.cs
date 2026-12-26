@@ -180,7 +180,8 @@ internal static class ModuleUsageAnalysis
             var compilation = CSharpCompilation.Create(
                 "SagaScriptModuleUsage", sourceData.Select(item => item.tree),
                 references, new CSharpCompilationOptions(
-                    OutputKind.DynamicallyLinkedLibrary));
+                    OutputKind.DynamicallyLinkedLibrary,
+                    nullableContextOptions: NullableContextOptions.Enable));
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var (source, text, tree) in sourceData)
             {

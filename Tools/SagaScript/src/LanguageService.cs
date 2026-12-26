@@ -859,7 +859,8 @@ internal static class LanguageService
             var id = ProjectId.CreateNewId(request.ProjectSessionId);
             var parse = new CSharpParseOptions(LanguageVersion.LatestMajor);
             var compilation = new CSharpCompilationOptions(
-                OutputKind.DynamicallyLinkedLibrary, allowUnsafe: false);
+                OutputKind.DynamicallyLinkedLibrary, allowUnsafe: false,
+                nullableContextOptions: NullableContextOptions.Enable);
             var references = LanguageServiceReferenceFactory.Create(payload, root);
             var visibility = PackageVisibilityCatalog.LoadLanguageService(payload, root);
             var info = ProjectInfo.Create(id, VersionStamp.Create(), request.ProjectSessionId, request.ProjectSessionId, LanguageNames.CSharp, parseOptions: parse, compilationOptions: compilation, metadataReferences: references);
@@ -906,7 +907,8 @@ internal static class LanguageService
                     new CSharpParseOptions(LanguageVersion.LatestMajor))
                 .WithProjectCompilationOptions(projectId,
                     new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
-                        allowUnsafe: false));
+                        allowUnsafe: false,
+                        nullableContextOptions: NullableContextOptions.Enable));
             Require(solution.GetProject(projectId)?.GetCompilationAsync()
                 .GetAwaiter().GetResult() is not null,
                 "LanguageService.CompilationUnavailable",

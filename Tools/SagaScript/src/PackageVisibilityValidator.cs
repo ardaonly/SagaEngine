@@ -47,7 +47,8 @@ internal static class PackageVisibilityValidator
         var compilation = CSharpCompilation.Create(
             "SagaScriptPackageVisibility", sourceData.Select(item => item.tree),
             references, new CSharpCompilationOptions(
-                OutputKind.DynamicallyLinkedLibrary));
+                OutputKind.DynamicallyLinkedLibrary,
+                nullableContextOptions: NullableContextOptions.Enable));
         foreach (var (relative, tree) in sourceData)
         {
             var model = compilation.GetSemanticModel(tree,
