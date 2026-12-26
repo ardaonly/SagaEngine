@@ -548,6 +548,40 @@ TEST_F(GlbDropTests, ProgressBelongsToTheActiveFileAndCancelNeverPlacesIt)
     EXPECT_EQ(refreshed, 1);
 }
 
+TEST_F(GlbDropTests, OpeningAnotherProjectDiscardsAnInFlightScene)
+{
+    const auto file = root / "Medals.glb";
+    MedalScene{}.Write(file);
+    data.setUrls({QUrl::fromLocalFile(QString::fromStdU16String(file.u16string()))});
+    const auto other = root / "Other";
+    fs::create_directories(other);
+    std::ofstream(other / "Drop.sagaproj") << "{}";
+    std::ofstream(other / "Main.sagascene") << R"({"schemaVersion":1,"sceneId":"main","entities":[]})";
+
+    ASSERT_TRUE(drop());
+    ASSERT_TRUE(workspace.OpenProject(other));
+    ASSERT_TRUE(wait());
+    EXPECT_TRUE(workspace.ActiveScene()->Entities().empty());
+    EXPECT_FALSE(fs::exists(root / "Content/Models"));
+    EXPECT_FALSE(fs::exists(other / "Content/Models"));
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(refreshed, 0);
+}
+
+TEST_F(GlbDropTests, ClosingTheProjectDuringImportDiscardsTheResult)
+{
+    const auto file = root / "Medals.glb";
+    MedalScene{}.Write(file);
+    data.setUrls({QUrl::fromLocalFile(QString::fromStdU16String(file.u16string()))});
+    ASSERT_TRUE(drop());
+    workspace.Close();
+    ASSERT_TRUE(wait());
+    EXPECT_FALSE(workspace.IsOpen());
+    EXPECT_FALSE(fs::exists(root / "Content/Models"));
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(refreshed, 0);
+}
+
 TEST_F(GlbDropTests, CanStopBetweenSurfacesBeforeEncodingTheWholeModel)
 {
     const auto file = root / "Medals.glb";

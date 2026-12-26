@@ -221,7 +221,9 @@ bool EditorDocumentWorkspace::OpenValidated(std::unique_ptr<ProjectManager> next
     });
     manager_ = std::move(nextManager);
     projectSource_ = std::move(nextProject);
-    scenes_ = std::move(nextScenes);
+    // Viewports detach their old scene subscriptions in MarkChanged below.
+    // Keep those scenes alive until the synchronous callbacks have returned.
+    scenes_.swap(nextScenes);
     activeScene_ = 0;
     scripts_ = std::move(nextScripts);
     inputs_ = std::move(nextInputs);
@@ -243,7 +245,9 @@ void EditorDocumentWorkspace::Close()
     if (manager_) manager_->CloseProject();
     manager_.reset();
     projectSource_.reset();
-    scenes_.clear(); scripts_.clear(); inputs_.clear(); listing_.clear();
+    decltype(scenes_) previousScenes;
+    previousScenes.swap(scenes_); // As on project replacement, detach observers before destruction.
+    scripts_.clear(); inputs_.clear(); listing_.clear();
     deletedScripts_.clear();
     activeScene_ = 0;
     packageRecovery_.clear();
