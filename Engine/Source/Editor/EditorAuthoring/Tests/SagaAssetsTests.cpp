@@ -149,6 +149,57 @@ TEST(SagaAssetsTests, DroppedGlbRejectsMissingEmptyOversizedAndMalformedFiles)
     fs::remove_all(root);
 }
 
+TEST(SagaAssetsTests, SimpleModelsKeepOneRootAndCanCancelBeforeOrAfterEncoding)
+{
+    const std::string triangle = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    const std::vector<std::uint8_t> obj(triangle.begin(), triangle.end());
+    std::ifstream file(ShippedAssets() / "Saga/Models/mix.medal.glb", std::ios::binary);
+    ASSERT_TRUE(file);
+    const std::vector<std::uint8_t> glb{std::istreambuf_iterator<char>(file), {}};
+    const auto decode = [](const std::vector<std::uint8_t>&) -> std::optional<SagaEditor::SagaModelImage>
+    {
+        return SagaEditor::SagaModelImage{1, 1, {255, 255, 255, 255}};
+    };
+    const auto check = [&](const char* name, const auto& bytes, const std::string& id)
+    {
+        SCOPED_TRACE(name);
+        std::string problem;
+        for (std::size_t stop = 0; stop <= 2; ++stop)
+        {
+            std::size_t next = 0;
+            const auto part = SagaEditor::ImportModelPartBytes(name, bytes, decode, problem,
+                [&](std::size_t done, std::size_t total)
+                {
+                    EXPECT_EQ(total, 1u);
+                    EXPECT_EQ(done, next++);
+                    return done != stop;
+                });
+            EXPECT_TRUE(problem.empty()) << problem;
+            EXPECT_EQ(next, stop == 0 ? 1u : 2u);
+            if (stop < 2)
+            {
+                EXPECT_FALSE(part);
+                continue;
+            }
+            ASSERT_TRUE(part);
+            EXPECT_FALSE(part->fits2D);
+            ASSERT_EQ(part->models.size(), 1u);
+            ASSERT_EQ(part->objects.size(), 1u);
+            EXPECT_EQ(part->models.front().id, id);
+            const auto& root = part->objects.front();
+            EXPECT_FALSE(root.parent);
+            EXPECT_EQ(root.name, "Boat");
+            const auto components = nlohmann::json::parse(root.componentsJson);
+            ASSERT_EQ(components.size(), 2u);
+            EXPECT_EQ(components[0]["position"], nlohmann::json::array({0, 0, 0}));
+            EXPECT_EQ(components[1]["meshAssetId"], id + ".mesh");
+            EXPECT_EQ(components[1]["materialAssetId"], id + ".material");
+        }
+    };
+    check("Boat.obj", obj, "obj.697b00ab13410c52a542d2e9c63711fc");
+    check("Boat.glb", glb, "glb.581b630416393c5c0f55070450bfcec4");
+}
+
 TEST(SagaAssetsTests, ObjImportsQuadsRelativeIndicesAndUvSeamsWithoutReadingSidecars)
 {
     const std::string quad =

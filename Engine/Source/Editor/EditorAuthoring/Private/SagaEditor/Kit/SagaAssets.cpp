@@ -460,13 +460,13 @@ const ModelFormat* FormatOf(const fs::path& file)
     return ModelFormatForFile(SagaEngine::Core::PathToUtf8(file.filename()));
 }
 
-std::optional<KitItem> GlbPart(const ModelFormat& format, const fs::path& name,
-                               const std::vector<std::uint8_t>& bytes,
-                               const std::string& hash, SagaModelDecoder decodePng, std::string& problem,
-                               const ModelSurfaceProgress& progress)
+// Readers provide parent-first nodes and shared surface indices. Build the
+// whole part locally so cancellation or a bad texture publishes nothing.
+std::optional<KitItem> PrepareModelScene(const SagaEngine::Resources::StaticScene& scene,
+                                         const ModelFormat& format, const fs::path& name,
+                                         const std::string& hash, SagaModelDecoder decodePng,
+                                         std::string& problem, const ModelSurfaceProgress& progress)
 {
-    const auto scene = SagaEngine::Resources::ImportStaticScene(bytes, problem);
-    if (!scene) return {};
     const auto stem = SagaEngine::Core::PathToUtf8(name.stem());
     const auto singleId = format.SourceId(hash);
     const Json provenance = {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"},
@@ -474,39 +474,41 @@ std::optional<KitItem> GlbPart(const ModelFormat& format, const fs::path& name,
 
     // Preserve the existing single-model id, bytes and selection. Otherwise
     // place the file's pivot, leaving even its top-level node transforms intact.
-    const bool simple = scene->nodes.size() == 1 && scene->surfaces.size() == 1 &&
-                        scene->nodes.front().local == SagaEngine::Math::Transform{};
+    const bool simple = scene.nodes.size() == 1 && scene.surfaces.size() == 1 &&
+                        scene.nodes.front().local == SagaEngine::Math::Transform{};
     auto part = ModelPart(simple ? singleId : "", stem);
     part.fits2D = false;
     std::size_t total = 0;
-    if (progress && !progress(0, scene->surfaces.size())) return {};
-    for (const auto& surface : scene->surfaces)
+    if (progress && !progress(0, scene.surfaces.size())) return {};
+    part.models.reserve(scene.surfaces.size());
+    for (const auto& surface : scene.surfaces)
     {
         // Stable scene order lets instances and repeated drops share each surface.
-        const auto id = scene->surfaces.size() == 1 ? singleId :
+        const auto id = scene.surfaces.size() == 1 ? singleId :
             format.SourceId(Sha256Hex(hash + "/surface/" + std::to_string(part.models.size())));
         std::string data;
         problem = EncodeModel(surface.model, id, decodePng, provenance, data);
         if (!problem.empty())
         {
-            problem = surface.name + ": " + problem;
+            problem = part.displayName + " / " + surface.name + ": " + problem;
             return {};
         }
         total += data.size();
         if (total > 128U * 1024U * 1024U)
         {
-            problem = "The combined model sources exceed 128 MiB. Split the GLB or reduce texture sizes.";
+            problem = "The combined model sources exceed 128 MiB. Split the model or reduce texture sizes.";
             return {};
         }
         part.models.push_back({id, std::move(data)});
-        if (progress && !progress(part.models.size(), scene->surfaces.size())) return {};
+        if (progress && !progress(part.models.size(), scene.surfaces.size())) return {};
     }
     if (simple) return part;
 
     // One renderer carries one mesh/material pair. Extra surfaces become
-    // children without changing the parent indices of later glTF nodes.
+    // children without changing the parent indices of later nodes.
     std::vector<std::size_t> objectForNode;
-    for (const auto& node : scene->nodes)
+    objectForNode.reserve(scene.nodes.size());
+    for (const auto& node : scene.nodes)
     {
         const auto parent = node.parent ? objectForNode[*node.parent] : 0;
         const auto index = part.objects.size();
@@ -516,7 +518,7 @@ std::optional<KitItem> GlbPart(const ModelFormat& format, const fs::path& name,
         part.objects.push_back(ModelObject(node.name, parent, node.local, id));
         if (surfaces.size() > 1)
             for (const auto i : surfaces)
-                part.objects.push_back(ModelObject(scene->surfaces[i].name, index, {}, part.models[i].id));
+                part.objects.push_back(ModelObject(scene.surfaces[i].name, index, {}, part.models[i].id));
     }
     return part;
 }
@@ -609,7 +611,11 @@ std::optional<KitItem> ImportModelPartBytes(const fs::path& name, const std::vec
     const std::string_view raw{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
     const auto hash = Sha256Hex(raw);
     if (format->reader == ModelReader::Glb)
-        return GlbPart(*format, name, bytes, hash, decodePng, problem, progress);
+    {
+        const auto scene = SagaEngine::Resources::ImportStaticScene(bytes, problem);
+        if (!scene) return {};
+        return PrepareModelScene(*scene, *format, name, hash, decodePng, problem, progress);
+    }
     if (format->reader != ModelReader::Obj)
     {
         problem = "The model reader is unavailable.";

@@ -147,6 +147,32 @@ TEST(GlbSceneTests, RejectsInvalidSceneGraphsTransformsAndLaterSurfaces)
     rejected("256 unique surfaces");
 }
 
+TEST(GlbSceneTests, FailureOnALaterTextureDiscardsTheWholePart)
+{
+    QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
+    const auto file = fs::path(folder.path().toStdU16String()) / "Pair.glb";
+    MedalScene fixture;
+    auto& materials = fixture.doc["materials"];
+    auto& first = materials[0]["pbrMetallicRoughness"];
+    materials[1]["pbrMetallicRoughness"]["baseColorTexture"] = first.at("baseColorTexture");
+    first.erase("baseColorTexture");
+    fixture.Write(file);
+    std::string problem;
+    std::vector<std::size_t> prepared;
+    const auto part = SagaEditor::ImportLocalModelPart(file, nullptr, problem,
+        [&](std::size_t done, std::size_t total)
+        {
+            EXPECT_EQ(total, 3u);
+            prepared.push_back(done);
+            return true;
+        });
+    EXPECT_FALSE(part);
+    EXPECT_EQ(prepared, (std::vector<std::size_t>{0, 1}));
+    EXPECT_NE(problem.find("Pair / Copper"), std::string::npos) << problem;
+    EXPECT_NE(problem.find("PNG"), std::string::npos);
+}
+
 TEST(GlbSceneTests, NoSceneUsesParentlessNodesAndRetainsLocalTransforms)
 {
     QTemporaryDir folder;
