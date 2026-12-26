@@ -233,6 +233,15 @@ bool EditorShell::Init(EditorHost&                    host,
                 return;
             }
             if (state == RuntimePlayState::Stopping) return;
+            // A check that started by itself after a save gives way to Play.
+            if (m_gameCheck && m_gameCheckQuiet)
+            {
+                m_playAfterCheck = true;
+                m_gameCheck->Stop();
+                m_window->SetStatusMessage("Starting Play...");
+                return;
+            }
+            m_quietCheckDue.reset();
             if (!host.GetProjectReadinessSession().CanPlayOrBuild())
             {
                 m_window->SetStatusMessage(
@@ -336,6 +345,9 @@ bool EditorShell::Init(EditorHost&                    host,
             const bool saved = host.GetDocumentWorkspace().SaveAll();
             m_window->SetStatusMessage(saved ? "All changes saved." :
                 "Could not save. Open Problems to see why.");
+            // A moment later Saga Check plays what was saved, without a
+            // window, so a problem shows before Play is pressed.
+            if (saved) m_quietCheckDue = std::chrono::steady_clock::now() + std::chrono::seconds(2);
             SyncWorkflowCommandState();
         }});
     host.GetCommandRegistry().Register({"saga.command.file.export_game", "Export Game", "File",
@@ -453,6 +465,8 @@ bool EditorShell::Init(EditorHost&                    host,
                     m_gameCheck->Shutdown();
                     m_gameCheck.reset();
                 }
+                m_gameCheckQuiet = m_playAfterCheck = m_checkFoundSomething = false;
+                m_quietCheckDue.reset();
                 returnHome();
             }});
     }
@@ -1202,6 +1216,18 @@ void EditorShell::SyncWorkflowCommandState()
         runtimeState == RuntimePlayState::Starting ||
         runtimeState == RuntimePlayState::Running ||
         runtimeState == RuntimePlayState::Stopping;
+    if (m_quietCheckDue && std::chrono::steady_clock::now() >= *m_quietCheckDue)
+    {
+        // An edit since the save waits for the next save; Play or an
+        // export in the way only delays the check.
+        if (!projectOpen || dirty) m_quietCheckDue.reset();
+        else if (!playActive && !m_gameCheck && !m_gameExport.valid() &&
+                 m_host->GetProjectReadinessSession().CanPlayOrBuild())
+        {
+            m_quietCheckDue.reset();
+            StartGameCheck(true);
+        }
+    }
 
     const auto setEnabled = [this](const std::string& id, bool enabled)
     {
@@ -1213,11 +1239,11 @@ void EditorShell::SyncWorkflowCommandState()
     setEnabled("saga.command.edit.undo", m_host->GetUndoRedoStack().CanUndo());
     setEnabled("saga.command.edit.redo", m_host->GetUndoRedoStack().CanRedo());
     // Play is also the Stop button while the game runs.
-    setEnabled("saga.command.world.play", projectOpen && !m_gameCheck &&
+    setEnabled("saga.command.world.play", projectOpen && (!m_gameCheck || m_gameCheckQuiet) &&
         (playActive ? runtimeState != RuntimePlayState::Stopping
                     : m_host->GetProjectReadinessSession().CanPlayOrBuild()));
     // A check builds into the same folders as Play, so one waits for the other.
-    setEnabled("saga.command.world.check", projectOpen && !playActive && !m_gameCheck &&
+    setEnabled("saga.command.world.check", projectOpen && !playActive && (!m_gameCheck || m_gameCheckQuiet) &&
         m_host->GetProjectReadinessSession().CanPlayOrBuild());
     m_window->SetPlayActive(playActive);
     if (const auto* viewport = dynamic_cast<const WorldViewportPanel*>(
@@ -1379,10 +1405,24 @@ void EditorShell::NewScene(SceneDimension dimension)
     m_window->SetStatusMessage("Added " + *name + ". Play starts the scene you have open.");
 }
 
-void EditorShell::StartGameCheck()
+void EditorShell::StartGameCheck(const bool quiet)
 {
-    if (!m_host || !m_window || m_gameCheck) return;
+    if (!m_host || !m_window) return;
+    if (m_gameCheck)
+    {
+        // Check Game while a quiet check runs: that check is the one asked for.
+        if (!quiet && m_gameCheckQuiet)
+        {
+            m_gameCheckQuiet = false;
+            m_window->SetStatusMessage("Checking your game: building it and playing it without a window...");
+        }
+        return;
+    }
+    if (!quiet) m_quietCheckDue.reset();
     auto& workspace = m_host->GetDocumentWorkspace();
+    if (quiet && (!workspace.IsOpen() || !workspace.DirtyDocumentIds().empty() || m_runtimeExecutable.empty() ||
+                  !std::filesystem::exists(m_runtimeExecutable)))
+        return;
     if (!workspace.IsOpen())
     {
         m_window->SetStatusMessage("Open a project before checking a game.");
@@ -1401,7 +1441,8 @@ void EditorShell::StartGameCheck()
         m_window->SetStatusMessage("Could not save before checking. Open Problems to see why.");
         return;
     }
-    m_host->GetEditorDiagnosticsService().ClearSource(kCheckDiagnosticSource);
+    // A quiet check keeps the last list until it has a new one.
+    if (!quiet) m_host->GetEditorDiagnosticsService().ClearSource(kCheckDiagnosticSource);
     RuntimeProcessLaunchRequest request;
     request.playSessionId = "editor-check-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -1411,13 +1452,15 @@ void EditorShell::StartGameCheck()
     request.runtimeTimeout = std::chrono::seconds(60);
     m_gameCheck = std::make_unique<RuntimeProcessController>();
     m_gameCheckRunningSince.reset();
+    m_gameCheckQuiet = quiet;
+    m_playAfterCheck = false;
     if (!m_gameCheck->Start(workspace, request))
     {
         m_gameCheck.reset();
-        m_window->SetStatusMessage("Saga Check could not start the game.");
+        if (!quiet) m_window->SetStatusMessage("Saga Check could not start the game.");
         return;
     }
-    m_window->SetStatusMessage("Checking your game: building it and playing it without a window...");
+    if (!quiet) m_window->SetStatusMessage("Checking your game: building it and playing it without a window...");
     SyncWorkflowCommandState();
 }
 
@@ -1438,19 +1481,33 @@ void EditorShell::PollGameCheck()
     auto report = DescribePlayCheck(m_gameCheck->Snapshot());
     m_gameCheck.reset();
     m_gameCheckRunningSince.reset();
+    const bool quiet = m_gameCheckQuiet;
+    m_gameCheckQuiet = false;
+    if (m_playAfterCheck)
+    {
+        // Cut short for Play: what it saw so far says nothing, and Play
+        // shows its own problems.
+        m_playAfterCheck = false;
+        (void)m_host->GetCommandDispatcher().Dispatch("saga.command.world.play");
+        return;
+    }
     for (auto& problem : report.problems) problem.source = kCheckDiagnosticSource;
     const auto clean = report.Clean();
     const auto count = report.problems.size();
+    const bool foundBefore = m_checkFoundSomething;
+    m_checkFoundSomething = !clean;
     m_host->GetEditorDiagnosticsService().ReplaceSource(kCheckDiagnosticSource, std::move(report.problems));
     if (clean)
     {
-        m_window->SetStatusMessage("Saga Check: your game plays with nothing left out.");
+        if (!quiet) m_window->SetStatusMessage("Saga Check: your game plays with nothing left out.");
+        else if (foundBefore) m_window->SetStatusMessage("Saga Check: what it found before is fixed.");
         return;
     }
     m_window->SetStatusMessage("Saga Check found " + std::to_string(count) +
         (count == 1 ? " thing" : " things") + " to look at. See Problems.");
+    // After a save the list fills in without taking the keyboard away.
     m_window->SetPanelVisible("saga.panel.problems", true);
-    m_window->FocusPanel("saga.panel.problems");
+    if (!quiet) m_window->FocusPanel("saga.panel.problems");
 }
 
 void EditorShell::StartGameExport()

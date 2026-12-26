@@ -138,7 +138,9 @@ private:
     /// keeps playing, as it says it.
     void ReportPlayWarnings();
     /// Saga Check: Play without a window for a moment, listed in Problems.
-    void StartGameCheck();
+    /// A quiet check runs by itself a moment after Save All: it doesn't
+    /// open Problems, and Play or Check Game takes over from it.
+    void StartGameCheck(bool quiet = false);
     void PollGameCheck();
     /// The line under the scene while the Code Box is closed: what the
     /// selected object runs, and a button that opens it as blocks.
@@ -182,6 +184,10 @@ private:
     /// Set while Saga Check plays the game headless; Play waits for it.
     std::unique_ptr<RuntimeProcessController> m_gameCheck;
     std::optional<std::chrono::steady_clock::time_point> m_gameCheckRunningSince;
+    bool m_gameCheckQuiet = false;
+    bool m_playAfterCheck = false;
+    bool m_checkFoundSomething = false;
+    std::optional<std::chrono::steady_clock::time_point> m_quietCheckDue;
     std::unique_ptr<EditorProjectWorkflowController> m_projectWorkflowController;
     bool m_technicalDetails = false; ///< Customize Editor's Technical details.
     bool m_compositionOwnsToolbar = false; ///< A composition artifact set the toolbar.
