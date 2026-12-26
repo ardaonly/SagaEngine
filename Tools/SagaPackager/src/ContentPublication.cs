@@ -41,7 +41,7 @@ internal static class ContentPublication
                 ["projectId"] = load.Manifest!.ProjectId,
                 ["schemaVersion"] = 1,
                 ["tool"] = "sagapack",
-                ["toolVersion"] = "0.0.11",
+                ["toolVersion"] = PackageCompatibility.RuntimeVersion,
             };
             var manifestBytes = CanonicalJson.Serialize(manifest);
             var manifestHash = CanonicalJson.Hash(manifestBytes);

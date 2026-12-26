@@ -9,7 +9,7 @@ namespace SagaPackager;
 /// <summary>Validates and atomically publishes the vendor-neutral runtime UI set.</summary>
 internal static partial class UiContentCompiler
 {
-    private const string ToolVersion = "0.0.11";
+    private const string ToolVersion = PackageCompatibility.RuntimeVersion;
     private static readonly HashSet<string> SupportedKinds =
         ["ui-config", "rml", "rcss", "font", "image"];
 

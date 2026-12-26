@@ -8,6 +8,7 @@
 #include <chrono>
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 
 namespace
 {
@@ -126,6 +127,43 @@ TEST(RuntimeLaunchCompatibilityTests, WrongRuntimeBridgeAbiIsRejectedByRuntimeCo
     EXPECT_TRUE(std::any_of(parsed.diagnostics.begin(), parsed.diagnostics.end(),
         [](const auto& diagnostic)
         { return diagnostic.code == "Runtime.Launch.RuntimeBridgeInvalid"; }));
+}
+
+TEST(RuntimeLaunchCompatibilityTests, AGameBuiltForAnotherContentVersionSaysWhichOne)
+{
+    auto launch = Launch();
+    launch.runtimeBridge.runtimeCompatibility = "0.0.9";
+    const auto parsed = ParseCanonicalManifest(SerializeCanonical(launch));
+    ASSERT_FALSE(parsed.Succeeded());
+    const auto found = std::find_if(parsed.diagnostics.begin(), parsed.diagnostics.end(),
+        [](const auto& diagnostic) { return diagnostic.code == "Runtime.Launch.ContentVersionMismatch"; });
+    ASSERT_NE(found, parsed.diagnostics.end());
+    EXPECT_NE(found->message.find("0.0.9"), std::string::npos) << found->message;
+    EXPECT_NE(found->message.find(std::string(kContentContractVersion)), std::string::npos) << found->message;
+}
+
+TEST(RuntimeLaunchCompatibilityTests, TheContentVersionIsTheSameEverywhereItIsWritten)
+{
+    // The tools write the version and the player reads it: one copy each,
+    // and this test keeps them equal.
+    const std::filesystem::path root(SAGA_SOURCE_ROOT);
+    std::ifstream kit(root / "Tools" / "SagaProjectKit" / "Core" / "PackageCompatibility.cs");
+    ASSERT_TRUE(kit.good());
+    const std::string text((std::istreambuf_iterator<char>(kit)), std::istreambuf_iterator<char>());
+    EXPECT_NE(text.find("RuntimeVersion = \"" + std::string(kContentContractVersion) + "\""), std::string::npos)
+        << "PackageCompatibility.RuntimeVersion must be " << kContentContractVersion;
+    for (const auto* package : {"com.saga.gameplay.foundation", "com.saga.net", "com.saga.physics"})
+        EXPECT_TRUE(std::filesystem::exists(root / "Engine" / "Distribution" / "Packages" / package /
+            std::string(kContentContractVersion) / "package.json")) << package;
+    // The packager has no copy of its own any more.
+    for (const auto* file : {"ContentCompiler.cs", "AudioContentCompiler.cs", "UiContentCompiler.cs",
+                             "ContentPublication.cs"})
+    {
+        std::ifstream source(root / "Tools" / "SagaPackager" / "src" / file);
+        ASSERT_TRUE(source.good()) << file;
+        const std::string code((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
+        EXPECT_EQ(code.find("\"" + std::string(kContentContractVersion) + "\""), std::string::npos) << file;
+    }
 }
 
 class Target final : public INamedActionTarget

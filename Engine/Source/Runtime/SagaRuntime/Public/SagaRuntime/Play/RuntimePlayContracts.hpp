@@ -13,6 +13,12 @@
 
 namespace SagaRuntime::Play
 {
+/// The one content version the engine's tools write and this player reads:
+/// SagaProjectKit's PackageCompatibility.RuntimeVersion and the folder of
+/// the engine's own packages under Engine/Distribution/Packages. A test keeps
+/// the three the same, so a change to one can't slip past the others.
+inline constexpr std::string_view kContentContractVersion = "0.0.11";
+
 struct RuntimeDiagnostic
 {
     std::string code;

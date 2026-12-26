@@ -21,7 +21,7 @@ internal sealed record ContentCompileResult
 {
     public int SchemaVersion { get; init; } = 1;
     public string Tool { get; init; } = "sagapack";
-    public string ToolVersion { get; init; } = "0.0.11";
+    public string ToolVersion { get; init; } = PackageCompatibility.RuntimeVersion;
     public string Command { get; init; } = "compile-content";
     public string Status { get; init; } = "Failed";
     public string ProjectId { get; init; } = "";
@@ -33,7 +33,7 @@ internal sealed record ContentCompileResult
 
 internal static partial class ContentCompiler
 {
-    private const string ToolVersion = "0.0.11";
+    private const string ToolVersion = PackageCompatibility.RuntimeVersion;
 
     public static ContentCompileResult Compile(string projectInput, string outputRoot, string domain,
         string scriptManifestPath = "")

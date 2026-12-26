@@ -15,7 +15,7 @@ namespace SagaPackager;
 /// </summary>
 internal static class AudioContentCompiler
 {
-    private const string ToolVersion = "0.0.11";
+    private const string ToolVersion = PackageCompatibility.RuntimeVersion;
     public const string ArtifactId = "audio.banks";
     private static readonly HashSet<string> ClipExtensions =
         new(StringComparer.OrdinalIgnoreCase) { ".wav", ".ogg", ".flac", ".mp3" };

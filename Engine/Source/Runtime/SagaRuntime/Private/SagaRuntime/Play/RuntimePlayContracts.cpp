@@ -376,11 +376,19 @@ CanonicalManifestResult ParseCanonicalManifest(std::string_view bytes,
         !NonEmptyString(bridge, "targetFramework") || !NonEmptyString(bridge, "runtimeCompatibility") ||
         bridge.value("abi", std::string{}) != "NativeCallbackTable.v20+NamedAction.v1" ||
         bridge.value("targetFramework", std::string{}) != "net10.0" ||
-        bridge.value("runtimeCompatibility", std::string{}) != "0.0.11" ||
+        bridge.value("runtimeCompatibility", std::string{}) != kContentContractVersion ||
         bridge.value("trust", std::string{}) != "TrustedEngineDistribution" ||
         !IsSha256(bridge.value("assemblyHash", std::string{})))
-        result.diagnostics.push_back(Error("Runtime.Launch.RuntimeBridgeInvalid",
+    {
+        const auto built = bridge.is_object() ? bridge.value("runtimeCompatibility", std::string{}) : std::string{};
+        if (!built.empty() && built != kContentContractVersion)
+            result.diagnostics.push_back(Error("Runtime.Launch.ContentVersionMismatch",
+                "The game was built for content version " + built + ", but this game player reads " +
+                std::string(kContentContractVersion) + ". Play again from the editor of this engine "
+                "so it builds the game with its own tools."));
+        else result.diagnostics.push_back(Error("Runtime.Launch.RuntimeBridgeInvalid",
             "RuntimeBridge identity, ABI, compatibility, trust, or binary hash is invalid."));
+    }
     else manifest.runtimeBridge = {bridge["logicalReferenceId"].get<std::string>(),
         bridge["assemblyHash"].get<std::string>(), bridge["abi"].get<std::string>(),
         bridge["targetFramework"].get<std::string>(), bridge["runtimeCompatibility"].get<std::string>(),
@@ -1295,7 +1303,7 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
         !payload.contains("tool") ||
         !ExactFields(payload["tool"], {"name", "version"}) ||
         payload["tool"].value("name", std::string{}) != "sagapack" ||
-        payload["tool"].value("version", std::string{}) != "0.0.11")
+        payload["tool"].value("version", std::string{}) != kContentContractVersion)
     {
         result.diagnostics.push_back(Error("Runtime.UI.PayloadInvalid",
             "runtime.ui-set payload is incomplete or malformed."));
