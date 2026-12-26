@@ -3921,10 +3921,11 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     ASSERT_NE(search, nullptr);
     ASSERT_NE(save, nullptr);
     ASSERT_NE(notice, nullptr);
-    ASSERT_EQ(sections->count(), 3);
+    ASSERT_EQ(sections->count(), 4);
     EXPECT_EQ(sections->tabText(0), QStringLiteral("Library"));
     EXPECT_EQ(sections->tabText(1), QStringLiteral("My Kit"));
     EXPECT_EQ(sections->tabText(2), QStringLiteral("Recent"));
+    EXPECT_EQ(sections->tabText(3), QStringLiteral("In this project"));
     ShowWholeLibrary(kit.Widget());
 
     // Saga: a double-click on a card adds the part as one undoable step
@@ -3990,50 +3991,6 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     save->click();
     EXPECT_EQ(cards->findItems(QStringLiteral("Door 2"), Qt::MatchExactly).size(), 1)
         << "a second save keeps the first";
-
-    // With the objects tab, the scene's objects are the strip's first tab, so Objects,
-    // Library, My Kit and Recent are one row. The Library stays the tab shown.
-    sections->setCurrentIndex(0);
-    search->clear();
-    kit.SetObjectsTab(true);
-    EXPECT_TRUE(kit.ObjectsTab());
-    ASSERT_EQ(sections->count(), 4);
-    EXPECT_EQ(sections->tabText(0), QStringLiteral("Objects"));
-    EXPECT_EQ(sections->tabText(sections->currentIndex()), QStringLiteral("Library"));
-    auto* objects = kit.Widget()->findChild<QListWidget*>("SagaHierarchyCards");
-    auto* duplicate = kit.Widget()->findChild<QToolButton*>("SagaHierarchyStripDuplicate");
-    ASSERT_NE(objects, nullptr);
-    ASSERT_NE(duplicate, nullptr);
-    sections->setCurrentIndex(0);
-    EXPECT_TRUE(objects->isVisibleTo(kit.Widget())) << "the objects are cards";
-    EXPECT_FALSE(cards->isVisibleTo(kit.Widget()));
-    EXPECT_EQ(search->placeholderText(), QStringLiteral("Find in scene"));
-    EXPECT_FALSE(kit.Widget()->findChild<QComboBox*>("SagaHierarchyScenePicker")->isVisibleTo(kit.Widget()))
-        << "the strip's header holds the search; nothing sits above the cards";
-    search->setText(QStringLiteral("door"));
-    const auto door = objects->findItems(QStringLiteral("Door"), Qt::MatchExactly);
-    const auto root = objects->findItems(QStringLiteral("Root"), Qt::MatchExactly);
-    ASSERT_EQ(door.size(), 1);
-    ASSERT_EQ(root.size(), 1);
-    EXPECT_FALSE(door.front()->isHidden());
-    EXPECT_TRUE(root.front()->isHidden()) << "Find in scene narrows the objects";
-    sections->setCurrentIndex(1);
-    EXPECT_TRUE(search->text().isEmpty()) << "each tab keeps its own search";
-    EXPECT_EQ(search->placeholderText(), QStringLiteral("Search the Library"));
-    sections->setCurrentIndex(0);
-    EXPECT_EQ(search->text(), QStringLiteral("door"));
-    // Choosing a card chooses the object; Duplicate copies it in one step.
-    objects->setCurrentItem(door.front());
-    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", "door"));
-    EXPECT_TRUE(duplicate->isEnabled());
-    const auto before = scene->Entities().size();
-    duplicate->click();
-    EXPECT_EQ(scene->Entities().size(), before + 1);
-    journal.Undo();
-    EXPECT_EQ(scene->Entities().size(), before);
-    kit.SetObjectsTab(false);
-    ASSERT_EQ(sections->count(), 3);
-    EXPECT_EQ(sections->tabText(sections->currentIndex()), QStringLiteral("Library"));
 
     kit.OnShutdown();
     fs::remove_all(backpack);
@@ -4928,4 +4885,137 @@ TEST(QtAuthoringPanelsTests, MyKitCarriesAPartsModelsCodeAndControlsToAnotherPro
     EXPECT_TRUE(std::any_of(second.workspace.Scripts().begin(), second.workspace.Scripts().end(), [](const auto& script)
         { return script->Snapshot().canonicalSourcePath.filename() == "JumpingPlayer.cs"; }));
     other.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, InThisProjectFindsCopiesUpdatesAndReplacesThemAndTakesOutUnusedModels)
+{
+    (void)Application();
+    Fixture fixture;
+    const auto backpack = fixture.root / "Backpack";
+    ControlledProject project(fixture.root / "Uses", *fixture.client);
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::KitPanel kit;
+    kit.SetDocumentWorkspace(&project.workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.SetBackpackFolder(backpack);
+    kit.SetSagaAssetsFolder(fs::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor" / "SagaAssets");
+    kit.OnInit();
+    auto* cards = kit.Widget()->findChild<QListWidget*>("SagaKitCards");
+    auto* sections = kit.Widget()->findChild<QTabBar*>("SagaKitSections");
+    auto* save = kit.Widget()->findChild<QToolButton*>("SagaKitSave");
+    auto* notice = kit.Widget()->findChild<QLabel*>("SagaKitNotice");
+    ASSERT_TRUE(cards && sections && save && notice);
+    auto& scene = *project.workspace.ActiveScene();
+    const auto find = [&](const char* title) -> QListWidgetItem*
+    {
+        for (int row = 0; row < cards->count(); ++row)
+            if (cards->item(row)->text() == QString::fromLatin1(title) &&
+                !cards->item(row)->data(SagaEditor::kKitCardHeaderRole).toBool())
+                return cards->item(row);
+        return nullptr;
+    };
+    const auto runMenuAction = [&](QListWidgetItem* card, const char* name)
+    {
+        bool ran = false;
+        cards->setCurrentItem(card);
+        QTimer::singleShot(0, [&, name]
+        {
+            for (auto* menu : QApplication::topLevelWidgets())
+                if (auto* shown = qobject_cast<QMenu*>(menu); shown && shown->isVisible())
+                {
+                    for (auto* action : shown->findChildren<QAction*>())
+                        if (action->objectName() == QString::fromLatin1(name)) { action->trigger(); ran = true; }
+                    shown->close();
+                }
+        });
+        Q_EMIT cards->customContextMenuRequested(cards->visualItemRect(card).center());
+        return ran;
+    };
+
+    // Two coins and a Pearl model from the Library.
+    ShowWholeLibrary(kit.Widget());
+    Q_EMIT cards->itemActivated(find("Coin"));
+    Q_EMIT cards->itemActivated(find("Coin"));
+    ASSERT_NE(find("Pearl"), nullptr);
+    sections->setCurrentIndex(0);
+    kit.Widget()->findChild<QLineEdit*>("SagaKitSearch")->setText(QStringLiteral("pearl"));
+    ASSERT_NE(find("Pearl"), nullptr);
+    cards->setCurrentItem(find("Pearl"));
+    kit.Widget()->findChild<QToolButton*>("SagaKitPlaceModel")->click();
+    kit.Widget()->findChild<QLineEdit*>("SagaKitSearch")->clear();
+    const auto coins = scene.Entities().size();
+    ASSERT_GE(coins, 3u) << notice->text().toStdString();
+
+    // In this project: each part with its copies, and the models kept.
+    sections->setCurrentIndex(3);
+    ASSERT_NE(find("Coin"), nullptr);
+    EXPECT_EQ(find("Coin")->data(SagaEditor::kKitCardTaglineRole).toString(), QStringLiteral("2 copies"));
+    ASSERT_NE(find("Pearl"), nullptr) << "the model, by the mesh its object shows";
+    Q_EMIT cards->itemActivated(find("Coin"));
+    EXPECT_EQ(selection.Count(), 2u) << "a double-click selects every copy";
+
+    // Replaced with the part last chosen in the Library, as one step.
+    sections->setCurrentIndex(0);
+    ShowWholeLibrary(kit.Widget());
+    cards->setCurrentItem(find("Big Star"));
+    sections->setCurrentIndex(3);
+    ASSERT_TRUE(runMenuAction(find("Coin"), "SagaKitReplaceCopies"));
+    EXPECT_EQ(find("Coin"), nullptr) << notice->text().toStdString();
+    ASSERT_NE(find("Big Star"), nullptr);
+    EXPECT_EQ(find("Big Star")->data(SagaEditor::kKitCardTaglineRole).toString(), QStringLiteral("2 copies"));
+    journal.Undo();
+    kit.Widget()->findChild<QLineEdit*>("SagaKitSearch")->setText(QStringLiteral("c"));
+    kit.Widget()->findChild<QLineEdit*>("SagaKitSearch")->clear();
+    ASSERT_NE(find("Coin"), nullptr) << "one Undo brings the coins back";
+    journal.Redo();
+
+    // A My Kit part's copies follow its newer version.
+    const auto star = std::find_if(scene.Entities().begin(), scene.Entities().end(),
+        [](const auto& entity) { return entity.name == "Big Star"; });
+    ASSERT_NE(star, scene.Entities().end());
+    const std::string starId = star->entityId;
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", starId));
+    sections->setCurrentIndex(1);
+    save->click();
+    ASSERT_NE(find("Big Star"), nullptr);
+    Q_EMIT cards->itemActivated(find("Big Star"));
+    Q_EMIT cards->itemActivated(find("Big Star"));
+    ASSERT_TRUE(SagaEditor::SaveToBackpack(project.workspace, starId,
+        SagaEditor::KitSaveOptions{"Big Star", {}, "Brighter"}, backpack, true).empty());
+    kit.SetBackpackFolder(backpack);
+    sections->setCurrentIndex(3);
+    QListWidgetItem* mine = nullptr;
+    for (int row = 0; row < cards->count(); ++row)
+        if (cards->item(row)->data(SagaEditor::kKitCardTagRole).toString() == QStringLiteral("UPDATE"))
+            mine = cards->item(row);
+    ASSERT_NE(mine, nullptr) << "the copies of version 1 can take version 2";
+    ASSERT_TRUE(runMenuAction(mine, "SagaKitUpdateCopies"));
+    for (int row = 0; row < cards->count(); ++row)
+        EXPECT_NE(cards->item(row)->data(SagaEditor::kKitCardTagRole).toString(), QStringLiteral("UPDATE"));
+
+    // A model nothing wears any more can be taken out of the project.
+    std::vector<std::string> pearls;
+    for (const auto& entity : scene.Entities())
+        for (const auto& component : entity.components)
+            if (component.type == "MeshRenderer" && component.canonicalProperties.find("saga.pearl.mesh") != std::string::npos)
+                pearls.push_back(entity.entityId);
+    ASSERT_FALSE(pearls.empty());
+    ASSERT_TRUE(SagaEditor::SceneDocumentTransaction(scene, journal).DeleteEntities(pearls));
+    ASSERT_TRUE(project.workspace.SaveAll());
+    kit.Widget()->findChild<QLineEdit*>("SagaKitSearch")->setText(QStringLiteral("saga.pearl"));
+    kit.Widget()->findChild<QLineEdit*>("SagaKitSearch")->clear();
+    QListWidgetItem* unused = nullptr;
+    for (int row = 0; row < cards->count(); ++row)
+        if (cards->item(row)->data(SagaEditor::kKitCardTagRole).toString() == QStringLiteral("UNUSED"))
+            unused = cards->item(row);
+    ASSERT_NE(unused, nullptr);
+    ASSERT_TRUE(runMenuAction(unused, "SagaKitRemoveModel"));
+    EXPECT_FALSE(fs::exists(project.root / "Content" / "Models" / "saga.pearl")) << notice->text().toStdString();
+    std::ifstream manifest(project.root / "Project.sagaproj");
+    std::ostringstream text;
+    text << manifest.rdbuf();
+    EXPECT_EQ(text.str().find("saga.pearl"), std::string::npos);
+    kit.OnShutdown();
 }

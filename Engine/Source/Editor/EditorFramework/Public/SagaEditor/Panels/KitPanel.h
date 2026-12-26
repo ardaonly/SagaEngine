@@ -64,11 +64,6 @@ public:
     /// Runs an editor command by id; Packages opens the Packages panel.
     void SetCommandRunner(std::function<void(const std::string&)> run);
 
-    /// Quick puts the scene's objects in front of the Kit's tabs, so the
-    /// strip under the scene reads Objects, Kit, Assets, My Kit in one row.
-    /// The Kit tab stays the one shown.
-    void SetObjectsTab(bool on);
-
     /// With a placer, one click on a part's card starts placing it by
     /// pointing in the scene: `begin` gets the part's name, how wide it
     /// stands, a `place` that adds it at a point with a turn (true when it
@@ -94,9 +89,7 @@ public:
 
     /// The part being placed by pointing, if any.
     [[nodiscard]] std::string PlacingKey() const;
-    [[nodiscard]] bool ObjectsTab() const noexcept;
 
-    /// Where My Kit keeps saved parts. Defaults to DefaultBackpackFolder().
     /// Asks for a My Kit part's name, folder and description, starting from
     /// `now`, with the folders My Kit has; nothing when cancelled. By
     /// default a dialog.
@@ -107,6 +100,7 @@ public:
     /// read; empty when cancelled. By default a file dialog.
     void SetPartFileAsker(std::function<std::filesystem::path(bool save, const std::string& suggestedName)> ask);
 
+    /// Where My Kit keeps saved parts. Defaults to DefaultBackpackFolder().
     void SetBackpackFolder(const std::filesystem::path& folder);
     /// Where the Toolbox keeps favorites and Recent, for every project.
     /// Defaults to DefaultToolboxFolder() next to the default My Kit, and to

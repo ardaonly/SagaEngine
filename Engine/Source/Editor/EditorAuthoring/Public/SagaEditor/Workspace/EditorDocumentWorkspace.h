@@ -75,6 +75,10 @@ public:
     /// Register a self-contained static model once, before placing instances.
     /// Returns an empty string on success. Never replace existing content.
     [[nodiscard]] std::string RegisterStaticModel(const std::string& id, const std::string& bytes);
+    /// Takes a model that RegisterStaticModel kept out of the project again:
+    /// its entry in the project file and its Content/Models/<id> folder.
+    /// Refused while any scene still shows it. Empty on success.
+    [[nodiscard]] std::string UnregisterStaticModel(const std::string& id);
     /// The scene an exported game starts in: the first one the project file
     /// lists, first in Scenes() too.
     [[nodiscard]] SceneDocument* StartScene() const noexcept;

@@ -378,6 +378,43 @@ EditorDocumentWorkspace::SceneCreation EditorDocumentWorkspace::CreateScene(
     return {created, {}};
 }
 
+std::string EditorDocumentWorkspace::UnregisterStaticModel(const std::string& id)
+{
+    namespace fs = std::filesystem;
+    if (!IsOpen() || !projectSource_) return "Open a project first.";
+    if (projectSource_->Snapshot().dirty) return "Save the project before removing a model.";
+    for (const auto& scene : scenes_)
+        for (const auto& entity : scene->Entities())
+            for (const auto& component : entity.components)
+                if (component.type == "MeshRenderer" &&
+                    component.canonicalProperties.find("\"" + id + ".mesh\"") != std::string::npos)
+                    return "The " + scene->SceneId() + " scene still shows " + id + ".";
+    Json manifest = Json::parse(projectSource_->Text(), nullptr, false);
+    if (!manifest.is_object() || !manifest.contains("assets") || !manifest["assets"].is_array())
+        return "The project file could not be read.";
+    const auto relative = fs::path("Content") / "Models" / id / "model.asset.json";
+    const Json reference = {{"id", id}, {"kind", "static-model"}, {"path", relative.generic_string()}};
+    auto& assets = manifest["assets"];
+    const auto found = std::find(assets.begin(), assets.end(), reference);
+    if (found == assets.end()) return id + " is not a model the Kit added.";
+    assets.erase(found);
+    if (!projectSource_->ReplaceText(manifest.dump(2) + "\n") ||
+        projectSource_->Save() != DocumentSaveStatus::Saved)
+    {
+        if (projectSource_->Snapshot().dirty) (void)projectSource_->Reload();
+        return "Couldn't take " + id + " out of the project file.";
+    }
+    std::error_code error;
+    const auto folder = fs::path(Project()->rootPath) / relative.parent_path();
+    fs::remove(folder / relative.filename(), error);
+    fs::remove(folder, error);
+    manager_->ForgetAssetSource(id);
+    listing_.erase(std::remove_if(listing_.begin(), listing_.end(), [&id](const ProjectSourceEntry& entry)
+        { return entry.kind == "static-model" && entry.id == id; }), listing_.end());
+    MarkChanged();
+    return {};
+}
+
 std::string EditorDocumentWorkspace::RegisterStaticModel(const std::string& id, const std::string& bytes)
 {
     namespace fs = std::filesystem;

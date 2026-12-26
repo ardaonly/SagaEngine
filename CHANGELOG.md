@@ -62,6 +62,13 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   to go back to an earlier version, to share it as one .sagapart file or to
   delete it, with **Bring it back** right after. **Import** adds a
   .sagapart someone shared.
+- The Kit's **In this project** tab lists what the open scene uses from the
+  Kit, each part with its number of copies, and the models the project
+  keeps with how many objects wear them. Double-click a part to select every
+  copy; right-click to replace them all with the part last chosen in the
+  Library, as one step to undo. Copies of a My Kit part show when it has a
+  newer version and update to it in one step. A model nothing wears can be
+  taken out of the project.
 - Several scenes in one project. **+ Scene** above your objects (or File >
   New 2D Scene / New 3D Scene) names and adds a scene and opens it, and the
   scene picker beside it switches between them. Play starts in the scene you

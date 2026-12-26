@@ -132,6 +132,13 @@ void ProjectManager::RecordAssetSource(const std::string& id, const std::filesys
         std::filesystem::path(project.rootPath) / relative});
 }
 
+void ProjectManager::ForgetAssetSource(const std::string& id)
+{
+    auto& sources = m_impl->current.sources;
+    sources.erase(std::remove_if(sources.begin(), sources.end(), [&id](const auto& source)
+        { return source.category == "asset" && source.id == id; }), sources.end());
+}
+
 const ProjectInfo& ProjectManager::GetCurrentProject() const { return m_impl->current; }
 const std::vector<DocumentDiagnostic>& ProjectManager::LastDiagnostics() const noexcept
 { return m_impl->lastDiagnostics; }

@@ -150,6 +150,10 @@ struct KitPlacementAt
 /// components, and no C# files.
 [[nodiscard]] KitItem KitItemWithoutBehavior(const KitItem& item);
 
+/// Gets the project ready for `item` without adding it: the models it
+/// carries and its C# files. Empty on success, otherwise why not.
+[[nodiscard]] std::string PrepareKitItem(EditorDocumentWorkspace& workspace, const KitItem& item);
+
 /// Saves the object and its children, with the C# files they run, as a
 /// part named `name` in `folder`. An existing part with that name is
 /// replaced. Empty on success, otherwise why it could not.

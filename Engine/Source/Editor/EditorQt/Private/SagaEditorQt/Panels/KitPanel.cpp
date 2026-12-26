@@ -10,7 +10,7 @@
 #include "SagaEditor/Kit/PartPicture.h"
 #include "SagaEditor/Kit/SagaAssets.h"
 #include "SagaEditor/Kit/Toolbox.h"
-#include "SagaEditor/Panels/HierarchyPanel.h"
+#include "SagaEditor/Kit/KitUses.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/SceneEditing/TilemapBrush.h"
@@ -78,7 +78,7 @@ enum Section : int
     kLibraryTab = 0, ///< Everything Saga brings, by category.
     kRecentTab = 1,  ///< What was added lately, in any project.
     kMineTab = 2,
-    kObjectsTab = 3,
+    kProjectTab = 3,
     kTilesTab = 4, ///< Shown in a 2D scene, after the Kit tab.
 };
 
@@ -383,6 +383,7 @@ struct KitPanel::Impl
     QLabel* notice = nullptr;
     QToolButton* save = nullptr;
     QToolButton* importPart = nullptr;
+    std::string lastChosenPart; ///< The last part chosen in the Library or My Kit.
     QToolButton* undoDelete = nullptr;
     std::filesystem::path deleted; ///< The part last deleted, in My Kit's bin.
     std::function<std::optional<KitPartDetails>(const std::string&, const KitPartDetails&,
@@ -423,8 +424,6 @@ struct KitPanel::Impl
 
     /// In Quick the scene's objects are the first tab of the strip: the
     /// same cards, selection, Duplicate and Delete as the Hierarchy's.
-    std::unique_ptr<HierarchyPanel> objects;
-    QPointer<QWidget> objectsPage;
     /// What was typed in the search box on each tab.
     std::map<int, QString> searchTexts;
     int shownSection = kLibraryTab;
@@ -485,6 +484,9 @@ struct KitPanel::Impl
                    "Click a part to place it, double-click to add it.");
         addSection(kMineTab, "My Kit", "Parts you saved. They are here in every project.");
         addSection(kRecentTab, "Recent", "What you added lately, in any project.");
+        addSection(kProjectTab, "In this project",
+                   "What this scene uses from the Kit, and the models this project keeps. "
+                   "Select every copy, update or replace them, or take out what nothing uses.");
         top->addWidget(sections);
         divider = new QFrame(widget);
         SetStyleRole(divider, "kitDivider");
@@ -650,9 +652,8 @@ struct KitPanel::Impl
                 }
                 search->setMaximumWidth(tall ? QWIDGETSIZE_MAX : 220);
                 column = tall;
-                const bool onObjects = Current() == kObjectsTab && objectsPage;
-                divider->setVisible(!tall && !onObjects);
-                caption->setVisible(!tall && !onObjects);
+                divider->setVisible(!tall);
+                caption->setVisible(!tall);
                 for (QToolButton* button : {save, importPart, packages})
                     button->setToolButtonStyle(tall ? Qt::ToolButtonIconOnly
                                                     : Qt::ToolButtonTextBesideIcon);
@@ -693,7 +694,16 @@ struct KitPanel::Impl
             if (!item) return;
             ShowMenu(item->data(kKeyRole).toString().toStdString(), cards->viewport()->mapToGlobal(at));
         });
-        QObject::connect(cards, &QListWidget::currentItemChanged, preview, [this] { UpdateSave(); });
+        QObject::connect(cards, &QListWidget::currentItemChanged, preview, [this]
+        {
+            // The last part chosen in the Library or My Kit is what copies can be replaced with.
+            if (cards->currentItem() && (Current() == kLibraryTab || Current() == kMineTab))
+            {
+                const auto key = cards->currentItem()->data(kKeyRole).toString().toStdString();
+                if (FindPart(key)) lastChosenPart = key;
+            }
+            UpdateSave();
+        });
         QObject::connect(placeModel, &QToolButton::clicked, [this] { UseModel(); });
         QObject::connect(save, &QToolButton::clicked, [this] { SaveSelected(); });
         QObject::connect(packages, &QToolButton::clicked, [this]
@@ -701,20 +711,7 @@ struct KitPanel::Impl
         BindThemedIcon(cards, [this](const QIcon&) { Populate(); }, EditorIcon::Part);
     }
 
-    ~Impl()
-    {
-        Detach();
-        // The objects' widget is a child of the Kit's. Stop the panel while
-        // its widget lives, then take the widget away with it.
-        if (objects && objectsPage)
-        {
-            objects->OnShutdown();
-            QWidget* page = objectsPage;
-            objects.reset();
-            delete page;
-        }
-        else (void)objects.release(); // Its widget is already gone with the Kit's.
-    }
+    ~Impl() { Detach(); }
 
     // ─── Asset preview ───────────────────────────────────────────────────────
 
@@ -1058,38 +1055,6 @@ struct KitPanel::Impl
         Populate();
     }
 
-    void ShowObjectsTab(bool on)
-    {
-        const bool shown = sections->count() > 0 && sections->tabData(0).toInt() == kObjectsTab;
-        if (on == shown) return;
-        if (on)
-        {
-            if (!objects)
-            {
-                objects = std::make_unique<HierarchyPanel>();
-                objects->SetStripView(true);
-                objects->SetDocumentWorkspace(workspace);
-                objects->SetSelectionManager(selection);
-                objects->SetUndoRedoStack(journal);
-                objects->OnInit();
-                objectsPage = objects->Widget();
-                objectsPage->setObjectName("SagaKitObjects");
-                pages->addWidget(objectsPage);
-            }
-            const QSignalBlocker blocker(sections);
-            sections->insertTab(0, "Objects");
-            sections->setTabData(0, static_cast<int>(kObjectsTab));
-            sections->setTabToolTip(0, "Every object in this scene. Click one to choose it.");
-        }
-        else
-        {
-            if (Current() == kObjectsTab) Show(kLibraryTab);
-            const QSignalBlocker blocker(sections);
-            sections->removeTab(0);
-        }
-        SwitchSection();
-    }
-
     /// The Tiles tab comes after the Kit tab while the open scene is 2D.
     void SyncTilesTab()
     {
@@ -1261,9 +1226,12 @@ struct KitPanel::Impl
     }
 
     /// The card was used: it goes first in Recent, in every project.
-    void Used(const std::string& key)
+    void Used(const std::string& key, const std::string& entityId = {})
     {
         history.Use(key);
+        // A copy of a My Kit part is remembered, so it can be updated with it.
+        if (const auto* part = FindPart(key); part && !entityId.empty() && workspace && workspace->ActiveScene())
+            RecordKitUse(ProjectRoot(), workspace->ActiveScene()->SceneId(), entityId, *part);
     }
 
     const KitItem* FindPart(const std::string& key) const
@@ -1520,32 +1488,21 @@ struct KitPanel::Impl
     void Populate()
     {
         const int tab = Current();
-        const bool onObjects = tab == kObjectsTab && objectsPage;
-        // The objects tab is the scene itself: no caption, kinds or Packages.
         // In a column the sections already say what they hold.
-        divider->setVisible(!onObjects && !column);
-        caption->setVisible(!onObjects && !column);
-        packages->setVisible(!onObjects);
+        divider->setVisible(!column);
+        caption->setVisible(!column);
         const bool library = tab == kLibraryTab;
         category->setVisible(library);
         filter->setVisible(library);
         sorting->setVisible(library);
-        search->setPlaceholderText(onObjects ? "Find in scene" :
-                                   tab == kMineTab ? "Search My Kit" :
+        search->setPlaceholderText(tab == kMineTab ? "Search My Kit" :
+                                   tab == kProjectTab ? "Search this project" :
                                    tab == kRecentTab ? "Search Recent" :
                                    tab == kTilesTab ? "Search tiles" : "Search the Library");
         if (emptyNotice)
         {
             ShowNotice({});
             emptyNotice = false;
-        }
-        if (onObjects)
-        {
-            ShowNotice({});
-            objects->SetSearchText(search->text().trimmed().toStdString());
-            pages->setCurrentWidget(objectsPage);
-            UpdateSave();
-            return;
         }
         pages->setCurrentWidget(cards);
         // The chosen card stays chosen when the list is made again.
@@ -1556,11 +1513,13 @@ struct KitPanel::Impl
         }
         (void)Assets(); // the library holds the catalog's items
         caption->setText(tab == kLibraryTab ? "Parts, models and pictures" :
+                         tab == kProjectTab ? "Used in this scene and kept in this project" :
                          tab == kTilesTab ? "Paint the floor and walls" :
                          tab == kRecentTab ? "Used lately, in every project" : "Parts you saved");
         const QString text = search->text().trimmed();
         if (tab == kTilesTab) AddTiles(text);
         else if (tab == kRecentTab) AddRecent(text);
+        else if (tab == kProjectTab) AddProjectUses(text);
         else if (tab == kMineTab)
         {
             // Each folder under its heading, after the parts at the top.
@@ -1594,7 +1553,7 @@ struct KitPanel::Impl
     /// The part whose card is chosen, for its preview.
     const KitItem* CurrentPart() const
     {
-        if (Current() == kObjectsTab || Current() == kTilesTab || !cards->currentItem()) return nullptr;
+        if (Current() == kTilesTab || !cards->currentItem()) return nullptr;
         const auto key = cards->currentItem()->data(kKeyRole).toString().toStdString();
         if (key.empty() || key.starts_with("asset/") || key.starts_with("tile/")) return nullptr;
         return FindPart(key);
@@ -1602,7 +1561,7 @@ struct KitPanel::Impl
 
     const SagaAssetItem* CurrentModel() const
     {
-        if (Current() == kObjectsTab || Current() == kTilesTab || !assets || !cards->currentItem())
+        if (Current() == kTilesTab || !assets || !cards->currentItem())
             return nullptr;
         const auto key = cards->currentItem()->data(kKeyRole).toString().toStdString();
         const auto* item = key.starts_with("asset/") ? assets->Find(key.substr(6)) : nullptr;
@@ -1631,6 +1590,8 @@ struct KitPanel::Impl
     {
         if (key.empty()) return; // a shelf's heading
         if (key.rfind("tile/", 0) == 0) { ChooseTile(key); return; }
+        if (key.rfind("use/", 0) == 0) { SelectCopies(key.substr(4)); return; }
+        if (key.rfind("model/", 0) == 0) return;
         StopPointing();
         if (key.rfind("asset/", 0) == 0) CopyAsset(key.substr(6), SagaAssetParts::All);
         else Place(key);
@@ -1715,7 +1676,7 @@ struct KitPanel::Impl
             ShowNotice(placed.failure);
             return false;
         }
-        Used(key);
+        Used(key, *placed.entityId);
         ModelsChanged(*part, dressed);
         if (selection && workspace->ActiveScene())
             selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
@@ -1748,7 +1709,7 @@ struct KitPanel::Impl
             ShowNotice(placed.failure);
             return;
         }
-        Used(key);
+        Used(key, *placed.entityId);
         ModelsChanged(*part, dressed);
         if (selection && workspace->ActiveScene())
             selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
@@ -1882,6 +1843,12 @@ struct KitPanel::Impl
     {
         if (key.empty() || key.rfind("tile/", 0) == 0) return; // a heading or a tile has nothing more to do
         QMenu menu(cards);
+        if (key.rfind("use/", 0) == 0 || key.rfind("model/", 0) == 0)
+        {
+            AddProjectActions(menu, key);
+            if (!menu.isEmpty()) menu.exec(at);
+            return;
+        }
         if (key.rfind("asset/", 0) == 0)
         {
             const std::string id = key.substr(6);
@@ -1934,6 +1901,154 @@ struct KitPanel::Impl
             menu.addAction("Remove from Recent", [this, key] { history.Forget(key); Populate(); });
         if (key.rfind("mine/", 0) == 0) AddMineActions(menu, key);
         menu.exec(at);
+    }
+
+    // ─── In this project ────────────────────────────────────────────────
+
+    std::vector<KitItem> AllParts() const
+    {
+        std::vector<KitItem> all = sagaItems;
+        all.insert(all.end(), backpack.begin(), backpack.end());
+        return all;
+    }
+
+    KitProjectUses ProjectUses() const
+    {
+        if (!workspace || !workspace->ActiveScene()) return {};
+        return FindKitUses(*workspace, AllParts(), assets ? &*assets : nullptr);
+    }
+
+    void AddProjectUses(const QString& text)
+    {
+        const auto uses = ProjectUses();
+        const auto matches = [&text](const std::string& title)
+        { return text.isEmpty() || Q(title).contains(text, Qt::CaseInsensitive); };
+        std::vector<const KitUse*> shown;
+        for (const auto& use : uses.parts)
+            if (matches(use.title)) shown.push_back(&use);
+        if (!shown.empty()) AddHeader("In this scene", shown.size());
+        for (const auto* use : shown)
+        {
+            const auto copies = use->entityIds.size();
+            std::string tagline = std::to_string(copies) + (copies == 1 ? " copy" : " copies");
+            if (use->OutOfDate()) tagline += ", update ready";
+            QString tip = "<b>" + Q(use->title).toHtmlEscaped() + "</b><br>" + Q(tagline).toHtmlEscaped() +
+                          "<br><i>Double-click to select them. Right-click to update or replace them.</i>";
+            QIcon icon;
+            if (const auto* part = FindPart(use->key)) icon = PartIcon(*part);
+            else if (const auto* item = assets && use->key.starts_with("asset/") ? assets->Find(use->key.substr(6))
+                                                                               : nullptr)
+                icon = Picture(*assets, *item);
+            AddCard(icon, use->title, "use/" + use->key, tip, tagline,
+                    use->OutOfDate() ? QStringLiteral("UPDATE") : QString());
+        }
+        std::vector<const KitModelUse*> models;
+        for (const auto& model : uses.models)
+            if (matches(model.id)) models.push_back(&model);
+        if (!models.empty()) AddHeader("Models kept in this project", models.size());
+        for (const auto* model : models)
+        {
+            const auto* item = assets ? assets->Find(model->id) : nullptr;
+            const std::string title = item ? item->title : model->id;
+            const std::string tagline = model->objects == 0 ? std::string("Not used")
+                : "On " + std::to_string(model->objects) + (model->objects == 1 ? " object" : " objects");
+            QString tip = "<b>" + Q(title).toHtmlEscaped() + "</b><br>" + Q(tagline).toHtmlEscaped();
+            if (model->objects == 0) tip += "<br><i>Right-click to take it out of the project.</i>";
+            AddCard(item ? Picture(*assets, *item) : QIcon(), title, "model/" + model->id, tip, tagline,
+                    model->objects == 0 ? QStringLiteral("UNUSED") : QString());
+        }
+        if (cards->count() == 0)
+            ShowEmpty(text.isEmpty() ? "Nothing from the Kit is in this scene yet."
+                                     : "Nothing in this project matches \"" + text.toStdString() + "\".");
+    }
+
+    const KitUse* FindUse(const KitProjectUses& uses, const std::string& key) const
+    {
+        for (const auto& use : uses.parts)
+            if (use.key == key) return &use;
+        return nullptr;
+    }
+
+    void SelectCopies(const std::string& key)
+    {
+        const auto uses = ProjectUses();
+        const auto* use = FindUse(uses, key);
+        if (!use || !selection || !workspace || !workspace->ActiveScene()) return;
+        std::vector<SelectableId> ids;
+        for (const auto& id : use->entityIds) ids.push_back(SceneSelectionId(workspace->ActiveScene()->SceneId(), id));
+        selection->SetSelection(std::move(ids));
+        ShowNotice("Selected the " + std::to_string(use->entityIds.size()) + " " + use->title +
+                   (use->entityIds.size() == 1 ? " copy." : " copies."));
+    }
+
+    void ReplaceCopies(const std::string& key, const std::string& withKey)
+    {
+        const auto uses = ProjectUses();
+        const auto* use = FindUse(uses, key);
+        const auto* with = FindPart(withKey);
+        if (!use || !with || !workspace || !journal) return;
+        const auto dressed = KitItemInScene(*workspace, *with, Assets(), DecodeModelPng, nullptr);
+        auto result = ReplaceKitCopies(*workspace, *journal, use->entityIds, dressed);
+        if (!result.entityId)
+        {
+            ShowNotice(result.failure);
+            return;
+        }
+        Used(withKey);
+        ModelsChanged(*with, dressed);
+        Populate();
+        ShowNotice(result.note);
+    }
+
+    void AddProjectActions(QMenu& menu, const std::string& key)
+    {
+        if (key.rfind("use/", 0) == 0)
+        {
+            const auto partKey = key.substr(4);
+            const auto uses = ProjectUses();
+            const auto* use = FindUse(uses, partKey);
+            if (!use) return;
+            const auto copies = use->entityIds.size();
+            auto* select = menu.addAction(Q("Select the " + std::to_string(copies) +
+                                            (copies == 1 ? " copy" : " copies")), [this, partKey] { SelectCopies(partKey); });
+            select->setObjectName(QStringLiteral("SagaKitSelectCopies"));
+            if (use->OutOfDate())
+            {
+                auto* update = menu.addAction(Q("Update to version " + std::to_string(use->newestVersion)),
+                                              [this, partKey] { ReplaceCopies(partKey, partKey); });
+                update->setObjectName(QStringLiteral("SagaKitUpdateCopies"));
+            }
+            if (const auto* with = FindPart(lastChosenPart); with && lastChosenPart != partKey)
+            {
+                auto* replace = menu.addAction(Q("Replace every copy with " + with->displayName),
+                    [this, partKey, withKey = lastChosenPart] { ReplaceCopies(partKey, withKey); });
+                replace->setObjectName(QStringLiteral("SagaKitReplaceCopies"));
+            }
+            return;
+        }
+        if (key.rfind("model/", 0) == 0)
+        {
+            const auto id = key.substr(6);
+            const auto uses = ProjectUses();
+            for (const auto& model : uses.models)
+                if (model.id == id && model.objects == 0)
+                {
+                    auto* remove = menu.addAction("Take out of the project", [this, id]
+                    {
+                        if (!workspace) return;
+                        if (auto problem = workspace->UnregisterStaticModel(id); !problem.empty())
+                        {
+                            ShowNotice(problem);
+                            return;
+                        }
+                        if (runCommand) runCommand("saga.command.package.refresh");
+                        partPictures.clear();
+                        Populate();
+                        ShowNotice("Took " + id + " out of the project. Nothing used it.");
+                    });
+                    remove->setObjectName(QStringLiteral("SagaKitRemoveModel"));
+                }
+        }
     }
 
     // ─── My Kit ─────────────────────────────────────────────────────────
@@ -2174,7 +2289,6 @@ void KitPanel::OnShutdown()
     m_impl->beginPointing = {};
     m_impl->cancelPointing = {};
     m_impl->Detach();
-    if (m_impl->objects) m_impl->objects->OnShutdown();
 }
 
 void KitPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace)
@@ -2183,7 +2297,6 @@ void KitPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace)
         m_impl->workspace->UnsubscribeChanges(m_impl->workspaceSubscription);
     m_impl->workspaceSubscription = EditorDocumentWorkspace::InvalidChangeSubscription;
     m_impl->workspace = workspace;
-    if (m_impl->objects) m_impl->objects->SetDocumentWorkspace(workspace);
     if (workspace)
         m_impl->workspaceSubscription = workspace->SubscribeChanges([impl = m_impl.get()] { impl->WorkspaceChanged(); });
     m_impl->WorkspaceChanged();
@@ -2192,7 +2305,6 @@ void KitPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace)
 void KitPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
 {
     m_impl->journal = journal;
-    if (m_impl->objects) m_impl->objects->SetUndoRedoStack(journal);
 }
 
 void KitPanel::SetSelectionManager(SelectionManager* selection)
@@ -2201,7 +2313,6 @@ void KitPanel::SetSelectionManager(SelectionManager* selection)
         m_impl->selection->Unsubscribe(m_impl->selectionSubscription);
     m_impl->selectionSubscribed = false;
     m_impl->selection = selection;
-    if (m_impl->objects) m_impl->objects->SetSelectionManager(selection);
     if (selection)
     {
         m_impl->selectionSubscription =
@@ -2242,8 +2353,6 @@ void KitPanel::SetSagaAssetsFolder(const std::filesystem::path& folder)
     m_impl->Populate();
 }
 
-void KitPanel::SetObjectsTab(bool on) { m_impl->ShowObjectsTab(on); }
-
 void KitPanel::SetPartDetailsAsker(std::function<std::optional<KitPartDetails>(
     const std::string& title, const KitPartDetails& now, const std::vector<std::string>& folders)> ask)
 {
@@ -2280,11 +2389,6 @@ bool KitPanel::GiveToObject(const std::string& sceneEntityId)
 void KitPanel::SetViewCentre(std::function<std::optional<std::array<float, 3>>()> centre)
 {
     m_impl->viewCentre = std::move(centre);
-}
-
-bool KitPanel::ObjectsTab() const noexcept
-{
-    return m_impl->sections->count() > 0 && m_impl->sections->tabData(0).toInt() == kObjectsTab;
 }
 
 } // namespace SagaEditor

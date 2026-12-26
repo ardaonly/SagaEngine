@@ -37,6 +37,8 @@ public:
 private:
     friend class EditorDocumentWorkspace;
     void RecordAssetSource(const std::string& id, const std::filesystem::path& relative);
+    /// Takes back RecordAssetSource for an asset the project no longer lists.
+    void ForgetAssetSource(const std::string& id);
     struct Impl; std::unique_ptr<Impl> m_impl;
 };
 } // namespace SagaEditor

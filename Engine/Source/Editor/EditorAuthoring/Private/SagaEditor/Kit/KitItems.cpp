@@ -592,6 +592,16 @@ KitPlacement GiveKitItemTo(EditorDocumentWorkspace& workspace, UndoRedoStack& jo
     return result;
 }
 
+std::string PrepareKitItem(EditorDocumentWorkspace& workspace, const KitItem& item)
+{
+    if (auto problem = BringModels(workspace, item); !problem.empty()) return problem;
+    for (const auto& script : item.scripts)
+        if (!workspace.CreateOrOpenScript(script.fileName, script.source))
+            return "Couldn't make " + script.fileName + " in the project's script folder.";
+    (void)ControlsNote(workspace, item, false);
+    return {};
+}
+
 KitItem KitItemWithoutBehavior(const KitItem& item)
 {
     KitItem plain = item;
