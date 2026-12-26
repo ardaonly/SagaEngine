@@ -3,6 +3,7 @@
 #include "DrawingPreview.h"
 #include "FaceModel.h"
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QDoubleSpinBox>
@@ -16,6 +17,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
@@ -43,6 +45,15 @@ struct Corner
 {
     QString id;
     QPointF position;
+    // Absolute profile coordinates, in the same space as the anchor and pivot.
+    std::optional<QPointF> incoming{}, outgoing{};
+
+    void moveTo(QPointF next)
+    {
+        if (incoming) *incoming += next - position;
+        if (outgoing) *outgoing += next - position;
+        position = next;
+    }
     bool operator==(const Corner&) const = default;
 };
 
@@ -73,14 +84,54 @@ Shape Cylinder()
     return result;
 }
 
-QRectF Bounds(const Shape& shape)
+struct SampledOutline
 {
-    QPolygonF corners;
-    for (const auto& point : shape.points) corners << point.position;
-    return corners.boundingRect();
+    QPolygonF path;
+    std::vector<int> anchors; // Each knot's starting vertex in the sampled path.
+    int steps = 16;
+    bool fits = true;
+};
+
+QPointF Cubic(const Corner& a, const Corner& b, double t)
+{
+    const double u = 1 - t;
+    const auto q = a.outgoing.value_or(a.position), r = b.incoming.value_or(b.position);
+    return (u*u*u * a.position + t*t*t * b.position) + (3*u*t) * (u*q + t*r);
 }
 
-// Zero-based indices refer to the editable order. Edge i starts at point i.
+SampledOutline Sample(const Shape& shape)
+{
+    SampledOutline result;
+    const int n = int(shape.points.size());
+    const int edges = shape.closed ? n : n - 1;
+    const auto curved = [&](int i)
+    {
+        return i < edges && (shape.points[i].outgoing || shape.points[(i+1)%n].incoming);
+    };
+    int curves = 0;
+    for (int i = 0; i < edges; ++i) curves += curved(i) ? 1 : 0;
+    // Match ProfileCompiler.cs, even at the limit of the compiled profile.
+    while (result.steps > 4 && n + (result.steps - 1) * curves > MaxPoints) result.steps /= 2;
+    result.fits = n + (result.steps - 1) * curves <= MaxPoints;
+    for (int i = 0; i < n; ++i)
+    {
+        result.anchors.push_back(int(result.path.size()));
+        result.path << shape.points[i].position;
+        if (curved(i))
+            for (int j = 1; j < result.steps; ++j)
+                result.path << Cubic(shape.points[i], shape.points[(i+1)%n], double(j) / result.steps);
+    }
+    return result;
+}
+
+QRectF Bounds(const Shape& shape) { return Sample(shape).path.boundingRect(); }
+
+bool InRange(QPointF p)
+{
+    return std::abs(p.x()) <= 16384 && std::abs(p.y()) <= 16384;
+}
+
+// Indices refer to sampled edges so the highlighted segment matches the cooked contour.
 struct OutlineIssue
 {
     QString message;
@@ -91,16 +142,22 @@ struct OutlineIssue
 
 OutlineIssue CheckOutline(const Shape& shape)
 {
-    auto points = shape.points;
-    const int n = int(points.size());
-    if (n < 3) return {"Add at least three points."};
+    if (shape.points.size() < 3) return {"Add at least three points."};
     if (!shape.closed) return {"Click the first point or choose Close shape."};
+    for (const auto& point : shape.points)
+        if (!InRange(point.position) || (point.incoming && !InRange(*point.incoming)) ||
+            (point.outgoing && !InRange(*point.outgoing)))
+            return {"Keep points and curve handles inside +/-16384 units."};
+    auto sampled = Sample(shape);
+    if (!sampled.fits) return {"Simplify the outline or straighten a curve to fit 256 vertices."};
+    auto& points = sampled.path;
+    const int n = int(points.size());
     std::map<std::pair<float, float>, int> positions;
     for (int i = 0; i < n; ++i)
     {
-        const auto offset = points[i].position - shape.pivot;
+        const auto offset = points[i] - shape.pivot;
         const auto xy = std::pair{float(offset.x()), float(offset.y())};
-        points[i].position = {xy.first, xy.second};
+        points[i] = {xy.first, xy.second};
         const auto [other, added] = positions.emplace(xy, i);
         if (!added)
             return {QString("Points %1 and %2 overlap. Drag one away or click again to select the other.")
@@ -110,7 +167,7 @@ OutlineIssue CheckOutline(const Shape& shape)
     { return (b.x()-a.x()) * (c.y()-a.y()) - (b.y()-a.y()) * (c.x()-a.x()); };
     for (int i = 0; i < n; ++i)
     {
-        const auto a = points[i].position, b = points[(i+1)%n].position, c = points[(i+2)%n].position;
+        const auto a = points[i], b = points[(i+1)%n], c = points[(i+2)%n];
         if (QLineF(a, b).length() < 0.00001)
             return {QString("Edge %1 is too short. Move its points apart.").arg(i + 1), i, -1, i};
         if (turn(a, b, c) == 0 && QPointF::dotProduct(b - a, c - b) < 0)
@@ -119,7 +176,7 @@ OutlineIssue CheckOutline(const Shape& shape)
         for (int j = i + 2; j < n; ++j)
         {
             if (i == 0 && j == n - 1) continue;
-            const auto p = points[j].position, q = points[(j+1)%n].position;
+            const auto p = points[j], q = points[(j+1)%n];
             if (std::max(a.x(), b.x()) < std::min(p.x(), q.x()) ||
                 std::max(p.x(), q.x()) < std::min(a.x(), b.x()) ||
                 std::max(a.y(), b.y()) < std::min(p.y(), q.y()) ||
@@ -181,12 +238,24 @@ std::optional<Shape> ReadShape(const std::string& source)
         const auto item = value.toObject();
         const auto id = item["id"].toString();
         const auto xy = item["position"].toArray();
-        if (item.size() != 2 || id.trimmed().isEmpty() || id.size() > 128 || xy.size() != 2 ||
+        for (const auto& key : item.keys())
+            if (key != "id" && key != "position" && key != "inHandle" && key != "outHandle") return {};
+        if (id.trimmed().isEmpty() || id.size() > 128 || xy.size() != 2 ||
             !xy[0].isDouble() || !xy[1].isDouble() || std::abs(xy[0].toDouble()) > 16384 ||
             std::abs(xy[1].toDouble()) > 16384 ||
             std::any_of(shape.points.begin(), shape.points.end(), [&](const Corner& p) { return p.id == id; }))
             return {};
-        shape.points.push_back({id, {xy[0].toDouble(), xy[1].toDouble()}});
+        Corner corner{id, {xy[0].toDouble(), xy[1].toDouble()}};
+        const auto readHandle = [&](const QString& key, std::optional<QPointF>& handle)
+        {
+            if (!item.contains(key)) return true;
+            const auto coords = item[key].toArray();
+            if (coords.size() != 2 || !coords[0].isDouble() || !coords[1].isDouble()) return false;
+            handle = QPointF(coords[0].toDouble(), coords[1].toDouble());
+            return InRange(*handle);
+        };
+        if (!readHandle("inHandle", corner.incoming) || !readHandle("outHandle", corner.outgoing)) return {};
+        shape.points.push_back(std::move(corner));
     }
     return shape;
 }
@@ -202,7 +271,13 @@ std::string Source(const Shape& shape, const std::string& id, const std::string&
                                            {"origin", "Saga Studio drawing"}};
     QJsonArray points;
     for (const auto& p : shape.points)
-        points.append(QJsonObject{{"id", p.id}, {"position", QJsonArray{p.position.x(), p.position.y()}}});
+    {
+        const auto xy = [](QPointF v) { return QJsonArray{v.x(), v.y()}; };
+        QJsonObject point{{"id", p.id}, {"position", xy(p.position)}};
+        if (p.incoming) point["inHandle"] = xy(*p.incoming);
+        if (p.outgoing) point["outHandle"] = xy(*p.outgoing);
+        points.append(point);
+    }
     auto profile = model["geometry"].toObject()["profile"].toObject();
     if (original.empty())
         profile = QJsonObject{{"layerId", "shape"}, {"closed", true}, {"pivot", QJsonArray{0, 0}}};
@@ -262,6 +337,71 @@ public:
     bool canRedo() const { return !redo.empty(); }
     bool dragging() const { return start.has_value(); }
     bool sizing = false;
+    enum class Tool { Pen, Curve, Pencil, Rectangle, Ellipse };
+    Tool tool = Tool::Pen;
+    QString feedback;
+
+    void choose(Tool next)
+    {
+        if (start || (next > Tool::Curve && !shape.points.empty())) return;
+        tool = next;
+        feedback.clear();
+        setFocus();
+        refresh();
+    }
+
+    void mirror(bool vertical)
+    {
+        if (start || shape.points.size() < 2) return;
+        feedback.clear();
+        const Shape before = shape;
+        const auto reflect = [&](QPointF p)
+        {
+            if (vertical) p.rx() = 2 * shape.pivot.x() - p.x();
+            else p.ry() = 2 * shape.pivot.y() - p.y();
+            return p;
+        };
+        const auto flip = [&](Corner c)
+        {
+            c.position = reflect(c.position);
+            if (c.incoming) c.incoming = reflect(*c.incoming);
+            if (c.outgoing) c.outgoing = reflect(*c.outgoing);
+            return c;
+        };
+        if (shape.closed)
+        {
+            for (auto& p : shape.points) p = flip(p);
+        }
+        else
+        {
+            // Walk the reflected half backwards. At an endpoint on the axis
+            // share its original ID and reflect just the connecting tangent.
+            const int n = int(before.points.size());
+            for (int i = n - 1; i >= 0; --i)
+            {
+                auto reflected = flip(before.points[i]);
+                std::swap(reflected.incoming, reflected.outgoing);
+                if (reflected.position == before.points[i].position)
+                {
+                    if (i == n - 1) shape.points[i].outgoing = reflected.outgoing;
+                    else if (i == 0) shape.points[i].incoming = reflected.incoming;
+                    else { feedback = "Only the two ends of a half outline can touch the mirror axis."; break; }
+                    continue;
+                }
+                if (i == n - 1) { shape.points[i].outgoing.reset(); reflected.incoming.reset(); }
+                if (i == 0) { shape.points[i].incoming.reset(); reflected.outgoing.reset(); }
+                reflected.id = nextId();
+                shape.points.push_back(std::move(reflected));
+            }
+            shape.closed = true;
+        }
+        if (feedback.isEmpty() && !CheckOutline(shape).message.isEmpty())
+            feedback = "Mirror could not form a valid outline. Check for crossings, size and point count.";
+        if (!feedback.isEmpty()) { shape = before; refresh(); return; }
+        selected = -1;
+        fit();
+        record(before);
+    }
 
     void beginSizing()
     {
@@ -290,9 +430,14 @@ public:
         const double anchor = horizontal ? base.pivot.x() : base.pivot.y();
         for (auto& corner : resized.points)
         {
-            auto& axis = horizontal ? corner.position.rx() : corner.position.ry();
-            axis = anchor + (axis - anchor) * size / extent;
-            if (std::abs(axis) > 16384) { refresh(); return; }
+            const auto stretch = [&](QPointF& point)
+            {
+                auto& axis = horizontal ? point.rx() : point.ry();
+                axis = anchor + (axis - anchor) * size / extent;
+            };
+            stretch(corner.position);
+            if (corner.incoming) stretch(*corner.incoming);
+            if (corner.outgoing) stretch(*corner.outgoing);
         }
         if (!CheckOutline(resized).message.isEmpty()) { refresh(); return; }
         const Shape before = shape;
@@ -308,6 +453,13 @@ public:
         Shape before = std::move(*start);
         start.reset();
         sizing = false;
+        if (gesture == Gesture::Primitive || gesture == Gesture::Sketch)
+        {
+            if (shape.points.size() < 3 || !shape.closed) cancel = true;
+            if (!cancel) tool = Tool::Pen;
+        }
+        gesture = Gesture::None;
+        stroke.clear();
         if (cancel) { shape = before; selected = -1; fit(); }
         record(before);
     }
@@ -319,6 +471,8 @@ public:
         (back ? redo : undo).push_back(shape);
         shape = std::move(from.back());
         from.pop_back();
+        feedback.clear();
+        if (!shape.points.empty() && tool > Tool::Curve) tool = Tool::Pen;
         fit();
         selected = -1;
         refresh();
@@ -337,6 +491,7 @@ public:
         const Shape before = shape;
         shape.points.erase(shape.points.begin() + selected);
         if (shape.points.size() < 3) shape.closed = false;
+        if (shape.points.size() < 2) tool = Tool::Pen;
         selected = -1;
         record(before);
     }
@@ -371,15 +526,28 @@ private:
         return tinted;
     }
 
+    enum class Gesture { None, Move, Tangent, Incoming, Outgoing, Bend, Primitive, Sketch };
+    Gesture gesture = Gesture::None;
+    QPointF press;
+    double bendAt = 0.5;
+    std::vector<QPointF> stroke;
     std::vector<Shape> undo, redo;
     std::optional<Shape> start;
     double half = 2.0;
     void fit()
     {
         half = 2.0;
+        const auto include = [&](QPointF v)
+        {
+            half = std::max({half, std::abs(v.x() - shape.pivot.x()) * 1.2,
+                             std::abs(v.y() - shape.pivot.y()) * 1.2});
+        };
         for (const auto& p : shape.points)
-            half = std::max({half, std::abs(p.position.x() - shape.pivot.x()) * 1.2,
-                             std::abs(p.position.y() - shape.pivot.y()) * 1.2});
+        {
+            include(p.position);
+            if (p.incoming) include(*p.incoming);
+            if (p.outgoing) include(*p.outgoing);
+        }
     }
     int serial = 0;
     std::optional<QPointF> hover;
@@ -390,11 +558,11 @@ private:
         p -= shape.pivot;
         return center() + QPointF(p.x(), -p.y()) * scale();
     }
-    QPointF local(QPointF pos) const
+    QPointF local(QPointF pos, bool allowSnap = true) const
     {
         const QPointF p = (pos - center()) / scale() + QPointF(shape.pivot.x(), -shape.pivot.y());
         const auto coordinate = [&](double v)
-        { return float(std::clamp(snap ? std::round(v * 10) / 10 : v, -16384.0, 16384.0)); };
+        { return float(std::clamp(snap && allowSnap ? std::round(v * 10) / 10 : v, -16384.0, 16384.0)); };
         return {coordinate(p.x()), coordinate(-p.y())};
     }
     void refresh() { update(); if (changed) changed(); }
@@ -427,59 +595,279 @@ private:
         }
         return nearest;
     }
-    Corner corner(QPointF pos)
+    QString nextId()
     {
         QString id;
         do { id = "p" + QString::number(++serial); }
         while (std::any_of(shape.points.begin(), shape.points.end(), [&](const Corner& p){ return p.id == id; }));
-        return {id, local(pos)};
+        return id;
+    }
+
+    void primitive(QPointF pos, bool square)
+    {
+        const auto a = local(press);
+        auto b = local(pos);
+        if (square)
+        {
+            const auto d = b - a;
+            const double side = std::min(std::abs(d.x()), std::abs(d.y()));
+            b = a + QPointF(std::copysign(side, d.x()), std::copysign(side, d.y()));
+        }
+        const auto box = QRectF(a, b).normalized();
+        shape.points.clear();
+        shape.closed = box.width() >= 0.0001 && box.height() >= 0.0001;
+        if (!shape.closed) { refresh(); return; }
+        if (tool == Tool::Rectangle)
+        {
+            shape.points = {{"p1", box.topLeft()}, {"p2", box.topRight()},
+                            {"p3", box.bottomRight()}, {"p4", box.bottomLeft()}};
+        }
+        else
+        {
+            // Four cubic arcs, tangent at all four editable extrema.
+            constexpr double k = 0.5522847498307936;
+            const QPointF x(box.width()/2, 0), y(0, box.height()/2);
+            const auto c = box.center();
+            shape.points = {{"p1", c+x, c+x-k*y, c+x+k*y}, {"p2", c+y, c+y+k*x, c+y-k*x},
+                            {"p3", c-x, c-x+k*y, c-x-k*y}, {"p4", c-y, c-y-k*x, c-y+k*x}};
+        }
+        refresh();
+    }
+
+    static double nearest(QPointF p, QPointF a, QPointF b)
+    {
+        const auto d = b - a;
+        const double length2 = QPointF::dotProduct(d, d);
+        return length2 ? std::clamp(QPointF::dotProduct(p - a, d) / length2, 0.0, 1.0) : 0;
+    }
+
+    void finishSketch(QPointF last)
+    {
+        if (QLineF(stroke.back(), last).length() > 1) stroke.push_back(last);
+        while (stroke.size() > 1 && QLineF(stroke.front(), stroke.back()).length() < 7) stroke.pop_back();
+        if (stroke.size() < 3) return;
+        stroke.push_back(stroke.front());
+        // Simplify a closed stroke in screen space. Increase tolerance only
+        // when needed to keep the whole contour inside the compiler budget.
+        std::vector<bool> keep(stroke.size());
+        for (double tolerance = 1.75; ; tolerance *= 1.5)
+        {
+            std::fill(keep.begin(), keep.end(), false);
+            keep[0] = true;
+            std::vector<std::pair<int, int>> pending{{0, int(stroke.size()) - 1}};
+            while (!pending.empty())
+            {
+                const auto [first, end] = pending.back();
+                pending.pop_back();
+                const auto a = stroke[first], b = stroke[end];
+                double best = tolerance;
+                int split = -1;
+                for (int i = first + 1; i < end; ++i)
+                {
+                    const auto p = stroke[i];
+                    const double distance = QLineF(p, a + nearest(p, a, b) * (b-a)).length();
+                    if (distance > best) { best = distance; split = i; }
+                }
+                if (split < 0) continue;
+                keep[split] = true;
+                pending.emplace_back(first, split);
+                pending.emplace_back(split, end);
+            }
+            if (std::count(keep.begin(), keep.end(), true) <= MaxPoints) break;
+        }
+        for (std::size_t i = 0; i + 1 < stroke.size(); ++i)
+            if (keep[i]) shape.points.push_back({nextId(), local(stroke[i], false)});
+        shape.closed = shape.points.size() >= 3;
+    }
+
+    // Locate an edge using the very same segments that are painted.
+    std::pair<int, double> edgeAt(QPointF pos) const
+    {
+        const auto sampled = Sample(shape);
+        const int n = int(shape.points.size());
+        const int length = int(sampled.path.size());
+        double best = 9;
+        std::pair<int, double> result{-1, 0};
+        for (int i = 0; i < (shape.closed ? n : n - 1); ++i)
+        {
+            const int first = sampled.anchors[i];
+            const int end = i + 1 < n ? sampled.anchors[i+1] : length;
+            for (int j = first; j < end; ++j)
+            {
+                const auto a = screen(sampled.path[j]), b = screen(sampled.path[(j+1)%length]);
+                const double t = nearest(pos, a, b);
+                const double distance = QLineF(pos, a + t*(b-a)).length();
+                if (distance >= best) continue;
+                best = distance;
+                result = {i, (j - first + t) / (end - first)};
+            }
+        }
+        return result;
+    }
+
+    Corner split(int edge, double t, QPointF pos)
+    {
+        auto& a = shape.points[edge];
+        auto& b = shape.points[(edge+1)%shape.points.size()];
+        if (!a.outgoing && !b.incoming) return {nextId(), local(pos)};
+        // De Casteljau subdivision retains the curve on both sides of a new point.
+        const auto mix = [t](QPointF p, QPointF q) { return p + t*(q-p); };
+        const auto p = a.outgoing.value_or(a.position), q = b.incoming.value_or(b.position);
+        const auto x = mix(a.position, p), y = mix(p, q), z = mix(q, b.position);
+        const auto left = mix(x, y), right = mix(y, z);
+        a.outgoing = x;
+        b.incoming = z;
+        return {nextId(), mix(left, right), left, right};
     }
 
     void mousePressEvent(QMouseEvent* event) override
     {
         if (event->button() != Qt::LeftButton || start) return;
         setFocus();
-        const auto pos = event->position();
-        selected = hit(pos, true);
-        if (selected == 0 && !shape.closed && shape.points.size() >= 3) { closeShape(); return; }
-        if (selected >= 0) { start = shape; refresh(); return; }
-        if (shape.points.size() >= MaxPoints) { refresh(); return; }
-        int insert = int(shape.points.size());
-        if (shape.closed)
+        feedback.clear();
+        press = event->position();
+        if (tool > Tool::Curve && shape.points.empty())
         {
-            // Only a click near an edge inserts a new corner.
-            double best = 9;
-            insert = -1;
+            start = shape;
+            selected = -1;
+            gesture = tool == Tool::Pencil ? Gesture::Sketch : Gesture::Primitive;
+            if (gesture == Gesture::Sketch) stroke = {press};
+            refresh();
+            return;
+        }
+
+        const bool alt = event->modifiers().testFlag(Qt::AltModifier);
+        const int anchor = hit(press, true);
+        if (anchor < 0 && !alt)
+        {
             for (int i = 0; i < int(shape.points.size()); ++i)
             {
-                const auto a = screen(shape.points[i].position);
-                const auto delta = screen(shape.points[(i+1)%shape.points.size()].position) - a;
-                const double length2 = QPointF::dotProduct(delta, delta);
-                if (length2 == 0) continue;
-                const double t = std::clamp(QPointF::dotProduct(pos-a, delta) / length2, 0.0, 1.0);
-                const double distance = QLineF(pos, a + t * delta).length();
-                if (distance < best) { best = distance; insert = i + 1; }
+                if (tool != Tool::Curve && selected != i) continue;
+                const auto& p = shape.points[i];
+                const auto nearHandle = [&](const std::optional<QPointF>& handle)
+                { return handle && QLineF(press, screen(*handle)).length() < 8; };
+                if (nearHandle(p.incoming)) gesture = Gesture::Incoming;
+                else if (nearHandle(p.outgoing)) gesture = Gesture::Outgoing;
+                else continue;
+                selected = i;
+                start = shape;
+                refresh();
+                return;
             }
-            if (insert < 0) { refresh(); return; }
         }
-        start = shape;
-        shape.points.insert(shape.points.begin() + insert, corner(pos));
-        selected = insert;
+        selected = anchor;
+        if (selected == 0 && !shape.closed && shape.points.size() >= 3 && tool == Tool::Pen)
+        { closeShape(); return; }
+        if (selected >= 0)
+        {
+            start = shape;
+            gesture = Gesture::Move;
+            refresh();
+            return;
+        }
+        if (tool == Tool::Curve || shape.closed)
+        {
+            const auto [edge, t] = edgeAt(press);
+            if (edge < 0) { refresh(); return; }
+            if (tool == Tool::Curve)
+            {
+                selected = edge;
+                if (alt)
+                {
+                    const Shape before = shape;
+                    shape.points[edge].outgoing.reset();
+                    shape.points[(edge+1)%shape.points.size()].incoming.reset();
+                    record(before);
+                    return;
+                }
+                start = shape;
+                gesture = Gesture::Bend;
+                bendAt = std::clamp(t, 0.15, 0.85);
+            }
+            else if (shape.points.size() < MaxPoints)
+            {
+                start = shape;
+                gesture = Gesture::Move;
+                const auto point = split(edge, t, press);
+                selected = edge + 1;
+                shape.points.insert(shape.points.begin() + selected, point);
+            }
+        }
+        else if (shape.points.size() < MaxPoints)
+        {
+            start = shape;
+            gesture = Gesture::Tangent;
+            selected = int(shape.points.size());
+            shape.points.push_back({nextId(), local(press)});
+        }
         refresh();
     }
     void mouseMoveEvent(QMouseEvent* event) override
     {
         hover = event->position();
-        if (start && !sizing && selected >= 0)
+        if (!start || sizing) { update(); return; }
+        if (gesture == Gesture::Sketch)
         {
-            shape.points[selected].position = local(*hover);
-            refresh();
+            if (stroke.size() >= 4096)
+            {
+                // Preserve both ends of a long stroke without an unbounded trace.
+                for (std::size_t i = 1; i < 2048; ++i) stroke[i] = stroke[i * 2];
+                stroke.resize(2048);
+            }
+            if (QLineF(stroke.back(), *hover).length() >= 2) stroke.push_back(*hover);
+            update();
+            return;
         }
-        else update();
+        if (gesture == Gesture::Primitive)
+        {
+            primitive(*hover, event->modifiers().testFlag(Qt::ShiftModifier));
+            return;
+        }
+        if (selected < 0) return;
+        auto& p = shape.points[selected];
+        if (gesture == Gesture::Move) p.moveTo(local(*hover));
+        else if (gesture == Gesture::Tangent)
+        {
+            const auto control = local(*hover);
+            if (QLineF(press, *hover).length() < 4 || control == p.position)
+            { p.incoming.reset(); p.outgoing.reset(); }
+            else { p.outgoing = control; p.incoming = 2*p.position - control; }
+        }
+        else if (gesture == Gesture::Incoming || gesture == Gesture::Outgoing)
+        {
+            auto& handle = gesture == Gesture::Incoming ? p.incoming : p.outgoing;
+            handle = local(*hover);
+            if (event->modifiers().testFlag(Qt::ShiftModifier))
+                (gesture == Gesture::Incoming ? p.outgoing : p.incoming) = 2*p.position - *handle;
+        }
+        else if (gesture == Gesture::Bend)
+        {
+            const int j = (selected + 1) % int(shape.points.size());
+            const auto& a = start->points[selected];
+            const auto& b = start->points[j];
+            const auto d = (b.position - a.position) / 3;
+            const bool straight = !a.outgoing && !b.incoming;
+            const auto delta = (local(*hover) - local(press)) / (3*bendAt*(1-bendAt));
+            if (delta.isNull())
+            {
+                p.outgoing = a.outgoing;
+                shape.points[j].incoming = b.incoming;
+            }
+            else
+            {
+                p.outgoing = a.outgoing.value_or(a.position + (straight ? d : QPointF{})) + delta;
+                shape.points[j].incoming = b.incoming.value_or(b.position - (straight ? d : QPointF{})) + delta;
+            }
+        }
+        refresh();
     }
     void mouseReleaseEvent(QMouseEvent* event) override
     {
-        if (event->button() == Qt::LeftButton) finishDrag(false);
+        if (event->button() != Qt::LeftButton || !start) return;
+        if (gesture == Gesture::Primitive)
+            primitive(event->position(), event->modifiers().testFlag(Qt::ShiftModifier));
+        if (gesture == Gesture::Sketch) finishSketch(event->position());
+        finishDrag(false);
     }
     void leaveEvent(QEvent*) override { hover.reset(); update(); }
     void keyPressEvent(QKeyEvent* event) override
@@ -492,9 +880,10 @@ private:
         {
             const Shape before = shape;
             const double step = snap ? 0.1 : 0.01;
-            auto& p = shape.points[selected].position;
+            auto p = shape.points[selected].position;
             p.rx() = float(std::clamp(p.x() + step * ((key == Qt::Key_Right) - (key == Qt::Key_Left)), -16384.0, 16384.0));
             p.ry() = float(std::clamp(p.y() + step * ((key == Qt::Key_Up) - (key == Qt::Key_Down)), -16384.0, 16384.0));
+            shape.points[selected].moveTo(p);
             record(before);
             return;
         }
@@ -515,15 +904,26 @@ private:
         painter.setPen(faded(34));
         painter.drawLine(QPointF(0, center().y()), QPointF(width(), center().y()));
         painter.drawLine(QPointF(center().x(), 0), QPointF(center().x(), height()));
+        painter.setRenderHint(QPainter::Antialiasing);
+        if (gesture == Gesture::Sketch && !stroke.empty())
+        {
+            painter.setPen(QPen(shape.fill, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPolyline(stroke.data(), int(stroke.size()));
+            painter.setPen(QPen(faded(150), 1, Qt::DashLine));
+            painter.drawLine(stroke.back(), stroke.front());
+            return;
+        }
         if (shape.points.empty())
         {
             painter.setPen(faded(175));
-            painter.drawText(rect().adjusted(0, 0, 0, -48), Qt::AlignCenter, "Click to place the first point");
+            painter.drawText(rect().adjusted(0, 0, 0, -48), Qt::AlignCenter,
+                tool == Tool::Pencil ? "Drag to draw a silhouette" :
+                tool > Tool::Curve ? "Drag to set the bounds" : "Click to place the first point");
             return;
         }
-        painter.setRenderHint(QPainter::Antialiasing);
+        const auto sampled = Sample(shape);
         QPolygonF path;
-        for (const auto& p : shape.points) path << screen(p.position);
+        for (const auto& p : sampled.path) path << screen(p);
         const bool invalid = shape.closed && !issue.message.isEmpty();
         const QColor warning = bg.lightness() < 128 ? QColor(255, 142, 101) : QColor(192, 58, 26);
         const auto line = invalid ? faded(135)
@@ -588,31 +988,50 @@ private:
                 }
             }
         }
-        const int marked = issue.point >= 0 && selected >= 0 && path[selected] == path[issue.point]
-            ? selected : issue.point;
-        for (int i = 0; i < n; ++i)
+        const int count = int(shape.points.size());
+        const int chosen = selected < 0 ? -1 : sampled.anchors[selected];
+        const int marked = issue.point >= 0 && chosen >= 0 && path[chosen] == path[issue.point]
+            ? chosen : issue.point;
+        for (int i = 0; i < count; ++i)
         {
-            if (i != selected && selected >= 0 && path[i] == path[selected]) continue;
+            const int vertex = sampled.anchors[i];
+            const auto at = path[vertex];
+            if (i != selected && chosen >= 0 && at == path[chosen]) continue;
+            if (tool == Tool::Curve || i == selected)
+            {
+                const auto control = [&](const std::optional<QPointF>& handle)
+                {
+                    if (!handle) return;
+                    const auto point = screen(*handle);
+                    painter.setPen(QPen(faded(180), 1));
+                    painter.drawLine(at, point);
+                    painter.setBrush(bg);
+                    painter.setPen(QPen(text, 1.5));
+                    painter.drawRect(QRectF(point.x()-3.5, point.y()-3.5, 7, 7));
+                };
+                control(shape.points[i].incoming);
+                control(shape.points[i].outgoing);
+            }
             const bool first = !shape.closed && i == 0;
-            const bool end = !shape.closed && i == n - 1;
-            const int previous = (i+n-1)%n;
-            const bool affected = invalid && (i == marked || i == issue.firstEdge || i == issue.secondEdge ||
-                                              previous == issue.firstEdge || previous == issue.secondEdge);
+            const bool end = !shape.closed && i == count - 1;
+            const int previous = (vertex+n-1)%n;
+            const bool affected = invalid && (vertex == marked || vertex == issue.firstEdge ||
+                vertex == issue.secondEdge || previous == issue.firstEdge || previous == issue.secondEdge);
             const QColor ink = affected ? warning : line;
             painter.setBrush(bg);
             painter.setPen(QPen(i == selected ? text : ink, 2));
             const int r = first || end || affected || i == selected ? 6 : 4;
-            painter.drawEllipse(path[i], r, r);
+            painter.drawEllipse(at, r, r);
             if (first || end || i == selected)
             {
                 painter.setBrush(ink);
                 painter.setPen(Qt::NoPen);
-                painter.drawEllipse(path[i], 3, 3);
+                painter.drawEllipse(at, 3, 3);
             }
-            if (invalid && i == marked)
+            if (invalid && vertex == marked)
             {
                 painter.setPen(text);
-                painter.drawText(path[i] + QPointF(12,-12), QString::number(i + 1));
+                painter.drawText(at + QPointF(12,-12), QString::number(vertex + 1));
             }
         }
     }
@@ -761,6 +1180,39 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     row->setSpacing(16);
     auto* drawing = new QVBoxLayout;
     row->addLayout(drawing, 1);
+    auto* toolsRow = new QHBoxLayout;
+    toolsRow->setSpacing(4);
+    auto* modes = new QButtonGroup(this);
+    using Tool = Surface::Tool;
+    const auto addTool = [&](Tool tool, const char* caption, const char* key, const char* tip)
+    {
+        auto* button = new QToolButton(drawingPage);
+        button->setText(caption);
+        button->setObjectName(key);
+        button->setToolTip(tip);
+        button->setCheckable(true);
+        modes->addButton(button, int(tool));
+        toolsRow->addWidget(button);
+        connect(button, &QToolButton::clicked, this, [surface, tool] { surface->choose(tool); });
+    };
+    addTool(Tool::Pen, "Pen", "DrawingPen", "Click for a corner. Drag for a smooth point.");
+    addTool(Tool::Curve, "Curve", "DrawingCurve", "Drag an edge to bend it. Alt-click to straighten.");
+    addTool(Tool::Pencil, "Pencil", "DrawingPencil", "Draw a closed silhouette freehand on an empty canvas.");
+    addTool(Tool::Rectangle, "Rectangle", "DrawingRectangle", "Start a rectangle. Hold Shift for a square.");
+    addTool(Tool::Ellipse, "Ellipse", "DrawingEllipse", "Start an ellipse. Hold Shift for a circle.");
+    toolsRow->addStretch();
+    auto* mirror = new QToolButton(drawingPage);
+    mirror->setText("Mirror");
+    mirror->setObjectName("DrawingMirror");
+    mirror->setPopupMode(QToolButton::InstantPopup);
+    auto* mirrorMenu = new QMenu(mirror);
+    mirror->setMenu(mirrorMenu);
+    auto* acrossX = mirrorMenu->addAction("Left / right", [surface] { surface->mirror(true); });
+    auto* acrossY = mirrorMenu->addAction("Top / bottom", [surface] { surface->mirror(false); });
+    acrossX->setObjectName("DrawingMirrorLR");
+    acrossY->setObjectName("DrawingMirrorTB");
+    toolsRow->addWidget(mirror);
+    drawing->addLayout(toolsRow);
     auto* edit = new QHBoxLayout;
     auto* count = new QLabel(this);
     count->setFont(font);
@@ -940,14 +1392,35 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         const auto total = int(shape.points.size());
         dirty_ = shape != *initial || field->text() != QString::fromStdString(name);
         count->setText(QString("%1 points").arg(total));
-        count->setToolTip("Up to 256 points");
+        count->setToolTip(QString("%1 of 256 mesh vertices including curve samples").arg(Sample(shape).path.size()));
         for (auto* chip : chips) chip->setChecked(chip->matches(shape.fill));
         custom->setText(shape.fill.name().toUpper() + "   Edit...");
         surface->issue = CheckOutline(shape);
         const bool valid = surface->issue.message.isEmpty();
-        hint->setText(!shape.closed ? "Click to add points. Click the first point to fill the shape."
-                      : valid ? "Drag a point to move it. Click an edge to add a point. Drag the preview to turn it."
-                      : "Select a point and drag it or use the arrow keys. Delete removes the selected point.");
+        const bool idle = !surface->dragging();
+        for (auto* button : modes->buttons())
+        {
+            const auto mode = Tool(modes->id(button));
+            button->setChecked(mode == surface->tool);
+            button->setEnabled(idle && (mode == Tool::Pen || (mode == Tool::Curve ? total >= 2 : total == 0)));
+        }
+        mirror->setEnabled(idle && total >= 2);
+        mirror->setToolTip(shape.closed ? "Flip the shape across the pivot." : "Complete a half outline across the pivot.");
+        acrossX->setText(shape.closed ? "Flip left / right" : "Complete left / right");
+        acrossY->setText(shape.closed ? "Flip top / bottom" : "Complete top / bottom");
+        QString help;
+        if (!surface->feedback.isEmpty()) help = surface->feedback;
+        else if (surface->tool == Tool::Curve)
+            help = "Drag an edge or a square handle. Shift links handles. Alt-click an edge to straighten it.";
+        else if (surface->tool == Tool::Pencil)
+            help = "Draw one stroke. Release to close and simplify it. The pencil ignores grid snap.";
+        else if (surface->tool > Tool::Curve)
+            help = "Drag between opposite corners. Hold Shift for equal sides.";
+        else if (!shape.closed)
+            help = "Click for a corner or drag for a curve. Click the first point to close, or mirror a half outline.";
+        else if (valid) help = "Drag a point to move it. Click an edge to add a point. Use Curve to bend an edge.";
+        else help = "Move a point or a curve handle. Delete removes the selected point.";
+        hint->setText(help);
         close->setEnabled(!surface->dragging() && !shape.closed && total >= 3);
         remove->setEnabled(!surface->dragging() && surface->selected >= 0);
         undo->setEnabled(!surface->dragging() && surface->canUndo());

@@ -6,6 +6,7 @@
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include <gtest/gtest.h>
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -635,6 +636,152 @@ TEST_F(DrawingTest, NewBoxUsesFaceToolsAndApplyingRequiresAnActualChange)
     edit.findChild<QPushButton*>("DrawingRedo")->click();
     apply->click();
     EXPECT_EQ(id, "drawing.block-copy");
+}
+
+TEST_F(DrawingTest, RectangleBendsAndSubdividesWithoutLosingTheCurve)
+{
+    DrawingDialog dialog(nullptr, "badge", {}, false, save);
+    auto* surface = Show(dialog);
+    ASSERT_NE(surface, nullptr);
+    const auto tool = [&](const char* name) { return dialog.findChild<QToolButton*>(name); };
+    auto* commit = dialog.findChild<QPushButton*>("DrawingSave");
+    ASSERT_TRUE(commit && tool("DrawingRectangle") && tool("DrawingCurve"));
+    tool("DrawingRectangle")->click();
+    Drag(surface, -1, -0.5, 1, 0.5);
+    EXPECT_TRUE(commit->isEnabled());
+    EXPECT_FALSE(tool("DrawingRectangle")->isEnabled());
+    tool("DrawingCurve")->click();
+    Drag(surface, 0, -0.5, 0, -1.1);
+    dialog.findChild<QPushButton*>("DrawingUndo")->click();
+    EXPECT_DOUBLE_EQ(dialog.findChild<QDoubleSpinBox*>("DrawingHeight")->value(), 1);
+    dialog.findChild<QPushButton*>("DrawingRedo")->click();
+    EXPECT_NEAR(dialog.findChild<QDoubleSpinBox*>("DrawingHeight")->value(), 1.6, 0.001);
+    commit->click();
+    const auto curved = Points();
+    ASSERT_EQ(curved.size(), 4);
+    EXPECT_TRUE(curved[0].toObject().contains("outHandle"));
+    EXPECT_TRUE(curved[1].toObject().contains("inHandle"));
+    EXPECT_FALSE(curved[2].toObject().contains("inHandle"));
+
+    const auto bytes = saved;
+    DrawingDialog reopened(nullptr, "badge", bytes, false, save);
+    auto* canvas = Show(reopened);
+    ASSERT_NE(canvas, nullptr);
+    Point(canvas, 0, -1.1);
+    reopened.findChild<QPushButton*>("DrawingSave")->click();
+    const auto split = Points();
+    ASSERT_EQ(split.size(), 5);
+    EXPECT_EQ(split[0].toObject()["id"], curved[0].toObject()["id"]);
+    EXPECT_EQ(split[2].toObject()["id"], curved[1].toObject()["id"]);
+    EXPECT_TRUE(split[1].toObject().contains("inHandle"));
+    EXPECT_TRUE(split[1].toObject().contains("outHandle"));
+    EXPECT_NEAR(split[1].toObject()["position"].toArray()[1].toDouble(), -1.1, 0.001);
+}
+
+TEST_F(DrawingTest, EllipseKeepsFourAnchorsWhenResizedAndRejectsBrokenHandles)
+{
+    DrawingDialog dialog(nullptr, "oval", {}, false, save);
+    auto* surface = Show(dialog);
+    ASSERT_NE(surface, nullptr);
+    dialog.findChild<QToolButton*>("DrawingEllipse")->click();
+    Drag(surface, 1, 0.5, -1, -0.5);
+    dialog.findChild<QDoubleSpinBox*>("DrawingWidth")->setValue(4);
+    dialog.findChild<QPushButton*>("DrawingSave")->click();
+    const auto points = Points();
+    ASSERT_EQ(points.size(), 4);
+    for (const auto& p : points)
+    {
+        EXPECT_EQ(p.toObject()["inHandle"].toArray().size(), 2);
+        EXPECT_EQ(p.toObject()["outHandle"].toArray().size(), 2);
+    }
+    EXPECT_DOUBLE_EQ(points[0].toObject()["position"].toArray()[0].toDouble(), 2);
+    EXPECT_NEAR(points[1].toObject()["inHandle"].toArray()[0].toDouble(), 1.10457, 0.0001);
+    const auto bytes = saved;
+    DrawingDialog again(nullptr, "oval", bytes, false, save);
+    ASSERT_NE(Show(again), nullptr);
+    again.findChild<QPushButton*>("DrawingSave")->click();
+    EXPECT_EQ(Points(), points);
+    auto broken = bytes;
+    const auto key = broken.find("\"outHandle\"");
+    ASSERT_NE(key, std::string::npos);
+    const auto left = broken.find('[', key);
+    const auto right = broken.find(']', left);
+    ASSERT_NE(right, std::string::npos);
+    broken.replace(left, right - left + 1, "[2]");
+    DrawingDialog foreign(nullptr, "broken", broken, false, save);
+    EXPECT_EQ(Show(foreign), nullptr);
+}
+
+TEST_F(DrawingTest, MirroringAnOpenPenStrokeSharesTheSeamAndReversesHandles)
+{
+    DrawingDialog dialog(nullptr, "leaf", {}, false, save);
+    auto* surface = Show(dialog);
+    ASSERT_NE(surface, nullptr);
+    Point(surface, 0, 1);
+    Drag(surface, 1, 0, 1, -0.5);
+    Point(surface, 0, -1);
+    auto* mirror = dialog.findChild<QAction*>("DrawingMirrorLR");
+    ASSERT_NE(mirror, nullptr);
+    mirror->trigger();
+    auto* commit = dialog.findChild<QPushButton*>("DrawingSave");
+    EXPECT_TRUE(commit->isEnabled());
+    dialog.findChild<QPushButton*>("DrawingUndo")->click();
+    EXPECT_FALSE(commit->isEnabled());
+    dialog.findChild<QPushButton*>("DrawingRedo")->click();
+    commit->click();
+    const auto result = Points();
+    ASSERT_EQ(result.size(), 4);
+    EXPECT_NE(result[1].toObject()["id"], result[3].toObject()["id"]);
+    EXPECT_EQ(result[3].toObject()["position"].toArray(), (QJsonArray{-1, 0}));
+    EXPECT_EQ(result[3].toObject()["inHandle"].toArray(), (QJsonArray{-1, -0.5}));
+    EXPECT_EQ(result[3].toObject()["outHandle"].toArray(), (QJsonArray{-1, 0.5}));
+}
+
+TEST_F(DrawingTest, PencilSimplifiesAndClosesTheWholeStrokeAsOneEdit)
+{
+    DrawingDialog dialog(nullptr, "patch", {}, false, save);
+    auto* surface = Show(dialog);
+    ASSERT_NE(surface, nullptr);
+    dialog.findChild<QToolButton*>("DrawingPencil")->click();
+    Mouse(surface, QEvent::MouseButtonPress, -1, -1);
+    for (int i = 1; i <= 20; ++i) Mouse(surface, QEvent::MouseMove, i / 10.0 - 1, -1);
+    Mouse(surface, QEvent::MouseMove, 1, 1);
+    Mouse(surface, QEvent::MouseMove, -1, 1);
+    Mouse(surface, QEvent::MouseButtonRelease, -1, -1);
+    auto* undo = dialog.findChild<QPushButton*>("DrawingUndo");
+    undo->click();
+    EXPECT_FALSE(undo->isEnabled());
+    EXPECT_TRUE(dialog.findChild<QToolButton*>("DrawingEllipse")->isEnabled());
+    dialog.findChild<QPushButton*>("DrawingRedo")->click();
+    dialog.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_EQ(Points().size(), 4);
+    EXPECT_TRUE(Model()["geometry"].toObject()["profile"].toObject()["closed"].toBool());
+}
+
+TEST_F(DrawingTest, CurvedLayerWaitsForThePackagerAndKeepsEditableHandles)
+{
+    using namespace SagaEditor;
+    const ManagedToolRuntime tools(ResolveEditorToolchain().managedRuntime);
+    if (!tools.Inspect(ManagedToolId::Packager).diagnostics.empty())
+        GTEST_SKIP() << "SagaPackager is not staged for this editor build.";
+    DrawingDialog dialog(nullptr, "seal", {}, false, save, DrawingDialog::Start::Layer);
+    auto* canvas = Show(dialog);
+    ASSERT_NE(canvas, nullptr);
+    dialog.findChild<QToolButton*>("DrawingEllipse")->click();
+    Drag(canvas, -1, -1, 1, 1);
+    auto* add = dialog.findChild<QPushButton*>("DrawingSave");
+    QElapsedTimer wait;
+    wait.start();
+    while (!add->isEnabled() && wait.elapsed() < 16000)
+    {
+        QApplication::processEvents();
+        QThread::msleep(5);
+    }
+    ASSERT_TRUE(add->isEnabled()) << dialog.findChild<QLabel*>("DrawingStatus")->text().toStdString();
+    add->click();
+    EXPECT_TRUE(IsFlatDrawing(id, saved));
+    ASSERT_EQ(Points().size(), 4);
+    EXPECT_TRUE(Points()[2].toObject().contains("outHandle"));
 }
 
 TEST_F(DrawingTest, UnsupportedSourcesAreNeverFlattened)

@@ -14,6 +14,8 @@ internal static partial class ContentCompiler
     private const int MaxProfilePoints = 256;
     private const double MinProfileEdge = 0.00001;
     private readonly record struct ProfilePoint(string Id, double X, double Y);
+    private readonly record struct ProfileKnot(string Id, (double X, double Y) At,
+        (double X, double Y)? Incoming, (double X, double Y)? Outgoing);
     private readonly record struct UvRect(double Left, double Top, double Right, double Bottom);
 
     private static JsonObject? CompileProfile(JsonElement geometry, string path, List<ProjectDiagnostic> diagnostics)
@@ -61,26 +63,68 @@ internal static partial class ContentCompiler
             points.GetArrayLength() is < 3 or > MaxProfilePoints)
             return Fail("PointCount", $"A profile needs 3 to {MaxProfilePoints} points.");
 
-        var vertices = new List<ProfilePoint>(points.GetArrayLength());
+        var knots = new List<ProfileKnot>(points.GetArrayLength());
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        var positions = new Dictionary<(double, double), string>();
         foreach (var point in points.EnumerateArray())
         {
             if (point.ValueKind != JsonValueKind.Object || ProfileId(point, "id") is not string id ||
                 !ids.Add(id) || !ProfileXY(point, "position", out var x, out var y))
-                return Fail("Invalid", $"Point {vertices.Count} needs a unique ID and an XY position within +/-16384.");
-            RejectUnknown(point, $"{path}#geometry.profile.points[{vertices.Count}]", ["id", "position"], diagnostics);
+                return Fail("Invalid", $"Point {knots.Count} needs a unique ID and an XY position within +/-16384.");
+            RejectUnknown(point, $"{path}#geometry.profile.points[{knots.Count}]",
+                ["id", "position", "inHandle", "outHandle"], diagnostics);
             if (diagnostics.Count != before) return null;
-
-            // Check topology at the exact positions the GPU will receive.
-            // Keep double precision for differences and cross products.
-            var v = new ProfilePoint(id, (float)(x - px), (float)(y - py));
-            if (!positions.TryAdd((v.X, v.Y), id))
-                return Fail("DuplicatePoint", $"Points {positions[(v.X, v.Y)]} and {id} coincide.");
-            vertices.Add(v);
+            (double X, double Y)? incoming = null, outgoing = null;
+            if (point.TryGetProperty("inHandle", out _))
+            {
+                if (!ProfileXY(point, "inHandle", out var ix, out var iy))
+                    return Fail("Invalid", $"Invalid incoming handle at {id}.");
+                incoming = (ix, iy);
+            }
+            if (point.TryGetProperty("outHandle", out _))
+            {
+                if (!ProfileXY(point, "outHandle", out var ox, out var oy))
+                    return Fail("Invalid", $"Invalid outgoing handle at {id}.");
+                outgoing = (ox, oy);
+            }
+            knots.Add(new ProfileKnot(id, (x, y), incoming, outgoing));
         }
         if (!profile.TryGetProperty("closed", out var closed) || closed.ValueKind != JsonValueKind.True)
-            return Fail("Open", $"Close the contour between {vertices[^1].Id} and {vertices[0].Id}.");
+            return Fail("Open", $"Close the contour between {knots[^1].Id} and {knots[0].Id}.");
+
+        // Same bounded sampling rule as the Canvas surface. Never discard authored
+        // corners to make a curve fit. Straight profiles retain their exact vertices.
+        int curved = 0;
+        for (int i = 0; i < knots.Count; ++i)
+            if (knots[i].Outgoing.HasValue || knots[(i + 1) % knots.Count].Incoming.HasValue) ++curved;
+        int steps = 16;
+        while (steps > 4 && knots.Count + (steps - 1) * curved > MaxProfilePoints) steps /= 2;
+        if (knots.Count + (steps - 1) * curved > MaxProfilePoints)
+            return Fail("PointCount", "Simplify the outline or straighten a curve to fit 256 vertices.");
+
+        var vertices = new List<ProfilePoint>(knots.Count + (steps - 1) * curved);
+        for (int i = 0; i < knots.Count; ++i)
+        {
+            var a = knots[i];
+            var b = knots[(i + 1) % knots.Count];
+            vertices.Add(new ProfilePoint(a.Id, (float)(a.At.X - px), (float)(a.At.Y - py)));
+            if (!a.Outgoing.HasValue && !b.Incoming.HasValue) continue;
+            var controlA = a.Outgoing ?? a.At;
+            var controlB = b.Incoming ?? b.At;
+            for (int j = 1; j < steps; ++j)
+            {
+                double t = (double)j / steps, u = 1 - t;
+                double Evaluate(double p, double q, double r, double s) =>
+                    (u * u * u * p + t * t * t * s) + (3 * u * t) * (u * q + t * r);
+                double x = Evaluate(a.At.X, controlA.X, controlB.X, b.At.X);
+                double y = Evaluate(a.At.Y, controlA.Y, controlB.Y, b.At.Y);
+                vertices.Add(new ProfilePoint($"{a.Id}~{b.Id}#{j}", (float)(x - px), (float)(y - py)));
+            }
+        }
+        // Check topology at the exact positions the GPU will receive.
+        var positions = new Dictionary<(double, double), string>();
+        foreach (var v in vertices)
+            if (!positions.TryAdd((v.X, v.Y), v.Id))
+                return Fail("DuplicatePoint", $"Points {positions[(v.X, v.Y)]} and {v.Id} coincide.");
 
         int n = vertices.Count;
         for (int i = 0; i < n; ++i)

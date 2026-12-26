@@ -143,6 +143,31 @@ def check_profiles(run_cli, load, write_json, repo_root: Path) -> None:
         deeper = cook(thickness=0.4, uvRect=rect)
         check_solid(deeper["sign.mesh"], atlas["sign.mesh"], 0.4, rect)
         assert cook(thickness=0) == first
+        # Cubic handles are absolute source coordinates. The pivot is applied
+        # once, after sampling. Only the lower edge of this panel is curved.
+        panel = points([(1, 3), (5, 3), (5, 5), (1, 5)])
+        panel[0]["outHandle"] = [2, 1]
+        panel[1]["inHandle"] = [4, 1]
+        bent = cook(points=panel, uvRect=rect)
+        curved = bent["sign.mesh"]
+        xyz = [v[:3] for v in struct.iter_unpack("<8f", base64.b64decode(curved["verticesF32"]))]
+        assert len(xyz) == 19 and (0.0, -2.5, 0.0) in xyz
+        assert (-2.0, -1.0, 0.0) in xyz and (2.0, 1.0, 0.0) in xyz
+        assert cook(points=panel[1:] + panel[:1], uvRect=rect) == bent
+        reverse = list(reversed(copy.deepcopy(panel)))
+        for node in reverse:
+            if "outHandle" in node:
+                node["inHandle"] = node.pop("outHandle")
+            elif "inHandle" in node:
+                node["outHandle"] = node.pop("inHandle")
+        assert cook(points=reverse, uvRect=rect) == bent
+        body_mesh = cook(points=panel, uvRect=rect, thickness=0.25)["sign.mesh"]
+        check_solid(body_mesh, curved, 0.25, rect)
+        # The closing edge may also have just one handle.
+        closing = points([(1, 3), (5, 3), (5, 5), (1, 5)])
+        closing[0]["inHandle"] = [0, 4]
+        assert len(base64.b64decode(cook(points=closing)["sign.mesh"]["verticesF32"])) == 19 * 32
+
         # Retain collinear boundary points, even at the point limit.
         edge = [i / 16 - 2 for i in range(64)]
         box = ([(x, -2) for x in edge] + [(2, y) for y in edge] +
@@ -162,7 +187,18 @@ def check_profiles(run_cli, load, write_json, repo_root: Path) -> None:
         compile_model(source)
         assert current.read_bytes() == stable
 
+        crossing = copy.deepcopy(panel)
+        crossing[0]["outHandle"] = [2, 7]
+        crossing[1]["inHandle"] = [4, 7]
+        compile_model({**source, "geometry": {"profile": {**profile, "points": crossing}}},
+                      "Asset.Source.ProfileIntersection")
+        full = [{**p, "outHandle": [1, 1]} for p in points(box[:65])]
         for change, code in (
+            ({"points": full}, "ProfilePointCount"),
+            ({"points": [{**panel[0], "inHandle": None}, *panel[1:]]}, "ProfileInvalid"),
+            ({"points": [{**panel[0], "outHandle": [0]}, *panel[1:]]}, "ProfileInvalid"),
+            ({"points": [{**panel[0], "outHandle": [0, 16385]}, *panel[1:]]}, "ProfileInvalid"),
+            ({"points": [{**panel[0], "inHandle": [True, 0]}, *panel[1:]]}, "ProfileInvalid"),
             ({"thickness": -1}, "ProfileThickness"),
             ({"thickness": 0.000001}, "ProfileThickness"),
             ({"thickness": 16385}, "ProfileThickness"),
