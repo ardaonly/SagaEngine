@@ -4,6 +4,7 @@
 
 #include "SagaEditor/Kit/PartPicture.h"
 
+#include "SagaEditor/Documents/Document.h"
 #include "SagaEngine/Resources/Formats/StaticModel.h"
 
 #include <nlohmann/json.hpp>
@@ -96,8 +97,10 @@ Mat4 Compose(Vec3 t, std::array<float, 4> q, Vec3 s)
             t.x, t.y, t.z, 1};
 }
 
-std::optional<std::string> ReadText(const fs::path& path)
+std::optional<std::string> ReadText(const fs::path& path, std::uintmax_t maxBytes)
 {
+    std::error_code error;
+    if (!fs::is_regular_file(path, error) || fs::file_size(path, error) > maxBytes || error) return std::nullopt;
     std::ifstream file(path, std::ios::binary);
     if (!file) return std::nullopt;
     std::ostringstream text;
@@ -201,22 +204,19 @@ std::unique_ptr<PictureMesh> FromStaticModel(const SagaEngine::Resources::Static
     return mesh;
 }
 
-/// A project's copy of a model: geometry and decoded pixels in its JSON.
-std::unique_ptr<PictureMesh> FromProjectModel(const fs::path& file)
+/// The same vertex and image layout for a v1 source and compiled profiles.
+std::unique_ptr<PictureMesh> FromModelData(const Json& geometry, const Json& material)
 {
-    const auto text = ReadText(file);
-    if (!text) return nullptr;
-    const Json json = Json::parse(*text, nullptr, false);
-    if (json.is_discarded() || !json.is_object() || !json.contains("geometry")) return nullptr;
-    const auto& geometry = json["geometry"];
+    if (!geometry.is_object()) return nullptr;
     const auto vertices = Base64Decode(geometry.value("verticesF32", std::string{}));
     const auto indices = Base64Decode(geometry.value("indicesU32", std::string{}));
-    if (vertices.empty() || vertices.size() % 32 != 0 || indices.empty() || indices.size() % 4 != 0) return nullptr;
+    if (vertices.empty() || vertices.size() % 32 != 0 || indices.empty() || indices.size() % 12 != 0) return nullptr;
     auto mesh = std::make_unique<PictureMesh>();
     for (std::size_t at = 0; at < vertices.size(); at += 32)
     {
         std::array<float, 8> vertex{};
         for (int lane = 0; lane < 8; ++lane) vertex[lane] = std::bit_cast<float>(Word(vertices, at + lane * 4));
+        if (!std::all_of(vertex.begin(), vertex.end(), [](float lane) { return std::isfinite(lane); })) return nullptr;
         mesh->vertices.push_back(vertex);
     }
     for (std::size_t at = 0; at < indices.size(); at += 4)
@@ -225,9 +225,8 @@ std::unique_ptr<PictureMesh> FromProjectModel(const fs::path& file)
         if (index >= mesh->vertices.size()) return nullptr;
         mesh->indices.push_back(index);
     }
-    if (json.contains("material") && json["material"].is_object())
+    if (material.is_object())
     {
-        const auto& material = json["material"];
         if (material.contains("baseColor") && material["baseColor"].is_array() && material["baseColor"].size() == 4)
             for (int lane = 0; lane < 4; ++lane) mesh->color[lane] = material["baseColor"][lane].get<float>();
         if (material.contains("albedo") && material["albedo"].is_object())
@@ -237,8 +236,10 @@ std::unique_ptr<PictureMesh> FromProjectModel(const fs::path& file)
             image.width = albedo.value("width", 0u);
             image.height = albedo.value("height", 0u);
             image.rgba8 = Base64Decode(albedo.value("rgba8", std::string{}));
-            if (image.width && image.height && image.rgba8.size() == std::size_t(image.width) * image.height * 4)
+            if (image.width && image.width <= 2048 && image.height && image.height <= 2048 &&
+                image.rgba8.size() == std::size_t(image.width) * image.height * 4)
                 mesh->texture = std::move(image);
+            else return nullptr;
         }
     }
     return mesh;
@@ -446,8 +447,89 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
     return picture;
 }
 
-PictureMeshes::PictureMeshes(const SagaAssetCatalog* catalog, fs::path projectRoot, SagaModelDecoder decodePng)
-    : catalog_(catalog), projectRoot_(std::move(projectRoot)), decodePng_(decodePng)
+/// Read only the generation published by the viewport. Never guess from
+/// timestamps: a newer directory may belong to a cancelled build.
+struct PictureMeshes::Profiles
+{
+    struct Entry { std::string type, sourceHash, fileHash; };
+    std::map<std::string, Entry> files;
+
+    void Load(const fs::path& root)
+    {
+        if (root.empty()) return;
+        const auto bytes = ReadText(root / "manifests/current.json", 16 * 1024 * 1024);
+        if (!bytes) return;
+        const Json manifest = Json::parse(*bytes, nullptr, false);
+        if (!manifest.is_object() || manifest.at("schemaVersion") != 1 || manifest.at("domain") != "assets" ||
+            !manifest.at("artifacts").is_array()) return;
+        std::map<std::string, Entry> index;
+        for (const auto& entry : manifest.at("artifacts"))
+        {
+            const auto hash = entry.at("fileHash").get<std::string>();
+            if (hash.size() != 71 || !hash.starts_with("sha256:") ||
+                hash.find_first_not_of("0123456789abcdef", 7) != std::string::npos ||
+                entry.at("path") != "objects/" + hash.substr(7) + ".json") continue;
+            const auto key = entry.at("artifactId").get<std::string>();
+            const Entry file{entry.at("artifactType").get<std::string>(),
+                             entry.at("sourceHash").get<std::string>(), hash};
+            if (!index.emplace(key, file).second) return;
+        }
+        files = std::move(index);
+    }
+
+    Json Payload(const fs::path& root, const std::string& key, const std::string& type,
+                 const std::string& sourceHash) const
+    {
+        const auto it = files.find(key);
+        if (it == files.end() || it->second.type != type || it->second.sourceHash != sourceHash) return {};
+        const auto& hash = it->second.fileHash;
+        const auto bytes = ReadText(root / "objects" / (hash.substr(7) + ".json"), 32 * 1024 * 1024);
+        if (!bytes || HashDocumentBytes(*bytes) != hash) return {};
+        Json artifact = Json::parse(*bytes, nullptr, false);
+        if (!artifact.is_object() || artifact.at("schemaVersion") != 1 || artifact.at("artifactId") != key ||
+            artifact.at("artifactType") != type || artifact.at("sourceHash") != sourceHash) return {};
+        return std::move(artifact.at("payload"));
+    }
+};
+
+std::unique_ptr<PictureMesh> PictureMeshes::ProjectModel(const fs::path& file, const std::string& id)
+{
+    const auto bytes = ReadText(file, 64 * 1024 * 1024);
+    if (!bytes) return nullptr;
+    try
+    {
+        const Json model = Json::parse(*bytes, nullptr, false);
+        if (!model.is_object() || !model.contains("geometry")) return nullptr;
+        if (model.at("schemaVersion") == 1)
+        {
+            const Json empty;
+            return FromModelData(model.at("geometry"), model.contains("material") ? model.at("material") : empty);
+        }
+        if (model.at("schemaVersion") != 2 || model.at("kind") != "static-model" || model.at("assetId") != id ||
+            !model.at("geometry").contains("profile")) return nullptr;
+        if (!profiles_)
+        {
+            profiles_ = std::make_unique<Profiles>();
+            profiles_->Load(publishedContent_);
+        }
+        const auto source = HashDocumentBytes(*bytes);
+        if (source.empty()) return nullptr;
+        const auto geometry = profiles_->Payload(publishedContent_, id + ".mesh", "renderer.mesh", source);
+        if (!geometry.is_object() || geometry.at("primitive") != "triangles") return nullptr;
+        const auto material = profiles_->Payload(publishedContent_, id + ".material", "renderer.material", source);
+        if (!material.is_object() || material.at("shader") != "renderer.solid") return nullptr;
+        return FromModelData(geometry, material);
+    }
+    catch (const Json::exception&)
+    {
+        return nullptr;
+    }
+}
+
+PictureMeshes::PictureMeshes(const SagaAssetCatalog* catalog, fs::path projectRoot, SagaModelDecoder decodePng,
+                             fs::path publishedContent)
+    : catalog_(catalog), projectRoot_(std::move(projectRoot)), decodePng_(decodePng),
+      publishedContent_(std::move(publishedContent))
 {
 }
 
@@ -461,11 +543,15 @@ const PictureMesh* PictureMeshes::Find(const std::string& meshAssetId)
     if (!mesh && meshAssetId.size() > suffix.size() && meshAssetId.ends_with(suffix))
     {
         const auto id = meshAssetId.substr(0, meshAssetId.size() - suffix.size());
+        if (id.front() == '.' || id.back() == '.' ||
+            id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") != std::string::npos)
+            return nullptr;
         // The project's own copy first: it is what the game shows.
         std::error_code error;
         const auto copy = projectRoot_ / "Content" / "Models" / id / "model.asset.json";
-        if (!projectRoot_.empty() && fs::is_regular_file(copy, error)) mesh = FromProjectModel(copy);
-        const auto* item = !mesh && catalog_ ? catalog_->Find(id) : nullptr;
+        const bool inProject = !projectRoot_.empty() && fs::is_regular_file(copy, error);
+        if (inProject) mesh = ProjectModel(copy, id);
+        const auto* item = !inProject && catalog_ ? catalog_->Find(id) : nullptr;
         if (item && !item->models.empty())
         {
             std::ifstream file(catalog_->root / item->models.front().file, std::ios::binary);
@@ -478,6 +564,18 @@ const PictureMesh* PictureMeshes::Find(const std::string& meshAssetId)
     const auto* result = mesh.get();
     meshes_.emplace(meshAssetId, std::move(mesh));
     return result;
+}
+
+std::optional<SagaModelImage> RenderModelPicture(const std::string& id, PictureMeshes& meshes, int size)
+{
+    const auto* mesh = meshes.Find(id + ".mesh");
+    if (!mesh) return std::nullopt;
+    const bool flat = std::all_of(mesh->vertices.begin(), mesh->vertices.end(),
+                                  [](const auto& vertex) { return vertex[2] == 0; });
+    const auto view = flat ? PictureView{size, 0, 0, false} : PictureView{size};
+    auto picture = RenderPicture({PictureObject{mesh}}, view);
+    if (picture.rgba8.empty()) return std::nullopt;
+    return picture;
 }
 
 std::vector<PictureObject> PartPictureObjects(const KitItem& part, PictureMeshes& meshes)

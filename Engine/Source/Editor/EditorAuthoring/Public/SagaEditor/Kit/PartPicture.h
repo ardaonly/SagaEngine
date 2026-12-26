@@ -60,7 +60,8 @@ struct PictureView
 class PictureMeshes
 {
 public:
-    PictureMeshes(const SagaAssetCatalog* catalog, std::filesystem::path projectRoot, SagaModelDecoder decodePng);
+    PictureMeshes(const SagaAssetCatalog* catalog, std::filesystem::path projectRoot, SagaModelDecoder decodePng,
+                  std::filesystem::path publishedContent = {});
     ~PictureMeshes();
     PictureMeshes(const PictureMeshes&) = delete;
     PictureMeshes& operator=(const PictureMeshes&) = delete;
@@ -68,13 +69,23 @@ public:
     /// "saga.primitive.cube.mesh", "saga.pearl.mesh"... nullptr when it can
     /// not be found or read.
     [[nodiscard]] const PictureMesh* Find(const std::string& meshAssetId);
+    /// Includes attempts made before the first viewport build finished.
+    [[nodiscard]] bool TriedProfiles() const noexcept { return profiles_ != nullptr; }
 
 private:
     const SagaAssetCatalog* catalog_;
     std::filesystem::path projectRoot_;
     SagaModelDecoder decodePng_;
+    struct Profiles;
+    std::filesystem::path publishedContent_;
+    std::unique_ptr<Profiles> profiles_;
+    std::unique_ptr<PictureMesh> ProjectModel(const std::filesystem::path& file, const std::string& id);
     std::map<std::string, std::unique_ptr<PictureMesh>> meshes_;
 };
+
+/// A project model without a catalog card. Flat XY drawings face the reader.
+[[nodiscard]] std::optional<SagaModelImage> RenderModelPicture(const std::string& id, PictureMeshes& meshes,
+                                                              int size);
 
 /// The part's objects with a MeshRenderer, each in its place under its
 /// parents. Objects whose mesh can not be found are left out.

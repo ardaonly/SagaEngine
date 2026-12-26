@@ -740,6 +740,11 @@ void EditorShell::RegisterDefaultPanels()
     kit->SetSelectionManager(&m_host->GetSelectionManager());
     RegisterPanel(std::move(kit), UIDockArea::Left);
     auto viewport = std::make_unique<WorldViewportPanel>();
+    viewport->SetContentListener([this](const std::filesystem::path& root)
+    {
+        if (auto* panel = dynamic_cast<KitPanel*>(FindPanel("saga.panel.kit")))
+            panel->SetPictureContent(root);
+    });
     viewport->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
     viewport->SetSelectionManager(&m_host->GetSelectionManager());
     viewport->SetUndoRedoStack(&m_host->GetUndoRedoStack());

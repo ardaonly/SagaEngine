@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Kit/PartPicture.h"
+#include "SagaEditor/Documents/Document.h"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <bit>
 #include <chrono>
@@ -163,4 +165,107 @@ TEST(PartPictureTests, AProjectsOwnModelIsReadWithItsColors)
     EXPECT_LT(middle[1], 20) << "red, from its texture";
     EXPECT_LT(middle[2], 20);
     fs::remove_all(root);
+}
+
+namespace
+{
+using Json = nlohmann::json;
+
+class ProfilePictureTests : public ::testing::Test
+{
+protected:
+    const fs::path project = fs::temp_directory_path() /
+        ("saga-profile-picture-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const fs::path source = project / "Content/Models/sign/model.asset.json";
+    const fs::path content = project / "generation";
+    const std::string drawing = R"({"schemaVersion":2,"kind":"static-model","assetId":"sign",)"
+        R"("geometry":{"profile":{"layerId":"sign","pivot":[0,0],"closed":true,"points":[)"
+        R"({"id":"a","position":[-1,-1]},{"id":"b","position":[1,-1]},{"id":"c","position":[0,1]}]}},)"
+        R"("material":{"baseColor":[1,0,0,1],"shaderDependency":"renderer.solid"},)"
+        R"("provenance":{"license":"CC0-1.0","origin":"test","author":"Test"}})";
+    Json manifest = {{"schemaVersion", 1}, {"domain", "assets"}, {"artifacts", Json::array()}};
+
+    void Publish(const std::string& id, const std::string& type, const Json& payload)
+    {
+        Json entry = {{"artifactId", id}, {"artifactType", type}, {"sourceHash", HashDocumentBytes(drawing)}};
+        Json object = entry;
+        object["schemaVersion"] = 1;
+        object["payload"] = payload;
+        const auto bytes = object.dump();
+        const auto hash = HashDocumentBytes(bytes);
+        const auto path = "objects/" + hash.substr(7) + ".json";
+        std::ofstream(content / path, std::ios::binary) << bytes;
+        entry["fileHash"] = hash;
+        entry["path"] = path;
+        manifest["artifacts"].push_back(entry);
+    }
+
+    void SaveManifest() const
+    {
+        std::ofstream(content / "manifests/current.json", std::ios::binary) << manifest.dump();
+    }
+
+    void SetUp() override
+    {
+        fs::create_directories(source.parent_path());
+        fs::create_directories(content / "objects");
+        fs::create_directories(content / "manifests");
+        std::ofstream(source, std::ios::binary) << drawing;
+        std::vector<std::uint8_t> vertices, indices;
+        for (const auto& v : std::vector<std::array<float, 8>>{{-1,-1,0,0,0,1,0,1},
+                                                              {1,-1,0,0,0,1,1,1}, {0,1,0,0,0,1,0.5f,0}})
+            for (float lane : v) Put(vertices, std::bit_cast<std::uint32_t>(lane));
+        for (auto index : {0u, 1u, 2u}) Put(indices, index);
+        Publish("sign.mesh", "renderer.mesh", {{"primitive", "triangles"}, {"verticesF32", Base64(vertices)},
+                                               {"indicesU32", Base64(indices)}});
+        Publish("sign.material", "renderer.material", {{"shader", "renderer.solid"}, {"baseColor", {1,0,0,1}}});
+        SaveManifest();
+    }
+
+    void TearDown() override { fs::remove_all(project); }
+};
+} // namespace
+
+TEST_F(ProfilePictureTests, OnlyThePublishedGenerationSuppliesTheCard)
+{
+    PictureMeshes pending(nullptr, project, nullptr);
+    EXPECT_EQ(pending.Find("sign.mesh"), nullptr);
+    EXPECT_TRUE(pending.TriedProfiles());
+    PictureMeshes ready(nullptr, project, nullptr, content);
+    const auto* mesh = ready.Find("sign.mesh");
+    ASSERT_NE(mesh, nullptr);
+    EXPECT_EQ(mesh->indices.size(), 3u);
+    const auto image = RenderModelPicture("sign", ready, 64);
+    ASSERT_TRUE(image);
+    ASSERT_EQ(image->rgba8.size(), 64u * 64u * 4u);
+    const auto* center = &image->rgba8[(32 * 64 + 32) * 4];
+    EXPECT_GT(center[0], 120);
+    EXPECT_EQ(center[1], 0);
+    EXPECT_EQ(center[3], 255);
+    EXPECT_EQ(Alpha(*image, 1, 1), 0);
+}
+
+TEST_F(ProfilePictureTests, SourceChangesAndIncompletePairsHaveNoPicture)
+{
+    std::ofstream(source, std::ios::binary) << drawing << "\n";
+    PictureMeshes stale(nullptr, project, nullptr, content);
+    EXPECT_EQ(stale.Find("sign.mesh"), nullptr);
+    std::ofstream(source, std::ios::binary) << drawing;
+    manifest["artifacts"].erase(1);
+    SaveManifest();
+    PictureMeshes missing(nullptr, project, nullptr, content);
+    EXPECT_EQ(missing.Find("sign.mesh"), nullptr);
+}
+
+TEST_F(ProfilePictureTests, BadObjectOrManifestDoesNotBreakOtherCards)
+{
+    const auto file = content / manifest["artifacts"][0]["path"].get<std::string>();
+    std::ofstream(file, std::ios::binary | std::ios::app) << " ";
+    PictureMeshes damaged(nullptr, project, nullptr, content);
+    EXPECT_EQ(damaged.Find("sign.mesh"), nullptr);
+    manifest["artifacts"][0]["fileHash"] = 5;
+    SaveManifest();
+    PictureMeshes malformed(nullptr, project, nullptr, content);
+    EXPECT_EQ(malformed.Find("sign.mesh"), nullptr);
+    EXPECT_NE(malformed.Find("saga.primitive.cube.mesh"), nullptr);
 }

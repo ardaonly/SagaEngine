@@ -55,6 +55,8 @@ public:
     /// Parts are added to this workspace's open scene, and assets copied
     /// into its project folder.
     void SetDocumentWorkspace(EditorDocumentWorkspace* workspace);
+    /// The viewport's verified asset generation, or an empty path on build failure.
+    void SetPictureContent(const std::filesystem::path& root);
     /// Each added part is one undoable step in this journal.
     void SetUndoRedoStack(UndoRedoStack* journal) noexcept;
     /// The selected object is what "Save to My Kit" saves; an added part

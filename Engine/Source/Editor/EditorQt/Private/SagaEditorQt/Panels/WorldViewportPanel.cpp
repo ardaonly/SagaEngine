@@ -245,6 +245,7 @@ public:
                 contentDiagnostic.clear();
                 diagnosticLabel->hide();
                 publishedInputs = std::move(verified);
+                if (contentListener) contentListener(completed.contentRoot);
                 if (contentRoot == completed.contentRoot && snapGeometryReady) return;
                 // A held feature ID belongs to the old mesh topology.
                 if (transformDrag && meshPreview)
@@ -258,6 +259,7 @@ public:
             }
             else if (!completed.stale && !completed.diagnosticCode.empty())
             {
+                if (contentListener) contentListener({});
                 contentDiagnostic = completed.diagnosticCode + ": " + completed.diagnosticMessage;
                 if (contentRoot.empty())
                 {
@@ -279,6 +281,7 @@ public:
     }
 
     ViewportMode mode = ViewportMode::Perspective;
+    std::function<void(const std::filesystem::path&)> contentListener;
     EditorDocumentWorkspace* workspace = nullptr;
     SelectionManager* selection = nullptr;
     UndoRedoStack* journal = nullptr;
@@ -2665,6 +2668,8 @@ ViewportCameraPose WorldViewportPanel::GetCameraPose() const noexcept
 { return m_impl->surface->Pose(); }
 void WorldViewportPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace) noexcept
 { m_impl->surface->BindWorkspace(workspace); }
+void WorldViewportPanel::SetContentListener(std::function<void(const std::filesystem::path&)> listener)
+{ m_impl->surface->contentListener = std::move(listener); }
 void WorldViewportPanel::SetSelectionManager(SelectionManager* selection) noexcept
 { m_impl->surface->BindSelection(selection); }
 void WorldViewportPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept

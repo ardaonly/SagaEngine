@@ -480,6 +480,7 @@ struct KitPanel::Impl
     std::map<std::string, QIcon> partPictures; ///< Part card pictures, by key and kind of scene.
     std::unique_ptr<PictureMeshes> pictureMeshes;
     std::filesystem::path picturedProject; ///< The project the meshes were read for.
+    std::filesystem::path pictureContent; ///< Published by this project's viewport.
     /// The library: Saga's parts, the Saga Assets and My Kit, as one list.
     std::vector<ToolboxEntry> entries;
     std::optional<std::filesystem::path> toolboxFolder;
@@ -1129,6 +1130,15 @@ struct KitPanel::Impl
 
     void WorkspaceChanged()
     {
+        const bool changedProject = ProjectRoot() != picturedProject;
+        if (changedProject)
+        {
+            picturedProject = ProjectRoot();
+            pictureContent.clear();
+            pictureMeshes.reset();
+            partPictures.clear();
+            previewedId.clear();
+        }
         SyncTilesTab();
         // The Library shows what fits the scene, so a scene that turns 2D or
         // 3D, or another scene, changes the cards.
@@ -1136,7 +1146,7 @@ struct KitPanel::Impl
         const bool otherKind = dimension != shownDimension;
         shownDimension = dimension;
         // The tiles follow the scene's tilemap, so a new tile shows at once.
-        if (Current() == kTilesTab || (otherKind && Current() == kLibraryTab)) Populate();
+        if (changedProject || Current() == kTilesTab || (otherKind && Current() == kLibraryTab)) Populate();
         else UpdateSave();
     }
 
@@ -1370,7 +1380,7 @@ struct KitPanel::Impl
         const auto root = ProjectRoot();
         if (!pictureMeshes || root != picturedProject)
         {
-            pictureMeshes = std::make_unique<PictureMeshes>(Assets(), root, DecodeModelPng);
+            pictureMeshes = std::make_unique<PictureMeshes>(Assets(), root, DecodeModelPng, pictureContent);
             picturedProject = root;
             partPictures.clear();
         }
@@ -2119,6 +2129,13 @@ struct KitPanel::Impl
         return FindKitUses(*workspace, AllParts(), assets ? &*assets : nullptr);
     }
 
+    QIcon ProjectModelIcon(const std::string& id)
+    {
+        if (const auto* item = assets ? assets->Find(id) : nullptr) return Picture(*assets, *item);
+        if (const auto image = RenderModelPicture(id, Meshes(), 96)) return IconFromPicture(*image, 96);
+        return MakeEditorIcon(EditorIcon::Model, EditorIconSurface::Theme, EditorIconColor::Category, 48);
+    }
+
     void AddProjectUses(const QString& text)
     {
         const auto uses = ProjectUses();
@@ -2155,7 +2172,7 @@ struct KitPanel::Impl
                 : "On " + std::to_string(model->objects) + (model->objects == 1 ? " object" : " objects");
             QString tip = "<b>" + Q(title).toHtmlEscaped() + "</b><br>" + Q(tagline).toHtmlEscaped();
             if (model->objects == 0) tip += "<br><i>Right-click to take it out of the project.</i>";
-            AddCard(item ? Picture(*assets, *item) : QIcon(), title, "model/" + model->id, tip, tagline,
+            AddCard(ProjectModelIcon(model->id), title, "model/" + model->id, tip, tagline,
                     model->objects == 0 ? QStringLiteral("UNUSED") : QString());
         }
         if (cards->count() == 0)
@@ -2501,6 +2518,43 @@ void KitPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace)
     if (workspace)
         m_impl->workspaceSubscription = workspace->SubscribeChanges([impl = m_impl.get()] { impl->WorkspaceChanged(); });
     m_impl->WorkspaceChanged();
+}
+
+void KitPanel::SetPictureContent(const std::filesystem::path& root)
+{
+    auto& kit = *m_impl;
+    if (root == kit.pictureContent) return;
+    kit.pictureContent = root;
+    const bool refresh = kit.pictureMeshes && kit.pictureMeshes->TriedProfiles();
+    kit.pictureMeshes.reset();
+    if (!refresh && kit.Current() != kProjectTab) return;
+
+    // A profile may have been requested before its first build. Replace
+    // the icons in place so a late result cannot lose the user's selection.
+    kit.partPictures.clear();
+    for (int i = 0; i < kit.cards->count(); ++i)
+    {
+        auto* card = kit.cards->item(i);
+        auto key = card->data(kKeyRole).toString().toStdString();
+        if (key.starts_with("use/")) key.erase(0, 4);
+        if (key.starts_with("model/"))
+            card->setIcon(kit.ProjectModelIcon(key.substr(6)));
+        else if (const auto* part = kit.FindPart(key))
+            card->setIcon(kit.PartIcon(*part));
+    }
+    if (const auto* part = kit.CurrentPart())
+    {
+        const bool turned = kit.previewTurned;
+        const auto yaw = kit.previewYaw;
+        kit.previewedId.clear();
+        kit.UpdatePartPreview(*part);
+        if (turned)
+        {
+            kit.previewTurned = true;
+            kit.previewYaw = yaw;
+            kit.DrawTurnedPreview();
+        }
+    }
 }
 
 void KitPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
