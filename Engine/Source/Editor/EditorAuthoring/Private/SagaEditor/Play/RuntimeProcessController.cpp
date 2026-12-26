@@ -13,10 +13,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <sstream>
 
@@ -332,6 +335,49 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
     }
     for (const auto& path : networkRecordingPaths)
         stalePlayerFiles = stalePlayerFiles || !removeStale(path);
+    // What the game and each player window say went wrong while they keep
+    // playing, one line at a time, read as it is written.
+    struct WarningFile
+    {
+        std::filesystem::path path;
+        std::string who; ///< "" for the game itself, else "Player window 2: ".
+        std::uintmax_t read = 0;
+    };
+    std::vector<WarningFile> warningFiles{
+        {SagaRuntime::Play::PlayWarningsPathFor(prepared.resultPath), {}, 0}};
+    for (std::uint32_t index = 1; index <= playerCount; ++index)
+        warningFiles.push_back({SagaRuntime::Play::PlayWarningsPathFor(
+            TaggedPath(prepared.resultPath, "player-" + std::to_string(index))),
+            "Player window " + std::to_string(index) + ": ", 0});
+    for (const auto& file : warningFiles)
+        stalePlayerFiles = stalePlayerFiles || !removeStale(file.path);
+    auto lastWarningRead = std::chrono::steady_clock::time_point{};
+    const auto readWarnings = [&, this](bool now)
+    {
+        const auto at = std::chrono::steady_clock::now();
+        if (!now && at - lastWarningRead < std::chrono::milliseconds(250)) return;
+        lastWarningRead = at;
+        std::vector<DocumentDiagnostic> found;
+        for (auto& file : warningFiles)
+        {
+            std::error_code sizeError;
+            const auto size = std::filesystem::file_size(file.path, sizeError);
+            if (sizeError || size <= file.read) continue;
+            std::ifstream in(file.path, std::ios::binary);
+            in.seekg(static_cast<std::streamoff>(file.read));
+            std::string text(static_cast<std::size_t>(size - file.read), '\0');
+            in.read(text.data(), static_cast<std::streamsize>(text.size()));
+            text.resize(static_cast<std::size_t>(in.gcount()));
+            std::size_t consumed = 0;
+            for (auto& warning : SagaRuntime::Play::ParsePlayWarningLines(text, &consumed))
+                found.push_back({std::move(warning.code), file.who + warning.message, {}, 0, 0});
+            file.read += consumed;
+        }
+        if (found.empty()) return;
+        std::scoped_lock lock(mutex_);
+        snapshot_.warnings.insert(snapshot_.warnings.end(),
+            std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
+    };
     if (stalePlayerFiles || !removeStale(prepared.resultPath) || !removeStale(prepared.stopPath) ||
         !removeStale(startupReadyPath) || !removeStale(startupReadyPath.string() + ".tmp"))
     {
@@ -481,6 +527,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
 
     process.onPoll = [&, this]
     {
+        readWarnings(false);
         const auto now = std::chrono::steady_clock::now();
         if (!startupReady)
         {
@@ -540,6 +587,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
     const auto result = ToolProcessRunner{}.Run(process);
     playersGuard.JoinAll();
     collectPlayerReadiness();
+    readWarnings(true);
     std::string playerProblem;
     for (const auto& window : players)
     {

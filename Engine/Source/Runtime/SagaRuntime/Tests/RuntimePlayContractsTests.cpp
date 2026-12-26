@@ -1074,3 +1074,40 @@ TEST(RuntimeSceneArtifactLoaderTests, ReadsKindsPlacesAndTheSceneDimension)
     std::error_code ignored;
     std::filesystem::remove_all(root, ignored);
 }
+
+TEST(RuntimePlayWarningsFileTests, SitsBesideTheResultAndKeepsAPlayerWindowsTag)
+{
+    const std::filesystem::path root = "Build/Editor/Play/game";
+    EXPECT_EQ(PlayWarningsPathFor(root / "runtime-result-v1.json"), root / "play-warnings-v1.jsonl");
+    EXPECT_EQ(PlayWarningsPathFor(root / "runtime-result-v1.player-2.json"),
+              root / "play-warnings-v1.player-2.jsonl");
+}
+
+TEST(RuntimePlayWarningsFileTests, ReadsWholeLinesAndLeavesTheOneBeingWritten)
+{
+    const RuntimeDiagnostic first{"Runtime.Input.ReadUnavailable", "Player reads \"Move\".\nIt reads as zero.", "Player"};
+    const RuntimeDiagnostic second{"Runtime.Render.PrimaryCameraMissing", "The scene has no camera.", ""};
+    const auto firstLine = SerializePlayWarningLine(first);
+    ASSERT_EQ(firstLine.back(), '\n');
+    EXPECT_EQ(std::count(firstLine.begin(), firstLine.end(), '\n'), 1) << "a message's own newline stays inside its line";
+    const auto secondLine = SerializePlayWarningLine(second);
+    const auto text = firstLine + "not a warning\n" + secondLine.substr(0, 10);
+    std::size_t consumed = 0;
+    auto warnings = ParsePlayWarningLines(text, &consumed);
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_EQ(warnings[0].code, first.code);
+    EXPECT_EQ(warnings[0].message, first.message);
+    EXPECT_EQ(warnings[0].subject, first.subject);
+    EXPECT_EQ(consumed, firstLine.size() + std::string("not a warning\n").size());
+    warnings = ParsePlayWarningLines(text.substr(consumed) + secondLine.substr(10), &consumed);
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_EQ(warnings[0].code, second.code);
+}
+
+TEST(RuntimePlayWarningsFileTests, ABrokenMessageIsStillOneLine)
+{
+    const auto line = SerializePlayWarningLine({"Runtime.Script.BehaviorFailed", std::string("bad \xff byte"), {}});
+    const auto warnings = ParsePlayWarningLines(line);
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_EQ(warnings[0].code, "Runtime.Script.BehaviorFailed");
+}

@@ -26,8 +26,16 @@ inline constexpr const char* kPlayDiagnosticSource = "play";
 /// The Problems panel source Export Game reports under.
 inline constexpr const char* kExportDiagnosticSource = "export";
 
+/// The Problems panel source for what a game says went wrong while it keeps
+/// playing. It stays after Play ends and is cleared when Play starts again.
+inline constexpr const char* kPlayWarningSource = "play-warnings";
+
 /// Empty for a Play session that has not failed.
 [[nodiscard]] PlayProblemReport DescribePlayFailure(const RuntimeProcessSnapshot& snapshot);
+
+/// What the running game said went wrong while it kept playing, as
+/// warnings, and a status line that counts them. Empty for no warnings.
+[[nodiscard]] PlayProblemReport DescribePlayWarnings(const std::vector<DocumentDiagnostic>& warnings);
 
 /// The same report for any build step that failed: the creator's own files
 /// first, plain words, and a status line that starts with the headline.

@@ -448,6 +448,43 @@ RuntimeStartupReadyParseResult ParseRuntimeStartupReadyV1(
     if (parsed.diagnostics.empty()) parsed.ready = std::move(ready);
     return parsed;
 }
+std::filesystem::path PlayWarningsPathFor(const std::filesystem::path& resultPath)
+{
+    constexpr std::string_view result = "runtime-result-v1";
+    auto stem = resultPath.stem().string();
+    // A player window's result is "runtime-result-v1.player-2.json".
+    const auto tag = stem.rfind(result, 0) == 0 ? stem.substr(result.size()) : "." + stem;
+    return resultPath.parent_path() / ("play-warnings-v1" + tag + ".jsonl");
+}
+
+std::string SerializePlayWarningLine(const RuntimeDiagnostic& warning)
+{
+    // One line each: dump() escapes the newlines a message may hold.
+    // A behavior's message may hold any bytes; a broken one is replaced, not thrown.
+    return nlohmann::json{{"code", warning.code}, {"message", warning.message},
+                          {"subject", warning.subject}}
+               .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
+}
+
+std::vector<RuntimeDiagnostic> ParsePlayWarningLines(std::string_view text, std::size_t* consumed)
+{
+    std::vector<RuntimeDiagnostic> warnings;
+    std::size_t start = 0;
+    for (auto end = text.find('\n'); end != std::string_view::npos; end = text.find('\n', start))
+    {
+        const auto line = text.substr(start, end - start);
+        start = end + 1;
+        const auto parsed = nlohmann::json::parse(line, nullptr, false);
+        if (!parsed.is_object() || !parsed.contains("code") || !parsed["code"].is_string() ||
+            !parsed.contains("message") || !parsed["message"].is_string())
+            continue;
+        warnings.push_back({parsed["code"].get<std::string>(), parsed["message"].get<std::string>(),
+            parsed.value("subject", std::string{})});
+    }
+    if (consumed) *consumed = start;
+    return warnings;
+}
+
 RuntimeResultParseResult ParseRuntimeResultV1(std::string_view bytes,
     std::string_view expectedPlaySessionId, std::string_view expectedCanonicalManifestHash)
 {

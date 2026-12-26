@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "RuntimeAudioSession.h"
+#include "RuntimePlayWarnings.h"
 
 #include "RuntimeScriptSession.h"
 
@@ -150,10 +151,8 @@ std::uint32_t RuntimeAudioSession::Play(const std::string& event, const ScriptEn
     {
         // Said once per event, so a typo shows up without flooding the log.
         if (warned_.insert(event).second)
-        {
-            std::printf("[sound] No sound event is named \"%s\".\n", event.c_str());
-            std::fflush(stdout);
-        }
+            WarnPlay("sound", "Runtime.Sound.EventMissing",
+                     "No sound event is named \"" + event + "\".", event);
         return 0;
     }
     auto object = Audio::AudioObjectId::kInvalid;

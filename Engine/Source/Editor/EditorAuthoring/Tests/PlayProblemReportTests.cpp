@@ -50,3 +50,22 @@ TEST(PlayProblemReportTests, RuntimeFailuresUsePlainWords)
     ASSERT_EQ(report.problems.size(), 1u);
     EXPECT_TRUE(report.problems[0].location.resource.empty());
 }
+
+TEST(PlayProblemReportTests, WarningsFromAGameThatPlaysOnAreWarnings)
+{
+    EXPECT_TRUE(DescribePlayWarnings({}).problems.empty());
+    const std::vector<DocumentDiagnostic> one{{"Runtime.Input.ReadUnavailable",
+        "Player reads the input action \"Move\", which the project's controls file does not have. "
+        "It reads as zero.", {}, 0, 0}};
+    auto report = DescribePlayWarnings(one);
+    ASSERT_EQ(report.problems.size(), 1u);
+    EXPECT_EQ(report.problems[0].severity, EditorDiagnosticSeverity::Warning);
+    EXPECT_EQ(report.problems[0].source, kPlayWarningSource);
+    EXPECT_EQ(report.statusMessage, "The game plays on, but something does not work: " + one[0].message);
+
+    auto two = one;
+    two.push_back({"Runtime.Render.PrimaryCameraMissing", "The scene has no camera.", {}, 0, 0});
+    report = DescribePlayWarnings(two);
+    EXPECT_EQ(report.problems.size(), 2u);
+    EXPECT_EQ(report.statusMessage, "The game plays on, but 2 things do not work. See Problems.");
+}

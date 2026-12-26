@@ -126,6 +126,20 @@ publish_ready() {
         trap '' TERM
         while :; do sleep 1; done
         ;;
+    ready-warn)
+        # A game that plays on and says what does not work, one line at a
+        # time, beside its result.
+        publish_ready
+        result=$(json_value resultPath)
+        warnings="$(dirname "$result")/play-warnings-v1.jsonl"
+        printf '{"code":"Runtime.Input.ReadUnavailable","message":"Player reads the input action \\"Jump\\", which the project'\''s controls file does not have. It reads as not pressed.","subject":"Player"}\n' >> "$warnings"
+        sleep 0.4
+        printf '{"code":"Runtime.Render.PrimaryCameraMissing","message":"The scene has no camera.",' >> "$warnings"
+        sleep 0.4
+        printf '"subject":""}\n' >> "$warnings"
+        trap '' TERM
+        while :; do sleep 1; done
+        ;;
     hang-no-ready)
         trap '' TERM
         while :; do sleep 1; done
@@ -1269,6 +1283,31 @@ TEST(RuntimeProcessControllerTests, ExplicitStopAfterReadinessCompletesAsForcedS
     EXPECT_EQ(snapshot.diagnosticCode, "Play.Runtime.ForcedStop");
     EXPECT_EQ(snapshot.shutdownClassification,
               SagaEditor::ToolProcessShutdownClassification::Forced);
+}
+
+TEST(RuntimeProcessControllerTests, WarningsOfAGameThatPlaysOnReachTheEditorWhileItRuns)
+{
+    SagaEditor::EditorDocumentWorkspace workspace;
+    ASSERT_TRUE(workspace.OpenProject(StarterArenaProject()));
+    SagaEditor::RuntimeProcessController controller;
+    auto request = HelperRequest("play-warnings", "ready-warn");
+    ASSERT_TRUE(controller.Start(workspace, request));
+    ASSERT_TRUE(WaitForState(controller, SagaEditor::RuntimePlayState::Running));
+    // The first line arrives while the game runs; the second only once it
+    // is whole.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (controller.Snapshot().warnings.size() < 2 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const auto running = controller.Snapshot();
+    EXPECT_EQ(running.state, SagaEditor::RuntimePlayState::Running);
+    ASSERT_EQ(running.warnings.size(), 2u);
+    EXPECT_EQ(running.warnings[0].code, "Runtime.Input.ReadUnavailable");
+    EXPECT_NE(running.warnings[0].message.find("\"Jump\""), std::string::npos);
+    EXPECT_EQ(running.warnings[1].code, "Runtime.Render.PrimaryCameraMissing");
+    controller.Stop();
+    const auto snapshot = WaitForTerminal(controller);
+    controller.Shutdown();
+    EXPECT_EQ(snapshot.warnings.size(), 2u) << "each warning is listed once";
 }
 
 TEST(RuntimeProcessControllerTests, MissingStartupRecordFailsStartupTimeout)

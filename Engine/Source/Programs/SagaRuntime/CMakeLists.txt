@@ -41,6 +41,8 @@ saga_add_program(SagaRuntime
         Private/RuntimeGraphicalLoop.cpp
         Private/RuntimePlayEvidence.h
         Private/RuntimePlayEvidence.cpp
+        Private/RuntimePlayWarnings.cpp
+        Private/RuntimePlayWarnings.h
         Private/RuntimeScriptContracts.h
         Private/RuntimeScriptContracts.cpp
         Private/RuntimeGameplayResultWriter.cpp

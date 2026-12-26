@@ -11,6 +11,7 @@
 #include "RuntimeNetSession.h"
 #include "RuntimePhysicsSession.h"
 #include "RuntimePlayEvidence.h"
+#include "RuntimePlayWarnings.h"
 #include "RuntimeRenderSession.h"
 #include "RuntimeScriptContracts.h"
 
@@ -160,6 +161,10 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     if (!diagnostics.empty())
         return fail({diagnostics.front().code, diagnostics.front().message,
             "LaunchValidationFailure", false});
+    // What goes wrong from here on and still lets the game play is kept
+    // beside the result, where the editor shows it in Problems.
+    if (!verifying && !envelope.resultPath.empty())
+        RuntimePlayWarnings::Game().Open(Play::PlayWarningsPathFor(envelope.resultPath));
 
     RuntimePlayArtifacts artifacts;
     if (auto error = RuntimeArtifactSession::Load(envelope, diagnostics, result, artifacts))
@@ -167,7 +172,8 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     if (verifying) return VerifyInput(artifacts.input, inputOptions);
     RuntimeScriptContracts contracts;
     if (auto error = contracts.Read(envelope, artifacts)) return fail(*error);
-    for (const auto& warning : contracts.warnings) std::fprintf(stdout, "[input] %s\n", warning.c_str());
+    for (const auto& warning : contracts.warnings)
+        WarnPlay("input", "Runtime.Input.ReadUnavailable", warning);
 
     // Offline, the player template is the one player's character at once.
     const bool singlePlayer = netOptions.role == RuntimeNetRole::Offline;
@@ -184,8 +190,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     if (const auto problem = audio.Start(artifacts.audio,
             headless ? RuntimeAudioSession::Output::Silent : RuntimeAudioSession::Output::Speakers))
     {
-        std::printf("[sound] %s The game plays without sound.\n", problem->c_str());
-        std::fflush(stdout);
+        WarnPlay("sound", "Runtime.Sound.Unavailable", *problem + " The game plays without sound.");
     }
     audio.SetWorld(world.get());
     RuntimeControlPort controlPort;
@@ -297,11 +302,19 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         {
             auto target = scripts.MakeActionTarget(contracts);
             Play::ScriptActionBindingDispatcher dispatcher(target);
-            if (const auto errors = dispatcher.Build(artifacts.scene); !errors.empty())
-                return fail({errors.front().code, errors.front().message, "ActionBindingFailure"});
+            // A key or a touch bound to a behavior its object no longer has is
+            // left out; the rest of the scene plays.
+            for (const auto& problem : dispatcher.Build(artifacts.scene))
+                WarnPlay("scene", problem.code, problem.code == "Runtime.Binding.Duplicate"
+                    ? "A key is bound twice to the same behavior method; it calls it once."
+                    : "A key on " + problem.subject + " is bound to a behavior the object no longer has, so it does nothing.",
+                    problem.subject);
             Play::ScriptEventBindingDispatcher eventDispatcher(target);
-            if (const auto errors = eventDispatcher.Build(artifacts.scene); !errors.empty())
-                return fail({errors.front().code, errors.front().message, "EventBindingFailure"});
+            for (const auto& problem : eventDispatcher.Build(artifacts.scene))
+                WarnPlay("scene", problem.code, problem.code == "Runtime.EventBinding.Duplicate"
+                    ? "A touch is bound twice to the same behavior method; it calls it once."
+                    : "A touch calls a behavior that " + problem.subject + " no longer has, so it does nothing.",
+                    problem.subject);
             RuntimeTriggerSession triggers(*world, eventDispatcher);
             RuntimePhysicsSession physics(*world);
 
@@ -317,9 +330,9 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                     // game plays on without it rather than not starting at all.
                     artifacts.ui.reset();
                     binding = {};
-                    std::printf("[scene] %s plays without the project's interface: %s\n",
-                        artifacts.scene.artifactId.c_str(), error->message.c_str());
-                    std::fflush(stdout);
+                    WarnPlay("scene", "Runtime.Ui.InterfaceLeftOut", artifacts.scene.artifactId +
+                        " plays without the project's interface: " + error->message,
+                        artifacts.scene.artifactId);
                 }
             }
 

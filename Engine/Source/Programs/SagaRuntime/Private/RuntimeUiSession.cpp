@@ -340,20 +340,16 @@ std::optional<RuntimePlayError> RuntimeUiSession::ValidateBindings(
         return allowed != stateWrites.end() && allowed->second.contains(key) &&
                allowed->second.at(key) == type;
     };
-    if (ui.schemaVersion == 1 && ui.prompts.size() != 1)
-        return RuntimePlayError{"Runtime.UI.PromptBindingInvalid",
-            "Exactly one verified runtime prompt is required.",
-            "UiBootstrapFailure"};
     if (ui.schemaVersion == 1)
     {
-        const auto& prompt = ui.prompts.front();
-        const auto allowed = stateWrites.find(prompt.behaviorId);
-        if (allowed == stateWrites.end() ||
-            !allowed->second.contains(prompt.stateKey) ||
-            allowed->second.at(prompt.stateKey) != "Bool")
-            return RuntimePlayError{"Runtime.UI.StateContractMismatch",
-                "Verified UI prompt state is absent from the behavior state-access contract.",
-                "UiBootstrapFailure"};
+        // The older interface has one prompt. Without a behavior that
+        // switches it on, it never shows; the game still plays.
+        if (ui.prompts.size() != 1)
+            warn("The interface file of this project is in the older format and needs exactly one "
+                 "prompt. The game plays without it.");
+        else if (!writes(ui.prompts.front().behaviorId, ui.prompts.front().stateKey, "Bool"))
+            warn("The prompt shows when \"" + ui.prompts.front().stateKey + "\" is true, but no "
+                 "behavior writes it as true or false. The prompt stays hidden.");
     }
     else
     {

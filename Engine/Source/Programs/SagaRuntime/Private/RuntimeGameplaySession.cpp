@@ -4,6 +4,7 @@
 
 #include "RuntimeGameplaySession.h"
 #include "RuntimePhysicsSession.h"
+#include "RuntimePlayWarnings.h"
 #include "RuntimeZoneInput.h"
 
 #include <algorithm>
@@ -36,7 +37,14 @@ RuntimeGameplaySession::RuntimeGameplaySession(RuntimeWorld& world, RuntimeScrip
         world.Script().State().DispatchComponentEvents();
         return true;
     });
-    after("Triggers", [&triggers](double) { return triggers.Tick().empty(); });
+    // A touch whose behavior method is gone does nothing; it does not end
+    // the game.
+    after("Triggers", [&triggers](double) {
+        for (const auto& problem : triggers.Tick())
+            WarnPlay("scene", problem.code, "A touch in the scene calls " + problem.subject +
+                ", which its behavior does not have, so it does nothing.", problem.subject);
+        return true;
+    });
 }
 
 bool RuntimeGameplaySession::Advance(

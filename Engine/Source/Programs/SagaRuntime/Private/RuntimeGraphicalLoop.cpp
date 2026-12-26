@@ -8,6 +8,7 @@
 #include "RuntimeLaunchSession.h"
 #include "RuntimePhysicsSession.h"
 #include "RuntimePlayEvidence.h"
+#include "RuntimePlayWarnings.h"
 #include "RuntimeRenderSession.h"
 #include "RuntimeUiPromptController.h"
 
@@ -197,13 +198,9 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         {
             inputPort.Clear();
             render.ReleaseCursor();
-            const auto focusDiagnostics =
-                eventDispatcher.Dispatch("FocusLost", "game-mode-focus-binding");
-            if (!focusDiagnostics.empty())
-            {
-                return RuntimePlayError{focusDiagnostics.front().code,
-                    focusDiagnostics.front().message, "EventDispatchFailure"};
-            }
+            for (const auto& problem : eventDispatcher.Dispatch("FocusLost", "game-mode-focus-binding"))
+                WarnPlay("scene", problem.code, "Leaving the window calls " + problem.subject +
+                    ", which its behavior does not have, so it does nothing.", problem.subject);
         }
         gameplay.SubmitInput(std::set<std::string>(actions.begin(), actions.end()),
                              input.Held(), input.Released());
@@ -217,12 +214,10 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
                 proof.Record(world, stateStore, binding, artifacts.input);
                 recordedOpen = true;
             }
-            const auto dispatch = dispatcher.Dispatch(action);
-            if (!dispatch.empty())
-            {
-                return RuntimePlayError{dispatch.front().code,
-                    dispatch.front().message, "ActionDispatchFailure"};
-            }
+            // A key whose behavior method is gone does nothing; the game goes on.
+            for (const auto& problem : dispatcher.Dispatch(action))
+                WarnPlay("input", problem.code, "The " + action + " key calls " + problem.subject +
+                    ", which its behavior does not have, so it does nothing.", problem.subject);
             if (action == "Restart") { gameplay.Reset(); physics.Reset(); }
         }
         if (auto error = PositionParticipant()) return error;

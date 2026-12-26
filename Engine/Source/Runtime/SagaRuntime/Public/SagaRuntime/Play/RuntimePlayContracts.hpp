@@ -195,6 +195,22 @@ struct RuntimeResultParseResult
     std::string_view bytes, std::string_view expectedPlaySessionId = {},
     std::string_view expectedCanonicalManifestHash = {});
 
+/// A game that plays on despite a problem (a control it can't read, a screen
+/// text nobody writes, a behavior that threw) writes one line per problem
+/// to this file beside its result, as it happens, so the editor can show it
+/// in Problems while the game still runs. "runtime-result-v1.json" gives
+/// "play-warnings-v1.jsonl"; a player window's tag stays in the name.
+[[nodiscard]] std::filesystem::path PlayWarningsPathFor(const std::filesystem::path& resultPath);
+
+/// One warning as its line in the warnings file, newline included.
+[[nodiscard]] std::string SerializePlayWarningLine(const RuntimeDiagnostic& warning);
+
+/// The warnings in the whole lines of `text`. A last line still being
+/// written (no newline yet) is left for the next read: `consumed` says how
+/// many bytes were whole lines. A line that is no warning is skipped.
+[[nodiscard]] std::vector<RuntimeDiagnostic> ParsePlayWarningLines(
+    std::string_view text, std::size_t* consumed = nullptr);
+
 struct ResolvedLocalLaunchEnvelope
 {
     std::uint32_t schemaVersion = 1;

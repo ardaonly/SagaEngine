@@ -75,6 +75,10 @@ struct RuntimeProcessSnapshot
     ToolProcessShutdownClassification shutdownClassification =
         ToolProcessShutdownClassification::None;
     std::optional<SagaRuntime::Play::RuntimeResultV1> runtimeResult;
+    /// What the game said went wrong while it kept playing (a control it
+    /// could not read, a behavior that threw), in the order it said it.
+    /// Read from the warnings file while the game runs; grows during Play.
+    std::vector<DocumentDiagnostic> warnings;
 };
 
 /// Owns one separate SagaRuntime child process. Preparation and process I/O run

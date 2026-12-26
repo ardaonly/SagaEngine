@@ -4,6 +4,7 @@
 
 #include "RuntimeEvidenceSession.h"
 #include "RuntimeLaunchSession.h"
+#include "RuntimePlayWarnings.h"
 #include "RuntimeScriptSession.h"
 #include "RuntimeUiSession.h"
 
@@ -505,10 +506,28 @@ bool RuntimeRenderSession::RenderFrame(
             item.tint[channel] = tint[channel];
         view.drawItems.push_back(item);
     }
-    if (!cameraEntity) return impl_->Fail("Runtime.Render.PrimaryCameraMissing");
-    view.cameraCut = impl_->lastCamera && *impl_->lastCamera != cameraIndex;
-    impl_->lastCamera = cameraIndex;
-    const auto& transform = transforms[cameraIndex];
+    // A scene with no camera is still shown, from above and behind the middle
+    // of the world, and the creator is told once how to choose the view.
+    static const RuntimeEntityDefinition standInCamera = []
+    {
+        RuntimeEntityDefinition camera;
+        camera.entityId = "saga-stand-in-camera";
+        camera.primaryCamera = true;
+        return camera;
+    }();
+    static const SagaEngine::Math::Transform standInView{{0.0f, 8.0f, 14.0f},
+        SagaEngine::Math::Quat::FromAxisAngle({1.0f, 0.0f, 0.0f}, -0.5f), {1.0f, 1.0f, 1.0f}};
+    const bool standIn = cameraEntity == nullptr;
+    if (standIn)
+    {
+        WarnPlay("scene", "Runtime.Render.PrimaryCameraMissing",
+            "The scene has no camera, so Play shows it from a standard view. "
+            "Add a Camera object to choose what the player sees.");
+        cameraEntity = &standInCamera;
+    }
+    view.cameraCut = !standIn && impl_->lastCamera && *impl_->lastCamera != cameraIndex;
+    if (!standIn) impl_->lastCamera = cameraIndex;
+    const auto& transform = standIn ? standInView : transforms[cameraIndex];
     SagaEngine::Render::Scene::Camera camera;
     camera.position = transform.position;
     const auto forward = transform.rotation.Rotate({0.0f, 0.0f, -1.0f});

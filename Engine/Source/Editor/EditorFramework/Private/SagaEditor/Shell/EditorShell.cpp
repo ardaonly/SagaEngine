@@ -252,6 +252,7 @@ bool EditorShell::Init(EditorHost&                    host,
                 return;
             }
             host.GetEditorDiagnosticsService().ClearSource(kPlayDiagnosticSource);
+            host.GetEditorDiagnosticsService().ClearSource(kPlayWarningSource);
             const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
             RuntimeProcessLaunchRequest request;
             request.playSessionId = "editor-play-" + std::to_string(ticks);
@@ -1161,6 +1162,7 @@ void EditorShell::SyncWorkflowCommandState()
         ? m_runtimeProcessController->CurrentPlayState()
         : RuntimePlayState::Idle;
     if (runtimeState == RuntimePlayState::Failed) ReportPlayFailure();
+    ReportPlayWarnings();
     // A new Play hides the last one's problem strip.
     if (runtimeState == RuntimePlayState::Preparing || runtimeState == RuntimePlayState::Starting ||
         runtimeState == RuntimePlayState::Running)
@@ -1300,6 +1302,26 @@ void EditorShell::ReportPlayFailure()
     }
     ShowProblems(kPlayDiagnosticSource, std::move(diagnostics), "Play stopped");
     if (m_technicalDetails && problems) problems->ShowRun();
+}
+
+void EditorShell::ReportPlayWarnings()
+{
+    if (!m_runtimeProcessController || !m_window || !m_host) return;
+    const auto snapshot = m_runtimeProcessController->Snapshot();
+    if (snapshot.playSessionId != m_warningsSession)
+    {
+        m_warningsSession = snapshot.playSessionId;
+        m_warningsShown = 0;
+    }
+    if (snapshot.warnings.size() <= m_warningsShown) return;
+    const bool first = m_warningsShown == 0;
+    m_warningsShown = snapshot.warnings.size();
+    auto report = DescribePlayWarnings(snapshot.warnings);
+    m_host->GetEditorDiagnosticsService().ReplaceSource(kPlayWarningSource, std::move(report.problems));
+    // Said where the creator looks, without taking the keys from the game:
+    // Problems opens once, and the game window keeps its focus.
+    m_window->SetStatusMessage(report.statusMessage);
+    if (first) m_window->SetPanelVisible("saga.panel.problems", true);
 }
 
 void EditorShell::ShowProblems(const char* source, std::vector<DocumentDiagnostic> diagnostics,

@@ -133,6 +133,9 @@ private:
     void SyncStatusBar(RuntimePlayState runtimeState, const SceneDocument* scene);
     /// Shows why the last Play failed, once per Play session.
     void ReportPlayFailure();
+    /// Lists in Problems what the running game says went wrong while it
+    /// keeps playing, as it says it.
+    void ReportPlayWarnings();
     /// The line under the scene while the Code Box is closed: what the
     /// selected object runs, and a button that opens it as blocks.
     void SyncBehaviorLine();
@@ -181,6 +184,8 @@ private:
     std::size_t m_statusEntityIndex = 0; ///< A hint validated against the current scene and selection.
     bool m_lastDirty = false;
     std::string m_reportedPlayFailure; ///< Play session whose failure is already shown.
+    std::string m_warningsSession;     ///< Play session whose warnings Problems lists.
+    std::size_t m_warningsShown = 0;   ///< How many of them it lists.
     /// Restart stopped the game and starts it again once it has stopped.
     bool m_restartAfterStop = false;
     /// The Play session whose keys the status bar shows.

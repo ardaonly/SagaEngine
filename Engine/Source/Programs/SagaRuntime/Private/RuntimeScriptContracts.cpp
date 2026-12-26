@@ -4,6 +4,7 @@
 
 #include "RuntimeArtifactSession.h"
 #include "RuntimeLaunchSession.h"
+#include "RuntimePlayWarnings.h"
 #include "RuntimeUiSession.h"
 
 #include <algorithm>
@@ -376,8 +377,7 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::Validate(
     if (!artifacts.ui) return std::nullopt;
     std::vector<std::string> interfaceWarnings;
     auto error = RuntimeUiSession::ValidateBindings(*artifacts.ui, stateWrites, &interfaceWarnings);
-    for (const auto& line : interfaceWarnings) std::fprintf(stdout, "[ui] %s\n", line.c_str());
-    if (!interfaceWarnings.empty()) std::fflush(stdout);
+    for (const auto& line : interfaceWarnings) WarnPlay("ui", "Runtime.Ui.BindingUnwritten", line);
     return error;
 }
 

@@ -45,6 +45,28 @@ PlayProblemReport DescribePlayFailure(const RuntimeProcessSnapshot& snapshot)
     return DescribeProblems(std::move(diagnostics), kPlayDiagnosticSource, "Play stopped");
 }
 
+PlayProblemReport DescribePlayWarnings(const std::vector<DocumentDiagnostic>& warnings)
+{
+    PlayProblemReport report;
+    if (warnings.empty()) return report;
+    for (const auto& warning : warnings)
+    {
+        EditorDiagnostic problem;
+        problem.severity = EditorDiagnosticSeverity::Warning;
+        problem.source = kPlayWarningSource;
+        problem.code = warning.code;
+        problem.message = warning.message;
+        problem.location.resource = warning.path.generic_string();
+        problem.location.line = static_cast<int>(warning.line);
+        problem.location.column = static_cast<int>(warning.column);
+        report.problems.push_back(std::move(problem));
+    }
+    report.statusMessage = "The game plays on, but " +
+        (warnings.size() == 1 ? std::string("something does not work: ") + warnings.front().message
+                              : std::to_string(warnings.size()) + " things do not work. See Problems.");
+    return report;
+}
+
 PlayProblemReport DescribeProblems(std::vector<DocumentDiagnostic> diagnostics,
                                    const char* source, std::string_view headline)
 {

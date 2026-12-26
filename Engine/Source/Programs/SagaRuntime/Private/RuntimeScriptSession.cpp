@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "RuntimeScriptSession.h"
+
+#include "RuntimePlayWarnings.h"
 #include <SagaEngine/ServerAuthority/Simulation/MovementPrediction.h>
 
 #include "RuntimeArtifactSession.h"
@@ -38,6 +40,14 @@ namespace
             entity.triggerVolume, entity.eventBindings, entity.rigidBody, entity.collider,
             entity.primaryCamera, entity.verticalFovDegrees, entity.nearClip, entity.farClip,
             entity.orthographicSize, entity.kind, entity.place};
+}
+
+/// "behavior://project/retro-raid.door" gives "door": the name a creator gave it.
+[[nodiscard]] std::string BehaviorClassName(const std::string& behaviorModuleId)
+{
+    auto name = behaviorModuleId.substr(behaviorModuleId.find_last_of('/') + 1);
+    if (const auto dot = name.find_last_of('.'); dot != std::string::npos) name.erase(0, dot + 1);
+    return name.empty() ? behaviorModuleId : name;
 }
 } // namespace
 
@@ -547,9 +557,8 @@ void RuntimeControlPort::Report(
 {
     // A behavior may ask every frame; say it once.
     if (!reported_.emplace(behavior, scene).second) return;
-    std::fprintf(stdout, "[script error] %s: World.LoadScene(\"%s\"): %s\n",
-        behavior.c_str(), scene.c_str(), problem.c_str());
-    std::fflush(stdout);
+    WarnPlay("script error", "Runtime.Script.SceneUnavailable",
+        behavior + ": World.LoadScene(\"" + scene + "\"): " + problem, behavior);
 }
 
 Scripting::ScriptHostOperationResult RuntimeControlPort::LoadScene(
@@ -603,8 +612,7 @@ bool RuntimeNamedActionTarget::InvokeNamedAction(std::string_view behaviorModule
             error != diagnostic.metadata.end() && !error->second.empty())
             line += " (" + error->second + ")";
     }
-    std::fprintf(stdout, "[script error] %s\n", line.c_str());
-    std::fflush(stdout);
+    WarnPlay("script error", "Runtime.Script.BehaviorFailed", line, std::string(behaviorModuleId));
     return true;
 }
 
@@ -804,15 +812,23 @@ std::optional<RuntimePlayError> RuntimeScriptSession::StartBehavior(const std::s
     const RuntimeEntityDefinition& entity, const Play::RuntimeScriptBehavior& behavior)
 {
     const auto key = std::make_pair(entity.entityId, behavior.behaviorModuleId);
+    // A behavior that cannot start is left off its object and said once;
+    // the object and every other behavior still play.
+    const auto leaveOut = [&](std::string code, const std::string& why)
+    {
+        const auto object = entity.name.empty() ? entity.entityId : entity.name;
+        WarnPlay("script error", std::move(code), BehaviorClassName(behavior.behaviorModuleId) +
+            " on " + object + " did not start, so the object plays without it: " + why,
+            behavior.behaviorModuleId);
+        return std::optional<RuntimePlayError>{};
+    };
     if (instances.contains(key))
-        return RuntimePlayError{"Runtime.Script.InstanceIdentityDuplicate",
-            "Script instance identity must be unique by entity and behavior type.",
-            "ScriptLifecycleFailure"};
+        return leaveOut("Runtime.Script.InstanceIdentityDuplicate",
+            "the object has this behavior twice.");
     const auto module = behaviorModules_.find(behavior.behaviorModuleId);
     if (module == behaviorModules_.end() && !behavior.legacyCSharpTypeIdentity)
-        return RuntimePlayError{"Runtime.Script.ModuleCatalogMismatch",
-            "Scene attachment has no canonical behavior module descriptor.",
-            "ScriptLifecycleFailure"};
+        return leaveOut("Runtime.Script.ModuleCatalogMismatch",
+            "its script was not in the game that was built. Save the script and press Play again.");
     Scripting::ScriptInstanceCreateResult created;
     if (behavior.legacyCSharpTypeIdentity)
     {
@@ -847,10 +863,8 @@ std::optional<RuntimePlayError> RuntimeScriptSession::StartBehavior(const std::s
         created = backend_->CreateInstance(create);
     }
     if (!created.Succeeded())
-        return RuntimePlayError{"Runtime.Script.InstanceCreateFailed",
-            DescribeHostFailure(
-                "Script behavior instance could not be created.", created),
-            "ScriptLifecycleFailure"};
+        return leaveOut("Runtime.Script.InstanceCreateFailed",
+            DescribeHostFailure("the script could not make it.", created));
     const auto started = lifecycle.StartInstance(created.instance);
     // A behavior whose OnStart throws is reported and still updates, as a
     // mistake in OnUpdate is: the rest of the game should not pay for it.
@@ -858,10 +872,7 @@ std::optional<RuntimePlayError> RuntimeScriptSession::StartBehavior(const std::s
     {
         const auto line = DescribeHostFailure(behavior.behaviorModuleId + " OnStart failed.", started);
         if (reportedErrors_.insert(line).second)
-        {
-            std::fprintf(stdout, "[script error] %s\n", line.c_str());
-            std::fflush(stdout);
-        }
+            WarnPlay("script error", "Runtime.Script.BehaviorFailed", line, behavior.behaviorModuleId);
     }
     instances.emplace(key, created.instance);
     instanceEntity_.emplace(created.instance.value, index);
@@ -897,12 +908,11 @@ bool RuntimeScriptSession::Update(double fixedDelta)
     {
         RetireRemovedEntities();
         const auto count = world_->EntityCount();
+        // A copy whose behavior cannot start plays without it, as a scene
+        // object does.
         for (auto index = startedEntities_; index < count; ++index)
             if (auto error = StartEntity(index))
-            {
-                std::fprintf(stderr, "[script] %s: %s\n", error->code.c_str(), error->message.c_str());
-                return false;
-            }
+                WarnPlay("script error", error->code, error->message);
         startedEntities_ = std::max(startedEntities_, count);
 
         // keep the instance in its old place when it comes back
@@ -942,8 +952,7 @@ void RuntimeScriptSession::ReportScriptErrors(const Scripting::ScriptHostOperati
         // would otherwise bury the rest of the log.
         constexpr std::size_t MaximumKinds = 200;
         if (reportedErrors_.size() >= MaximumKinds || !reportedErrors_.insert(line).second) continue;
-        std::fprintf(stdout, "[script error] %s\n", line.c_str());
-        std::fflush(stdout);
+        WarnPlay("script error", "Runtime.Script.BehaviorFailed", line, who);
     }
 }
 
@@ -954,10 +963,12 @@ std::size_t RuntimeScriptSession::InstanceCount() const
 
 std::optional<RuntimePlayError> RuntimeScriptSession::Stop()
 {
+    // An OnDestroy that throws is said; the others still run, and the game
+    // ends as it would have.
     for (auto iterator = instances.rbegin(); iterator != instances.rend(); ++iterator)
         if (!lifecycle.DestroyInstance(iterator->second).Succeeded())
-            return RuntimePlayError{"Runtime.Script.DestroyFailed",
-                "Script OnDestroy failed.", "ScriptLifecycleFailure"};
+            WarnPlay("script error", "Runtime.Script.DestroyFailed",
+                BehaviorClassName(iterator->first.second) + " OnDestroy failed.", iterator->first.second);
     instances.clear();
     updateOrder.clear();
     activeUpdates_.clear();
