@@ -28,6 +28,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Kit/KitItems.cpp
         Private/SagaEditor/Kit/SagaAssets.cpp
         Private/SagaEditor/Kit/PartPicture.cpp
+        Private/SagaEditor/Kit/KitLibrary.cpp
         Private/SagaEditor/Kit/Toolbox.cpp
         Private/SagaEditor/InspectorEditing/ComponentEditorRegistry.cpp
         Private/SagaEditor/InspectorEditing/InspectorBinder.cpp
@@ -116,6 +117,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Kit/KitItems.h
         Public/SagaEditor/Kit/SagaAssets.h
         Public/SagaEditor/Kit/PartPicture.h
+        Public/SagaEditor/Kit/KitLibrary.h
         Public/SagaEditor/Kit/Toolbox.h
         Public/SagaEditor/SceneEditing/SceneObjectPresets.h
         Public/SagaEditor/SceneEditing/SceneEditor.h
@@ -185,6 +187,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/NewBehaviorTests.cpp
         Tests/SagaAssetsTests.cpp
         Tests/PartPictureTests.cpp
+        Tests/KitLibraryTests.cpp
         Tests/ToolboxTests.cpp
         Tests/ScriptAnalysisCoordinatorTests.cpp
         Tests/ScriptProjectionSessionTests.cpp

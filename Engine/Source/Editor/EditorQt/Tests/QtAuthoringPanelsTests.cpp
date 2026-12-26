@@ -4093,7 +4093,8 @@ TEST(QtAuthoringPanelsTests, TheKitsLibraryShowsShelvesFavoritesFiltersAndWhatFi
     category->setCurrentIndex(pickups);
     EXPECT_EQ(headings(), QStringList{QStringLiteral("Pickups")});
     EXPECT_EQ(named("Coin").size(), 1);
-    EXPECT_EQ(cards->count(), 2);
+    EXPECT_EQ(named("Big Star").size(), 1);
+    EXPECT_TRUE(named("Lava").isEmpty()) << "a hazard is on its own shelf";
 
     // Everything, one shelf for each category, then only parts that run C#.
     ShowWholeLibrary(widget);
@@ -4680,4 +4681,72 @@ TEST(QtAuthoringPanelsTests, LocalSessionFollowsTheServerItsPlayersAndWhatEachOb
     EXPECT_TRUE(eventsNote->text().contains(QStringLiteral("Player 1 saved no recording.")))
         << "a missing recording is named";
     panel->OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, KitTemplatesBuildAWholeGameAndAddTheControlsItReads)
+{
+    (void)Application();
+    Fixture fixture;
+    const auto controlled = fixture.root / "Controlled";
+    Write(controlled / "Project.sagaproj", "{}\n");
+    Write(controlled / "Scene.sagascene", R"({"schemaVersion":1,"sceneId":"main","entities":[]})");
+    Write(controlled / "Input/Input.saga.json",
+        R"({"actions":[{"actionId":"Interact","bindings":[{"control":"E","device":"Keyboard","displayName":"Keyboard E"}],"displayName":"Interact","runtimeRole":"Gameplay"}],"inputMapId":"controlled.input","schemaVersion":1})");
+    fs::create_directories(controlled / "Scripts");
+    auto client = std::make_shared<FakeClient>();
+    client->result = fixture.client->result;
+    client->result.project.projectRoot = controlled;
+    client->result.project.manifestPath = controlled / "Project.sagaproj";
+    client->result.project.sources = {
+        {"scene", "main", "scene", "Scene.sagascene", controlled / "Scene.sagascene"},
+        {"inputMap", "input", "input-map", "Input/Input.saga.json", controlled / "Input/Input.saga.json"},
+        {"scriptFolder", "scripts", "csharp", "Scripts", controlled / "Scripts"}};
+    SagaEditor::EditorDocumentWorkspace workspace{client};
+    ASSERT_TRUE(workspace.OpenProject(controlled));
+
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::KitPanel kit;
+    kit.SetDocumentWorkspace(&workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.SetBackpackFolder(fixture.root / "Backpack");
+    kit.SetSagaAssetsFolder(fs::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor" / "SagaAssets");
+    kit.OnInit();
+    auto* cards = kit.Widget()->findChild<QListWidget*>("SagaKitCards");
+    auto* category = kit.Widget()->findChild<QComboBox*>("SagaKitCategory");
+    ASSERT_TRUE(cards && category);
+
+    // Whole games start the first page, and have a shelf of their own.
+    ASSERT_GT(cards->count(), 1);
+    EXPECT_EQ(cards->item(0)->text().toUpper(), QStringLiteral("START FROM A WHOLE GAME"));
+    const int templates = category->findData(QStringLiteral("templates"));
+    ASSERT_GE(templates, 0);
+    category->setCurrentIndex(templates);
+    const auto obby = cards->findItems(QStringLiteral("Obstacle Course"), Qt::MatchExactly);
+    ASSERT_EQ(obby.size(), 1);
+    EXPECT_FALSE(obby.front()->icon().isNull());
+
+    // One double-click: the whole course, its C# and its controls.
+    auto* scene = workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    Q_EMIT cards->itemActivated(obby.front());
+    ASSERT_GT(scene->Entities().size(), 15u);
+    const auto* player = scene->FindEntity("player");
+    ASSERT_NE(player, nullptr);
+    ASSERT_TRUE(player->parentEntityId.has_value());
+    EXPECT_EQ(scene->FindEntity(*player->parentEntityId)->name, "Obstacle Course");
+    for (const char* file : {"JumpingPlayer.cs", "SpinningBar.cs", "FallingPlatform.cs", "GoalFlag.cs", "LavaFloor.cs"})
+        EXPECT_TRUE(std::any_of(workspace.Scripts().begin(), workspace.Scripts().end(), [file](const auto& script)
+            { return script->Snapshot().canonicalSourcePath.filename() == file; })) << file;
+    const auto& map = workspace.InputMaps().front()->Text();
+    EXPECT_NE(map.find("\"Move\""), std::string::npos);
+    EXPECT_NE(map.find("\"Jump\""), std::string::npos);
+    EXPECT_NE(map.find("\"Restart\""), std::string::npos);
+    EXPECT_NE(map.find("\"Interact\""), std::string::npos) << "the project's own controls stay";
+
+    // Undo takes the whole course away in one step.
+    journal.Undo();
+    EXPECT_TRUE(scene->Entities().empty());
+    kit.OnShutdown();
 }

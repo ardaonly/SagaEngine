@@ -54,6 +54,9 @@ struct KitItem
     std::vector<KitObject> objects;
     std::vector<KitScript> scripts;
     bool steeredWithMove = false; ///< Reads the project's "Move" action.
+    /// Other controls it reads: "Jump", "Look", "Use" or "Restart". Adding
+    /// it puts the ones the project lacks into its controls file.
+    std::vector<std::string> controls;
     std::filesystem::path folder; ///< The .sagaitem folder of a saved part.
     /// The Saga Assets model it wears in a 3D scene ("saga.coin"); empty:
     /// its own shape. A 2D scene keeps the shape.
@@ -63,6 +66,13 @@ struct KitItem
     std::array<float, 3> cardTint{1, 1, 1};
     /// The card picture a saved part keeps (thumbnail.png), if it has one.
     std::filesystem::path picture;
+    /// Where the Library shelves it: a ToolboxCategory id and one of its
+    /// subcategories. Empty: the Library decides by what the part is.
+    std::string category;
+    std::string subcategory;
+    std::string keywords; ///< Words a search finds it by, besides its name.
+    bool fits2D = true;   ///< Works in a 2D scene.
+    bool fits3D = true;   ///< Works in a 3D scene.
 };
 
 /// The Saga section: game pieces with their behavior first, then plain objects.

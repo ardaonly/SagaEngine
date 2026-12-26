@@ -97,6 +97,7 @@ TEST(KitPlacementTests, APartWithoutItsBehaviorKeepsOnlyItsLook)
         const auto plain = SagaEditor::KitItemWithoutBehavior(part);
         EXPECT_TRUE(plain.scripts.empty()) << part.key;
         EXPECT_FALSE(plain.steeredWithMove) << part.key;
+        EXPECT_TRUE(plain.controls.empty()) << part.key;
         ASSERT_EQ(plain.objects.size(), part.objects.size());
         for (const auto& object : plain.objects)
         {
@@ -106,7 +107,7 @@ TEST(KitPlacementTests, APartWithoutItsBehaviorKeepsOnlyItsLook)
                 EXPECT_NE(component.value("type", std::string{}), "BehaviorAttachment") << part.key;
                 shape = shape || component.value("type", std::string{}) == "MeshRenderer";
             }
-            if (part.key != "saga/object.camera" && part.key != "saga/object.light")
+            if (part.objects.front().componentsJson.find("MeshRenderer") != std::string::npos)
                 EXPECT_TRUE(shape) << part.key << " keeps its shape";
         }
     }

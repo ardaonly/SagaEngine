@@ -38,6 +38,14 @@ struct GameplayPiece
 /// action or the text is not an input map.
 [[nodiscard]] std::optional<std::string> InputMapWithMoveAction(std::string_view inputMapJson);
 
+/// The input map text with the actions in `actionIds` it lacks: "Move"
+/// (as above), "Jump" (Space, a gamepad's bottom button), "Look" (the
+/// mouse), "Use" (E) and "Restart" (R). Other ids are skipped. `added`
+/// gets the ids that were added. Nothing when none was added.
+[[nodiscard]] std::optional<std::string> InputMapWithActions(std::string_view inputMapJson,
+                                                             const std::vector<std::string>& actionIds,
+                                                             std::vector<std::string>* added = nullptr);
+
 /// The keys that play the game, for the status bar while it runs: the keys
 /// of the Move action ("W", "A", "S", "D") and what they do ("or arrow keys
 /// to move"). Without a Move action, the first action that has keys.

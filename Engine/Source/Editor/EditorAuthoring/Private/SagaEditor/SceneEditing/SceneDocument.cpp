@@ -701,18 +701,25 @@ bool SceneDocument::SetTransform(std::string_view entityId,
 
 namespace
 {
-/// Tiles need scene schema 2, which only adds component types to schema 1.
-/// A scene made before tiles moves up when it first gets a tilemap, so a
-/// 2D scene from any project can take them.
+/// Tiles, colliders, physics bodies, trigger zones, lamps and event
+/// bindings need scene schema 2, which only adds component types to schema
+/// 1. A scene made before them moves up when it first gets one, so a scene
+/// from any project can take them.
 void RaiseSchemaForTiles(Json& next, const Json& components)
 {
     if (next.value("schemaVersion", 1) != 1) return;
+    static constexpr std::string_view kSchemaTwoTypes[] = {"Tilemap", "Collider", "RigidBody", "TriggerVolume",
+        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding"};
     for (const auto& component : components)
-        if (component.is_object() && component.value("type", std::string{}) == "Tilemap")
+    {
+        if (!component.is_object()) continue;
+        const auto type = component.value("type", std::string{});
+        if (std::find(std::begin(kSchemaTwoTypes), std::end(kSchemaTwoTypes), type) != std::end(kSchemaTwoTypes))
         {
             next["schemaVersion"] = 2;
             return;
         }
+    }
 }
 
 template<class Edit>
@@ -883,7 +890,14 @@ std::optional<std::string> SceneDocument::CreateEntityTree(
     // Resolve the entire tree before touching the scene. ReplaceText owns validation,
     // history and recovery. Notify observers only after the new IDs are indexed.
     const auto prefix = impl_->entities.size();
-    if (!impl_->AppendTree(tree) || !PublishReadModel(prefix)) return std::nullopt;
+    const auto schema = impl_->root.value("schemaVersion", 1);
+    for (const auto& item : tree) RaiseSchemaForTiles(impl_->root, item["components"]);
+    if (!impl_->AppendTree(tree))
+    {
+        impl_->root["schemaVersion"] = schema;
+        return std::nullopt;
+    }
+    if (!PublishReadModel(prefix)) return std::nullopt;
     return ids.front();
 }
 

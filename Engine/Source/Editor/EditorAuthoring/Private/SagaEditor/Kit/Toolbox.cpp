@@ -90,16 +90,20 @@ struct HomeShelf
 const std::vector<HomeShelf>& HomeShelves()
 {
     static const std::vector<HomeShelf> shelves{
+        {"templates", "Start from a whole game", {}, "templates"},
         {"start", "Start a game",
-         {"saga/player", "saga/object.plane", "saga/object.light", "saga/object.camera", "saga/checkpoint",
-          "saga/goal"}},
+         {"saga/player", "saga/jumping-player", "saga/baseplate", "saga/object.light", "saga/object.camera",
+          "saga/spawn-point", "saga/checkpoint", "saga/goal", "saga/restart-key"}},
         {"obstacles", "Build an obstacle course",
-         {"saga/jump-pad", "saga/speed-pad", "saga/moving-platform", "saga/lava", "saga/spinning-cube",
-          "saga/floating-cube", "saga/chaser", "asset/kaykit.Primitive_Slope", "asset/kaykit.Primitive_Stairs",
-          "asset/saga.island", "asset/saga.spring", "asset/kenney.saw_rest", "asset/kenney.bridge"}},
+         {"saga/jump-pad", "saga/moving-platform", "saga/falling-platform", "saga/blinking-platform", "saga/lava",
+          "saga/spinning-bar", "saga/spike-trap", "saga/laser-gate", "saga/crusher", "saga/conveyor-belt",
+          "saga/fall-zone", "asset/kaykit.Primitive_Slope", "asset/kaykit.Primitive_Stairs"}},
         {"collect", "Things to collect",
-         {"saga/coin", "asset/saga.coin", "asset/saga.star", "asset/saga.heart", "asset/saga.key",
-          "asset/kenney.gem_blue", "asset/saga.cell", "asset/mix.trophy", "asset/mix.crown", "asset/saga.chest"}},
+         {"saga/coin", "saga/big-star", "saga/extra-life", "saga/key", "saga/treasure-chest", "saga/speed-boost",
+          "saga/shield", "saga/mystery-gift", "saga/respawning-coin", "saga/extra-time"}},
+        {"rules", "Rules and puzzles",
+         {"saga/round-timer", "saga/coin-goal", "saga/lives", "saga/switch", "saga/pressure-plate",
+          "saga/switch-door", "saga/locked-door", "saga/coin-gate", "saga/teleporter", "saga/teleport-exit"}},
         {"dress", "Dress up the scene",
          {"asset/saga.tree", "asset/saga.palm", "asset/mix.shrub", "asset/mix.rocks", "asset/saga.lamp",
           "asset/saga.seat", "asset/saga.lighthouse", "asset/saga.cafe", "asset/kaykit.Barrel_A",
@@ -250,7 +254,14 @@ std::vector<ToolboxEntry> BuildToolboxEntries(const std::vector<KitItem>& parts,
             entry.kind = part.scripts.empty() ? ToolboxKind::Object : ToolboxKind::Piece;
             entry.category = place ? place->category : (part.scripts.empty() ? "basics" : "gameplay");
             entry.subcategory = place ? place->subcategory : "";
-            entry.keywords = Words(PartWords(id));
+            if (!part.category.empty())
+            {
+                entry.category = part.category;
+                entry.subcategory = part.subcategory;
+            }
+            entry.keywords = Words(PartWords(id) + " " + part.keywords);
+            entry.fits2D = part.fits2D;
+            entry.fits3D = part.fits3D;
             if (part.section == KitSection::Packages) entry.source = "Package";
         }
         entry.order = entries.size();

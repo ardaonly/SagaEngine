@@ -513,6 +513,18 @@ KitItem KitItemInScene(EditorDocumentWorkspace& workspace, const KitItem& part, 
         }
     }
     if (!dressed) return part;
+    // A collider takes the model's size, standing on its base like the model.
+    if (!item->models.empty())
+    {
+        const auto& size = item->models.front().dimensions;
+        if (size[0] > 0 && size[1] > 0 && size[2] > 0)
+            for (auto& component : components)
+                if (component.is_object() && component.value("type", std::string{}) == "Collider")
+                {
+                    component["size"] = {size[0], size[1], size[2]};
+                    component["center"] = {0, size[1] / 2, 0};
+                }
+    }
     KitItem dressedPart = part;
     dressedPart.objects.front().componentsJson = components.dump();
     return dressedPart;

@@ -34,6 +34,26 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   model's look or the part's behavior instead; right-click a card for the
   same with the selected object, or to add a part without its behavior. A
   double-click puts the part where the scene view looks.
+- About forty more ready-made parts in the Kit's Library, each with C# you
+  can change: Jumping, First Person and Side-Scroller players; Big Star,
+  Extra Life, Key, Speed Boost, Shield, Extra Time, Mystery Gift,
+  Respawning Coin and Treasure Chest; Locked Door, Switch, Pressure Plate,
+  Switch Door, Coin Gate, Teleporter and Elevator; Spike Trap, Spinning Bar,
+  Patrolling Enemy, Laser Gate, Crusher and Fall Zone; Falling, Blinking and
+  Orbiting platforms and a Conveyor Belt; Spawn Point and Finish Line;
+  Round Timer, Coin Goal, Lives and Restart Key; Day and Night and a
+  Flickering Lamp; a solid Baseplate and Solid Block. They work together
+  through shared values: a Key opens a Locked Door, a Shield keeps every
+  danger off, a Round Timer counts down what Extra Time adds.
+- Six whole games to start from under **Templates**: Obstacle Course, Coin
+  Collector, Survival Arena, Race Track, Side-Scrolling Level and First
+  Person Maze. Each arrives as one object holding its parts, so it moves and
+  undoes as one, and brings the C# it runs.
+- Parts add the controls they read to the project: Space to jump, the mouse
+  to look around, R to start again, beside W A S D.
+- A scene takes colliders, physics bodies, trigger zones and lamps however
+  old it is: it moves up to the scene format that has them when one is
+  first added, as it already did for tiles.
 - Several scenes in one project. **+ Scene** above your objects (or File >
   New 2D Scene / New 3D Scene) names and adds a scene and opens it, and the
   scene picker beside it switches between them. Play starts in the scene you

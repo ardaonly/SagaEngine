@@ -4,6 +4,8 @@
 
 #include "SagaEditor/Kit/KitItems.h"
 
+#include "SagaEditor/Kit/KitLibrary.h"
+
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/SceneEditing/GameplayPieces.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
@@ -186,6 +188,8 @@ std::vector<KitItem> SagaKitItems()
         item.objects.push_back({preset.displayName, preset.componentsJson, std::nullopt});
         items.push_back(std::move(item));
     }
+    for (const auto* list : {&KitLibraryParts(), &KitTemplates()})
+        items.insert(items.end(), list->begin(), list->end());
     return items;
 }
 
@@ -303,6 +307,43 @@ std::string MoveKitObject(const std::string& componentsJson, const KitPlacementA
     return components.dump();
 }
 
+namespace
+{
+/// Adds the controls `item` reads to the project's controls file, and says
+/// which keys were added: " W A S D and the arrow keys were added to the
+/// project's controls." Empty when nothing was needed.
+std::string ControlsNote(EditorDocumentWorkspace& workspace, const KitItem& item, bool sayWhenMissing = true)
+{
+    std::vector<std::string> wanted;
+    if (item.steeredWithMove) wanted.push_back("Move");
+    wanted.insert(wanted.end(), item.controls.begin(), item.controls.end());
+    if (wanted.empty()) return {};
+    const auto& maps = workspace.InputMaps();
+    if (maps.empty())
+        return sayWhenMissing ? " This project has no controls file yet, so it can't be steered." : "";
+    std::vector<std::string> added;
+    const auto updated = InputMapWithActions(maps.front()->Text(), wanted, &added);
+    if (!updated || !maps.front()->ReplaceText(*updated)) return {};
+    std::vector<std::string> phrases;
+    for (const auto& id : added)
+    {
+        if (id == "Move") phrases.push_back(added.size() == 1 ? "W A S D and the arrow keys" : "W A S D and the arrow keys to move");
+        else if (id == "Jump") phrases.push_back("Space to jump");
+        else if (id == "Look") phrases.push_back("the mouse to look around");
+        else if (id == "Use") phrases.push_back("E to use");
+        else if (id == "Restart") phrases.push_back("R to start again");
+    }
+    std::string list;
+    for (std::size_t index = 0; index < phrases.size(); ++index)
+    {
+        if (index > 0) list += index + 1 == phrases.size() ? " and " : ", ";
+        list += phrases[index];
+    }
+    return " " + list + (phrases.size() == 1 && added.front() != "Move" ? " was" : " were") +
+           " added to the project's controls.";
+}
+} // namespace
+
 KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                           const KitItem& item, std::optional<std::string> parent,
                           std::optional<KitPlacementAt> at)
@@ -341,17 +382,7 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
     }
     placement.note = item.description.empty() ? item.displayName + " added."
                                               : item.displayName + ": " + item.description;
-    if (item.steeredWithMove)
-    {
-        const auto& maps = workspace.InputMaps();
-        if (maps.empty())
-            placement.note += " This project has no controls file yet, so it can't be steered.";
-        else if (const auto withMove = InputMapWithMoveAction(maps.front()->Text()))
-        {
-            if (maps.front()->ReplaceText(*withMove))
-                placement.note += " W A S D and the arrow keys were added to the project's controls.";
-        }
-    }
+    placement.note += ControlsNote(workspace, item);
     return placement;
 }
 
@@ -446,14 +477,7 @@ KitPlacement GiveKitItemTo(EditorDocumentWorkspace& workspace, UndoRedoStack& jo
     result.entityId = entityId;
     result.note = name + " now does what " + item.displayName + " does" +
         (item.tagline.empty() ? std::string(".") : ": " + item.tagline + ".") + " It keeps its look.";
-    if (item.steeredWithMove)
-    {
-        const auto& maps = workspace.InputMaps();
-        if (!maps.empty())
-            if (const auto withMove = InputMapWithMoveAction(maps.front()->Text()))
-                if (maps.front()->ReplaceText(*withMove))
-                    result.note += " W A S D and the arrow keys were added to the project's controls.";
-    }
+    result.note += ControlsNote(workspace, item, false);
     return result;
 }
 
@@ -462,6 +486,7 @@ KitItem KitItemWithoutBehavior(const KitItem& item)
     KitItem plain = item;
     plain.scripts.clear();
     plain.steeredWithMove = false;
+    plain.controls.clear();
     for (auto& object : plain.objects)
     {
         Json components;

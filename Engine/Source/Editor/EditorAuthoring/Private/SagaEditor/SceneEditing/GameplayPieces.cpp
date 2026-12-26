@@ -560,7 +560,9 @@ const GameplayPiece* FindGameplayPiece(std::string_view id)
     return found == pieces.end() ? nullptr : &*found;
 }
 
-std::optional<std::string> InputMapWithMoveAction(std::string_view inputMapJson)
+std::optional<std::string> InputMapWithActions(std::string_view inputMapJson,
+                                               const std::vector<std::string>& actionIds,
+                                               std::vector<std::string>* added)
 {
     nlohmann::json map;
     try { map = nlohmann::json::parse(inputMapJson); }
@@ -569,37 +571,80 @@ std::optional<std::string> InputMapWithMoveAction(std::string_view inputMapJson)
         return std::nullopt;
     // Keys another action already uses stay with it: one key, one action.
     std::set<std::pair<std::string, std::string>> taken;
+    std::set<std::string> present;
     for (const auto& action : map["actions"])
     {
         if (!action.is_object()) continue;
-        if (action.value("actionId", std::string{}) == "Move") return std::nullopt;
+        present.insert(action.value("actionId", std::string{}));
         if (action.contains("context") || !action.contains("bindings") || !action["bindings"].is_array())
             continue;
         for (const auto& binding : action["bindings"])
             if (binding.is_object())
                 taken.emplace(binding.value("device", std::string{}), binding.value("control", std::string{}));
     }
-    auto bindings = nlohmann::json::array();
-    const auto key = [&](const char* control, const char* direction)
+    bool changed = false;
+    for (const auto& id : actionIds)
     {
-        if (taken.contains({"Keyboard", control})) return;
-        bindings.push_back({{"control", control}, {"device", "Keyboard"},
-            {"displayName", std::string("Keyboard ") + control}, {"direction", direction}});
-    };
-    key("W", "PositiveY"); key("S", "NegativeY"); key("A", "NegativeX"); key("D", "PositiveX");
-    key("Up", "PositiveY"); key("Down", "NegativeY"); key("Left", "NegativeX"); key("Right", "PositiveX");
-    if (!taken.contains({"Gamepad", "LeftStick"}))
-        bindings.push_back({{"control", "LeftStick"}, {"device", "Gamepad"}, {"displayName", "Gamepad LeftStick"},
-            {"processor", {{"deadZone", 0.16}, {"saturation", 0.96}, {"exponent", 1.25}}}});
-    if (bindings.empty()) return std::nullopt;
-    map["actions"].push_back({
-        {"actionId", "Move"},
-        {"valueType", "Axis2D"},
-        {"bindings", std::move(bindings)},
-        {"displayName", "Move"},
-        {"runtimeRole", "Gameplay"},
-    });
+        if (present.contains(id)) continue;
+        auto bindings = nlohmann::json::array();
+        const auto bind = [&](const char* device, const char* control, const char* direction = nullptr)
+        {
+            if (taken.contains({device, control})) return;
+            nlohmann::json binding{{"control", control}, {"device", device},
+                                   {"displayName", std::string(device) + " " + control}};
+            if (direction) binding["direction"] = direction;
+            bindings.push_back(std::move(binding));
+            taken.emplace(device, control);
+        };
+        nlohmann::json action{{"actionId", id}, {"displayName", id}, {"runtimeRole", "Gameplay"}};
+        if (id == "Move")
+        {
+            action["valueType"] = "Axis2D";
+            bind("Keyboard", "W", "PositiveY"); bind("Keyboard", "S", "NegativeY");
+            bind("Keyboard", "A", "NegativeX"); bind("Keyboard", "D", "PositiveX");
+            bind("Keyboard", "Up", "PositiveY"); bind("Keyboard", "Down", "NegativeY");
+            bind("Keyboard", "Left", "NegativeX"); bind("Keyboard", "Right", "PositiveX");
+            if (!taken.contains({"Gamepad", "LeftStick"}))
+            {
+                bindings.push_back({{"control", "LeftStick"}, {"device", "Gamepad"}, {"displayName", "Gamepad LeftStick"},
+                    {"processor", {{"deadZone", 0.16}, {"saturation", 0.96}, {"exponent", 1.25}}}});
+                taken.emplace("Gamepad", "LeftStick");
+            }
+        }
+        else if (id == "Jump")
+        {
+            bind("Keyboard", "Space");
+            bind("Gamepad", "South");
+        }
+        else if (id == "Look")
+        {
+            action["valueType"] = "Axis2D";
+            bind("Mouse", "Motion");
+        }
+        else if (id == "Use")
+        {
+            bind("Keyboard", "E");
+            bind("Gamepad", "West");
+        }
+        else if (id == "Restart")
+        {
+            bind("Keyboard", "R");
+            bind("Gamepad", "Select");
+        }
+        else continue;
+        if (bindings.empty()) continue;
+        action["bindings"] = std::move(bindings);
+        map["actions"].push_back(std::move(action));
+        if (added) added->push_back(id);
+        changed = true;
+    }
+    if (!changed) return std::nullopt;
     return map.dump(2) + "\n";
+}
+
+std::optional<std::string> InputMapWithMoveAction(std::string_view inputMapJson)
+{
+    return InputMapWithActions(inputMapJson, {"Move"});
 }
 
 PlayControlsHint PlayControlsFromInputMap(std::string_view inputMapJson)
