@@ -574,6 +574,16 @@ function(saga_create_engine_targets)
     set_target_properties(SagaStandaloneBuild PROPERTIES
         FOLDER "Programs/SagaStandaloneBuild")
 
+    # Saga Check: builds a project as Play does and plays it headless for a
+    # moment, listing what stops Play and what the game leaves out.
+    saga_get_registered_sources(SagaCheck SAGA_CHECK_SOURCES)
+    add_executable(SagaCheck ${SAGA_CHECK_SOURCES})
+    saga_apply_compiler_flags(SagaCheck)
+    saga_link_thirdparty(SagaCheck)
+    target_link_libraries(SagaCheck PRIVATE SagaEditorLib)
+    set_target_properties(SagaCheck PROPERTIES
+        FOLDER "Programs/SagaCheck")
+
     # --- EditorLab Development Library ---------------------------------------
     # Shared by the standalone EditorLab executable and optional dev bridges.
     add_library(SagaEditorLabLib STATIC)

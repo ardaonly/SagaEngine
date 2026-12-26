@@ -21,6 +21,7 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
 #include "SagaEditor/Preferences/EditorPreferences.h"
+#include "SagaEditor/Play/PlayCheck.h"
 #include "SagaEditor/Play/PlayProblemReport.h"
 #include "SagaEditor/Play/NetworkCost.h"
 #include "SagaEditor/Play/RuntimeProcessController.h"
@@ -339,6 +340,8 @@ bool EditorShell::Init(EditorHost&                    host,
         }});
     host.GetCommandRegistry().Register({"saga.command.file.export_game", "Export Game", "File",
         [this] { StartGameExport(); }});
+    host.GetCommandRegistry().Register({"saga.command.world.check", "Check Game", "World",
+        [this] { StartGameCheck(); }});
     host.GetCommandRegistry().Register({"saga.command.file.open_project", "Open Project", "File",
         [this]
         {
@@ -445,6 +448,11 @@ bool EditorShell::Init(EditorHost&                    host,
                     return;
                 if (m_runtimeProcessController)
                     m_runtimeProcessController->Shutdown();
+                if (m_gameCheck)
+                {
+                    m_gameCheck->Shutdown();
+                    m_gameCheck.reset();
+                }
                 returnHome();
             }});
     }
@@ -564,6 +572,11 @@ void EditorShell::Shutdown()
     {
         m_runtimeProcessController->Shutdown();
         m_runtimeProcessController.reset();
+    }
+    if (m_gameCheck)
+    {
+        m_gameCheck->Shutdown();
+        m_gameCheck.reset();
     }
     if (m_host && m_window)
     {
@@ -1179,6 +1192,7 @@ void EditorShell::SyncWorkflowCommandState()
     }
     const bool exporting = m_gameExport.valid();
     if (exporting) FinishGameExport();
+    if (m_gameCheck) PollGameCheck();
     const bool playTransition =
         runtimeState == RuntimePlayState::Preparing ||
         runtimeState == RuntimePlayState::Starting ||
@@ -1199,9 +1213,12 @@ void EditorShell::SyncWorkflowCommandState()
     setEnabled("saga.command.edit.undo", m_host->GetUndoRedoStack().CanUndo());
     setEnabled("saga.command.edit.redo", m_host->GetUndoRedoStack().CanRedo());
     // Play is also the Stop button while the game runs.
-    setEnabled("saga.command.world.play", projectOpen &&
+    setEnabled("saga.command.world.play", projectOpen && !m_gameCheck &&
         (playActive ? runtimeState != RuntimePlayState::Stopping
                     : m_host->GetProjectReadinessSession().CanPlayOrBuild()));
+    // A check builds into the same folders as Play, so one waits for the other.
+    setEnabled("saga.command.world.check", projectOpen && !playActive && !m_gameCheck &&
+        m_host->GetProjectReadinessSession().CanPlayOrBuild());
     m_window->SetPlayActive(playActive);
     if (const auto* viewport = dynamic_cast<const WorldViewportPanel*>(
             FindPanel("saga.panel.viewport")))
@@ -1360,6 +1377,80 @@ void EditorShell::NewScene(SceneDimension dimension)
     if (auto* panel = dynamic_cast<PackagesPanel*>(FindPanel("saga.panel.packages")))
         panel->OpenOrRefresh();
     m_window->SetStatusMessage("Added " + *name + ". Play starts the scene you have open.");
+}
+
+void EditorShell::StartGameCheck()
+{
+    if (!m_host || !m_window || m_gameCheck) return;
+    auto& workspace = m_host->GetDocumentWorkspace();
+    if (!workspace.IsOpen())
+    {
+        m_window->SetStatusMessage("Open a project before checking a game.");
+        return;
+    }
+    if (m_runtimeProcessController && m_runtimeProcessController->CurrentPlayState() != RuntimePlayState::Idle &&
+        m_runtimeProcessController->CurrentPlayState() != RuntimePlayState::Completed &&
+        m_runtimeProcessController->CurrentPlayState() != RuntimePlayState::Failed)
+    {
+        m_window->SetStatusMessage("Stop the game first, then check it.");
+        return;
+    }
+    // The check plays what is on screen, like Play: unsaved edits are saved first.
+    if (!workspace.DirtyDocumentIds().empty() && !workspace.SaveAll())
+    {
+        m_window->SetStatusMessage("Could not save before checking. Open Problems to see why.");
+        return;
+    }
+    m_host->GetEditorDiagnosticsService().ClearSource(kCheckDiagnosticSource);
+    RuntimeProcessLaunchRequest request;
+    request.playSessionId = "editor-check-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    request.runtimeExecutable = m_runtimeExecutable;
+    request.headless = true;
+    request.startupTimeout = std::chrono::seconds(180);
+    request.runtimeTimeout = std::chrono::seconds(60);
+    m_gameCheck = std::make_unique<RuntimeProcessController>();
+    m_gameCheckRunningSince.reset();
+    if (!m_gameCheck->Start(workspace, request))
+    {
+        m_gameCheck.reset();
+        m_window->SetStatusMessage("Saga Check could not start the game.");
+        return;
+    }
+    m_window->SetStatusMessage("Checking your game: building it and playing it without a window...");
+    SyncWorkflowCommandState();
+}
+
+void EditorShell::PollGameCheck()
+{
+    if (!m_gameCheck || !m_window || !m_host) return;
+    const auto state = m_gameCheck->CurrentPlayState();
+    if (state == RuntimePlayState::Running)
+    {
+        // Played long enough to start every behavior and run its first frames.
+        const auto now = std::chrono::steady_clock::now();
+        if (!m_gameCheckRunningSince) m_gameCheckRunningSince = now;
+        else if (now - *m_gameCheckRunningSince >= std::chrono::milliseconds(1500)) m_gameCheck->Stop();
+        return;
+    }
+    if (state != RuntimePlayState::Completed && state != RuntimePlayState::Failed) return;
+    m_gameCheck->Shutdown();
+    auto report = DescribePlayCheck(m_gameCheck->Snapshot());
+    m_gameCheck.reset();
+    m_gameCheckRunningSince.reset();
+    for (auto& problem : report.problems) problem.source = kCheckDiagnosticSource;
+    const auto clean = report.Clean();
+    const auto count = report.problems.size();
+    m_host->GetEditorDiagnosticsService().ReplaceSource(kCheckDiagnosticSource, std::move(report.problems));
+    if (clean)
+    {
+        m_window->SetStatusMessage("Saga Check: your game plays with nothing left out.");
+        return;
+    }
+    m_window->SetStatusMessage("Saga Check found " + std::to_string(count) +
+        (count == 1 ? " thing" : " things") + " to look at. See Problems.");
+    m_window->SetPanelVisible("saga.panel.problems", true);
+    m_window->FocusPanel("saga.panel.problems");
 }
 
 void EditorShell::StartGameExport()
@@ -1894,6 +1985,7 @@ void EditorShell::BuildDefaultLayout()
     play.title = "Play";
     play.items = {
         { "Play",               "saga.command.world.play",        "F5",         false },
+        { "Check Game",         "saga.command.world.check",       "",           false },
         { "", "", "", true },
         { "Single Player",      "saga.command.world.play_single", "",           false },
         { "Server + 2 Players", "saga.command.world.play_server", "",           false },

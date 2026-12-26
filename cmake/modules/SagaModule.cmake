@@ -435,6 +435,7 @@ function(saga_register_source_modules)
         Engine/Source/Programs/SagaEditorLab/CMakeLists.txt
         Engine/Source/Programs/SagaToolchainDoctor/CMakeLists.txt
         Engine/Source/Programs/SagaStandaloneBuild/CMakeLists.txt
+        Engine/Source/Programs/SagaCheck/CMakeLists.txt
         Tools/SagaPackager/CMakeLists.txt
         Tools/SagaScript/CMakeLists.txt
     )

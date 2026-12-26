@@ -12,6 +12,7 @@
 #include "SagaEditor/Standalone/GameExport.h"
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
+#include <chrono>
 #include <memory>
 #include <filesystem>
 #include <future>
@@ -136,6 +137,9 @@ private:
     /// Lists in Problems what the running game says went wrong while it
     /// keeps playing, as it says it.
     void ReportPlayWarnings();
+    /// Saga Check: Play without a window for a moment, listed in Problems.
+    void StartGameCheck();
+    void PollGameCheck();
     /// The line under the scene while the Code Box is closed: what the
     /// selected object runs, and a button that opens it as blocks.
     void SyncBehaviorLine();
@@ -175,6 +179,9 @@ private:
     EditorNotificationSubscription       m_notificationSubscription =
         kInvalidEditorNotificationSubscription;
     std::unique_ptr<RuntimeProcessController> m_runtimeProcessController;
+    /// Set while Saga Check plays the game headless; Play waits for it.
+    std::unique_ptr<RuntimeProcessController> m_gameCheck;
+    std::optional<std::chrono::steady_clock::time_point> m_gameCheckRunningSince;
     std::unique_ptr<EditorProjectWorkflowController> m_projectWorkflowController;
     bool m_technicalDetails = false; ///< Customize Editor's Technical details.
     bool m_compositionOwnsToolbar = false; ///< A composition artifact set the toolbar.
