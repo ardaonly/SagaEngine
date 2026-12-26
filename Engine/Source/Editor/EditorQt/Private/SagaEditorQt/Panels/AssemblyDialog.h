@@ -4,11 +4,42 @@
 #include "SagaEditor/Kit/DrawingAssembly.h"
 
 #include <QDialog>
+#include <QPointF>
+#include <QRectF>
+#include <array>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <vector>
 
 namespace SagaEditor
 {
+struct PictureObject;
+struct PicturePicking;
+
+// Project once at press time. The same points drive the overlay, hit tests
+// and drag math even when the preview switches to a lower render resolution.
+struct LayerHandles
+{
+    enum class Kind { None, Move, Corner, Width, Height, Turn };
+    struct Grip
+    {
+        Kind kind = Kind::None;
+        QPointF point;
+    };
+
+    std::array<QPointF, 4> corners;
+    QPointF pivot, stem;
+    double pixelsPerUnit = 0;
+    std::vector<Grip> grips;
+
+    static std::optional<LayerHandles> Project(const PictureObject& object, const PicturePicking& camera,
+                                                const QRectF& frame);
+    Grip Hit(QPointF pixel) const;
+    SceneTransformReadModel Drag(const SceneTransformReadModel& start, Grip grip,
+                                 QPointF press, QPointF cursor, bool snap) const;
+};
+
 class AssemblyDialog final : public QDialog
 {
 public:
