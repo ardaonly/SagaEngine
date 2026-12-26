@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
+#include "SagaEngine/Math/Transform.h"
+
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -31,4 +34,29 @@ ImportStaticModel(const std::vector<std::uint8_t>& glb, std::string& problem);
 /// Static OBJ geometry only. Never open sidecars named by the input.
 [[nodiscard]] std::optional<StaticModel>
 ImportObjModel(std::string_view text, std::string& problem);
+
+struct StaticSurface
+{
+    StaticModel model;
+    std::string name;
+};
+
+struct StaticSceneNode
+{
+    std::optional<std::size_t> parent;
+    std::string name;
+    Math::Transform local;
+    std::vector<std::size_t> surfaces; ///< Indices shared by instances of the same mesh.
+};
+
+struct StaticScene
+{
+    std::vector<StaticSceneNode> nodes; ///< Parents precede children.
+    std::vector<StaticSurface> surfaces;
+};
+
+/// Read the active scene of a local GLB, validating every referenced primitive
+/// before publishing any data. The single-model catalog reader stays strict.
+[[nodiscard]] std::optional<StaticScene>
+ImportStaticScene(const std::vector<std::uint8_t>& glb, std::string& problem);
 } // namespace SagaEngine::Resources

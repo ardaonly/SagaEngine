@@ -4,9 +4,13 @@
 
 #include "SagaEngine/Resources/Formats/GltfMeshImporter.h"
 
+#include "SagaEngine/Math/PolarDecomposition.h"
+#include "SagaEngine/Resources/Formats/StaticModel.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <stdexcept>
 #include <utility>
 #include <nlohmann/json.hpp>
@@ -87,8 +91,7 @@ double UnitValue(const Json& value)
     return number;
 }
 
-void ReadStaticSurface(const Json& root, const Json& primitive,
-                       const std::vector<std::uint8_t>& bin, StaticModel& model)
+void CheckSingleModel(const Json& root)
 {
     const auto& node = root.at("nodes").at(0);
     const auto& mesh = root.at("meshes").at(0);
@@ -96,7 +99,7 @@ void ReadStaticSurface(const Json& root, const Json& primitive,
         root.at("meshes").size() != 1 || mesh.at("primitives").size() != 1 ||
         Unsigned(node.at("mesh")) != 0 || node.contains("skin") || node.contains("matrix") ||
         node.contains("rotation") || node.contains("translation") || node.contains("scale") ||
-        node.contains("children") || primitive.contains("targets") || root.contains("animations") ||
+        node.contains("children") || root.contains("animations") ||
         root.contains("extensionsRequired") || root.at("buffers").size() != 1)
         throw std::runtime_error("expected one static mesh with one primitive and baked transforms");
 
@@ -106,6 +109,13 @@ void ReadStaticSurface(const Json& root, const Json& primitive,
         if (nodes.size() != 1 || Unsigned(nodes.at(0)) != 0)
             throw std::runtime_error("the default scene must contain the model");
     }
+}
+
+void ReadStaticSurface(const Json& root, const Json& primitive,
+                       const std::vector<std::uint8_t>& bin, StaticModel& model)
+{
+    if (primitive.contains("targets"))
+        throw std::runtime_error("morph targets are unsupported");
     const auto& attributes = primitive.at("attributes");
     if (!attributes.contains("NORMAL"))
         throw std::runtime_error("the mesh needs vertex normals");
@@ -118,7 +128,7 @@ void ReadStaticSurface(const Json& root, const Json& primitive,
         material.contains("normalTexture") || material.contains("occlusionTexture") ||
         material.contains("emissiveTexture") || material.contains("extensions") ||
         (material.contains("emissiveFactor") && material.at("emissiveFactor") != Json::array({0, 0, 0})))
-        throw std::runtime_error("expected a single opaque base colour material");
+        throw std::runtime_error("expected an opaque, single-sided base colour material");
     if (!material.contains("pbrMetallicRoughness"))
         return;
     const auto& pbr = material.at("pbrMetallicRoughness");
@@ -157,13 +167,11 @@ void ReadStaticSurface(const Json& root, const Json& primitive,
     model.albedoPng.assign(bin.begin() + offset, bin.begin() + offset + size);
 }
 
-} // namespace
-
 // ─── GLB Header ────────────────────────────────────────────────────────────
 
-bool GltfMeshImporter::ParseGlbHeader(const std::vector<std::uint8_t>& bytes,
-                                      std::uint32_t& outVersion,
-                                      std::uint32_t& outTotalLength)
+bool ParseGlbHeader(const std::vector<std::uint8_t>& bytes,
+                    std::uint32_t& outVersion,
+                    std::uint32_t& outTotalLength)
 {
     if (bytes.size() < 12)
         return false;
@@ -188,9 +196,9 @@ bool GltfMeshImporter::ParseGlbHeader(const std::vector<std::uint8_t>& bytes,
 
 // ─── Extract GLB Chunks ────────────────────────────────────────────────────
 
-bool GltfMeshImporter::ExtractGlbChunks(const std::vector<std::uint8_t>& bytes,
-                                        std::vector<std::uint8_t>& outJson,
-                                        std::vector<std::uint8_t>& outBin)
+bool ExtractGlbChunks(const std::vector<std::uint8_t>& bytes,
+                      std::vector<std::uint8_t>& outJson,
+                      std::vector<std::uint8_t>& outBin)
 {
     std::uint32_t version = 0, totalLength = 0;
     if (!ParseGlbHeader(bytes, version, totalLength))
@@ -234,128 +242,333 @@ bool GltfMeshImporter::ExtractGlbChunks(const std::vector<std::uint8_t>& bytes,
 
 // ─── Parse glTF JSON ───────────────────────────────────────────────────────
 
-GltfImportResult GltfMeshImporter::ParseGltfJson(
-    const std::string&               jsonText,
-    const std::vector<std::uint8_t>& binData,
-    const std::string&               sourcePath,
-    std::uint64_t                    meshId,
-    StaticModel*                     model)
+Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
+                                const std::vector<std::uint8_t>& binData,
+                                const std::string& sourcePath, std::uint64_t meshId, StaticModel* model)
 {
-    GltfImportResult result;
+    if (Field(primitive, "mode", 4) != 4) throw std::runtime_error("expected triangles");
+    if (model)
+        ReadStaticSurface(root, primitive, binData, *model);
+    const auto& attributes = primitive.at("attributes");
+    const auto positions = ResolveAccessor(root, binData, attributes.at("POSITION"),
+                                           "VEC3", 3, Render::kMaxMeshVerticesPerLod);
+    const auto vertexCount = positions.count;
+    if (model && vertexCount > 262144)
+        throw std::runtime_error("a placed model supports up to 262144 vertices");
+    auto attribute = [&](const char* name, const char* format, unsigned components) {
+        if (!attributes.contains(name)) return Accessor{};
+        auto a = ResolveAccessor(root, binData, attributes.at(name), format, components,
+                                 Render::kMaxMeshVerticesPerLod);
+        if (a.count != vertexCount) throw std::runtime_error("attribute counts differ");
+        return a;
+    };
+    const auto normals = attribute("NORMAL", "VEC3", 3);
+    const auto tangents = attribute("TANGENT", "VEC4", 4);
+    const auto uv = attribute("TEXCOORD_0", "VEC2", 2);
+    Render::MeshAsset asset;
+    asset.meshId = meshId;
+    asset.debugName = asset.sourcePath = sourcePath;
+    asset.lodCount = 1;
+    asset.hasTangents = tangents.data != nullptr;
+    asset.isStatic = asset.castsShadows = true;
+    auto& lod = asset.lods[0];
+    lod.screenDistanceThreshold = 0.0f;
+    lod.vertexCountHint = vertexCount;
+    lod.vertices.resize(vertexCount);
+
+    Render::MeshVec3 boundsMin{}, boundsMax{};
+    for (std::uint32_t i = 0; i < vertexCount; ++i)
+    {
+        auto f = [i](const Accessor& a, unsigned axis) {
+            float value;
+            std::memcpy(&value, a.data + i * a.stride + axis * sizeof(value), sizeof(value));
+            if (!std::isfinite(value)) throw std::runtime_error("non-finite vertex");
+            return value;
+        };
+        auto& v = lod.vertices[i];
+        v.position = {f(positions, 0), f(positions, 1), f(positions, 2)};
+        if (i == 0) boundsMin = boundsMax = v.position;
+        boundsMin.x = std::min(boundsMin.x, v.position.x);
+        boundsMin.y = std::min(boundsMin.y, v.position.y);
+        boundsMin.z = std::min(boundsMin.z, v.position.z);
+        boundsMax.x = std::max(boundsMax.x, v.position.x);
+        boundsMax.y = std::max(boundsMax.y, v.position.y);
+        boundsMax.z = std::max(boundsMax.z, v.position.z);
+        if (normals.data) v.normal = {f(normals, 0), f(normals, 1), f(normals, 2)};
+        else v.normal = {0, 1, 0};
+        if (tangents.data)
+        {
+            v.tangent = {f(tangents, 0), f(tangents, 1), f(tangents, 2)};
+            v.handedness = f(tangents, 3);
+        }
+        else { v.tangent = {1, 0, 0}; v.handedness = 1; }
+        if (uv.data) v.uv0 = {f(uv, 0), f(uv, 1)};
+    }
+
+    const auto indices = primitive.contains("indices")
+        ? ResolveAccessor(root, binData, primitive.at("indices"), "SCALAR", 1,
+                          Render::kMaxMeshIndicesPerLod) : Accessor{};
+    const auto indexCount = indices.data ? indices.count : vertexCount;
+    if (model && indexCount > 1572864)
+        throw std::runtime_error("a placed model supports up to 524288 triangles");
+    if (indexCount % 3) throw std::runtime_error("incomplete triangle");
+    lod.indexCountHint = indexCount;
+    lod.indices.resize(indexCount);
+    for (std::uint32_t i = 0; i < indexCount; ++i)
+    {
+        std::uint32_t index = 0;
+        if (indices.data) std::memcpy(&index, indices.data + indices.stride * i, indices.width);
+        else index = i;
+        if (index >= vertexCount) throw std::runtime_error("index out of range");
+        lod.indices[i] = index;
+    }
+    Render::MeshSubmesh submesh;
+    submesh.indexOffset = 0;
+    submesh.indexCount  = indexCount > 0 ? indexCount : vertexCount;
+    submesh.materialId  = 0;
+    submesh.debugName   = "submesh_0";
+    lod.submeshes.push_back(std::move(submesh));
+
+    // Compute bounding box from actual vertex data.
+    {
+        asset.rootBounds.centre = {
+            (boundsMin.x + boundsMax.x) * 0.5f,
+            (boundsMin.y + boundsMax.y) * 0.5f,
+            (boundsMin.z + boundsMax.z) * 0.5f
+        };
+        asset.rootBounds.halfExtents = {
+            (boundsMax.x - boundsMin.x) * 0.5f,
+            (boundsMax.y - boundsMin.y) * 0.5f,
+            (boundsMax.z - boundsMin.z) * 0.5f
+        };
+    }
+
+    // Compute approximate GPU size.
+    lod.approxGpuBytes = static_cast<std::uint64_t>(lod.vertices.size()) * sizeof(Render::MeshVertex)
+                       + static_cast<std::uint64_t>(lod.indices.size()) * sizeof(std::uint32_t);
+
+    return asset;
+}
+
+GltfImportResult ParseGltfJson(const std::string& jsonText, const std::vector<std::uint8_t>& binData,
+                               const std::string& sourcePath, std::uint64_t meshId)
+{
     try
     {
         if (jsonText.find('\0') != std::string::npos) throw std::runtime_error("embedded NUL");
         const auto root = Json::parse(jsonText);
-        const auto& primitive = root.at("meshes").at(0).at("primitives").at(0);
-        if (Field(primitive, "mode", 4) != 4) throw std::runtime_error("expected triangles");
-        if (model)
-            ReadStaticSurface(root, primitive, binData, *model);
-        const auto& attributes = primitive.at("attributes");
-        const auto positions = ResolveAccessor(root, binData, attributes.at("POSITION"),
-                                               "VEC3", 3, Render::kMaxMeshVerticesPerLod);
-        const auto vertexCount = positions.count;
-        if (model && vertexCount > 262144)
-            throw std::runtime_error("a placed model supports up to 262144 vertices");
-        auto attribute = [&](const char* name, const char* format, unsigned components) {
-            if (!attributes.contains(name)) return Accessor{};
-            auto a = ResolveAccessor(root, binData, attributes.at(name), format, components,
-                                     Render::kMaxMeshVerticesPerLod);
-            if (a.count != vertexCount) throw std::runtime_error("attribute counts differ");
-            return a;
-        };
-        const auto normals = attribute("NORMAL", "VEC3", 3);
-        const auto tangents = attribute("TANGENT", "VEC4", 4);
-        const auto uv = attribute("TEXCOORD_0", "VEC2", 2);
-        auto& asset = result.mesh;
-        asset.meshId = meshId;
-        asset.debugName = asset.sourcePath = sourcePath;
-        asset.lodCount = 1;
-        asset.hasTangents = tangents.data != nullptr;
-        asset.isStatic = asset.castsShadows = true;
-        auto& lod = asset.lods[0];
-        lod.screenDistanceThreshold = 0.0f;
-        lod.vertexCountHint = vertexCount;
-        lod.vertices.resize(vertexCount);
-
-        Render::MeshVec3 boundsMin{}, boundsMax{};
-        for (std::uint32_t i = 0; i < vertexCount; ++i)
-        {
-            auto f = [i](const Accessor& a, unsigned axis) {
-                float value;
-                std::memcpy(&value, a.data + i * a.stride + axis * sizeof(value), sizeof(value));
-                if (!std::isfinite(value)) throw std::runtime_error("non-finite vertex");
-                return value;
-            };
-            auto& v = lod.vertices[i];
-            v.position = {f(positions, 0), f(positions, 1), f(positions, 2)};
-            if (i == 0) boundsMin = boundsMax = v.position;
-            boundsMin.x = std::min(boundsMin.x, v.position.x);
-            boundsMin.y = std::min(boundsMin.y, v.position.y);
-            boundsMin.z = std::min(boundsMin.z, v.position.z);
-            boundsMax.x = std::max(boundsMax.x, v.position.x);
-            boundsMax.y = std::max(boundsMax.y, v.position.y);
-            boundsMax.z = std::max(boundsMax.z, v.position.z);
-            if (normals.data) v.normal = {f(normals, 0), f(normals, 1), f(normals, 2)};
-            else v.normal = {0, 1, 0};
-            if (tangents.data)
-            {
-                v.tangent = {f(tangents, 0), f(tangents, 1), f(tangents, 2)};
-                v.handedness = f(tangents, 3);
-            }
-            else { v.tangent = {1, 0, 0}; v.handedness = 1; }
-            if (uv.data) v.uv0 = {f(uv, 0), f(uv, 1)};
-        }
-
-        const auto indices = primitive.contains("indices")
-            ? ResolveAccessor(root, binData, primitive.at("indices"), "SCALAR", 1,
-                              Render::kMaxMeshIndicesPerLod) : Accessor{};
-        const auto indexCount = indices.data ? indices.count : vertexCount;
-        if (model && indexCount > 1572864)
-            throw std::runtime_error("a placed model supports up to 524288 triangles");
-        if (indexCount % 3) throw std::runtime_error("incomplete triangle");
-        lod.indexCountHint = indexCount;
-        lod.indices.resize(indexCount);
-        for (std::uint32_t i = 0; i < indexCount; ++i)
-        {
-            std::uint32_t index = 0;
-            if (indices.data) std::memcpy(&index, indices.data + indices.stride * i, indices.width);
-            else index = i;
-            if (index >= vertexCount) throw std::runtime_error("index out of range");
-            lod.indices[i] = index;
-        }
-        Render::MeshSubmesh submesh;
-        submesh.indexOffset = 0;
-        submesh.indexCount  = indexCount > 0 ? indexCount : vertexCount;
-        submesh.materialId  = 0;
-        submesh.debugName   = "submesh_0";
-        lod.submeshes.push_back(std::move(submesh));
-
-        // Compute bounding box from actual vertex data.
-        {
-            asset.rootBounds.centre = {
-                (boundsMin.x + boundsMax.x) * 0.5f,
-                (boundsMin.y + boundsMax.y) * 0.5f,
-                (boundsMin.z + boundsMax.z) * 0.5f
-            };
-            asset.rootBounds.halfExtents = {
-                (boundsMax.x - boundsMin.x) * 0.5f,
-                (boundsMax.y - boundsMin.y) * 0.5f,
-                (boundsMax.z - boundsMin.z) * 0.5f
-            };
-        }
-
-        // Compute approximate GPU size.
-        lod.approxGpuBytes = static_cast<std::uint64_t>(lod.vertices.size()) * sizeof(Render::MeshVertex)
-                           + static_cast<std::uint64_t>(lod.indices.size()) * sizeof(std::uint32_t);
-
-        result.success = true;
-        return result;
+        const auto& first = root.at("meshes").at(0).at("primitives").at(0);
+        return {true, ReadPrimitive(root, first, binData, sourcePath, meshId, nullptr), {}};
     }
     catch (const std::exception& error)
     {
         return {false, {}, std::string("GltfMeshImporter: ") + error.what()};
     }
 }
+
+Json ReadStaticGlb(const std::vector<std::uint8_t>& glb, std::vector<std::uint8_t>& bin)
+{
+    std::vector<std::uint8_t> json;
+    if (glb.size() > 32U * 1024U * 1024U || !ExtractGlbChunks(glb, json, bin) || bin.empty())
+        throw std::runtime_error("Expected a self-contained GLB 2.0 model up to 32 MiB.");
+    json.pop_back(); // ExtractGlbChunks appends a terminator.
+    if (std::find(json.begin(), json.end(), 0) != json.end()) throw std::runtime_error("embedded NUL");
+    return Json::parse(json);
+}
+
+StaticModel ReadModel(const Json& root, const Json& primitive, const std::vector<std::uint8_t>& bin)
+{
+    StaticModel model;
+    auto mesh = ReadPrimitive(root, primitive, bin, {}, 0, &model);
+    auto& lod = mesh.lods[0];
+    model.vertices.reserve(lod.vertices.size());
+    for (const auto& vertex : lod.vertices)
+    {
+        const auto& p = vertex.position;
+        const auto& n = vertex.normal;
+        model.vertices.push_back({p.x, p.y, p.z, n.x, n.y, n.z, vertex.uv0.u, vertex.uv0.v});
+    }
+    model.indices = std::move(lod.indices);
+    return model;
+}
+
+template<std::size_t N>
+std::array<float, N> Components(const Json& values)
+{
+    if (!values.is_array() || values.size() != N)
+        throw std::runtime_error("invalid node transform length");
+    std::array<float, N> result{};
+    for (std::size_t i = 0; i < N; ++i)
+    {
+        if (!values.at(i).is_number() || !std::isfinite(values.at(i).get<float>()))
+            throw std::runtime_error("expected a finite node transform");
+        result[i] = values.at(i).get<float>();
+    }
+    return result;
+}
+
+Math::Transform LocalTransform(const Json& node)
+{
+    if (node.contains("matrix"))
+    {
+        const auto m = Components<16>(node.at("matrix"));
+        if (node.contains("translation") || node.contains("rotation") || node.contains("scale") ||
+            m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] != 1)
+            throw std::runtime_error("expected an affine matrix without TRS fields");
+
+        // glTF stores columns. Keep a reflection in the signed scale, then
+        // verify that the editor's TRS can reproduce the original basis.
+        Math::AffineTransform affine;
+        affine.position = {m[12], m[13], m[14]};
+        affine.xAxis = {m[0], m[1], m[2]};
+        affine.yAxis = {m[4], m[5], m[6]};
+        affine.zAxis = {m[8], m[9], m[10]};
+        auto linear = affine.Linear();
+        if (linear.Determinant() < 0) linear.xAxis = linear.xAxis * -1.0f;
+        if (const auto polar = Math::TryPolarDecompose(linear))
+        {
+            affine.rotation = polar->ClosestRotation();
+            if (const auto local = affine.TryToTransform()) return *local;
+        }
+        throw std::runtime_error("the node matrix needs a non-singular transform without shear");
+    }
+
+    Math::Transform local;
+    if (node.contains("translation"))
+    {
+        const auto t = Components<3>(node.at("translation"));
+        local.position = {t[0], t[1], t[2]};
+    }
+    if (node.contains("rotation"))
+    {
+        const auto q = Components<4>(node.at("rotation"));
+        const Math::Quat rotation{q[0], q[1], q[2], q[3]};
+        if (std::abs(rotation.NormSq() - 1.0f) > 0.002f)
+            throw std::runtime_error("expected a unit quaternion");
+        local.rotation = rotation.Normalized();
+    }
+    if (node.contains("scale"))
+    {
+        const auto s = Components<3>(node.at("scale"));
+        local.scale = {s[0], s[1], s[2]};
+    }
+    return local;
+}
+
+std::string Label(const Json& entry, const std::string& fallback)
+{
+    const auto it = entry.find("name");
+    if (it == entry.end()) return fallback;
+    const auto& name = it->get_ref<const std::string&>();
+    return name.empty() || name.size() > 256 || name.find('\0') != std::string::npos ? fallback : name;
+}
+
+const Json& ArrayField(const Json& parent, const char* key)
+{
+    const auto& list = parent.at(key);
+    if (!list.is_array()) throw std::runtime_error(std::string("expected an array for ") + key);
+    return list;
+}
+
+StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin)
+{
+    if (root.at("asset").at("version") != "2.0" || ArrayField(root, "buffers").size() != 1 ||
+        root.contains("skins") || root.contains("animations") || root.contains("extensionsRequired"))
+        throw std::runtime_error("expected static GLB 2.0 without skins, animations or required extensions");
+    const auto& nodes = ArrayField(root, "nodes");
+    const auto& meshes = ArrayField(root, "meshes");
+    StaticScene scene;
+    std::vector<bool> visited(nodes.size());
+    std::map<std::uint32_t, std::vector<std::size_t>> bindings;
+    std::size_t vertices = 0, indices = 0, pngBytes = 0, objects = 1;
+
+    // A mesh may be referenced by several nodes. Decode its primitives once.
+    // Bound expanded data as small files can reuse the same accessors many times.
+    const auto bindMesh = [&](std::uint32_t meshIndex, StaticSceneNode& node)
+    {
+        const auto& mesh = meshes.at(meshIndex);
+        node.name = Label(mesh, "Mesh " + std::to_string(meshIndex + 1));
+        const auto& primitives = mesh.at("primitives");
+        if (!primitives.is_array() || primitives.empty() || mesh.contains("weights"))
+            throw std::runtime_error("expected static mesh primitives");
+        auto& surfaces = bindings[meshIndex];
+        if (surfaces.empty())
+        {
+            if (primitives.size() > 256 - scene.surfaces.size())
+                throw std::runtime_error("a GLB supports up to 256 unique surfaces");
+            for (const auto& primitive : primitives)
+            {
+                const auto number = std::to_string(surfaces.size() + 1);
+                StaticSurface surface;
+                try
+                {
+                    surface.model = ReadModel(root, primitive, bin);
+                    surface.name = "Surface " + number;
+                    if (primitive.contains("material"))
+                        surface.name = Label(root.at("materials").at(Unsigned(primitive.at("material"))), surface.name);
+                }
+                catch (const std::exception& e)
+                {
+                    throw std::runtime_error(node.name + " / surface " + number + ": " + e.what());
+                }
+                vertices += surface.model.vertices.size();
+                indices += surface.model.indices.size();
+                pngBytes += surface.model.albedoPng.size();
+                if (vertices > 1048576 || indices > 6291456 || pngBytes > 32U * 1024U * 1024U)
+                    throw std::runtime_error("the combined geometry or textures are too large for one GLB");
+                surfaces.push_back(scene.surfaces.size());
+                scene.surfaces.push_back(std::move(surface));
+            }
+        }
+        node.surfaces = surfaces;
+        if (surfaces.size() > 1) objects += surfaces.size();
+    };
+
+    const auto visit = [&](auto&& self, std::uint32_t index, std::optional<std::size_t> parent,
+                           unsigned depth) -> void
+    {
+        if (depth > 64) throw std::runtime_error("GLB nodes are nested more than 64 levels deep");
+        const auto& source = nodes.at(index);
+        if (visited[index]) throw std::runtime_error("cyclic or repeated node in the selected scene");
+        visited[index] = true;
+        if (!source.is_object() || source.contains("skin") || source.contains("weights") ||
+            source.contains("extensions"))
+            throw std::runtime_error("expected a static node without extensions");
+        StaticSceneNode node;
+        node.parent = parent;
+        node.local = LocalTransform(source);
+        if (source.contains("mesh")) bindMesh(Unsigned(source.at("mesh")), node);
+        else node.name = "Node " + std::to_string(index + 1);
+        node.name = Label(source, node.name);
+        if (++objects > 512) throw std::runtime_error("a GLB supports up to 512 placed objects");
+        const auto slot = scene.nodes.size();
+        scene.nodes.push_back(std::move(node));
+        if (source.contains("children"))
+            for (const auto& child : ArrayField(source, "children"))
+                self(self, Unsigned(child), slot, depth + 1);
+    };
+    if (root.contains("scenes") || root.contains("scene"))
+    {
+        const auto& selected = ArrayField(root, "scenes").at(Field(root, "scene"));
+        for (const auto& index : ArrayField(selected, "nodes"))
+            visit(visit, Unsigned(index), std::nullopt, 1);
+    }
+    else
+    {
+        // Scene-less exports use all parentless nodes, in file order.
+        std::vector<bool> child(nodes.size());
+        for (const auto& node : nodes)
+            if (node.contains("children"))
+                for (const auto& id : ArrayField(node, "children")) child.at(Unsigned(id)) = true;
+        for (std::uint32_t i = 0; i < nodes.size(); ++i)
+            if (!child[i]) visit(visit, i, std::nullopt, 1);
+        if (scene.nodes.size() != nodes.size()) throw std::runtime_error("cycle in GLB nodes");
+    }
+    if (scene.surfaces.empty()) throw std::runtime_error("the selected scene has no mesh");
+    return scene;
+}
+
+} // namespace
 
 // ─── ImportFromBytes ───────────────────────────────────────────────────────
 
@@ -427,31 +640,36 @@ std::optional<StaticModel> ImportStaticModel(const std::vector<std::uint8_t>& gl
                                              std::string& problem)
 {
     problem.clear();
-    std::vector<std::uint8_t> json, bin;
-    if (glb.size() > 32U * 1024U * 1024U ||
-        !GltfMeshImporter::ExtractGlbChunks(glb, json, bin) || bin.empty())
+    try
     {
-        problem = "Expected a self-contained GLB 2.0 model up to 32 MiB.";
+        std::vector<std::uint8_t> bin;
+        const auto root = ReadStaticGlb(glb, bin);
+        const auto& primitive = root.at("meshes").at(0).at("primitives").at(0);
+        CheckSingleModel(root);
+        return ReadModel(root, primitive, bin);
+    }
+    catch (const std::exception& error)
+    {
+        problem = std::string("GltfMeshImporter: ") + error.what();
         return std::nullopt;
     }
-    StaticModel model;
-    const std::string text(reinterpret_cast<const char*>(json.data()), json.size() - 1);
-    auto result = GltfMeshImporter::ParseGltfJson(text, bin, {}, 0, &model);
-    if (!result.success)
+}
+
+std::optional<StaticScene> ImportStaticScene(const std::vector<std::uint8_t>& glb,
+                                             std::string& problem)
+{
+    problem.clear();
+    try
     {
-        problem = result.diagnostic;
+        std::vector<std::uint8_t> bin;
+        const auto root = ReadStaticGlb(glb, bin);
+        return ReadScene(root, bin);
+    }
+    catch (const std::exception& error)
+    {
+        problem = std::string("GltfMeshImporter: ") + error.what();
         return std::nullopt;
     }
-    auto& lod = result.mesh.lods[0];
-    model.vertices.reserve(lod.vertices.size());
-    for (const auto& vertex : lod.vertices)
-    {
-        const auto& p = vertex.position;
-        const auto& n = vertex.normal;
-        model.vertices.push_back({p.x, p.y, p.z, n.x, n.y, n.z, vertex.uv0.u, vertex.uv0.v});
-    }
-    model.indices = std::move(lod.indices);
-    return model;
 }
 
 } // namespace SagaEngine::Resources

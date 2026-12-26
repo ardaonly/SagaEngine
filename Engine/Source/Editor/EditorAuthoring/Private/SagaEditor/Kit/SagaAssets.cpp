@@ -429,15 +429,83 @@ std::string EncodeModel(const SagaEngine::Resources::StaticModel& model, const s
     return {};
 }
 
+KitObject ModelObject(const std::string& name, std::optional<std::size_t> parent,
+                      const SagaEngine::Math::Transform& local, const std::string& id)
+{
+    const auto& p = local.position;
+    const auto& q = local.rotation;
+    const auto& s = local.scale;
+    auto components = Json::array({{{"type", "Transform"}, {"position", {p.x, p.y, p.z}},
+                                    {"rotation", {q.x, q.y, q.z, q.w}}, {"scale", {s.x, s.y, s.z}}}});
+    if (!id.empty())
+        components.push_back({{"type", "MeshRenderer"}, {"meshAssetId", id + ".mesh"},
+                              {"materialAssetId", id + ".material"}});
+    return {name, components.dump(), parent};
+}
+
 KitItem ModelPart(const std::string& id, const std::string& title)
 {
     KitItem part;
     part.displayName = title;
-    const auto components = Json::array({
-        {{"type", "Transform"}, {"position", {0, 0, 0}}, {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}},
-        {{"type", "MeshRenderer"}, {"meshAssetId", id + ".mesh"},
-         {"materialAssetId", id + ".material"}}});
-    part.objects.push_back({title, components.dump(), std::nullopt});
+    part.objects.push_back(ModelObject(title, std::nullopt, {}, id));
+    return part;
+}
+
+std::optional<KitItem> GlbPart(const fs::path& name, const std::vector<std::uint8_t>& bytes,
+                               const std::string& hash, SagaModelDecoder decodePng, std::string& problem)
+{
+    const auto scene = SagaEngine::Resources::ImportStaticScene(bytes, problem);
+    if (!scene) return {};
+    const auto stem = name.stem().u8string();
+    const auto prefix = "glb." + hash.substr(0, 32);
+    const Json provenance = {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"},
+                             {"origin", "GLB sha256:" + hash}};
+
+    // Preserve the existing single-model id, bytes and selection. Otherwise
+    // place the file's pivot, leaving even its top-level node transforms intact.
+    const bool simple = scene->nodes.size() == 1 && scene->surfaces.size() == 1 &&
+                        scene->nodes.front().local == SagaEngine::Math::Transform{};
+    auto part = ModelPart(simple ? prefix : "", std::string(stem.begin(), stem.end()));
+    part.fits2D = false;
+    std::size_t total = 0;
+    for (const auto& surface : scene->surfaces)
+    {
+        // Project cards and portable Kit parts expect glb.<32 hex digits>.
+        // Stable scene order lets instances and repeated drops share each surface.
+        const auto id = scene->surfaces.size() == 1 ? prefix :
+            "glb." + Sha256Hex(hash + "/surface/" + std::to_string(part.models.size())).substr(0, 32);
+        std::string data;
+        problem = EncodeModel(surface.model, id, decodePng, provenance, data);
+        if (!problem.empty())
+        {
+            problem = surface.name + ": " + problem;
+            return {};
+        }
+        total += data.size();
+        if (total > 128U * 1024U * 1024U)
+        {
+            problem = "The combined model sources exceed 128 MiB. Split the GLB or reduce texture sizes.";
+            return {};
+        }
+        part.models.push_back({id, std::move(data)});
+    }
+    if (simple) return part;
+
+    // One renderer carries one mesh/material pair. Extra surfaces become
+    // children without changing the parent indices of later glTF nodes.
+    std::vector<std::size_t> objectForNode;
+    for (const auto& node : scene->nodes)
+    {
+        const auto parent = node.parent ? objectForNode[*node.parent] : 0;
+        const auto index = part.objects.size();
+        objectForNode.push_back(index);
+        const auto& surfaces = node.surfaces;
+        const auto id = surfaces.size() == 1 ? part.models[surfaces.front()].id : std::string{};
+        part.objects.push_back(ModelObject(node.name, parent, node.local, id));
+        if (surfaces.size() > 1)
+            for (const auto i : surfaces)
+                part.objects.push_back(ModelObject(scene->surfaces[i].name, index, {}, part.models[i].id));
+    }
     return part;
 }
 
@@ -528,16 +596,16 @@ std::optional<KitItem> ImportModelPartBytes(const fs::path& name, const std::vec
     // Reuse identical drops across folders. Different revisions of the same file
     // remain independent. Keep the full digest in the source, never a local path.
     const std::string_view raw{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-    const bool obj = format == ".obj";
-    const auto model = obj ? SagaEngine::Resources::ImportObjModel(raw, problem)
-                           : SagaEngine::Resources::ImportStaticModel(bytes, problem);
-    if (!model) return {};
     const auto hash = Sha256Hex(raw);
-    const auto id = (obj ? "obj." : "glb.") + hash.substr(0, 32);
+    if (format == ".glb") return GlbPart(name, bytes, hash, decodePng, problem);
+
+    const auto model = SagaEngine::Resources::ImportObjModel(raw, problem);
+    if (!model) return {};
+    const auto id = "obj." + hash.substr(0, 32);
     std::string data;
     problem = EncodeModel(*model, id, decodePng,
         {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"},
-         {"origin", (obj ? "OBJ sha256:" : "GLB sha256:") + hash}}, data);
+         {"origin", "OBJ sha256:" + hash}}, data);
     if (!problem.empty()) return {};
     const auto stem = name.stem().u8string();
     auto part = ModelPart(id, std::string(stem.begin(), stem.end()));

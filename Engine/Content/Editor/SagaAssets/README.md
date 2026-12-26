@@ -47,10 +47,29 @@ Redo. No link to the original file is needed. The source records a digest,
 with unknown credit and unspecified license. Keep the original license
 and author information with the project.
 
-Use GLB 2.0 with one static node, one triangle primitive,
-baked transforms, normals and an opaque material. A base color texture
-must use UV0 and an embedded PNG up to 2048 x 2048. Skins, animations,
-morph targets and additional material maps are unsupported.
+The selected scene comes in as a single Kit part. Move its root to move
+the whole model, or expand it to select individual meshes. A mesh with
+multiple primitives has one child per surface, named after its material
+when available. Local transforms stay relative to their parents. The
+default scene is used, or the first scene if no default is specified.
+Files without scenes use all parentless nodes.
+
+Each unique GLB mesh primitive has its own converted source and project
+card. The same mesh used on several nodes only needs one set of sources.
+To reuse the whole group, save the root to My Kit. Undo and Redo affect
+the complete placement together.
+
+Use a self-contained static GLB 2.0 up to 32 MiB with triangle primitives
+and normals. Each surface can have its own opaque, single-sided base color,
+metallic and roughness values and an embedded PNG on UV0 (up to 2048 x
+2048). Skins, animations, morph targets, shear, vertex colors and extra
+material maps are unsupported. If a surface fails to load, the whole drop
+is cancelled.
+
+One drop supports up to 256 unique surfaces, 512 placed objects including
+the root and 64 node levels. Per surface the limits are 262,144 vertices
+and 524,288 triangles. The combined limits are 1,048,576 vertices,
+2,097,152 triangles, 32 MiB of PNG data and 128 MiB of converted sources.
 
 OBJ imports triangles and convex planar quads as one static mesh with a
 plain material. It reads XYZ positions, UV pairs and normals. Export

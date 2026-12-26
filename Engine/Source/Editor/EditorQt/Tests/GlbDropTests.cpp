@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/Kit/KitItems.h"
+#include "SagaEditor/Kit/SagaAssets.h"
+#include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
 #include "SagaEditor/Panels/KitPanel.h"
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
@@ -9,6 +12,7 @@
 #include "ModelArchiveFixtures.h"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <QApplication>
 #include <QDialogButtonBox>
@@ -34,11 +38,137 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <map>
 #include <memory>
 
 namespace
 {
 namespace fs = std::filesystem;
+
+using Json = nlohmann::json;
+
+// Split the shipped medal's index buffer between its PNG and a metallic
+// surface. A second mesh uses the full buffer and has two instances.
+struct MedalScene
+{
+    Json doc;
+    std::string binary;
+
+    MedalScene()
+    {
+        std::ifstream file(fs::path(SAGA_SOURCE_ROOT) / "Engine/Content/Editor/SagaAssets/Saga/Models/mix.medal.glb",
+                           std::ios::binary);
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        std::uint32_t length{};
+        file.seekg(12);
+        file.read(reinterpret_cast<char*>(&length), 4);
+        file.seekg(20);
+        std::string text(length, ' ');
+        file.read(text.data(), length);
+        doc = Json::parse(text);
+        binary.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+
+        doc["materials"].push_back({{"name", "Copper"}, {"pbrMetallicRoughness", {
+            {"baseColorFactor", {0.8, 0.3, 0.1, 1}}, {"metallicFactor", 0.9}, {"roughnessFactor", 0.25}}}});
+        auto full = doc.at("meshes").at(0).at("primitives").at(0);
+        auto& accessors = doc.at("accessors");
+        auto half = accessors.at(full.at("indices").get<std::size_t>());
+        const auto count = half.at("count").get<unsigned>() / 6 * 3;
+        const auto firstIndex = accessors.size();
+        half["count"] = count;
+        accessors.push_back(half);
+        half["byteOffset"] = count * sizeof(std::uint32_t);
+        accessors.push_back(half);
+        auto front = full, back = full;
+        front["indices"] = firstIndex;
+        back["indices"] = firstIndex + 1;
+        back["material"] = 1;
+        full.erase("material"); // glTF default material
+        doc["meshes"] = Json::array({{{"primitives", {front, back}}}, {{"primitives", {full}}}});
+        doc["scene"] = 1;
+        doc["scenes"] = Json::array({{{"nodes", {0}}}, {{"nodes", {1, 3}}}});
+        doc["nodes"] = Json::array({
+            {{"mesh", 99}}, // Unused scene.
+            {{"mesh", 0}, {"name", "Pair"}, {"translation", {1, 0, 0}}, {"children", {2}},
+             {"rotation", {0, 1, 0, 0}}, {"scale", {2, 1, 1}}},
+            {{"mesh", 1}, {"name", "Badge"}, {"matrix", {-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 3, 0, 1}}},
+            {{"mesh", 1}, {"name", "Copy"}, {"translation", {-1, 0, 0}}}
+        });
+    }
+
+    void Write(const fs::path& path) const
+    {
+        auto text = doc.dump();
+        while (text.size() % 4) text += ' ';
+        const std::uint32_t header[] = {0x46546c67, 2, static_cast<std::uint32_t>(20 + text.size() + binary.size()),
+                                        static_cast<std::uint32_t>(text.size()), 0x4e4f534a};
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(header), sizeof(header));
+        file << text << binary;
+    }
+};
+
+TEST(GlbSceneTests, RejectsInvalidSceneGraphsTransformsAndLaterSurfaces)
+{
+    QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
+    const auto file = fs::path(folder.path().toStdU16String()) / "Case.glb";
+    MedalScene fixture;
+    const auto valid = fixture.doc;
+    const auto rejected = [&](const char* message)
+    {
+        fixture.Write(file);
+        std::string problem;
+        EXPECT_FALSE(SagaEditor::ImportGlbPart(file, nullptr, problem));
+        EXPECT_NE(problem.find(message), std::string::npos) << problem;
+        fixture.doc = valid;
+    };
+    fixture.doc["nodes"][2]["children"] = {1};
+    rejected("cyclic");
+    fixture.doc["nodes"][2]["matrix"][4] = 0.5;
+    rejected("shear");
+    fixture.doc["nodes"][1]["rotation"] = {0, 0, 0, 0};
+    rejected("quaternion");
+    fixture.doc["materials"][1]["alphaMode"] = "BLEND";
+    rejected("surface 2");
+    fixture.doc["meshes"][0]["primitives"][1]["indices"] = 999;
+    rejected("surface 2");
+    fixture.doc["meshes"][0]["primitives"] = Json::array();
+    rejected("primitives");
+    fixture.doc["nodes"][1]["children"] = {2, 2};
+    rejected("repeated");
+    auto& primitives = fixture.doc["meshes"][0]["primitives"];
+    const auto first = primitives[0];
+    while (primitives.size() < 257) primitives.push_back(first);
+    rejected("256 unique surfaces");
+}
+
+TEST(GlbSceneTests, NoSceneUsesParentlessNodesAndRetainsLocalTransforms)
+{
+    QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
+    const auto file = fs::path(folder.path().toStdU16String()) / "Pivot.glb";
+    MedalScene fixture;
+    fixture.doc.erase("scenes");
+    fixture.doc.erase("scene");
+    fixture.doc["materials"][0]["pbrMetallicRoughness"].erase("baseColorTexture");
+    fixture.doc["nodes"][0] = {{"name", "Pivot"}, {"children", {1, 3}}, {"translation", {7, 0, 0}}};
+    fixture.Write(file);
+    std::string problem;
+    const auto part = SagaEditor::ImportGlbPart(file, nullptr, problem);
+    ASSERT_TRUE(part) << problem;
+    ASSERT_EQ(part->objects.size(), 7u);
+    EXPECT_EQ(part->models.size(), 3u);
+    EXPECT_EQ(part->objects[1].parent, 0u);
+    EXPECT_EQ(part->objects[6].parent, 1u);
+    const auto transform = Json::parse(part->objects[1].componentsJson).at(0);
+    EXPECT_EQ(transform["position"], Json::array({7, 0, 0}));
+    fixture.doc["nodes"][3]["children"] = {0};
+    fixture.Write(file);
+    EXPECT_FALSE(SagaEditor::ImportGlbPart(file, nullptr, problem));
+    EXPECT_NE(problem.find("cycle"), std::string::npos);
+}
 
 class DropProject final : public SagaEditor::IProjectToolClient
 {
@@ -257,6 +387,89 @@ TEST_F(GlbDropTests, LocalFilesCopyToThePointerAndReuseTheirSource)
     kit.OnShutdown();
     ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::TwoD));
     EXPECT_TRUE(importButton->isHidden());
+}
+
+TEST_F(GlbDropTests, PlacesEverySurfaceWithItsOwnMaterialAndSharesInstancesAsOneUndoStep)
+{
+    auto* scene = workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    const auto before = scene->Entities().size();
+    const auto sources = workspace.Project()->sources.size();
+    const auto file = root / "Medals.glb";
+    data.setUrls({QUrl::fromLocalFile(QString::fromStdU16String(file.u16string()))});
+    MedalScene fixture;
+    fixture.doc["materials"][1]["doubleSided"] = true;
+    fixture.Write(file);
+    ASSERT_TRUE(drop());
+    ASSERT_TRUE(wait());
+    EXPECT_EQ(scene->Entities().size(), before);
+    EXPECT_EQ(workspace.Project()->sources.size(), sources);
+    EXPECT_EQ(refreshed, 0);
+
+    fixture.doc["materials"][1].erase("doubleSided");
+    fixture.Write(file);
+    ASSERT_TRUE(drop());
+    ASSERT_TRUE(wait());
+    const auto& entities = scene->Entities();
+    ASSERT_EQ(entities.size(), before + 6);
+    EXPECT_EQ(workspace.Project()->sources.size(), sources + 3);
+    EXPECT_EQ(refreshed, 1);
+    const auto group = entities[before].entityId;
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId(scene->SceneId(), group));
+    EXPECT_EQ(entities[before + 1].parentEntityId, group);
+    EXPECT_EQ(entities[before + 2].parentEntityId, entities[before + 1].entityId);
+    EXPECT_EQ(entities[before + 3].name, "Copper");
+    EXPECT_EQ(entities[before + 4].parentEntityId, entities[before + 1].entityId);
+    EXPECT_EQ(entities[before + 5].parentEntityId, group);
+
+    const auto render = SagaEditor::BuildEditorRenderSceneSnapshot(*scene);
+    ASSERT_TRUE(render.Succeeded());
+    // Draws are sorted by id, independently of the scene tree's insertion order.
+    std::map<std::string, SagaEditor::EditorRenderEntitySnapshot> draws;
+    for (const auto& draw : render.snapshot.entities) draws.emplace(draw.sceneEntityId, draw);
+    ASSERT_EQ(draws.size(), 4u);
+    const auto& front = draws.at(entities[before + 2].entityId);
+    const auto& back = draws.at(entities[before + 3].entityId);
+    const auto& badge = draws.at(entities[before + 4].entityId);
+    const auto& copy = draws.at(entities[before + 5].entityId);
+    EXPECT_NE(front.materialArtifactId, back.materialArtifactId);
+    EXPECT_EQ(badge.materialArtifactId, copy.materialArtifactId);
+    EXPECT_EQ(badge.meshArtifactId, copy.meshArtifactId);
+    EXPECT_NEAR(badge.worldTransform.position.x - front.worldTransform.position.x, -4, 1e-4);
+    EXPECT_NEAR(badge.worldTransform.position.y - front.worldTransform.position.y, 3, 1e-4);
+    EXPECT_NEAR(badge.worldTransform.xAxis.x, 2, 1e-4);
+
+    const auto backpack = root / "MyKit";
+    ASSERT_EQ(SagaEditor::SaveToBackpack(workspace, group, "Assembly", backpack), "");
+    const auto saved = SagaEditor::LoadBackpack(backpack);
+    ASSERT_EQ(saved.size(), 1u);
+    ASSERT_EQ(saved[0].models.size(), 3u);
+    EXPECT_EQ(saved[0].objects.size(), 6u);
+    const auto source = [&](const auto& draw)
+    {
+        const auto& mesh = draw.meshArtifactId;
+        const auto id = mesh.substr(0, mesh.size() - 5);
+        EXPECT_EQ(draw.materialArtifactId, id + ".material");
+        EXPECT_TRUE(workspace.HasImportedModel(id));
+        return Json::parse(std::ifstream(root / "Content" / "Models" / id / "model.asset.json"));
+    };
+    const auto satin = source(front), copper = source(back), plain = source(badge);
+    EXPECT_TRUE(satin["geometry"]["indicesU32"] != copper["geometry"]["indicesU32"]);
+    EXPECT_TRUE(satin["material"].contains("albedo"));
+    EXPECT_FALSE(copper["material"].contains("albedo"));
+    EXPECT_EQ(copper["material"]["baseColor"], Json::array({0.8, 0.3, 0.1, 1}));
+    EXPECT_EQ(copper["material"]["metallic"], 0.9);
+    EXPECT_EQ(copper["material"]["roughness"], 0.25);
+    EXPECT_EQ(plain["material"]["baseColor"], Json::array({1, 1, 1, 1}));
+    journal.Undo();
+    EXPECT_EQ(scene->Entities().size(), before);
+    journal.Redo();
+    EXPECT_EQ(scene->Entities().size(), before + 6);
+    EXPECT_TRUE(scene->FindEntity(group));
+    ASSERT_TRUE(drop());
+    ASSERT_TRUE(wait());
+    EXPECT_EQ(scene->Entities().size(), before + 12);
+    EXPECT_EQ(workspace.Project()->sources.size(), sources + 3);
 }
 
 TEST_F(GlbDropTests, DroppingAnArchivePlacesOnlyTheChosenModelAtThePointer)
