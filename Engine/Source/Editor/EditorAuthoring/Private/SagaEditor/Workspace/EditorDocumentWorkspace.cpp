@@ -817,6 +817,10 @@ std::string EditorDocumentWorkspace::DeleteScript(const CSharpSourceDocument& sc
     if (found == scripts_.end()) return "That script is not part of this project.";
     const auto& project = manager_->GetCurrentProject();
     const auto path = script.Snapshot().canonicalSourcePath;
+    // Resolve the listing key while the original script still exists.
+    std::error_code lookupError;
+    const auto relative = std::filesystem::relative(path, project.rootPath, lookupError).generic_string();
+    if (lookupError) return "The script path could not be resolved.";
     const auto folder = std::filesystem::path(project.rootPath) / ".saga" / "user" / "deleted-scripts";
     std::error_code error;
     std::filesystem::create_directories(folder, error);
@@ -843,7 +847,6 @@ std::string EditorDocumentWorkspace::DeleteScript(const CSharpSourceDocument& sc
         }
     }
     (void)(*found)->DiscardRecovery();
-    const auto relative = std::filesystem::relative(path, project.rootPath, error).generic_string();
     listing_.erase(std::remove_if(listing_.begin(), listing_.end(),
         [&](const auto& entry) { return entry.relativePath.generic_string() == relative; }), listing_.end());
     deletedScripts_.push_back(std::move(*found));
