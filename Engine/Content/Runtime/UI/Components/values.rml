@@ -1,0 +1,22 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!--
+  The values panel: the variables a creator chose to see while playing, one
+  line each, in the top left corner. The editor binds a line to a value with
+  the eye beside a variable; a line nothing is bound to stays empty.
+-->
+<rml>
+<head>
+  <title>Values</title>
+  <link type="text/rcss" href="values.rcss"/>
+</head>
+<body class="saga-values">
+  <div id="saga-value-1" class="saga-value"></div>
+  <div id="saga-value-2" class="saga-value"></div>
+  <div id="saga-value-3" class="saga-value"></div>
+  <div id="saga-value-4" class="saga-value"></div>
+  <div id="saga-value-5" class="saga-value"></div>
+  <div id="saga-value-6" class="saga-value"></div>
+  <div id="saga-value-7" class="saga-value"></div>
+  <div id="saga-value-8" class="saga-value"></div>
+</body>
+</rml>

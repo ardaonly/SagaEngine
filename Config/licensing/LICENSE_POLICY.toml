@@ -454,6 +454,11 @@ paths = [
   "Samples/RetroRaid/Content/UI/ThirdParty/DejaVu/PROVENANCE.json",
   "Samples/RetroRaid/Content/UI/ThirdParty/DejaVu/PROVENANCE.md",
   "Samples/RetroRaid/Content/UI/ThirdParty/DejaVu/SHA256SUMS",
+  "Engine/Content/Runtime/UI/ThirdParty/DejaVu/DejaVuSans.ttf",
+  "Engine/Content/Runtime/UI/ThirdParty/DejaVu/LICENSE",
+  "Engine/Content/Runtime/UI/ThirdParty/DejaVu/PROVENANCE.json",
+  "Engine/Content/Runtime/UI/ThirdParty/DejaVu/PROVENANCE.md",
+  "Engine/Content/Runtime/UI/ThirdParty/DejaVu/SHA256SUMS",
 ]
 required = true
 domain_owner = "upstream"
@@ -467,7 +472,7 @@ provenance_review = "cleared"
 licensing_authority_review = "upstream-controlled"
 migration_status = "unchanged"
 effective_commit = ""
-notes = "Upstream DejaVu Fonts 2.37 payload retained in self-contained samples with its exact license and checksummed provenance."
+notes = "Upstream DejaVu Fonts 2.37 payload retained in self-contained samples and in the engine's runtime values panel, with its exact license and checksummed provenance."
 
 [[domains]]
 id = "editor-ui-fonts"

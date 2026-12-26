@@ -12,5 +12,8 @@
     <ProjectReference Include="../SagaProjectKit/SagaProjectKit.Core.csproj" />
     <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/mark.rml" LogicalName="Saga.UI.mark.rml" />
     <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/rows.rcss" LogicalName="Saga.UI.rows.rcss" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/values.rml" LogicalName="Saga.UI.values.rml" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/values.rcss" LogicalName="Saga.UI.values.rcss" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/ThirdParty/DejaVu/DejaVuSans.ttf" LogicalName="Saga.UI.DejaVuSans.ttf" />
   </ItemGroup>
 </Project>

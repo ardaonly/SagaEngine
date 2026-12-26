@@ -83,10 +83,9 @@ internal static partial class UiContentCompiler
                 DocumentVisibility(root, documents, configPath, diagnostics);
             if (documents.Count == 0 || styles.Count == 0 || fonts.Count == 0 ||
                 (sourceSchema == 1 && prompts.Count == 0) ||
-                (sourceSchema == 2 && (textBindings.Count == 0 ||
-                                       inputLabelBindings.Count == 0)))
+                (sourceSchema == 2 && textBindings.Count == 0))
                 diagnostics.Add(Error("UI.Source.RequiredCollectionEmpty", configs[0].Path,
-                    "runtime.ui-set requires documents, stylesheets, fonts, and declared bindings."));
+                    "runtime.ui-set requires documents, stylesheets, fonts, and text bindings."));
             var targets = new HashSet<string>(StringComparer.Ordinal);
             ValidateResourceAuthority(documents, templates, styles, images, targets, textBindings,
                 inputLabelBindings, load.ProjectRoot, diagnostics);
@@ -179,6 +178,22 @@ internal static partial class UiContentCompiler
         }
     }
 
+    /// <summary>
+    /// The UI files the engine brings, written as "@saga/…": the mark
+    /// template, the shared rows, and the values panel with its font, which
+    /// shows the values a creator chose to watch while playing.
+    /// </summary>
+    private static readonly HashSet<(string Property, string Path)> SharedComponents =
+    [
+        ("templates", "@saga/mark.rml"),
+        ("stylesheets", "@saga/rows.rcss"),
+        ("documents", "@saga/values.rml"),
+        ("stylesheets", "@saga/values.rcss"),
+        ("fonts", "@saga/DejaVuSans.ttf"),
+    ];
+
+    private const string SharedValuesDocument = "saga.values";
+
     private sealed record Resource(JsonObject Record, string SourcePath,
         string ProjectRelativePath, string Extension, string Hash, byte[]? Cooked = null);
 
@@ -204,7 +219,7 @@ internal static partial class UiContentCompiler
             var sourcePath = Path.GetFullPath(Path.Combine(configDirectory, relative));
             if (relative.StartsWith("@saga/", StringComparison.Ordinal))
             {
-                if ((property, relative) is not (("templates", "@saga/mark.rml") or ("stylesheets", "@saga/rows.rcss")))
+                if (!SharedComponents.Contains((property, relative)))
                 {
                     diagnostics.Add(Error("UI.Source.ComponentUnknown", relative, "Unknown shared UI component."));
                     continue;
@@ -215,7 +230,13 @@ internal static partial class UiContentCompiler
                 stream.CopyTo(buffer);
                 var bytes = buffer.ToArray();
                 var componentHash = CanonicalJson.Hash(bytes);
-                result.Add(new Resource(new JsonObject { ["sourceId"] = "saga." + name, ["hash"] = componentHash },
+                var shared = new JsonObject { ["sourceId"] = "saga." + name, ["hash"] = componentHash };
+                foreach (var field in allowed.Where(field => field != "path"))
+                    shared[field] = RequiredString(item, field, configPath + "#" + property, diagnostics);
+                if (property == "documents" && shared["documentId"]?.GetValue<string>() != SharedValuesDocument)
+                    diagnostics.Add(Error("UI.Source.ComponentInvalid", relative,
+                        "The values panel's documentId is " + SharedValuesDocument + "."));
+                result.Add(new Resource(shared,
                     sourcePath, Path.GetRelativePath(projectRoot, sourcePath).Replace('\\', '/'),
                     Path.GetExtension(name), componentHash, bytes));
                 continue;

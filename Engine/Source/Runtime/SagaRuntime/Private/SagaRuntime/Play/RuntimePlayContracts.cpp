@@ -1252,9 +1252,9 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
         (uiSchema == 2 && payload.contains("progressBindings") && !payload["progressBindings"].is_array()) ||
         (uiSchema == 2 && (!payload.contains("textBindings") ||
             !payload["textBindings"].is_array() || payload["textBindings"].empty() ||
+            // A screen may name no control, such as the engine's values panel.
             !payload.contains("inputLabelBindings") ||
-            !payload["inputLabelBindings"].is_array() ||
-            payload["inputLabelBindings"].empty())) ||
+            !payload["inputLabelBindings"].is_array())) ||
         !payload.contains("tool") ||
         !ExactFields(payload["tool"], {"name", "version"}) ||
         payload["tool"].value("name", std::string{}) != "sagapack" ||

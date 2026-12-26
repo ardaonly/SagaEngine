@@ -666,3 +666,50 @@ TESTS = (test_input_rebind_changes_only_input_artifact,
          test_click_requires_an_explicit_unique_button,
          test_projects_share_rows_but_own_their_palette,
          test_template_dependencies_are_verified_per_document)
+
+
+def test_the_engine_values_panel_needs_no_project_ui_files() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "CoinRushArena"
+        shutil.copytree(REPO_ROOT / "Samples/CoinRushArena", project, ignore=shutil.ignore_patterns("Build"))
+        game = "behavior://project/coin-rush-arena.coin-rush-game"
+        config = project / "Content/UI/runtime.ui.json"
+        write_json(config, {
+            "documents": [{
+                "documentId": "saga.values", "path": "@saga/values.rml",
+                "visibility": {"behaviorId": game, "entityId": "game", "stateKey": "coin-rush.round",
+                               "valueType": "String", "equalsAny": ["Waiting", "Countdown", "Running", "Finished"]},
+            }],
+            "fonts": [{"family": "DejaVu Sans", "path": "@saga/DejaVuSans.ttf"}],
+            "inputLabelBindings": [],
+            "schemaVersion": 2,
+            "screenId": "coin-rush-arena.ui",
+            "stylesheets": [{"path": "@saga/values.rcss"}],
+            "textBindings": [{"behaviorId": game, "documentId": "saga.values", "elementId": "saga-value-1",
+                              "entityId": "game", "format": "time: {value}", "stateKey": "coin-rush.time",
+                              "valueType": "String"}],
+        })
+        manifest = project / "CoinRushArena.sagaproj"
+        data = load(manifest)
+        data["uiDocuments"] = [item for item in data["uiDocuments"] if item["kind"] == "ui-config"]
+        write_json(manifest, data)
+        out = root / "cooked"
+        result = run_cli("compile-ui", "--project", str(manifest), "--out", str(out))
+        assert result.returncode == 0, result.stdout + result.stderr
+        payload = artifact(out, "coin-rush-arena.ui")["payload"]
+        [document] = payload["documents"]
+        assert document["documentId"] == "saga.values"
+        [font] = payload["fonts"]
+        assert font["family"] == "DejaVu Sans"
+        assert font["hash"] == "sha256:" + hashlib.sha256((out / font["path"]).read_bytes()).hexdigest()
+        assert payload["inputLabelBindings"] == []
+
+        # The panel's lines are its own: a binding to a line it lacks is refused.
+        source = load(config)
+        source["textBindings"][0]["elementId"] = "saga-value-9"
+        source["documents"][0]["documentId"] = "my.values"
+        write_json(config, source)
+        refused = run_cli("compile-ui", "--project", str(manifest), "--out", str(root / "refused"))
+        assert refused.returncode != 0
+        assert "UI.Source.ComponentInvalid" in refused.stdout + refused.stderr

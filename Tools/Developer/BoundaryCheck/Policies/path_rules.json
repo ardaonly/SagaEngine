@@ -38,6 +38,36 @@
       "priority": 1300
     },
     {
+      "pattern": "Engine/Content/Runtime/UI/ThirdParty/DejaVu/DejaVuSans.ttf",
+      "license": "Bitstream-Vera",
+      "domain_id": "sample-dejavu-font",
+      "priority": 1300
+    },
+    {
+      "pattern": "Engine/Content/Runtime/UI/ThirdParty/DejaVu/LICENSE",
+      "license": "Bitstream-Vera",
+      "domain_id": "sample-dejavu-font",
+      "priority": 1300
+    },
+    {
+      "pattern": "Engine/Content/Runtime/UI/ThirdParty/DejaVu/PROVENANCE.json",
+      "license": "Bitstream-Vera",
+      "domain_id": "sample-dejavu-font",
+      "priority": 1300
+    },
+    {
+      "pattern": "Engine/Content/Runtime/UI/ThirdParty/DejaVu/PROVENANCE.md",
+      "license": "Bitstream-Vera",
+      "domain_id": "sample-dejavu-font",
+      "priority": 1300
+    },
+    {
+      "pattern": "Engine/Content/Runtime/UI/ThirdParty/DejaVu/SHA256SUMS",
+      "license": "Bitstream-Vera",
+      "domain_id": "sample-dejavu-font",
+      "priority": 1300
+    },
+    {
       "pattern": "Samples/ArenaRush/Content/UI/ThirdParty/DejaVu/DejaVuSans.ttf",
       "license": "Bitstream-Vera",
       "domain_id": "sample-dejavu-font",

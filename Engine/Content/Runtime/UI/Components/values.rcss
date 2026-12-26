@@ -1,0 +1,11 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* The values panel: plain white lines with a dark outline, readable on any scene. */
+body.saga-values {
+  font-family: "DejaVu Sans"; font-size: 18dp; color: #ffffff;
+  position: absolute; left: 16dp; top: 16dp; width: 360dp;
+  pointer-events: none;
+}
+.saga-value {
+  display: block; line-height: 24dp;
+  font-effect: outline(2dp #000000c0);
+}
