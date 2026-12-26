@@ -11,6 +11,7 @@
 #include "SagaEngine/Platform/IWindow.h"
 #include "SagaEngine/Render/Backend/IRenderBackend.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -37,6 +38,27 @@ struct QtRenderSurface
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     float devicePixelRatio = 1.0f;
+};
+
+enum class CameraAspect : std::uint8_t { Fit, Landscape16x9, Portrait9x16, Classic4x3, Square };
+
+struct CameraFrameRect
+{
+    int x = 0, y = 0, width = 0, height = 0;
+};
+
+/// Per-viewport preferences. No changes to the scene camera or game window.
+struct CameraComposition
+{
+    CameraAspect aspect = CameraAspect::Fit;
+    bool thirds = false;
+    bool safeArea = false;
+
+    /// Center the native child in the available logical widget area.
+    [[nodiscard]] CameraFrameRect Fit(int width, int height) const noexcept;
+    /// Guides are local to the resulting framebuffer, in physical pixels.
+    [[nodiscard]] std::vector<TransformGizmoLine> Guides(
+        std::uint32_t width, std::uint32_t height) const;
 };
 
 struct QtRenderHostStatus
@@ -104,8 +126,10 @@ public:
     [[nodiscard]] std::optional<GizmoVertexSource> LayoutMesh(
         const EditorRenderEntitySnapshot& entity, std::uint32_t instance) const;
     [[nodiscard]] bool RequestFrame(const ViewportCamera& camera);
-    /// Draw the authored primary camera without editor overlays or selection tint.
+    void SetComposition(CameraComposition composition);
+    [[nodiscard]] CameraComposition Composition() const noexcept;
     [[nodiscard]] bool HasGameCamera() const noexcept;
+    /// The primary camera can show composition guides, never gizmos or selection tint.
     [[nodiscard]] bool RequestGameCameraFrame();
     /// Renders and captures before presentation advances the swapchain. This
     /// explicit evidence path avoids readback cost during normal UI frames.
@@ -132,7 +156,7 @@ public:
     /// few frames behind. Empty and unsupported without a backend.
     [[nodiscard]] SagaEngine::Graphics::GraphicsGpuTimingReport GpuTimings() const;
     /// Lines drawn over the scene on every frame, in surface pixels, such as
-    /// the transform gizmo. An empty list draws nothing.
+    /// the transform gizmo. Independent of composition guides.
     void SetOverlayLines(std::vector<TransformGizmoLine> lines);
     void DeviceLost();
     [[nodiscard]] bool Recover(const QtRenderSurface& surface);

@@ -49,6 +49,60 @@ bool IsContained(const std::filesystem::path& root, const std::filesystem::path&
 }
 }
 
+CameraFrameRect CameraComposition::Fit(int width, int height) const noexcept
+{
+    if (width <= 0 || height <= 0) return {};
+    std::int64_t w = 1, h = 1;
+    switch (aspect)
+    {
+        case CameraAspect::Fit: return {0, 0, width, height};
+        case CameraAspect::Landscape16x9: w = 16; h = 9; break;
+        case CameraAspect::Portrait9x16: w = 9; h = 16; break;
+        case CameraAspect::Classic4x3: w = 4; h = 3; break;
+        case CameraAspect::Square: break;
+    }
+    // Round only the constrained side. Odd spare pixels go to the right or bottom.
+    int frameWidth = width, frameHeight = height;
+    if (width * h > height * w)
+        frameWidth = std::max(1, static_cast<int>((height * w + h / 2) / h));
+    else
+        frameHeight = std::max(1, static_cast<int>((width * h + w / 2) / w));
+    return {(width - frameWidth) / 2, (height - frameHeight) / 2, frameWidth, frameHeight};
+}
+
+std::vector<TransformGizmoLine> CameraComposition::Guides(
+    std::uint32_t width, std::uint32_t height) const
+{
+    std::vector<TransformGizmoLine> lines;
+    if ((!thirds && !safeArea) || width < 12 || height < 12) return lines;
+    lines.reserve(thirds && safeArea ? 16 : 8);
+    const float w = static_cast<float>(width), h = static_cast<float>(height);
+    const auto stroke = [&lines](float x0, float y0, float x1, float y1, std::uint32_t color)
+    {
+        // Dark backing keeps the fine line legible over bright scenery.
+        lines.push_back({{x0, y0}, {x1, y1}, 0x58000000u, 2.5f});
+        lines.push_back({{x0, y0}, {x1, y1}, color, 1.0f});
+    };
+    if (thirds)
+    {
+        for (const float fraction : {1.0f / 3.0f, 2.0f / 3.0f})
+        {
+            stroke(w * fraction, 0, w * fraction, h, 0xa8ffffffu);
+            stroke(0, h * fraction, w, h * fraction, 0xa8ffffffu);
+        }
+    }
+    if (safeArea)
+    {
+        constexpr auto amber = 0xe06dccffu;
+        const float x = w * 0.1f, y = h * 0.1f;
+        stroke(x, y, w - x, y, amber);
+        stroke(w - x, y, w - x, h - y, amber);
+        stroke(w - x, h - y, x, h - y, amber);
+        stroke(x, h - y, x, y, amber);
+    }
+    return lines;
+}
+
 struct QtRenderHost::Impl
 {
     struct ResourceEntity
@@ -215,6 +269,8 @@ struct QtRenderHost::Impl
     std::optional<SagaEngine::Render::Scene::RenderView> gameView;
     bool lastFrameWasGame = false;
     bool previewSun = true;
+    CameraComposition composition;
+    std::vector<TransformGizmoLine> guides;
     std::vector<TransformGizmoLine> overlayLines;
     SagaEngine::Render::Backend::RenderOverlayTextureHandle overlayTexture{};
     bool overlayFailed = false;
@@ -438,11 +494,20 @@ struct QtRenderHost::Impl
         overlayFailed = false;
     }
 
-    /// Draws each line as a quad textured with one white pixel.
-    void SubmitOverlay()
+    void RefreshGuides()
+    {
+        guides = composition.Guides(surface.width, surface.height);
+    }
+
+    enum class OverlayPass { Edit, GameCamera, Capture };
+
+    /// Draw guides first so the transform handles stay visible and clickable.
+    void SubmitOverlay(OverlayPass pass)
     {
         namespace RB = SagaEngine::Render::Backend;
-        if (overlayLines.empty() || overlayFailed || !backend) return;
+        const auto guideCount = pass == OverlayPass::Capture ? 0u : guides.size();
+        const auto lineCount = guideCount + (pass == OverlayPass::GameCamera ? 0u : overlayLines.size());
+        if (!lineCount || overlayFailed || !backend) return;
         if (!overlayTexture)
         {
             const std::array<std::uint8_t, 4> white{255, 255, 255, 255};
@@ -456,11 +521,12 @@ struct QtRenderHost::Impl
             }
         }
         RB::RenderOverlayDrawList list;
-        list.vertices.reserve(overlayLines.size() * 4);
-        list.indices.reserve(overlayLines.size() * 6);
+        list.vertices.reserve(lineCount * 4);
+        list.indices.reserve(lineCount * 6);
         const float scale = std::max(surface.devicePixelRatio, 1.0f);
-        for (const auto& line : overlayLines)
+        for (std::size_t i = 0; i < lineCount; ++i)
         {
+            const auto& line = i < guideCount ? guides[i] : overlayLines[i - guideCount];
             const float dx = line.to[0] - line.from[0];
             const float dy = line.to[1] - line.from[1];
             const float length = std::sqrt(dx * dx + dy * dy);
@@ -630,6 +696,7 @@ bool QtRenderHost::Attach(const QtRenderSurface& surface)
         surface.height == 0 || surface.native.backend == Saga::NativeWindowBackend::Unknown)
     { impl_->Fail("EditorRender.SurfaceInvalid"); return false; }
     impl_->surface = surface;
+    impl_->RefreshGuides();
     impl_->backend = impl_->factory();
     SagaEngine::Render::Backend::SwapchainDesc desc;
     desc.nativeWindow = &impl_->surface.native;
@@ -646,6 +713,7 @@ void QtRenderHost::Resize(std::uint32_t width, std::uint32_t height, float ratio
 {
     impl_->surface.width = width; impl_->surface.height = height;
     impl_->surface.devicePixelRatio = std::max(ratio, 1.0f);
+    impl_->RefreshGuides();
     if (impl_->backend && impl_->status.backendReady && width && height)
         impl_->backend->OnResize(width, height);
 }
@@ -771,11 +839,19 @@ bool QtRenderHost::RequestFrame(const ViewportCamera& camera)
     const auto& view = impl_->View();
     const auto renderCamera = impl_->Camera(camera);
     impl_->backend->BeginFrame(); impl_->backend->Submit(renderCamera, view);
-    impl_->SubmitOverlay();
+    impl_->SubmitOverlay(Impl::OverlayPass::Edit);
     impl_->backend->EndFrame();
     ++impl_->status.framesRendered; impl_->status.drawCount = view.DrawCount();
     return true;
 }
+
+void QtRenderHost::SetComposition(CameraComposition composition)
+{
+    impl_->composition = composition;
+    impl_->RefreshGuides();
+}
+
+CameraComposition QtRenderHost::Composition() const noexcept { return impl_->composition; }
 
 bool QtRenderHost::HasGameCamera() const noexcept
 {
@@ -792,6 +868,7 @@ bool QtRenderHost::RequestGameCameraFrame()
     const auto camera = impl_->GameCamera(*impl_->snapshot.gameCamera);
     impl_->backend->BeginFrame();
     impl_->backend->Submit(camera, view);
+    impl_->SubmitOverlay(Impl::OverlayPass::GameCamera);
     impl_->backend->EndFrame();
     ++impl_->status.framesRendered;
     impl_->status.drawCount = view.DrawCount();
@@ -818,7 +895,7 @@ std::optional<QtRenderFrameEvidence> QtRenderHost::CaptureFrame(
     const auto renderCamera = impl_->Camera(camera);
     impl_->backend->BeginFrame();
     impl_->backend->Submit(renderCamera, view);
-    impl_->SubmitOverlay();
+    impl_->SubmitOverlay(Impl::OverlayPass::Capture);
     SagaEngine::Render::Backend::RenderFrameCapture capture;
     const bool captured = impl_->backend->CaptureCurrentColorFrame(capture);
     impl_->backend->EndFrame();

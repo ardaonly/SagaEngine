@@ -147,6 +147,56 @@ TEST(QtRenderHostTests, ShowsTheGameSkyAndAPreviewSunWhenTheSceneHasNone)
     EXPECT_TRUE(backend->environment.sky.enabled) << "The sky stays: the game always draws it";
 }
 
+TEST(QtRenderHostTests, CompositionCentersTheSurfaceWithoutCroppingTheAvailableArea)
+{
+    using Aspect = SagaEditor::CameraAspect;
+    SagaEditor::CameraComposition composition;
+    const auto check = [&](Aspect aspect, int w, int h, int x, int y, int width, int height)
+    {
+        composition.aspect = aspect;
+        const auto bounds = composition.Fit(w, h);
+        EXPECT_EQ(bounds.x, x);
+        EXPECT_EQ(bounds.y, y);
+        EXPECT_EQ(bounds.width, width);
+        EXPECT_EQ(bounds.height, height);
+    };
+    check(Aspect::Fit, 801, 601, 0, 0, 801, 601);
+    check(Aspect::Landscape16x9, 800, 601, 0, 75, 800, 450);
+    check(Aspect::Portrait9x16, 801, 640, 220, 0, 360, 640);
+    check(Aspect::Classic4x3, 1920, 1080, 240, 0, 1440, 1080);
+    check(Aspect::Square, 400, 701, 0, 150, 400, 400);
+    check(Aspect::Portrait9x16, 640, 360, 218, 0, 203, 360);
+    check(Aspect::Landscape16x9, 1, 1, 0, 0, 1, 1);
+    check(Aspect::Square, 0, 20, 0, 0, 0, 0);
+    check(Aspect::Fit, 80, -1, 0, 0, 0, 0);
+}
+
+TEST(QtRenderHostTests, CompositionGuidesFollowTheFramebufferAndToggleIndependently)
+{
+    SagaEditor::CameraComposition composition;
+    EXPECT_TRUE(composition.Guides(900, 600).empty());
+    composition.thirds = true;
+    const auto thirds = composition.Guides(900, 600);
+    ASSERT_EQ(thirds.size(), 8u); // Four lines with dark backing.
+    EXPECT_FLOAT_EQ(thirds[1].from[0], 300.0f);
+    EXPECT_FLOAT_EQ(thirds[1].to[1], 600.0f);
+    EXPECT_FLOAT_EQ(thirds[7].from[1], 400.0f);
+    EXPECT_FLOAT_EQ(thirds[7].to[0], 900.0f);
+    EXPECT_GT(thirds[0].thickness, thirds[1].thickness);
+
+    composition.safeArea = true;
+    EXPECT_EQ(composition.Guides(900, 600).size(), 16u);
+    composition.thirds = false;
+    const auto safe = composition.Guides(720, 1280);
+    ASSERT_EQ(safe.size(), 8u);
+    EXPECT_FLOAT_EQ(safe[1].from[0], 72.0f);
+    EXPECT_FLOAT_EQ(safe[1].from[1], 128.0f);
+    EXPECT_FLOAT_EQ(safe[3].to[0], 648.0f);
+    EXPECT_FLOAT_EQ(safe[3].to[1], 1152.0f);
+    EXPECT_TRUE(composition.Guides(0, 1280).empty());
+    EXPECT_TRUE(composition.Guides(1, 1).empty());
+}
+
 TEST(QtRenderHostTests, CameraPreviewRespectsRollAspectClipPlanesAndReturnToEdit)
 {
     RecordingBackend* backend = nullptr;
@@ -188,18 +238,34 @@ TEST(QtRenderHostTests, CameraPreviewRespectsRollAspectClipPlanesAndReturnToEdit
     EXPECT_FLOAT_EQ(camera.projection.At(0, 0), 0.5f);
     EXPECT_EQ(host.Status().viewBuilds, builds);
 
+    // Preserve the vertical lens as the editor switches to a portrait surface.
+    host.SetComposition({SagaEditor::CameraAspect::Portrait9x16});
+    const auto portrait = host.Composition().Fit(900, 640);
+    host.Resize(static_cast<std::uint32_t>(portrait.width),
+                static_cast<std::uint32_t>(portrait.height), 1.0f);
+    ASSERT_TRUE(host.RequestGameCameraFrame());
+    EXPECT_EQ(backend->lastWidth, 360u);
+    EXPECT_EQ(backend->lastHeight, 640u);
+    EXPECT_FLOAT_EQ(camera.projection.At(1, 1), 0.5f);
+    EXPECT_NEAR(camera.projection.At(0, 0), 0.5f * 16 / 9, 0.00001f);
+    EXPECT_EQ(host.Status().viewBuilds, builds);
+
     lens.orthographicSize = 0.0f;
     lens.verticalFovDegrees = 90.0f;
     ASSERT_TRUE(host.LoadScene(scene, {}));
     ASSERT_TRUE(host.RequestGameCameraFrame());
     EXPECT_NEAR(camera.projection.At(1, 1), 1.0f, 0.00001f);
     EXPECT_FLOAT_EQ(camera.projection.At(3, 2), -1.0f);
+    EXPECT_NEAR(camera.projection.At(0, 0), 16.0f / 9, 0.00001f);
     host.Hide();
     EXPECT_FALSE(host.RequestGameCameraFrame());
     host.Show();
     ASSERT_TRUE(host.RequestFrame({}));
     EXPECT_TRUE(backend->cameraCut);
     EXPECT_TRUE(backend->lighting.directionalEnabled);
+    EXPECT_EQ(host.Composition().aspect, SagaEditor::CameraAspect::Portrait9x16);
+    host.SetComposition({});
+    EXPECT_EQ(host.Composition().aspect, SagaEditor::CameraAspect::Fit);
     scene.gameCamera.reset();
     ASSERT_TRUE(host.LoadScene(scene, {}));
     EXPECT_FALSE(host.RequestGameCameraFrame());
@@ -562,9 +628,18 @@ TEST(StarterArenaViewportRenderIntegrationTests, RealBackendProducesNonClearPixe
     const auto first = host.CaptureFrame(camera);
     ASSERT_TRUE(first.has_value());
     EXPECT_TRUE(first->HasMeaningfulPixels());
+    host.SetComposition({SagaEditor::CameraAspect::Landscape16x9, true, true});
+    ASSERT_TRUE(host.RequestFrame(camera));
     window.resize(800, 450);
     QApplication::processEvents();
     host.Resize(800, 450, 1.0f);
+    ASSERT_TRUE(host.RequestFrame(camera));
+    if (host.HasGameCamera())
+    {
+        ASSERT_TRUE(host.RequestGameCameraFrame());
+    }
+    for (const auto& diagnostic : host.Status().diagnostics)
+        EXPECT_NE(diagnostic, "EditorRender.OverlayUnavailable");
     const auto resized = host.CaptureFrame(camera);
     ASSERT_TRUE(resized.has_value());
     EXPECT_EQ(resized->width, 800U);

@@ -61,6 +61,7 @@
 #include <QMouseEvent>
 #include <QPaintEngine>
 #include <QPaintEvent>
+#include <QPalette>
 #include <QResizeEvent>
 #include <QShowEvent>
 #include <QTimer>
@@ -220,13 +221,7 @@ public:
         diagnosticLabel->hide();
         resizeTimer.setSingleShot(true);
         resizeTimer.setInterval(16);
-        QObject::connect(&resizeTimer, &QTimer::timeout, this, [this]
-        {
-            if (!CanRenderViewport()) return;
-            resizeDeferred = false;
-            host.Resize(PhysicalWidth(), PhysicalHeight(), static_cast<float>(devicePixelRatioF()));
-            RequestFrame();
-        });
+        QObject::connect(&resizeTimer, &QTimer::timeout, this, &ViewportSurface::FlushSurfaceResize);
         // Coalesce workspace notifications before dispatching the file scan.
         contentBuildTimer.setSingleShot(true);
         contentBuildTimer.setInterval(200);
@@ -312,11 +307,84 @@ public:
             (!tiles || !tiles->Drawing());
     }
 
-    void FillCameraMenu(QMenu* menu)
+    CameraComposition Composition() const noexcept { return host.Composition(); }
+
+    bool CanCompose() const
+    {
+        return !shuttingDown && observedScene && !importingModel && !placing &&
+            !transformDrag && !BoxActive() && (!paint || !paint->Drawing()) &&
+            (!tiles || !tiles->Drawing());
+    }
+
+    void FlushSurfaceResize()
+    {
+        if (!resizeDeferred || !CanRenderViewport()) return;
+        resizeTimer.stop();
+        resizeDeferred = false;
+        host.Resize(PhysicalWidth(), PhysicalHeight(), static_cast<float>(devicePixelRatioF()));
+        RequestFrame();
+    }
+
+    void FillCompositionMenu(QMenu* menu)
+    {
+        menu->clear();
+        menu->setTitle(tr("Composition"));
+        menu->setEnabled(CanCompose());
+        const auto prefs = Composition();
+        const auto apply = [this, scene = observedScene, revision = layoutRevision](CameraComposition next)
+        {
+            if (!CanCompose() || observedScene != scene || layoutRevision != revision) return;
+            const bool resized = next.aspect != Composition().aspect;
+            host.SetComposition(next);
+            if (resized)
+            {
+                hoveredHandle = GizmoHandle::None;
+                pendingPick.reset();
+                NotifyViewChanged();
+                // A preset is one resize. Match the new pick area before the next input.
+                FlushSurfaceResize();
+            }
+            RequestFrame();
+        };
+        const auto option = [this, menu, apply](const QString& label, bool checked, CameraComposition next)
+        {
+            auto* action = menu->addAction(label);
+            action->setCheckable(true);
+            action->setChecked(checked);
+            QObject::connect(action, &QAction::triggered, this, [apply, next] { apply(next); });
+            return action;
+        };
+        const auto aspect = [prefs, option](const QString& label, CameraAspect value)
+        {
+            auto next = prefs;
+            next.aspect = value;
+            option(label, prefs.aspect == value, next);
+        };
+        menu->addSection(tr("Frame"));
+        aspect(tr("Fit viewport"), CameraAspect::Fit);
+        aspect(tr("16:9   Landscape"), CameraAspect::Landscape16x9);
+        aspect(tr("9:16   Portrait"), CameraAspect::Portrait9x16);
+        aspect(tr("4:3   Classic"), CameraAspect::Classic4x3);
+        aspect(tr("1:1   Square"), CameraAspect::Square);
+        menu->addSection(tr("Guides"));
+        option(tr("Rule of thirds"), prefs.thirds, {prefs.aspect, !prefs.thirds, prefs.safeArea})
+            ->setObjectName(QStringLiteral("SagaCameraThirds"));
+        option(tr("Safe area (10% inset)"), prefs.safeArea, {prefs.aspect, prefs.thirds, !prefs.safeArea})
+            ->setObjectName(QStringLiteral("SagaCameraSafeArea"));
+        menu->addSeparator();
+        auto* reset = menu->addAction(tr("Reset composition"));
+        reset->setEnabled(prefs.aspect != CameraAspect::Fit || prefs.thirds || prefs.safeArea);
+        QObject::connect(reset, &QAction::triggered, this, [apply] { apply({}); });
+    }
+
+    void FillCameraMenu(QMenu* menu, QMenu* compositionMenu)
     {
         menu->clear();
         if (shuttingDown || !observedScene) return;
         StopFlight();
+        FillCompositionMenu(compositionMenu);
+        menu->addMenu(compositionMenu);
+        menu->addSeparator();
         auto* scene = observedScene;
         const auto target = scene->CameraTarget();
         using Kind = SceneCameraTarget::Kind;
@@ -2809,6 +2877,51 @@ private:
     std::optional<SceneTransformSelection> transformDrag;
 };
 
+namespace
+{
+/// Keep the renderer, picking, drops and gizmos in one coordinate system.
+/// Only the surrounding margin belongs to this widget.
+class CameraMatte final : public QWidget
+{
+public:
+    CameraMatte(ViewportSurface* view, QWidget* parent)
+        : QWidget(parent), viewport(view)
+    {
+        setObjectName(QStringLiteral("SagaCameraMatte"));
+        setBackgroundRole(QPalette::Shadow);
+        setAutoFillBackground(true);
+        viewport->setParent(this);
+        setFocusProxy(viewport);
+        viewport->show();
+        LayoutSurface();
+    }
+
+    void SyncAspect()
+    {
+        if (aspect != viewport->Composition().aspect) LayoutSurface();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QWidget::resizeEvent(event);
+        LayoutSurface();
+    }
+
+private:
+    void LayoutSurface()
+    {
+        const auto composition = viewport->Composition();
+        aspect = composition.aspect;
+        const auto bounds = composition.Fit(width(), height());
+        viewport->setGeometry(bounds.x, bounds.y, bounds.width, bounds.height);
+    }
+
+    ViewportSurface* viewport;
+    CameraAspect aspect = CameraAspect::Fit;
+};
+}
+
 struct WorldViewportPanel::Impl
 {
     ViewportSurface* surface = new ViewportSurface();
@@ -2817,6 +2930,7 @@ struct WorldViewportPanel::Impl
     QWidget* frame = nullptr;
     SceneToolbar* toolbar = nullptr;
     QToolButton* cameraButton = nullptr;
+    CameraMatte* matte = nullptr;
     PlayProblemStrip* playProblem = nullptr;
     QFrame* behaviorLine = nullptr;
     QLabel* behaviorText = nullptr;
@@ -2852,6 +2966,7 @@ struct WorldViewportPanel::Impl
     void Sync()
     {
         if (!toolbar) return;
+        if (matte) matte->SyncAspect();
         // Add the switch once to the existing row. Leave the frame and any
         // additional scene actions installed by the host in their original order.
         if (!cameraButton && toolbar->layout())
@@ -2865,10 +2980,13 @@ struct WorldViewportPanel::Impl
             SetButtonKind(cameraButton, "sceneTool");
             auto* cameraMenu = new QMenu(cameraButton);
             cameraMenu->setObjectName(QStringLiteral("SagaCameraMenu"));
+            auto* compositionMenu = new QMenu(cameraMenu);
+            compositionMenu->setObjectName(QStringLiteral("SagaCameraComposition"));
             cameraButton->setMenu(cameraMenu);
             cameraButton->setPopupMode(QToolButton::MenuButtonPopup);
             QObject::connect(cameraMenu, &QMenu::aboutToShow, surface,
-                [view = surface, cameraMenu] { view->FillCameraMenu(cameraMenu); });
+                [view = surface, cameraMenu, compositionMenu]
+                { view->FillCameraMenu(cameraMenu, compositionMenu); });
             BindThemedIcon(cameraButton, [button = cameraButton](const QIcon& icon)
             { button->setIcon(icon); }, EditorIcon::Camera, EditorIconSurface::Theme, EditorIconColor::Mono);
             QObject::connect(cameraButton, &QToolButton::clicked, cameraButton, [this](bool on)
@@ -2888,8 +3006,8 @@ struct WorldViewportPanel::Impl
         cameraButton->setChecked(preview);
         cameraButton->setText(preview ? QStringLiteral("Back to edit") : QStringLiteral("Camera"));
         cameraButton->setToolTip(preview
-            ? QStringLiteral("Return to the editor view (Esc)")
-            : QStringLiteral("Preview the game camera. Use the arrow to set it to this view."));
+            ? QStringLiteral("Return to the editor view (Esc). Use the arrow for composition guides.")
+            : QStringLiteral("Preview the game camera. Use the arrow to frame the camera or change composition."));
     }
 
     void BuildFrame()
@@ -2906,7 +3024,8 @@ struct WorldViewportPanel::Impl
         playProblem = new PlayProblemStrip(frame);
         playProblem->onTryAgain = [this] { if (surface->runCommand) surface->runCommand("saga.command.world.play"); };
         column->addWidget(playProblem);
-        column->addWidget(surface, 1);
+        matte = new CameraMatte(surface, frame);
+        column->addWidget(matte, 1);
         // The closed Code Box is one line under the scene: what the selected
         // object runs, and the button that opens it there.
         behaviorLine = new QFrame(frame);
