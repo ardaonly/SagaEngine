@@ -112,7 +112,7 @@ public:
     void EditNote(const std::string& blockId, const std::string& current);
     /// Shows only palette blocks whose words, description or C# contain `text`.
     void SetPaletteFilter(const QString& text);
-    /// Quick's palette: the search over the categories, listed beside the
+    /// The side list: the search over the categories, listed beside the
     /// blocks one category at a time, and a + on each block.
     /// Off, the categories are chips over the canvas.
     void SetPaletteSideList(bool sideList);
@@ -161,7 +161,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    /// Quick's value panel beside a chosen number: what it is, its value
+    /// The value panel beside a chosen number: what it is, its value
     /// with its unit, and a slider across a usual range.
     void ShowValuePanel(const std::string& ownerId, int slot);
     void PlaceValuePanel();

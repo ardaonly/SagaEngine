@@ -432,7 +432,7 @@ TEST(BehaviorBlocksCanvasTests, BlocksReadNamesAsWordsAndFullControlKeepsTheCSha
     EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Door"))) << "a one-word behavior keeps its name";
 
     canvas.SetDepth(SagaEditor::BlockDepth::Low);
-    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("_maxHP2Value"))) << "Full Control shows the C# name";
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("_maxHP2Value"))) << "the Low level shows the C# name";
     EXPECT_FALSE(HasLabel(canvas, QStringLiteral("Max HP 2 Value")));
 
     canvas.SetDepth(SagaEditor::BlockDepth::Mixed);
@@ -545,7 +545,7 @@ TEST(BehaviorBlocksCanvasTests, TheObjectsScriptsAreListedAboveItsBlocks)
     EXPECT_EQ(Find<QWidget>(canvas, QStringLiteral("saga.blocks.object-scripts")), nullptr);
 }
 
-TEST(BehaviorBlocksCanvasTests, WorkModeDepthAndCodePlacementShapeTheCanvas)
+TEST(BehaviorBlocksCanvasTests, TheBlockLevelAndCodePlacementShapeTheCanvas)
 {
     (void)Application();
     // The same palette with the rotate block marked as a low-level block.
@@ -726,7 +726,7 @@ TEST(BehaviorBlocksCanvasTests, CodeReadsInTheSameColorsBeforeAndAfterTheScriptT
     EXPECT_TRUE(font.fixedPitch());
 }
 
-TEST(BehaviorBlocksCanvasTests, QuicksPaletteListsTheCategoriesBesideTheBlocks)
+TEST(BehaviorBlocksCanvasTests, TheSideListShowsTheCategoriesBesideTheBlocks)
 {
     (void)Application();
     SagaEditor::BehaviorBlocksCanvas canvas;
@@ -774,7 +774,7 @@ TEST(BehaviorBlocksCanvasTests, QuicksPaletteListsTheCategoriesBesideTheBlocks)
     EXPECT_NE(Find<QToolButton>(canvas, QStringLiteral("saga.blocks.chip.Motion")), nullptr);
 }
 
-TEST(BehaviorBlocksCanvasTests, AChosenMeasureInQuickOpensItsValuePanel)
+TEST(BehaviorBlocksCanvasTests, AChosenMeasureInTheSideListOpensItsValuePanel)
 {
     (void)Application();
     SagaEditor::BehaviorBlocksCanvas canvas;
@@ -831,14 +831,14 @@ TEST(BehaviorBlocksCanvasTests, AChosenMeasureInQuickOpensItsValuePanel)
     EXPECT_FALSE(panel->isVisible());
     choose("saga.blocks.slot.Door/OnUpdate/0.0");
     EXPECT_FALSE(panel->isVisible()) << "x measures nothing on its own";
-    // Outside Quick a number is edited where it stands.
+    // Without the side list a number is edited where it stands.
     canvas.SetPaletteSideList(false);
     QApplication::processEvents();
     choose("saga.blocks.slot.Door/OnUpdate/0.0");
     EXPECT_FALSE(panel->isVisible());
 }
 
-TEST(BehaviorBlocksCanvasTests, AnAngleInQuickTurnsOnADialDrawnFromAboveOrOnTheScreen)
+TEST(BehaviorBlocksCanvasTests, AnAngleTurnsOnADialDrawnFromAboveOrOnTheScreen)
 {
     (void)Application();
     constexpr const char* kFace = R"json({

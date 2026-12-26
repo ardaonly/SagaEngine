@@ -1673,7 +1673,7 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     paletteLayout_->setSpacing(6);
     paletteLayout_->setAlignment(Qt::AlignTop);
     paletteScroll_->setWidget(palette_);
-    // The side list: the categories beside the blocks, as in Quick.
+    // The side list: the categories beside the blocks.
     categoryList_ = new QWidget(paletteColumn);
     categoryList_->setObjectName(QStringLiteral("SagaBlocksCategoryList"));
     categoryList_->setAttribute(Qt::WA_StyledBackground);
@@ -2456,7 +2456,7 @@ void BehaviorBlocksCanvas::AddTokens(QLayout* row, QWidget* owner, const std::ve
         {
             // A name or value the block shows but does not edit, in a value box.
             const auto kind = piece.kind == "var" ? "Variable" : piece.kind == "num" ? "Number" : "Text";
-            // Blocks read names as words; Full Control (low depth) keeps the C# name.
+            // Blocks read names as words; the Low level keeps the C# name.
             const auto shown = piece.kind == "var" && depth_ != BlockDepth::Low
                 ? ReadableName(piece.text).toStdString() : piece.text;
             auto* box = BuildSlot(ownerId, {.name = {}, .kind = kind, .value = shown, .editable = false}, -1,
@@ -2684,8 +2684,8 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
         };
         fit();
         QObject::connect(line, &QLineEdit::textChanged, line, fit);
-        // In Quick a number that measures something (a turn, a distance, a
-        // time) opens its value panel when it is chosen; x, y and z do not.
+        // With the side list a number that measures something (a turn, a
+        // distance, a time) opens its value panel when it is chosen; x, y and z do not.
         // Any box, chosen, also boxes its value in the C# beside the blocks.
         line->setProperty("sagaValueOwner", QString::fromStdString(ownerId));
         line->setProperty("sagaValueSlot", index);
@@ -2913,7 +2913,7 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
 namespace
 {
 /// What a palette block does, then the C# it writes; low-level blocks say so.
-/// @param faster Names the block's low-level version, which Quick leaves out.
+/// @param faster Names the block's low-level version, which the High level leaves out.
 QString PaletteToolTip(const BehaviorBlockTemplate& entry, bool faster)
 {
     QStringList lines;
@@ -3186,7 +3186,7 @@ void BehaviorBlocksCanvas::SetCodePlacement(BlockCodePlacement placement)
         return;
     codePlacement_ = placement;
     footer_->setVisible(placement != BlockCodePlacement::Hidden);
-    // Beside its C#, the palette waits behind "Add a block" (Quick keeps its list).
+    // Beside its C#, the palette waits behind "Add a block" (the side list stays open).
     paletteToggle_->setVisible(placement == BlockCodePlacement::Beside && !sideList_);
     SetPaletteShown(placement != BlockCodePlacement::Beside || sideList_);
     FillEventPicker();
