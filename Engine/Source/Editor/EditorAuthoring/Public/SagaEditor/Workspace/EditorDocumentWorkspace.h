@@ -87,6 +87,11 @@ public:
     [[nodiscard]] std::string SetStartScene(std::string_view sceneId);
     [[nodiscard]] const std::vector<std::unique_ptr<CSharpSourceDocument>>& Scripts() const noexcept;
     [[nodiscard]] const std::vector<std::unique_ptr<InputMapDocument>>& InputMaps() const noexcept;
+    /// The project's controls file, made when the project has none: an empty
+    /// Input/Input.saga.json that the project file lists, saved at once like
+    /// a new scene. Null with `problem` set when no project is open, the
+    /// project file has unsaved edits or the file can't be written.
+    [[nodiscard]] InputMapDocument* EnsureInputMap(std::string* problem = nullptr);
     /// The C# file `fileName` in the project's script folder: its open
     /// document when the file exists, otherwise a new file written with
     /// `text` and opened. Null when no project is open, it has no script

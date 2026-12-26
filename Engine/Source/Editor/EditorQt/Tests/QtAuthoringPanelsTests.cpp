@@ -2228,17 +2228,15 @@ TEST(QtAuthoringPanelsTests, HierarchyGamePiecesComeWithTheirBehavior)
         tree->clearSelection();
         player->trigger();
         ASSERT_NE(scene.FindEntity("player"), nullptr) << "coins and doors look for this id";
-        if (workspace == &fixture.workspace)
-            EXPECT_TRUE(notice->text().contains(QStringLiteral("no controls file"))) << notice->text().toStdString();
-        else
-        {
-            const auto& map = workspace->InputMaps().front()->Text();
-            EXPECT_NE(map.find("\"Move\""), std::string::npos) << map;
+        // A project without a controls file gets one, so the player can be steered.
+        ASSERT_FALSE(workspace->InputMaps().empty()) << notice->text().toStdString();
+        const auto map = workspace->InputMaps().front()->Text();
+        EXPECT_NE(map.find("\"Move\""), std::string::npos) << map;
+        if (workspace != &fixture.workspace)
             EXPECT_NE(map.find("\"Interact\""), std::string::npos);
-            EXPECT_TRUE(notice->text().contains(QStringLiteral("W A S D"))) << notice->text().toStdString();
-            player->trigger();
-            EXPECT_EQ(workspace->InputMaps().front()->Text(), map) << "Move is added once";
-        }
+        EXPECT_TRUE(notice->text().contains(QStringLiteral("W A S D"))) << notice->text().toStdString();
+        player->trigger();
+        EXPECT_EQ(workspace->InputMaps().front()->Text(), map) << "Move is added once";
         hierarchy.OnShutdown();
     }
 }

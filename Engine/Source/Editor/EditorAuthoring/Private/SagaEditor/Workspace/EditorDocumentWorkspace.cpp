@@ -392,6 +392,66 @@ EditorDocumentWorkspace::SceneCreation EditorDocumentWorkspace::CreateScene(
     return {created, {}};
 }
 
+InputMapDocument* EditorDocumentWorkspace::EnsureInputMap(std::string* problem)
+{
+    const auto fail = [problem](std::string why) -> InputMapDocument*
+    {
+        if (problem) *problem = std::move(why);
+        return nullptr;
+    };
+    if (!inputs_.empty()) return inputs_.front().get();
+    if (!IsOpen() || !projectSource_) return fail("Open a project first.");
+    if (projectSource_->Snapshot().dirty) return fail("Save the project before adding controls.");
+    Json manifest = Json::parse(projectSource_->Text(), nullptr, false);
+    if (!manifest.is_object() || (manifest.contains("inputMaps") && !manifest["inputMaps"].is_array()))
+        return fail("The project file could not be read.");
+    std::set<std::string> taken;
+    for (const auto& [key, value] : manifest.items())
+    {
+        (void)key;
+        if (!value.is_array()) continue;
+        for (const auto& item : value)
+            if (item.is_object() && item.contains("id") && item["id"].is_string())
+                taken.insert(item["id"].get<std::string>());
+    }
+    std::string mapId = "controls.input";
+    for (int number = 2; taken.contains(mapId); ++number)
+        mapId = "controls-" + std::to_string(number) + ".input";
+    const std::filesystem::path root = manager_->GetCurrentProject().rootPath;
+    auto relativePath = std::filesystem::path("Input") / "Input.saga.json";
+    std::error_code error;
+    for (int number = 2; std::filesystem::exists(root / relativePath, error); ++number)
+        relativePath = std::filesystem::path("Input") / ("Input" + std::to_string(number) + ".saga.json");
+    const auto path = root / relativePath;
+    std::filesystem::create_directories(path.parent_path(), error);
+    {
+        std::ofstream stream(path, std::ios::binary);
+        stream << Json{{"actions", Json::array()}, {"inputMapId", mapId}, {"schemaVersion", 1}}.dump(2) << "\n";
+        if (!stream) return fail("Couldn't write " + relativePath.generic_string() + ".");
+    }
+    auto& maps = manifest["inputMaps"];
+    if (!maps.is_array()) maps = Json::array();
+    maps.push_back({{"id", mapId}, {"kind", "input-map"}, {"path", relativePath.generic_string()}});
+    auto document = std::make_unique<InputMapDocument>(path);
+    if (!projectSource_->ReplaceText(manifest.dump(2) + "\n") ||
+        projectSource_->Save() != DocumentSaveStatus::Saved || !document->Load())
+    {
+        if (projectSource_->Snapshot().dirty) (void)projectSource_->Reload();
+        std::filesystem::remove(path, error);
+        return fail("Couldn't add the controls file to the project file.");
+    }
+    (void)document->SubscribeChanges([this] { MarkChanged(); });
+    auto* created = document.get();
+    inputs_.push_back(std::move(document));
+    listing_.push_back({mapId, "input-map", relativePath, ProjectSourceClassification::SourceTruth});
+    std::sort(listing_.begin(), listing_.end(), [](const auto& left, const auto& right)
+    {
+        return left.relativePath.generic_string() < right.relativePath.generic_string();
+    });
+    MarkChanged();
+    return created;
+}
+
 std::string EditorDocumentWorkspace::UnregisterStaticModel(const std::string& id)
 {
     namespace fs = std::filesystem;

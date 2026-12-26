@@ -835,12 +835,12 @@ struct HierarchyPanel::Impl
         auto note = piece->displayName + ": " + piece->description;
         if (piece->steeredWithMove)
         {
-            const auto& maps = workspace->InputMaps();
-            if (maps.empty())
-                note += " This project has no controls file yet, so it can't be steered.";
-            else if (const auto withMove = InputMapWithMoveAction(maps.front()->Text()))
+            std::string problem;
+            if (auto* map = workspace->EnsureInputMap(&problem); !map)
+                note += " It can't be steered yet: " + problem;
+            else if (const auto withMove = InputMapWithMoveAction(map->Text()))
             {
-                if (maps.front()->ReplaceText(*withMove))
+                if (map->ReplaceText(*withMove))
                     note += " W A S D and the arrow keys were added to the project's controls.";
             }
         }

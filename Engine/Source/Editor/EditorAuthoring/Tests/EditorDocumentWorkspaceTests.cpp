@@ -378,6 +378,42 @@ TEST(EditorDocumentWorkspaceTests, AddsASceneToTheProjectAndShowsIt)
     fs::remove_all(root);
 }
 
+TEST(EditorDocumentWorkspaceTests, AProjectWithoutControlsGetsAControlsFileOnce)
+{
+    const auto root = FixtureRoot();
+    fs::remove_all(root / "Input");
+    Write(root / "Project.sagaproj", R"({"inputMaps":[],"scenes":[{"id":"main","kind":"scene","path":"Scenes/Main.sagascene"}]})");
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    auto& sources = client->result.project.sources;
+    sources.erase(std::remove_if(sources.begin(), sources.end(),
+        [](const auto& source) { return source.category == "inputMap"; }), sources.end());
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    ASSERT_TRUE(workspace.OpenProject(root / "Project.sagaproj"));
+    ASSERT_TRUE(workspace.InputMaps().empty());
+
+    std::string problem;
+    auto* map = workspace.EnsureInputMap(&problem);
+    ASSERT_NE(map, nullptr) << problem;
+    ASSERT_EQ(workspace.InputMaps().size(), 1u);
+    EXPECT_EQ(workspace.InputMaps().front().get(), map);
+    EXPECT_FALSE(map->Snapshot().dirty);
+    const auto file = Read(root / "Input/Input.saga.json");
+    EXPECT_NE(file.find("\"inputMapId\": \"controls.input\""), std::string::npos) << file;
+    EXPECT_NE(file.find("\"actions\": []"), std::string::npos) << file;
+    // The project file lists it under the same id, so Play and Export compile it.
+    EXPECT_FALSE(workspace.ProjectSource()->Snapshot().dirty);
+    const auto manifest = Read(root / "Project.sagaproj");
+    EXPECT_NE(manifest.find("\"controls.input\""), std::string::npos) << manifest;
+    EXPECT_NE(manifest.find("\"Input/Input.saga.json\""), std::string::npos) << manifest;
+
+    // Asking again hands back the same file and writes nothing new.
+    EXPECT_EQ(workspace.EnsureInputMap(), map);
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+    workspace.Close();
+    fs::remove_all(root);
+}
+
 TEST(EditorDocumentWorkspaceTests, AnySceneCanBecomeTheStartSceneAndStaysOpen)
 {
     const auto root = FixtureRoot();

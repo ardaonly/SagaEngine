@@ -355,8 +355,8 @@ std::string ControlsNoteFor(EditorDocumentWorkspace& workspace, const KitItem& i
 std::vector<std::string> AddCarriedControls(EditorDocumentWorkspace& workspace, const KitItem& item)
 {
     std::vector<std::string> added;
+    if (item.controlActions.empty() || !workspace.EnsureInputMap()) return added;
     const auto& maps = workspace.InputMaps();
-    if (item.controlActions.empty() || maps.empty()) return added;
     Json map = Json::parse(maps.front()->Text(), nullptr, false);
     if (!map.is_object() || !map.contains("actions") || !map["actions"].is_array()) return added;
     std::set<std::string> present;
@@ -421,9 +421,10 @@ std::string ControlsNoteFor(EditorDocumentWorkspace& workspace, const KitItem& i
     if (item.steeredWithMove) wanted.push_back("Move");
     wanted.insert(wanted.end(), item.controls.begin(), item.controls.end());
     if (wanted.empty()) return {};
+    std::string problem;
+    if (!workspace.EnsureInputMap(&problem))
+        return sayWhenMissing ? " It can't be steered yet: " + problem : "";
     const auto& maps = workspace.InputMaps();
-    if (maps.empty())
-        return sayWhenMissing ? " This project has no controls file yet, so it can't be steered." : "";
     std::vector<std::string> added;
     const auto updated = InputMapWithActions(maps.front()->Text(), wanted, &added);
     if (!updated || !maps.front()->ReplaceText(*updated)) return {};
