@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <vector>
 
 namespace SagaEditor
@@ -35,9 +36,23 @@ struct LayerHandles
 
     static std::optional<LayerHandles> Project(const PictureObject& object, const PicturePicking& camera,
                                                 const QRectF& frame);
+    static std::optional<LayerHandles> Group(const QRectF& bounds, const PicturePicking& camera,
+                                             const QRectF& frame, double degrees = 0);
     Grip Hit(QPointF pixel) const;
     SceneTransformReadModel Drag(const SceneTransformReadModel& start, Grip grip,
                                  QPointF press, QPointF cursor, bool snap) const;
+};
+
+// One operation in group coordinates. Keep each layer's own source,
+// local pivot, depth slot and object identity intact.
+struct LayerMotion
+{
+    QPointF delta;
+    double factor = 1, degrees = 0;
+    std::array<std::optional<double>, 2> guides{};
+
+    void Snap(const QRectF& bounds, const std::vector<QRectF>& others, double pixelsPerUnit);
+    bool Apply(std::vector<AssemblyPart>& parts, const std::set<int>& rows, QPointF center);
 };
 
 class AssemblyDialog final : public QDialog

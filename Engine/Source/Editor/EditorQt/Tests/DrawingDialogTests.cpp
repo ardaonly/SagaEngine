@@ -11,6 +11,7 @@
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
+#include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -434,6 +435,109 @@ TEST_F(DrawingTest, LayerRotationSnapsAroundAnOffCenterPivotWithoutZeroLengthHan
     EXPECT_EQ(box->Drag(start, turn, turn.point, box->pivot, false).rotation, start.rotation);
 }
 
+TEST_F(DrawingTest, SelectionBoxUsesOnePivotAndOnlyOffersProportionalScaling)
+{
+    using namespace SagaEditor;
+    PicturePicking camera;
+    camera.scale = 0.125f;
+    camera.offsetX = camera.offsetY = 0.5f;
+    const QRectF frame(0, 0, 400, 400);
+    const auto box = LayerHandles::Group({-2, -1, 4, 2}, camera, frame);
+    ASSERT_TRUE(box);
+    EXPECT_EQ(box->pivot, QPointF(200, 200));
+    EXPECT_EQ(box->Hit({300, 150}).kind, LayerHandles::Kind::Corner);
+    EXPECT_EQ(box->Hit({300, 200}).kind, LayerHandles::Kind::None);
+    EXPECT_EQ(box->Hit({200, 150}).kind, LayerHandles::Kind::None);
+    EXPECT_EQ(box->Hit({200, 126}).kind, LayerHandles::Kind::Turn);
+    const auto turned = LayerHandles::Group({-2, -1, 4, 2}, camera, frame, 90);
+    ASSERT_TRUE(turned);
+    EXPECT_EQ(turned->pivot, box->pivot);
+    EXPECT_EQ(turned->Hit({150, 100}).kind, LayerHandles::Kind::Corner);
+    EXPECT_FALSE(LayerHandles::Group({}, camera, frame));
+}
+
+TEST_F(DrawingTest, LayerGuidesUseTheNearestEdgeOrCenterWithinSixScreenPixels)
+{
+    using namespace SagaEditor;
+    const QRectF bounds(0, 0, 2, 2);
+    const std::vector<QRectF> others{{4.012, 10, 3, 1}, {4, -2, 3, 6}};
+    LayerMotion move;
+    move.delta = {1.96, 0.02};
+    move.Snap(bounds, others, 100);
+    ASSERT_TRUE(move.guides[0] && move.guides[1]);
+    EXPECT_DOUBLE_EQ(*move.guides[0], 4);
+    EXPECT_DOUBLE_EQ(*move.guides[1], 1);
+    EXPECT_NEAR(move.delta.x(), 2, 1e-8);
+    EXPECT_NEAR(move.delta.y(), 0, 1e-8);
+    move.delta = {1.96, 0.02};
+    move.Snap(bounds, others, 400);
+    EXPECT_FALSE(move.guides[0] || move.guides[1]);
+    EXPECT_EQ(move.delta, QPointF(1.96, 0.02));
+    move.delta = {};
+    move.Snap(bounds, others, 100);
+    EXPECT_FALSE(move.guides[0] || move.guides[1]);
+}
+
+TEST_F(DrawingTest, GroupMotionPreservesUnselectedLayersDepthAndIndividualAngles)
+{
+    using namespace SagaEditor;
+    std::vector<AssemblyPart> parts(3);
+    parts[0].transform.position = {4, 2, 0.23};
+    parts[0].transform.rotation = EulerDegreesToRotation({0, 0, 30});
+    parts[0].transform.scale = {2, 0.5, 3};
+    parts[1].transform.position = {5, -3, 0.11};
+    parts[2].transform.position = {0, 2, -0.6};
+    parts[2].transform.rotation = EulerDegreesToRotation({0, 0, -20});
+    const auto original = parts;
+    LayerMotion change;
+    change.factor = 1.5;
+    change.degrees = 90;
+    change.delta = {-1, 3};
+    ASSERT_TRUE(change.Apply(parts, {0, 2}, {2, 2}));
+    const auto& top = parts[0].transform;
+    const auto& bottom = parts[2].transform;
+    EXPECT_NEAR(top.position[0], 1, 1e-8);
+    EXPECT_NEAR(top.position[1], 8, 1e-8);
+    EXPECT_NEAR(bottom.position[0], 1, 1e-8);
+    EXPECT_NEAR(bottom.position[1], 2, 1e-8);
+    EXPECT_NEAR(RotationToEulerDegrees(top.rotation)[2], 120, 0.001);
+    EXPECT_NEAR(RotationToEulerDegrees(bottom.rotation)[2], 70, 0.001);
+    EXPECT_DOUBLE_EQ(top.scale[0], 3);
+    EXPECT_DOUBLE_EQ(top.scale[1], 0.75);
+    EXPECT_DOUBLE_EQ(top.scale[2], 3);
+    EXPECT_EQ(parts[1].transform.position, original[1].transform.position);
+    EXPECT_EQ(parts[1].transform.rotation, original[1].transform.rotation);
+    EXPECT_EQ(parts[1].transform.scale, original[1].transform.scale);
+    for (int i = 0; i < 3; ++i)
+        EXPECT_EQ(parts[i].transform.position[2], original[i].transform.position[2]);
+}
+
+TEST_F(DrawingTest, SelectionLimitsKeepSpacingAndRejectPartialEdits)
+{
+    using namespace SagaEditor;
+    std::vector<AssemblyPart> parts(2);
+    parts[0].transform.position[0] = 99996;
+    parts[1].transform.position[0] = 99999;
+    parts[0].transform.scale[1] = 800;
+    LayerMotion shift;
+    shift.delta = {8, 0};
+    shift.guides[0] = 100007;
+    ASSERT_TRUE(shift.Apply(parts, {0, 1}, {}));
+    EXPECT_FALSE(shift.guides[0]);
+    EXPECT_DOUBLE_EQ(parts[0].transform.position[0], 99997);
+    EXPECT_DOUBLE_EQ(parts[1].transform.position[0], 100000);
+    LayerMotion grow;
+    grow.factor = 2;
+    EXPECT_FALSE(grow.Apply(parts, {0, 1}, {99997, 0}));
+    EXPECT_DOUBLE_EQ(parts[0].transform.scale[1], 800);
+    EXPECT_DOUBLE_EQ(parts[1].transform.position[0], 100000);
+    EXPECT_FALSE(grow.Apply(parts, {0, 2}, {}));
+    ASSERT_TRUE(grow.Apply(parts, {0, 1}, {100000, 0}));
+    EXPECT_DOUBLE_EQ(parts[0].transform.scale[1], 1000);
+    EXPECT_DOUBLE_EQ(parts[1].transform.scale[0], 1.25);
+    EXPECT_DOUBLE_EQ(parts[0].transform.position[0], 99996.25);
+}
+
 TEST_F(DrawingTest, LayerPreviewPicksTheTopShapeWithoutPerspectiveScaling)
 {
     using namespace SagaEditor;
@@ -660,6 +764,123 @@ TEST_F(DrawingTest, LayerHandleGestureCommitsOnceAndEscapeKeepsRedo)
     EXPECT_NEAR(result.parts[0].transform.scale[0], 0.375, 0.001);
     EXPECT_NEAR(result.parts[1].transform.scale[0], 0.75, 0.001);
     EXPECT_EQ(result.sources.at(id), saved);
+}
+
+TEST_F(DrawingTest, MultiSelectionTransformsCopiesAndUndoesAsOneUnit)
+{
+    using namespace SagaEditor;
+    const ManagedToolRuntime tools(ResolveEditorToolchain().managedRuntime);
+    if (!tools.Inspect(ManagedToolId::Packager).diagnostics.empty())
+        GTEST_SKIP() << "SagaPackager is not staged for this editor build.";
+    DrawingDialog editor(nullptr, "tile", {}, false, save);
+    auto* surface = Show(editor);
+    ASSERT_NE(surface, nullptr);
+    editor.findChild<QToolButton*>("DrawingRectangle")->click();
+    Drag(surface, -1, -1, 1, 1);
+    editor.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_TRUE(IsFlatDrawing(id, saved));
+    DrawingAssembly draft, result;
+    draft.layers = true;
+    draft.name = "Pair";
+    AssemblyDialog dialog(nullptr, draft, {id}, [&](const std::string&) { return saved; },
+        [&](const DrawingAssembly& next) { result = next; return std::string{}; });
+    dialog.show();
+    const auto button = [&](const QString& key) { return dialog.findChild<QPushButton*>("Assembly" + key); };
+    const auto input = [&](const QString& key) { return dialog.findChild<QDoubleSpinBox*>("Assembly" + key); };
+    auto* list = dialog.findChild<QListWidget*>("AssemblyParts");
+    auto* preview = dialog.findChild<QWidget*>("AssemblyPreview");
+    ASSERT_TRUE(list && preview);
+    button("Add")->click();
+    QElapsedTimer timer;
+    timer.start();
+    while (!button("Add")->isEnabled() && timer.elapsed() < 16000)
+    {
+        QApplication::processEvents();
+        QThread::msleep(3);
+    }
+    ASSERT_EQ(list->count(), 1);
+    button("Duplicate")->click();
+    input("PositionX")->setValue(4);
+    input("PositionY")->setValue(0);
+    QApplication::processEvents();
+    (void)preview->grab();
+    ASSERT_EQ(list->selectedItems().size(), 1);
+
+    const auto send = [&](QEvent::Type type, QPointF p, Qt::KeyboardModifiers mods = Qt::NoModifier)
+    {
+        QMouseEvent event(type, p, preview->mapToGlobal(p),
+            type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+            type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, mods);
+        QApplication::sendEvent(preview, &event);
+    };
+    const int side = std::min(preview->width(), preview->height()) - 64;
+    const QRectF frame((preview->width()-side)/2, (preview->height()-side)/2, side, side);
+    const auto mesh = LayerSquare();
+    PictureObject right{&mesh}, left{&mesh};
+    right.world[12] = 4;
+    PicturePicking camera;
+    PictureView view;
+    view.flatLayers = true;
+    view.shadow = false;
+    (void)RenderPicture({right, left}, view, &camera);
+    const auto box = LayerHandles::Group({-1, -1, 6, 2}, camera, frame);
+    ASSERT_TRUE(box);
+    const auto tile = box->pivot - QPointF(2 * box->pixelsPerUnit, 0);
+    send(QEvent::MouseButtonPress, tile, Qt::ControlModifier);
+    send(QEvent::MouseButtonRelease, tile, Qt::ControlModifier);
+    ASSERT_EQ(list->selectedItems().size(), 2);
+    EXPECT_FALSE(input("ScaleX")->isEnabled());
+    EXPECT_FALSE(button("EditLayer")->isEnabled());
+    EXPECT_DOUBLE_EQ(input("PositionX")->value(), 2);
+    send(QEvent::MouseButtonPress, tile);
+    send(QEvent::MouseMove, tile + QPointF(box->pixelsPerUnit, 0));
+    EXPECT_NEAR(input("PositionX")->value(), 3, 0.001);
+    Key(preview, Qt::Key_Escape);
+    send(QEvent::MouseButtonRelease, tile);
+    EXPECT_DOUBLE_EQ(input("PositionX")->value(), 2);
+    ASSERT_EQ(list->selectedItems().size(), 2);
+
+    const auto corner = box->corners[1];
+    send(QEvent::MouseButtonPress, corner);
+    send(QEvent::MouseButtonRelease, (corner + box->pivot) / 2);
+    const auto turn = box->stem - QPointF(0, 24);
+    send(QEvent::MouseButtonPress, turn);
+    send(QEvent::MouseButtonRelease, box->pivot - QPointF(80, 0), Qt::ShiftModifier);
+    button("Duplicate")->click();
+    ASSERT_EQ(list->count(), 4);
+    EXPECT_EQ(list->selectedItems().size(), 2);
+    button("LayerDown")->click();
+    EXPECT_TRUE(list->item(1)->isSelected() && list->item(2)->isSelected());
+    button("Remove")->click();
+    EXPECT_EQ(list->count(), 2);
+    button("Undo")->click();
+    ASSERT_EQ(list->count(), 4);
+    EXPECT_TRUE(list->item(1)->isSelected() && list->item(2)->isSelected());
+    button("Undo")->click();
+    button("Undo")->click();
+    ASSERT_EQ(list->count(), 2);
+    EXPECT_EQ(list->selectedItems().size(), 2);
+    list->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
+    EXPECT_TRUE(input("ScaleX")->isEnabled());
+    list->selectAll();
+    ASSERT_EQ(list->selectedItems().size(), 2);
+    input("PositionX")->setValue(5);
+    button("Save")->click();
+    ASSERT_EQ(result.parts.size(), 2u);
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto& t = result.parts[i].transform;
+        EXPECT_NEAR(t.position[0], 5, 0.001);
+        EXPECT_NEAR(t.position[1], i == 0 ? 1 : -1, 0.001);
+        EXPECT_NEAR(RotationToEulerDegrees(t.rotation)[2], 90, 0.001);
+        EXPECT_NEAR(t.scale[0], 0.5, 0.001);
+        EXPECT_NEAR(t.scale[1], 0.5, 0.001);
+    }
+    EXPECT_GT(result.parts[0].transform.position[2], result.parts[1].transform.position[2]);
+    EXPECT_EQ(result.parts[0].modelId, id);
+    EXPECT_EQ(result.parts[1].modelId, id);
+    EXPECT_EQ(result.sources.at(id), saved);
+    EXPECT_TRUE(result.pendingDrawings.empty());
 }
 
 TEST_F(DrawingTest, AssemblyPicksTheFrontObjectAndKeepsTheCameraFixedDuringDrag)
