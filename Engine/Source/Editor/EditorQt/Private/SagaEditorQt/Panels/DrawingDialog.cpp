@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -54,25 +55,42 @@ struct Shape
 
 constexpr int MaxPoints = 256;
 
-QString Problem(const Shape& shape)
+// Zero-based indices refer to the editable order. Edge i starts at point i.
+struct OutlineIssue
+{
+    QString message;
+    int firstEdge = -1;
+    int secondEdge = -1;
+    int point = -1;
+};
+
+OutlineIssue CheckOutline(const Shape& shape)
 {
     auto points = shape.points;
     const int n = int(points.size());
-    if (n < 3) return "Add at least three points.";
-    if (!shape.closed) return "Click the first point or choose Close shape.";
-    for (auto& p : points)
+    if (n < 3) return {"Add at least three points."};
+    if (!shape.closed) return {"Click the first point or choose Close shape."};
+    std::map<std::pair<float, float>, int> positions;
+    for (int i = 0; i < n; ++i)
     {
-        const auto offset = p.position - shape.pivot;
-        p.position = {float(offset.x()), float(offset.y())};
+        const auto offset = points[i].position - shape.pivot;
+        const auto xy = std::pair{float(offset.x()), float(offset.y())};
+        points[i].position = {xy.first, xy.second};
+        const auto [other, added] = positions.emplace(xy, i);
+        if (!added)
+            return {QString("Points %1 and %2 overlap. Drag one away or click again to select the other.")
+                        .arg(other->second + 1).arg(i + 1), -1, -1, i};
     }
     const auto turn = [](QPointF a, QPointF b, QPointF c)
     { return (b.x()-a.x()) * (c.y()-a.y()) - (b.y()-a.y()) * (c.x()-a.x()); };
     for (int i = 0; i < n; ++i)
     {
         const auto a = points[i].position, b = points[(i+1)%n].position, c = points[(i+2)%n].position;
-        if (QLineF(a, b).length() < 0.00001) return "Move overlapping points apart.";
+        if (QLineF(a, b).length() < 0.00001)
+            return {QString("Edge %1 is too short. Move its points apart.").arg(i + 1), i, -1, i};
         if (turn(a, b, c) == 0 && QPointF::dotProduct(b - a, c - b) < 0)
-            return QString("The outline doubles back at point %1.").arg((i+1)%n + 1);
+            return {QString("The outline doubles back at point %1. Move or delete it.").arg((i+1)%n + 1),
+                    i, (i+1)%n, (i+1)%n};
         for (int j = i + 2; j < n; ++j)
         {
             if (i == 0 && j == n - 1) continue;
@@ -82,7 +100,8 @@ QString Problem(const Shape& shape)
                 std::max(a.y(), b.y()) < std::min(p.y(), q.y()) ||
                 std::max(p.y(), q.y()) < std::min(a.y(), b.y())) continue;
             if (turn(a,b,p) * turn(a,b,q) <= 0 && turn(p,q,a) * turn(p,q,b) <= 0)
-                return QString("Edges %1 and %2 touch or cross. Move a point.").arg(i + 1).arg(j + 1);
+                return {QString("Edges %1 and %2 touch or cross. Move a highlighted point.").arg(i + 1).arg(j + 1),
+                        i, j};
         }
     }
     return {};
@@ -212,6 +231,7 @@ public:
     }
 
     Shape shape;
+    OutlineIssue issue;
     bool snap = true;
     int selected = -1;
     std::function<void()> changed;
@@ -334,11 +354,24 @@ private:
         }
         refresh();
     }
-    int hit(QPointF pos) const
+    int hit(QPointF pos, bool cycle = false) const
     {
-        for (int i = 0; i < int(shape.points.size()); ++i)
-            if (QLineF(pos, screen(shape.points[i].position)).length() <= 10) return i;
-        return -1;
+        // Start after the current point to let repeated clicks reach stacked points.
+        const int n = int(shape.points.size());
+        const int first = cycle && shape.closed ? selected + 1 : 0;
+        int nearest = -1;
+        double best = 10;
+        for (int k = 0; k < n; ++k)
+        {
+            const int i = (first + k) % n;
+            const double distance = QLineF(pos, screen(shape.points[i].position)).length();
+            if (distance <= 10 && (nearest < 0 || distance < best))
+            {
+                nearest = i;
+                best = distance;
+            }
+        }
+        return nearest;
     }
     Corner corner(QPointF pos)
     {
@@ -353,7 +386,7 @@ private:
         if (event->button() != Qt::LeftButton || start) return;
         setFocus();
         const auto pos = event->position();
-        selected = hit(pos);
+        selected = hit(pos, true);
         if (selected == 0 && !shape.closed && shape.points.size() >= 3) { closeShape(); return; }
         if (selected >= 0) { start = shape; refresh(); return; }
         if (shape.points.size() >= MaxPoints) { refresh(); return; }
@@ -437,8 +470,9 @@ private:
         painter.setRenderHint(QPainter::Antialiasing);
         QPolygonF path;
         for (const auto& p : shape.points) path << screen(p.position);
-        const bool invalid = shape.closed && !Problem(shape).isEmpty();
-        const auto line = invalid ? QColor(210, 67, 49)
+        const bool invalid = shape.closed && !issue.message.isEmpty();
+        const QColor warning = bg.lightness() < 128 ? QColor(255, 142, 101) : QColor(192, 58, 26);
+        const auto line = invalid ? faded(135)
             : std::abs(bg.lightness() - shape.fill.lightness()) < 38 ? text : shape.fill;
         painter.setPen(QPen(line, 2));
         if (shape.closed)
@@ -464,23 +498,67 @@ private:
                 painter.drawLine(path.back(), hit(*hover) == 0 ? path.front() : screen(local(*hover)));
             }
         }
-        for (int i = 0; i < int(path.size()); ++i)
+        const int n = int(path.size());
+        if (invalid)
         {
-            const bool first = !shape.closed && i == 0;
-            painter.setBrush(bg);
-            painter.setPen(QPen(i == selected ? text : line, 2));
-            const int r = first || i == selected ? 6 : 4;
-            painter.drawEllipse(path[i], r, r);
-            if (first || i == selected)
+            const auto edge = [&](int i) { return QLineF(path[i], path[(i+1)%n]); };
+            painter.setPen(QPen(warning, 3, Qt::SolidLine, Qt::RoundCap));
+            for (int i : {issue.firstEdge, issue.secondEdge})
+                if (i >= 0) painter.drawLine(edge(i));
+            QPointF mark;
+            const bool crossed = issue.point < 0 && issue.firstEdge >= 0 && issue.secondEdge >= 0 &&
+                edge(issue.firstEdge).intersects(edge(issue.secondEdge), &mark) == QLineF::BoundedIntersection;
+            if (issue.point >= 0 || crossed)
             {
-                painter.setBrush(line);
+                if (issue.point >= 0) mark = path[issue.point];
+                painter.setBrush(bg);
+                painter.drawEllipse(mark, 10, 10);
+            }
+            // Keep edge numbers clear of both the crossing and the handles.
+            if (crossed)
+            {
+                for (int i : {issue.firstEdge, issue.secondEdge})
+                {
+                    const QLineF a(mark, edge(i).p1()), b(mark, edge(i).p2());
+                    const auto& longer = a.length() > b.length() ? a : b;
+                    const auto number = QString::number(i + 1);
+                    const auto bounds = painter.fontMetrics().boundingRect(number).adjusted(-5, -2, 5, 2);
+                    if (longer.length() < 28 + std::max(bounds.width(), bounds.height())) continue;
+                    QRectF badge(bounds);
+                    badge.moveCenter(longer.center());
+                    painter.setPen(Qt::NoPen);
+                    painter.setBrush(warning);
+                    painter.drawRoundedRect(badge, 5, 5);
+                    painter.setPen(bg);
+                    painter.drawText(badge, Qt::AlignCenter, number);
+                }
+            }
+        }
+        const int marked = issue.point >= 0 && selected >= 0 && path[selected] == path[issue.point]
+            ? selected : issue.point;
+        for (int i = 0; i < n; ++i)
+        {
+            if (i != selected && selected >= 0 && path[i] == path[selected]) continue;
+            const bool first = !shape.closed && i == 0;
+            const bool end = !shape.closed && i == n - 1;
+            const int previous = (i+n-1)%n;
+            const bool affected = invalid && (i == marked || i == issue.firstEdge || i == issue.secondEdge ||
+                                              previous == issue.firstEdge || previous == issue.secondEdge);
+            const QColor ink = affected ? warning : line;
+            painter.setBrush(bg);
+            painter.setPen(QPen(i == selected ? text : ink, 2));
+            const int r = first || end || affected || i == selected ? 6 : 4;
+            painter.drawEllipse(path[i], r, r);
+            if (first || end || i == selected)
+            {
+                painter.setBrush(ink);
                 painter.setPen(Qt::NoPen);
                 painter.drawEllipse(path[i], 3, 3);
             }
-            if (invalid && path.size() <= 32)
+            if (invalid && i == marked)
             {
                 painter.setPen(text);
-                painter.drawText(path[i] + QPointF(8,-8), QString::number(i + 1));
+                painter.drawText(path[i] + QPointF(12,-12), QString::number(i + 1));
             }
         }
     }
@@ -697,14 +775,15 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         count->setToolTip("Up to 256 points");
         for (auto* chip : chips) chip->setChecked(chip->matches(shape.fill));
         custom->setText(shape.fill.name().toUpper() + "   Edit...");
-        hint->setText(shape.closed ? "Drag a point to move it. Click an edge to add a point. Drag the preview to turn it."
-                                  : "Click to add points. Click the first point to fill the shape.");
+        surface->issue = CheckOutline(shape);
+        const bool valid = surface->issue.message.isEmpty();
+        hint->setText(!shape.closed ? "Click to add points. Click the first point to fill the shape."
+                      : valid ? "Drag a point to move it. Click an edge to add a point. Drag the preview to turn it."
+                      : "Select a point and drag it or use the arrow keys. Delete removes the selected point.");
         close->setEnabled(!surface->dragging() && !shape.closed && total >= 3);
         remove->setEnabled(!surface->dragging() && surface->selected >= 0);
         undo->setEnabled(!surface->dragging() && surface->canUndo());
         redo->setEnabled(!surface->dragging() && surface->canRedo());
-        const auto problem = Problem(shape);
-        const bool valid = problem.isEmpty();
         const bool outlineDrag = surface->dragging() && !surface->sizing;
         {
             const QSignalBlocker blockNumber(depth), blockSlider(slider);
@@ -731,7 +810,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         preview->SetAppearance(shape.thickness, shape.fill);
         static const QRegularExpression validName("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$");
         const QString issue = validName.match(field->text()).hasMatch()
-            ? problem : "Use a name with letters A-Z, digits, dashes or underscores.";
+            ? surface->issue.message : "Use a name with letters A-Z, digits, dashes or underscores.";
         commit->setEnabled(issue.isEmpty() && !surface->dragging());
         status->setText(!issue.isEmpty() ? issue : copy ? "Saving a copy keeps the original unchanged."
                            : "Saved drawings appear in Kit under In this project.");

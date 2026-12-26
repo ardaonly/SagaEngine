@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -13,6 +14,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPixmap>
 #include <QPushButton>
 #include <QSlider>
 #include <QThread>
@@ -63,6 +65,13 @@ struct DrawingTest : testing::Test
     {
         Mouse(surface, QEvent::MouseButtonPress, x, y);
         Mouse(surface, QEvent::MouseButtonRelease, x, y);
+    }
+
+    void Drag(QWidget* surface, double x, double y, double toX, double toY)
+    {
+        Mouse(surface, QEvent::MouseButtonPress, x, y);
+        Mouse(surface, QEvent::MouseMove, toX, toY);
+        Mouse(surface, QEvent::MouseButtonRelease, toX, toY);
     }
 
     QJsonObject Model() const { return QJsonDocument::fromJson(QByteArray::fromStdString(saved)).object(); }
@@ -139,6 +148,96 @@ TEST_F(DrawingTest, CrossingCanBeRepairedAndFailedSaveKeepsTheDraft)
     commit->click();
     EXPECT_EQ(id, "drawing.shield-2");
     EXPECT_EQ(Points().size(), 3);
+}
+
+TEST_F(DrawingTest, OnlyCrossingEdgesAreHighlightedAndUndoRestoresTheWarning)
+{
+    DrawingDialog dialog(nullptr, "shield", {}, false, save);
+    auto* surface = Show(dialog);
+    ASSERT_NE(surface, nullptr);
+    Point(surface, -1, 1);
+    Point(surface, 1, -1);
+    Point(surface, 1, 1);
+    Point(surface, -1, -1);
+    dialog.findChild<QPushButton*>("DrawingClose")->click();
+    auto* commit = dialog.findChild<QPushButton*>("DrawingSave");
+    const auto image = surface->grab().toImage();
+    const auto scale = std::min(image.width(), image.height()) / 4.0;
+    const auto warningAt = [&](double x, double y)
+    {
+        const int px = qRound(image.width()/2.0 + x*scale);
+        const int py = qRound(image.height()/2.0 - y*scale);
+        for (int row = py-2; row <= py+2; ++row)
+            for (int col = px-2; col <= px+2; ++col)
+            {
+                const auto color = image.pixelColor(col, row);
+                if (color.red() > color.green() + 60) return true;
+            }
+        return false;
+    };
+    EXPECT_TRUE(warningAt(-0.5, 0.5));
+    EXPECT_TRUE(warningAt(0.5, 0.5));
+    EXPECT_FALSE(warningAt(-1, 0));
+    EXPECT_FALSE(warningAt(1, 0));
+    EXPECT_FALSE(commit->isEnabled());
+    Drag(surface, 1, 1, 0, -1.5);
+    EXPECT_TRUE(commit->isEnabled());
+    dialog.findChild<QPushButton*>("DrawingUndo")->click();
+    EXPECT_FALSE(commit->isEnabled());
+    dialog.findChild<QPushButton*>("DrawingRedo")->click();
+    ASSERT_TRUE(commit->isEnabled());
+    commit->click();
+    const auto repaired = Points();
+    ASSERT_EQ(repaired.size(), 4);
+    DrawingDialog edit(nullptr, "shield", saved, false, save);
+    ASSERT_NE(Show(edit), nullptr);
+    auto* again = edit.findChild<QPushButton*>("DrawingSave");
+    ASSERT_TRUE(again->isEnabled());
+    again->click();
+    EXPECT_EQ(Points(), repaired);
+}
+
+TEST_F(DrawingTest, APointCanBeRecoveredEvenWhenItSitsOnAnotherPoint)
+{
+    DrawingDialog dialog(nullptr, "flag", {}, false, save);
+    auto* surface = Show(dialog);
+    ASSERT_NE(surface, nullptr);
+    Point(surface, -1, 1);
+    Point(surface, 1, 1);
+    Point(surface, 0, -1);
+    dialog.findChild<QPushButton*>("DrawingClose")->click();
+    auto* commit = dialog.findChild<QPushButton*>("DrawingSave");
+    Drag(surface, 1, 1, -1, 1);
+    EXPECT_FALSE(commit->isEnabled());
+    EXPECT_TRUE(dialog.findChild<QLabel*>("DrawingStatus")->text().contains("overlap"));
+    Point(surface, -1, 1);
+    Drag(surface, -1, 1, 0.5, 1);
+    ASSERT_TRUE(commit->isEnabled());
+    commit->click();
+    ASSERT_EQ(Points().size(), 3);
+    EXPECT_EQ(Points()[0].toObject()["position"].toArray()[0].toDouble(), -1);
+    EXPECT_EQ(Points()[1].toObject()["position"].toArray()[0].toDouble(), 0.5);
+}
+
+TEST_F(DrawingTest, ClosestCornerWinsEvenWhenAnEarlierPointIsInReach)
+{
+    DrawingDialog dialog(nullptr, "flag", {}, false, save);
+    auto* surface = Show(dialog);
+    ASSERT_NE(surface, nullptr);
+    auto* snap = dialog.findChild<QCheckBox*>();
+    ASSERT_NE(snap, nullptr);
+    snap->setChecked(false);
+    Point(surface, -1, 1);
+    Point(surface, 1, 1);
+    Point(surface, 0, -1);
+    dialog.findChild<QPushButton*>("DrawingClose")->click();
+    const double near = -1 + 16.0 / std::min(surface->width(), surface->height());
+    Drag(surface, 1, 1, near, 1);
+    Drag(surface, near, 1, 0.5, 1);
+    dialog.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_EQ(Points().size(), 3);
+    EXPECT_EQ(Points()[0].toObject()["position"].toArray()[0].toDouble(), -1);
+    EXPECT_EQ(Points()[1].toObject()["position"].toArray()[0].toDouble(), 0.5);
 }
 
 TEST_F(DrawingTest, CopyGetsANewAssetIdAndAnInsertedPoint)
