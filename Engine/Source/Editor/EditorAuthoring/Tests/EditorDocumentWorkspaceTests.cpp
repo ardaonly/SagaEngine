@@ -3,6 +3,7 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
+#include "SagaEditor/Kit/SagaAssets.h"
 
 #include <gtest/gtest.h>
 
@@ -122,6 +123,29 @@ struct ProjectDrawingTest : testing::Test
 
     void TearDown() override { fs::remove_all(root); }
 };
+
+TEST_F(ProjectDrawingTest, CatalogVariantsPlaceTheDefaultShownOnTheCard)
+{
+    const auto catalog = SagaEditor::LoadSagaAssetCatalog(fs::path(SAGA_SOURCE_ROOT) /
+        "Engine/Content/Editor/SagaAssets");
+    ASSERT_TRUE(catalog);
+    const auto* medal = catalog->Find("mix.medal");
+    ASSERT_NE(medal, nullptr);
+    ASSERT_GT(medal->models.size(), 1u);
+    // The importer reads the real GLB. Only the host's PNG decoder is substituted.
+    const auto decode = [](const std::vector<std::uint8_t>&) -> std::optional<SagaEditor::SagaModelImage>
+    {
+        return SagaEditor::SagaModelImage{1, 1, {255, 255, 255, 255}};
+    };
+    SagaEditor::UndoRedoStack journal;
+    const auto placed = SagaEditor::PlaceSagaModel(workspace, journal, *catalog, *medal, decode);
+    ASSERT_TRUE(placed.entityId) << placed.failure;
+    const auto saved = Read(root / "Content/Models/mix.medal/model.asset.json");
+    EXPECT_NE(saved.find(medal->models.front().sha256), std::string::npos);
+    EXPECT_EQ(saved.find(medal->models.back().sha256), std::string::npos);
+    journal.Undo();
+    EXPECT_EQ(workspace.ActiveScene()->FindEntity(*placed.entityId), nullptr);
+}
 
 TEST_F(ProjectDrawingTest, ReopenAndEditPreservesRegistrationAndRejectsStaleWrites)
 {

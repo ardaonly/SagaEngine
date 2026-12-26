@@ -413,9 +413,10 @@ std::string RegisterSagaModel(EditorDocumentWorkspace& workspace, const SagaAsse
                               const SagaAssetItem& item, SagaModelDecoder decodePng)
 {
     const auto* source = catalog.Source(item.source);
-    if (!SafeId(item.id) || item.title.empty() || item.models.size() != 1 || !source ||
+    if (!SafeId(item.id) || item.title.empty() || item.models.empty() || !source ||
         source->license.empty() || source->attribution.empty())
-        return "Expected one catalog model with its license and credit.";
+        return "Expected a catalog model with its license and credit.";
+    // The first variant is the default shown by the Kit preview and placement marker.
     const auto& entry = item.models.front();
     std::error_code error;
     const auto path = catalog.root / entry.file;
