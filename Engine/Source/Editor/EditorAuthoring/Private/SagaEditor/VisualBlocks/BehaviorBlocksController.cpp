@@ -135,6 +135,13 @@ BehaviorBlocksProjection ParseBehaviorBlocksProjection(const std::string& payloa
                 for (const auto& block : event.value("blocks", Json::array())) parsed.blocks.push_back(ParseBlock(block));
                 type.events.push_back(std::move(parsed));
             }
+            for (const auto& stack : behavior.value("loose", Json::array()))
+            {
+                BehaviorBlockEvent parsed{stack.value("id", std::string{}), {}, {}, "loose", {},
+                    stack.value("startLine", 0u), {}};
+                for (const auto& block : stack.value("blocks", Json::array())) parsed.blocks.push_back(ParseBlock(block));
+                type.loose.push_back(std::move(parsed));
+            }
             for (const auto& missing : behavior.value("missingEvents", Json::array()))
                 type.missingEvents.push_back(missing.get<std::string>());
             for (const auto& variable : behavior.value("variables", Json::array()))
@@ -176,8 +183,12 @@ BehaviorBlocksProjection ParseBehaviorBlocksProjection(const std::string& payloa
 const BehaviorBlock* FindBehaviorBlock(const BehaviorBlocksProjection& projection, std::string_view id)
 {
     for (const auto& behavior : projection.behaviors)
+    {
         for (const auto& event : behavior.events)
             if (const auto* found = FindIn(event.blocks, id)) return found;
+        for (const auto& stack : behavior.loose)
+            if (const auto* found = FindIn(stack.blocks, id)) return found;
+    }
     return nullptr;
 }
 

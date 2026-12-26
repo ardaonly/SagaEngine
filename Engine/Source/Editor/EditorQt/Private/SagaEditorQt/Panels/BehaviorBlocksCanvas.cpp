@@ -16,7 +16,9 @@
 #include <QDoubleSpinBox>
 #include <QDragLeaveEvent>
 #include <QDropEvent>
+#include <QCursor>
 #include <QFrame>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLayout>
@@ -1248,7 +1250,7 @@ private:
 class DotCanvas final : public QWidget
 {
 public:
-    explicit DotCanvas(QWidget* parent) : QWidget(parent) {}
+    explicit DotCanvas(QWidget* parent) : QWidget(parent) { setAcceptDrops(true); }
     void SetColors(QColor fill, QColor dots)
     {
         fill_ = std::move(fill);
@@ -1261,6 +1263,8 @@ public:
     /// Told how far the pointer went while the creator drags the empty
     /// canvas (or drags with the middle button), to scroll the view with it.
     std::function<void(QPoint)> panned;
+    /// A palette block or a block let go on the empty canvas, and where.
+    std::function<void(const QMimeData&, QPoint)> dropped;
 
 protected:
     void contextMenuEvent(QContextMenuEvent* event) override
@@ -1306,6 +1310,21 @@ protected:
         // Global positions: the canvas moves under the pointer as it scrolls.
         if (panned && at != lastAt_) panned(at - lastAt_);
         lastAt_ = at;
+    }
+    void dragEnterEvent(QDragEnterEvent* event) override
+    {
+        if (dropped && AcceptsDrop(*event->mimeData(), {})) event->acceptProposedAction();
+    }
+    void dragMoveEvent(QDragMoveEvent* event) override
+    {
+        if (dropped && AcceptsDrop(*event->mimeData(), {})) event->acceptProposedAction();
+    }
+    void dropEvent(QDropEvent* event) override
+    {
+        if (!dropped) return;
+        event->acceptProposedAction();
+        QTimer::singleShot(0, window(), [drop = dropped, copy = CopyMime(*event->mimeData()),
+            at = event->position().toPoint()] { drop(*copy, at); });
     }
     void mouseReleaseEvent(QMouseEvent* event) override
     {
@@ -1689,6 +1708,9 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     auto* canvas = new DotCanvas(eventsScroll_);
     canvas->clicked = [this] { Select({}); };
     canvas->tidyUp = [this] { TidyUp(); };
+    // A block let go on the empty canvas waits there as a stack of its own,
+    // kept in the C# as comment lines so it does not run.
+    canvas->dropped = [this](const QMimeData& mime, QPoint at) { DropLoose(mime, at); };
     // Dragging the empty canvas scrolls it, as a sheet of paper moves under a hand.
     canvas->panned = [this](QPoint delta)
     {
@@ -3402,6 +3424,7 @@ void BehaviorBlocksCanvas::Rebuild()
         eventsLayout_->addWidget(title);
         BuildVariables(type, eventsLayout_);
         for (const auto& event : type.events) eventsLayout_->addWidget(BuildEvent(event));
+        for (const auto& stack : type.loose) eventsLayout_->addWidget(BuildLoose(type, stack));
         if (!type.missingEvents.empty())
         {
             auto* add = new QToolButton(events_);
@@ -3475,6 +3498,7 @@ void BehaviorBlocksCanvas::Rebuild()
         for (const auto& type : projection_.behaviors)
         {
             for (const auto& event : type.events) known |= event.id == selected_;
+            for (const auto& stack : type.loose) known |= stack.id == selected_;
             for (const auto& variable : type.variables) known |= variable.id == selected_;
         }
         if (!known) selected_.clear();
@@ -3582,8 +3606,149 @@ QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
     return section;
 }
 
+QWidget* BehaviorBlocksCanvas::BuildLoose(const BehaviorBlocksType& type, const BehaviorBlockEvent& stack)
+{
+    const auto chrome = ChromeFor(theme_);
+    auto* section = new QWidget(events_);
+    section->setObjectName(QString::fromStdString("saga.blocks.loose." + stack.id));
+    section->setProperty("looseStack", QString::fromStdString(stack.id));
+    if (const auto place = positions_.find(stack.id); place != positions_.end())
+        section->setProperty(kFreePosition, QPoint(Z(place->second.x()), Z(place->second.y())));
+    auto* layout = new QVBoxLayout(section);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(chrome.gap);
+
+    // No hat: a quiet line over the blocks says why they do not run, and
+    // holding it moves the stack, as an event's hat moves its stack.
+    auto look = LookFor(theme_, kCode, Part::Middle);
+    look.fill = Qt::transparent;
+    look.border = QColor();
+    look.radius = {};
+    look.minHeight = Z(20);
+    auto* handle = new BlockFrame(section, look, chrome.accent, {}, [this, parent = stack.id](const QMimeData& mime)
+    { DropAt(parent, 0, mime.data(kTemplateMime), mime.data(kBlockMime)); });
+    handle->setObjectName(QStringLiteral("SagaBlocksLooseHandle"));
+    handle->setProperty("blockId", QString::fromStdString(stack.id));
+    handle->setToolTip(QStringLiteral(
+        "These blocks have no event on top, so they do not run. They wait in the C# file as // comment lines. "
+        "Drag them onto an event to run them."));
+    auto* row = new QHBoxLayout(handle);
+    row->setContentsMargins(Z(2), 0, Z(8), 0);
+    row->setSpacing(Z(6));
+    row->addWidget(new HandleDots(handle, chrome.muted));
+    auto* caption = new QLabel(QStringLiteral("Not run: no event on top"), handle);
+    caption->setObjectName(QStringLiteral("SagaBlocksLooseCaption"));
+    caption->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto font = SansFont(11, 500);
+    font.setItalic(true);
+    caption->setFont(font);
+    caption->setStyleSheet(QStringLiteral("color: %1;").arg(chrome.muted.name()));
+    row->addWidget(caption);
+    handle->clicked = [this, id = stack.id] { Select(id); };
+    handle->doubleClicked = [this, line = stack.startLine] { if (lineActivated_) lineActivated_(line); };
+    handle->EnableMoving(
+        [section](QPoint delta)
+        {
+            const QPoint place(std::max(0, section->x() + delta.x()), std::max(0, section->y() + delta.y()));
+            section->setProperty(kFreePosition, place);
+            section->move(place);
+            section->raise();
+        },
+        [this, section, id = stack.id]
+        {
+            // Let go over an event: the blocks go under it and run.
+            section->hide();
+            const auto* under = QApplication::widgetAt(QCursor::pos());
+            section->show();
+            for (; under && under != events_; under = under->parentWidget())
+                if (under->objectName().startsWith(QStringLiteral("saga.blocks.event.")))
+                {
+                    const auto eventId = under->objectName().mid(18).toStdString();
+                    QTimer::singleShot(0, this, [this, id, eventId] { (void)AttachLoose(id, eventId); });
+                    return;
+                }
+            positions_[id] = QPoint(static_cast<int>(std::lround(section->x() / zoom_)),
+                static_cast<int>(std::lround(section->y() / zoom_)));
+            section->setProperty(kFreePosition, section->pos());
+            eventsLayout_->invalidate();
+            if (positionsChanged_) positionsChanged_(positions_);
+        });
+    handle->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(handle, &QWidget::customContextMenuRequested, handle,
+        [this, handle, id = stack.id, line = stack.startLine, events = type.events](const QPoint& point)
+        {
+            Select(id);
+            QMenu menu(handle);
+            auto* under = menu.addMenu(QStringLiteral("Put under"));
+            under->setObjectName(QStringLiteral("saga.blocks.loose.put-under"));
+            std::map<QAction*, std::string> targets;
+            for (const auto& event : events)
+                targets[under->addAction(ShowsCode() ? QString::fromStdString(event.event) : QString::fromStdString(event.label))] =
+                    event.id;
+            under->setEnabled(!targets.empty());
+            auto* show = menu.addAction(QStringLiteral("Show in C#"));
+            menu.addSeparator();
+            auto* remove = menu.addAction(QStringLiteral("Delete these blocks"));
+            const auto* chosen = menu.exec(handle->mapToGlobal(point));
+            if (chosen == show && lineActivated_) lineActivated_(line);
+            else if (chosen == remove)
+                QTimer::singleShot(0, this, [this, id] { (void)Apply({.kind = "delete", .blockId = id}); });
+            else
+                for (const auto& [action, eventId] : targets)
+                    if (action == chosen)
+                        QTimer::singleShot(0, this, [this, id, eventId = eventId] { (void)AttachLoose(id, eventId); });
+        });
+    layout->addWidget(handle, 0, Qt::AlignLeft);
+
+    looseBuilding_ = true;
+    for (const auto& block : stack.blocks) layout->addWidget(BuildBlock(block), 0, Qt::AlignLeft);
+    looseBuilding_ = false;
+    layout->addWidget(new DropZone(section, stack.blocks.empty(), chrome.accent, chrome.muted,
+        [this, parent = stack.id, count = static_cast<int>(stack.blocks.size())](const QMimeData& mime)
+        { DropAt(parent, count, mime.data(kTemplateMime), mime.data(kBlockMime)); }), 0, Qt::AlignLeft);
+    // The blocks look as they will once they run, a little faded.
+    auto* fade = new QGraphicsOpacityEffect(section);
+    fade->setOpacity(0.72);
+    section->setGraphicsEffect(fade);
+    return section;
+}
+
+bool BehaviorBlocksCanvas::AttachLoose(const std::string& stackId, const std::string& eventId)
+{
+    for (const auto& type : projection_.behaviors)
+        for (const auto& event : type.events)
+            if (event.id == eventId)
+                return Apply({.kind = "move", .blockId = stackId, .parentId = eventId,
+                    .index = static_cast<int>(event.blocks.size())});
+    return false;
+}
+
+void BehaviorBlocksCanvas::DropLoose(const QMimeData& mime, QPoint at)
+{
+    if (projection_.behaviors.empty()) return;
+    const auto blockId = mime.data(kBlockMime).toStdString();
+    // A block keeps to its own behavior; a palette block goes to the first one.
+    const auto typeName = blockId.empty() ? projection_.behaviors.front().type : blockId.substr(0, blockId.find('/'));
+    const auto* type = &projection_.behaviors.front();
+    for (const auto& item : projection_.behaviors)
+        if (item.type == typeName) type = &item;
+    // A loose stack let go on the empty canvas only moves there.
+    if (blockId.find("/@loose/") != std::string::npos && std::count(blockId.begin(), blockId.end(), '/') == 2) return;
+    int number = 0;
+    for (const auto& stack : type->loose)
+        number = std::max(number, std::atoi(stack.id.substr(stack.id.rfind('/') + 1).c_str()));
+    // The new stack is drawn where the block was let go.
+    positions_[type->type + "/@loose/" + std::to_string(number + 1)] =
+        QPoint(static_cast<int>(std::lround(std::max(0, at.x()) / zoom_)),
+            static_cast<int>(std::lround(std::max(0, at.y()) / zoom_)));
+    if (positionsChanged_) positionsChanged_(positions_);
+    DropAt(type->type + "/@loose/+", 0, mime.data(kTemplateMime), mime.data(kBlockMime));
+}
+
 QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
 {
+    // A block of a loose stack shows its values but is changed once it is under an event.
+    const bool loose = looseBuilding_;
     const auto chrome = ChromeFor(theme_);
     const int category = CategoryOf(block.category);
     auto* holder = new QWidget(events_);
@@ -3637,17 +3802,31 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
     AddMarker(row, frame, look, category, picture, ShowsCode());
     AddIcon(row, frame, picture, PictureColor(look, picture, ShowsCode()));
     AddTokens(row, frame, ShowsCode() ? block.tokens : block.words, block.id, block.inputs,
-        category, false, true);
+        category, false, !loose);
     frame->clicked = [this, id = block.id] { Select(id); };
     frame->hovered = [this, frame](bool entered) { Hover(frame, entered); };
     frame->doubleClicked = [this, line = block.startLine] { if (lineActivated_) lineActivated_(line); };
     frame->setContextMenuPolicy(Qt::CustomContextMenu);
     QObject::connect(frame, &QWidget::customContextMenuRequested, frame,
-        [this, frame, id = block.id, parent, index, line = block.startLine, container, note = block.note,
+        [this, frame, id = block.id, parent, index, line = block.startLine, container, note = block.note, loose,
             declared = block.templateId == "variable.let" ? DeclaredName(block) : std::string{}](const QPoint& point)
         {
             Select(id);
             QMenu menu(frame);
+            if (loose)
+            {
+                // It does not run: it can be copied, seen in C# or thrown away.
+                auto* copy = menu.addAction(QStringLiteral("Copy"));
+                auto* show = menu.addAction(QStringLiteral("Show in C#"));
+                menu.addSeparator();
+                auto* remove = menu.addAction(QStringLiteral("Delete"));
+                const auto* chosen = menu.exec(frame->mapToGlobal(point));
+                if (chosen == copy) CopyBlock(id);
+                else if (chosen == show && lineActivated_) lineActivated_(line);
+                else if (chosen == remove)
+                    QTimer::singleShot(0, this, [this, id] { (void)Apply({.kind = "delete", .blockId = id}); });
+                return;
+            }
             auto* up = menu.addAction(QStringLiteral("Move up"));
             up->setEnabled(index > 0);
             auto* down = menu.addAction(QStringLiteral("Move down"));
@@ -3781,6 +3960,11 @@ std::pair<std::uint32_t, std::uint32_t> BehaviorBlocksCanvas::LinesOf(const std:
             if (event.id == id) return {event.startLine, event.startLine};
         for (const auto& variable : type.variables)
             if (variable.id == id) return {variable.startLine, std::max(variable.startLine, variable.endLine)};
+        // A loose stack: its marking line down to its last block's line.
+        for (const auto& stack : type.loose)
+            if (stack.id == id)
+                return {stack.startLine,
+                    stack.blocks.empty() ? stack.startLine : std::max(stack.startLine, stack.blocks.back().endLine)};
     }
     return {0, 0};
 }

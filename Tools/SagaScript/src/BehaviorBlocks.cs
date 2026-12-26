@@ -1140,6 +1140,8 @@ internal static partial class BehaviorBlocks
                 ["events"] = events,
                 ["missingEvents"] = missing,
                 ["variables"] = ProjectFields(type, text),
+                // Blocks with no event, kept as comment lines; they do not run.
+                ["loose"] = ProjectLoose(type, text),
             });
         }
         return new JsonObject
@@ -1455,6 +1457,7 @@ internal static partial class BehaviorBlocks
         using var scope = Enter(model is not null && model.SyntaxTree.GetRoot().ToFullString() == source ? model : null,
             hidden);
         var kind = operation["kind"]?.GetValue<string>() ?? "";
+        if (ApplyLoose(source, kind, operation) is { } loose) return loose;
         return kind switch
         {
             "setSlot" => SetSlot(source, Required(operation, "blockId"),

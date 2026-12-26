@@ -1318,3 +1318,65 @@ TEST(BehaviorBlocksCanvasTests, TheCanvasZoomsAndMovesWhenItsEmptyPartIsDragged)
     QCoreApplication::sendEvent(events, &release);
     EXPECT_EQ(scroll->verticalScrollBar()->value(), before + 60) << "the view follows the hand";
 }
+
+TEST(BehaviorBlocksCanvasTests, BlocksWithNoEventWaitOnTheCanvasAndABlockLetGoThereStartsAStack)
+{
+    (void)Application();
+    std::string projection = kProjection;
+    const std::string loose = R"json("loose": [{"id": "Door/@loose/2", "number": 2, "startLine": 18, "endLine": 19,
+      "blocks": [{"id": "Door/@loose/2/0", "templateId": "motion.rotate", "category": "Motion",
+        "label": "turn by {x} {y} {z}", "code": "Self.Rotate(0, 45, 0);", "container": false, "bodies": [],
+        "startLine": 19, "endLine": 19,
+        "words": [{"t": "w", "x": "turn by"}, {"t": "slot", "x": "0", "slot": 0}, {"t": "slot", "x": "45", "slot": 1},
+                  {"t": "slot", "x": "0", "slot": 2}],
+        "tokens": [{"t": "fn", "x": "Rotate"}],
+        "slots": [{"name": "x", "kind": "Number", "value": "0", "editable": true},
+                  {"name": "y", "kind": "Number", "value": "45", "editable": true},
+                  {"name": "z", "kind": "Number", "value": "0", "editable": true}]}]}],)json";
+    const std::string anchor = R"("missingEvents": ["OnStart"],)";
+    projection.insert(projection.find(anchor) + anchor.size(), loose);
+
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
+    canvas.SetTheme(SagaEditor::BlockTheme::CodeLine);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(projection));
+    canvas.resize(1000, 600);
+    canvas.show();
+    QCoreApplication::processEvents();
+
+    auto* stack = Find<QWidget>(canvas, QStringLiteral("saga.blocks.loose.Door/@loose/2"));
+    ASSERT_NE(stack, nullptr) << "a stack with no event is drawn on the canvas";
+    EXPECT_NE(stack->findChild<QLabel*>(QStringLiteral("SagaBlocksLooseCaption")), nullptr)
+        << "it says why it does not run";
+    EXPECT_EQ(stack->findChildren<QFrame*>(QStringLiteral("SagaBlock")).size(), 1u);
+    for (auto* box : stack->findChildren<QLineEdit*>())
+        EXPECT_TRUE(box->isReadOnly() || !box->isEnabled()) << "its values change once it is under an event";
+
+    auto* events = Find<QWidget>(canvas, QStringLiteral("SagaBlocksEvents"));
+    ASSERT_NE(events, nullptr);
+    const auto dropOnCanvas = [events](const char* type, const QByteArray& data, QPoint at)
+    {
+        QMimeData mime;
+        mime.setData(QString::fromLatin1(type), data);
+        QDragEnterEvent enter(at, Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(events, &enter);
+        QDropEvent drop(QPointF(at), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(events, &drop);
+        QCoreApplication::processEvents();
+        return drop.isAccepted();
+    };
+    const QPoint empty(events->width() - 120, events->height() - 120);
+    EXPECT_TRUE(dropOnCanvas("application/x-saga-block-template", "motion.rotate", empty));
+    ASSERT_FALSE(applied.empty());
+    EXPECT_EQ(applied.back().kind, "insert");
+    EXPECT_EQ(applied.back().parentId, "Door/@loose/+") << "a palette block let go there starts a stack";
+    ASSERT_TRUE(canvas.StackPositions().contains("Door/@loose/3"));
+    EXPECT_EQ(canvas.StackPositions().at("Door/@loose/3"), empty) << "the new stack waits where it was let go";
+
+    EXPECT_TRUE(dropOnCanvas("application/x-saga-block-id", "Door/OnUpdate/0", empty - QPoint(40, 40)));
+    EXPECT_EQ(applied.back().kind, "move");
+    EXPECT_EQ(applied.back().blockId, "Door/OnUpdate/0");
+    EXPECT_EQ(applied.back().parentId, "Door/@loose/+") << "an event's block let go there leaves its event";
+}

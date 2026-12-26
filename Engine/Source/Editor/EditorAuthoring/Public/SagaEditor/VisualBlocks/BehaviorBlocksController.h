@@ -153,6 +153,10 @@ struct BehaviorBlocksType final
     std::vector<BehaviorBlockEvent> events;
     std::vector<std::string> missingEvents;
     std::vector<BehaviorBlockVariable> variables;
+    /// Stacks of blocks with no event above them, kept in the C# as comment
+    /// lines at the end of the class so they do not run. Each one's id is
+    /// "Door/@loose/<number>"; a parent id of "Door/@loose/+" makes a new one.
+    std::vector<BehaviorBlockEvent> loose;
 };
 
 /// A palette entry; each slot's value is the value it starts with.

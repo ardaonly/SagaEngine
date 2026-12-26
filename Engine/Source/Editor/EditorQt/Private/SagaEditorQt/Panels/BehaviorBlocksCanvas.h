@@ -22,6 +22,7 @@ class QHBoxLayout;
 class QLayout;
 class QLabel;
 class QLineEdit;
+class QMimeData;
 class QPlainTextEdit;
 class QScrollArea;
 class QSplitter;
@@ -175,6 +176,12 @@ private:
     void BuildVariables(const BehaviorBlocksType& type, QLayout* layout);
     QWidget* BuildEvent(const BehaviorBlockEvent& event);
     QWidget* BuildBlock(const BehaviorBlock& block);
+    /// A stack of blocks with no event: a quiet line that moves it, and its blocks.
+    QWidget* BuildLoose(const BehaviorBlocksType& type, const BehaviorBlockEvent& stack);
+    /// Puts a loose stack's blocks at the end of an event, where they run.
+    bool AttachLoose(const std::string& stackId, const std::string& eventId);
+    /// A block let go on the empty canvas: a new loose stack where it was let go.
+    void DropLoose(const QMimeData& mime, QPoint at);
     QWidget* BuildBody(const BehaviorBlock& block, const BehaviorBlockBody& body, QWidget* parent);
     /// The word a block of a family is picked by, with the others in a list.
     QWidget* BuildChoice(const std::string& ownerId, const QString& text, int category, bool hat, bool editable,
@@ -250,6 +257,7 @@ private:
     QWidget* events_ = nullptr;
     QLayout* eventsLayout_ = nullptr;
     std::map<std::string, QPoint> positions_;
+    bool looseBuilding_ = false; ///< The blocks being built belong to a loose stack.
     double zoom_ = 1.0;
     QWidget* zoomBar_ = nullptr;
     QToolButton* zoomLabel_ = nullptr;

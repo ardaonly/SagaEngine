@@ -560,6 +560,24 @@ past the last stack, so a stack can be dragged further out. The block list
 beside the categories wraps a long sentence onto a second line, and draws a
 block that holds blocks, such as `if` or `repeat`, with its open mouth.
 
+Blocks can also wait with no event on top. Let a block go on the empty canvas
+and it starts a stack of its own there, marked "Not run: no event on top". Such
+a stack is kept in the behavior's own C# file as comment lines at the end of
+its class, under a line that marks it, so the file still builds and the game
+runs without it:
+
+```csharp
+    // Saga: blocks with no event (not run) 1
+    // Self.Rotate(0, 90, 0);
+```
+
+More blocks can be dropped on the stack, and dragging it, or one of its
+blocks, onto an event (or picking Put under on its quiet line) turns the lines
+back into C# under that event, where they run. A block that does not run shows
+its values but changes them only once it is under an event again, because only
+there can the language service check them. Renaming a variable does not reach
+these lines, since they are comments.
+
 The palette groups blocks by what they do:
 Events, Control, Motion, Looks, Sensing (the `Detect` blocks), Operators (the
 `Math` blocks), Game, Variables and Lists. The ids in the JSON stay as they were.
