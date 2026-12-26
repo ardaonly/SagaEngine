@@ -1490,9 +1490,10 @@ TEST(QtAuthoringPanelsTests, InspectorAddsEditsAndRemovesComponents)
     QApplication::processEvents();
     EXPECT_DOUBLE_EQ(colorRed->value(), 1.0) << "undo shows the stored value";
 
-    auto* remove = widget->findChild<QToolButton*>("SagaInspectorRemoveDirectionalLight");
+    // Remove is in the section's menu, beside its title.
+    auto* remove = widget->findChild<QAction*>("saga.inspector.remove.DirectionalLight");
     ASSERT_NE(remove, nullptr);
-    remove->click();
+    remove->trigger();
     QApplication::processEvents();
     EXPECT_FALSE(hasLight());
     EXPECT_EQ(widget->findChild<QDoubleSpinBox*>("SagaInspectorDirectionalLight.intensity"), nullptr);
@@ -1576,15 +1577,16 @@ TEST(QtAuthoringPanelsTests, InspectorFitsANarrowPanelSoEditStaysInReach)
     }
 
     // The default side panel is narrow. Every row has to fit it, or the
-    // behavior's Edit button slides out of sight to the right.
+    // behavior's menu, with Show as blocks and Remove, slides out of sight
+    // to the right.
     auto* scroll = inspector.Widget()->findChild<QScrollArea*>();
     ASSERT_NE(scroll, nullptr);
     EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0) << "no sideways scrolling in the Inspector";
-    auto* edit = inspector.Widget()->findChild<QToolButton*>("SagaInspectorEditBehavior");
-    ASSERT_NE(edit, nullptr);
-    EXPECT_TRUE(edit->isEnabled());
-    const QPoint rightEdge = edit->mapTo(scroll->viewport(), QPoint(edit->width(), 0));
-    EXPECT_LE(rightEdge.x(), scroll->viewport()->width()) << "Edit is visible without scrolling";
+    auto* more = inspector.Widget()->findChild<QToolButton*>("SagaInspectorSectionMoreBehaviorAttachment");
+    ASSERT_NE(more, nullptr);
+    EXPECT_TRUE(more->isEnabled());
+    const QPoint rightEdge = more->mapTo(scroll->viewport(), QPoint(more->width(), 0));
+    EXPECT_LE(rightEdge.x(), scroll->viewport()->width()) << "the menu is visible without scrolling";
     auto* hint = inspector.Widget()->findChild<QLabel*>("SagaInspectorHint");
     ASSERT_NE(hint, nullptr);
     EXPECT_FALSE(hint->isVisible()) << "no 'select an object' hint under a selected object";
@@ -1715,9 +1717,9 @@ TEST(QtAuthoringPanelsTests, InspectorNewBehaviorWritesAttachesAndOpensTheScript
     EXPECT_EQ(titles[1]->text(), QStringLiteral("Key Holder"));
 
     // Remove takes away that one script and leaves the other.
-    const auto removes = inspector.Widget()->findChildren<QToolButton*>("SagaInspectorRemoveBehaviorAttachment");
+    const auto removes = inspector.Widget()->findChildren<QAction*>("saga.inspector.remove.BehaviorAttachment");
     ASSERT_EQ(removes.size(), 2);
-    removes[1]->click();
+    removes[1]->trigger();
     QApplication::processEvents();
     EXPECT_EQ(behaviorCount(), 1);
     const auto& left = fixture.workspace.ActiveScene()->FindEntity("door")->components;
@@ -2315,6 +2317,8 @@ TEST(QtAuthoringPanelsTests, OpeningBlocksGivesAShortDockedCodeBoxRoom)
     (void)Application();
     SagaEditor::CodeBoxPanel panel;
     panel.OnInit();
+    // As Saga Studio opens it: blocks first, with their list beside them.
+    panel.SetPresentation("blocks", "high", false);
     QMainWindow window;
     window.resize(1200, 900);
     window.setCentralWidget(new QWidget(&window));
@@ -2328,6 +2332,14 @@ TEST(QtAuthoringPanelsTests, OpeningBlocksGivesAShortDockedCodeBoxRoom)
         QWidget* widget;
         ~GiveBack() { dock->setWidget(nullptr); widget->setParent(nullptr); }
     } giveBack{dock, panel.Widget()};
+    auto* tabs = panel.Widget()->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    int blocksTab = -1;
+    for (int index = 0; index < tabs->count(); ++index)
+        if (tabs->tabText(index) == QStringLiteral("Blocks")) blocksTab = index;
+    ASSERT_GE(blocksTab, 0);
+    // Start on the C#, which can be short.
+    tabs->setCurrentIndex(blocksTab == 0 ? 1 : 0);
     window.resizeDocks({dock}, {160}, Qt::Vertical);
     window.show();
     QApplication::processEvents();
@@ -2337,20 +2349,18 @@ TEST(QtAuthoringPanelsTests, OpeningBlocksGivesAShortDockedCodeBoxRoom)
     const int before = dock->height();
     ASSERT_LT(before, room);
 
-    auto* tabs = panel.Widget()->findChild<QTabWidget*>();
-    ASSERT_NE(tabs, nullptr);
-    tabs->setCurrentIndex(1);
+    tabs->setCurrentIndex(blocksTab);
     QApplication::processEvents();
     EXPECT_GE(dock->height(), room) << "was " << before;
     EXPECT_LE(dock->height(), room + 16) << "the scene keeps the rest";
 
     // A size the creator chose by floating the box is left alone.
-    tabs->setCurrentIndex(0);
+    tabs->setCurrentIndex(blocksTab == 0 ? 1 : 0);
     dock->setFloating(true);
     dock->resize(600, 200);
     QApplication::processEvents();
     const int floating = dock->height();
-    tabs->setCurrentIndex(1);
+    tabs->setCurrentIndex(blocksTab);
     QApplication::processEvents();
     EXPECT_EQ(dock->height(), floating);
 }

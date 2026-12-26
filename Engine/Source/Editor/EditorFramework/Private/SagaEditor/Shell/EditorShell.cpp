@@ -150,7 +150,7 @@ std::vector<MenuItemDescriptor> ViewMenuItems(bool technicalDetails)
 
 /// The status bar's first line: how Saga Studio is used.
 constexpr const char* kStudioHint =
-    "Add parts from the Kit, change them on the right, and press Edit on a behavior to open its blocks.";
+    "Add parts from the Kit, change them on the right, and choose Blocks under How deep to open a behavior's blocks.";
 
 [[nodiscard]] bool SameDiagnosticIdentity(const EditorDiagnostic& lhs,
                                           const EditorDiagnostic& rhs)

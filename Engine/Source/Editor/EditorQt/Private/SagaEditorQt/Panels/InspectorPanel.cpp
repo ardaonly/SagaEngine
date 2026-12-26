@@ -691,7 +691,9 @@ struct InspectorPanel::Impl
 
     /// Which components and properties the entity has, without their values:
     /// while it is unchanged, the editors stay and only their values update.
-    static std::string ComponentSignature(const SceneEntityReadModel& entity)
+    /// What the form is built from. When it changes the form is built
+    /// again; otherwise the values are updated where they stand.
+    std::string ComponentSignature(const SceneEntityReadModel& entity) const
     {
         std::string signature = entity.transform ? "T|" : "-|";
         for (const auto& component : entity.components)
@@ -700,10 +702,37 @@ struct InspectorPanel::Impl
             signature += component.type + "{";
             const auto object = ParseComponent(component);
             for (auto it = object.begin(); it != object.end(); ++it)
-                signature += it.key().toStdString() + ":" + std::to_string(static_cast<int>(it.value().type())) + ",";
+            {
+                signature += it.key().toStdString() + ":" + std::to_string(static_cast<int>(it.value().type()));
+                // An empty list shows no row, so filling it adds one.
+                if (it.value().isArray() && it.value().toArray().isEmpty()) signature += "e";
+                signature += ",";
+            }
+            if (component.type == "BehaviorAttachment") signature += BehaviorSignature(object);
             signature += "}";
         }
         return signature;
+    }
+
+    /// A behavior's rows follow its script's settings and how many objects
+    /// in the scene run it, so a setting added in the code, or a second door
+    /// with the same behavior, shows without selecting the object again.
+    std::string BehaviorSignature(const QJsonObject& object) const
+    {
+        const auto moduleId = object.value(QStringLiteral("behaviorModuleId")).toString().toStdString();
+        const auto* script = FindBehaviorScript(moduleId);
+        if (!script) return "|none";
+        std::string signature = "|";
+        for (const auto& setting : ReadBehaviorSettings(script->Text()))
+            signature += setting.name + ":" + setting.type + ":" + setting.unit + ";";
+        int users = 0;
+        if (workspace && workspace->ActiveScene())
+            for (const auto& entity : workspace->ActiveScene()->Entities())
+                for (const auto& other : entity.components)
+                    if (other.type == "BehaviorAttachment" &&
+                        ParseComponent(other).value(QStringLiteral("behaviorModuleId")).toString().toStdString() == moduleId)
+                        ++users;
+        return signature + "#" + std::to_string(users);
     }
 
     /// The behavior a component section stands for; empty for other types.
