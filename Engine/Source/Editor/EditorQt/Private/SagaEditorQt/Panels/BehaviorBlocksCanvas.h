@@ -137,6 +137,13 @@ public:
     /// returns why it could not, or empty.
     void SetObjectScripts(std::vector<std::string> names, int current,
         std::function<void(std::size_t)> open, std::function<std::string(std::size_t)> remove = {});
+    /// "Make a variable" for every player: makes a game number, which every
+    /// behavior and every player shares. Returns why it could not, or empty.
+    /// Without a handler it is made in the open behavior.
+    void SetGameNumberMaker(std::function<std::string(const std::string& name)> make);
+    /// Game numbers the game already has, such as those its Game object
+    /// starts; each behavior's list shows them beside the ones it uses.
+    void SetGameNumbers(std::vector<std::string> names);
     /// Whether a chosen measure in the side list opens its value panel.
     void SetValuePanelEnabled(bool enabled);
     /// A 2D scene: the angle dial is drawn as on the screen, not from above.
@@ -227,6 +234,8 @@ private:
     int currentObjectScript_ = -1;
     std::function<void(std::size_t)> openObjectScript_;
     std::function<std::string(std::size_t)> removeObjectScript_;
+    std::function<std::string(const std::string&)> makeGameNumber_;
+    std::vector<std::string> gameNumbers_;
     void BuildObjectScripts();
     QWidget* paletteColumn_ = nullptr;
     QWidget* categoryList_ = nullptr;

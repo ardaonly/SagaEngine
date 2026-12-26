@@ -5,6 +5,8 @@
 
 #include "SagaEditor/Commands/CommandDispatcher.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/Kit/KitItems.h"
+#include "SagaEditor/Kit/KitLibrary.h"
 #include "SagaEditor/Documents/SourceDocumentTransaction.h"
 #include "SagaEditor/Scripting/CSharpOutline.h"
 #include "SagaEditor/Scripting/NewBehavior.h"
@@ -20,6 +22,7 @@
 #include "SagaEditorQt/Panels/ReadOnlyBlocksWidget.h"
 
 #include <algorithm>
+#include <regex>
 #include <utility>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFutureWatcher>
@@ -72,6 +75,9 @@ namespace SagaEditor
 {
 namespace
 {
+/// The script of the Kit's Game object, where the game numbers every player shares start.
+constexpr const char* kGameRulesScript = "GameRules";
+
 class LanguageCodeEditor final : public QPlainTextEdit
 {
 public:
@@ -461,6 +467,54 @@ struct CodeBoxPanel::Impl
     std::vector<CSharpSourceDocument*> objectScripts;
     std::function<std::string(CSharpSourceDocument&)> removeScript;
 
+    CSharpSourceDocument* FindScript(std::string_view stem) const
+    {
+        if (!workspace) return nullptr;
+        for (const auto& script : workspace->Scripts())
+            if (script->Snapshot().canonicalSourcePath.stem().string() == stem) return script.get();
+        return nullptr;
+    }
+
+    /// The game numbers the Game object starts, for every behavior's list.
+    void ShareGameNumbers()
+    {
+        std::vector<std::string> names;
+        if (const auto* rules = FindScript(kGameRulesScript))
+        {
+            static const std::regex set(R"re(Shared\.Set\(\s*"([^"\\]+)")re");
+            const auto text = rules->Text();
+            for (auto match = std::sregex_iterator(text.begin(), text.end(), set); match != std::sregex_iterator();
+                 ++match)
+                if (std::find(names.begin(), names.end(), (*match)[1].str()) == names.end())
+                    names.push_back((*match)[1].str());
+        }
+        blockCanvas->SetGameNumbers(std::move(names));
+    }
+
+    /// A number every player shares starts in the Game object's rules; the
+    /// Game object comes from the Kit when the scene has none.
+    std::string MakeGameNumber(const std::string& name)
+    {
+        if (!workspace || !journal || !blocksController) return "Open a project first.";
+        auto* rules = FindScript(kGameRulesScript);
+        if (!rules)
+        {
+            if (!workspace->ActiveScene()) return "Open a scene first: the Game object goes in it.";
+            const auto& parts = KitLibraryParts();
+            const auto game = std::find_if(parts.begin(), parts.end(),
+                [](const KitItem& part) { return part.key == "saga/game"; });
+            if (game == parts.end()) return "The Kit has no Game object.";
+            const auto placed = PlaceKitItem(*workspace, *journal, *game, std::nullopt);
+            if (!placed.failure.empty()) return placed.failure;
+            rules = FindScript(kGameRulesScript);
+            if (!rules) return "The Game object was added, but its rules could not be opened.";
+        }
+        auto failure = blocksController->Apply(*rules,
+            {.kind = "addGameNumber", .value = "0", .typeName = kGameRulesScript, .name = name});
+        if (failure.empty()) ShareGameNumbers();
+        return failure;
+    }
+
     void ShowObjectScripts()
     {
         std::vector<std::string> names;
@@ -682,6 +736,7 @@ struct CodeBoxPanel::Impl
             QApplication::restoreOverrideCursor();
             return failure;
         });
+        blockCanvas->SetGameNumberMaker([this](const std::string& name) { return MakeGameNumber(name); });
         blockCanvas->SetStackPositionsChanged([this](const std::map<std::string, QPoint>& positions)
         { SaveStackPositions(blocksLayoutPath, positions); });
         blockCanvas->SetLineActivated([this](std::uint32_t line)
@@ -937,6 +992,7 @@ struct CodeBoxPanel::Impl
                 blockCanvas->SetSource(QString::fromStdString(
                     document->Snapshot().canonicalSourcePath.filename().generic_string()),
                     QString::fromStdString(document->Text()));
+                ShareGameNumbers();
                 blockCanvas->Present(std::move(result));
                 if (pendingBlockLine != 0)
                     blockCanvas->SelectAtLine(static_cast<int>(std::exchange(pendingBlockLine, 0)));

@@ -1400,3 +1400,41 @@ TEST(BehaviorBlocksCanvasTests, ABinBesideAListedScriptTakesItOffTheObject)
     EXPECT_EQ(Find<QToolButton>(canvas, QStringLiteral("saga.blocks.object-script.1.remove")), nullptr)
         << "with nothing to take a script off, there is no bin";
 }
+
+TEST(BehaviorBlocksCanvasTests, AVariableForEveryPlayerIsAGameNumberEveryBehaviorLists)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    EXPECT_TRUE(Frames(canvas, "SagaGameNumber").empty()) << "Door uses no game number";
+    canvas.SetGameNumbers({"score"});
+    ASSERT_EQ(Frames(canvas, "SagaGameNumber").size(), 1u) << "the numbers the game starts are listed too";
+    EXPECT_EQ(Frames(canvas, "SagaGameNumber").front()->property("gameNumber").toString(), QStringLiteral("score"));
+
+    std::vector<std::string> made;
+    canvas.SetGameNumberMaker([&made](const std::string& name) { made.push_back(name); return std::string{}; });
+    auto* name = Find<QLineEdit>(canvas, QStringLiteral("SagaBlocksVariableName"));
+    auto* kind = Find<QComboBox>(canvas, QStringLiteral("saga.blocks.variable-kind.Door"));
+    auto* owner = Find<QComboBox>(canvas, QStringLiteral("saga.blocks.variable-owner.Door"));
+    ASSERT_NE(name, nullptr);
+    ASSERT_NE(kind, nullptr);
+    ASSERT_NE(owner, nullptr) << "a new variable is for this object or for every player";
+    QPushButton* add = nullptr;
+    for (auto* button : canvas.findChildren<QPushButton*>())
+        if (button->property("action").toString() == QStringLiteral("saga.blocks.variable-add.Door")) add = button;
+    ASSERT_NE(add, nullptr);
+
+    owner->setCurrentIndex(1);
+    kind->setCurrentIndex(1);
+    name->setText(QStringLiteral("title"));
+    add->click();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(made.empty()) << "every player shares numbers only";
+
+    kind->setCurrentIndex(0);
+    name->setText(QStringLiteral("laps"));
+    add->click();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(made.size(), 1u);
+    EXPECT_EQ(made.front(), "laps");
+}

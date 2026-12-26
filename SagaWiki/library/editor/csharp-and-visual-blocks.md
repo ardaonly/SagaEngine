@@ -177,8 +177,8 @@ public sealed class Ghost : SagaBehavior
 Clocks count the behavior's own game time, so they repeat the same way on
 every run. A behavior receives the messages sent after it was created, each
 one once: those sent earlier in the same frame, and the rest on its next
-frame. Shared values and messages belong to one running game; they are not
-saved and not sent to other players. The objects these blocks name are found
+frame. Shared values and messages belong to one running game and are not
+saved. Messages stay on the machine that sent them. The objects these blocks name are found
 by their scene id, which must be written as text in the code, so the script
 tool can list the objects a behavior reaches and grant it the right to move
 toward them.
@@ -188,6 +188,22 @@ one number for the whole game, which every behavior can read and change. A
 screen value (`show … on the screen as …`, `Context.State` in C#) is a yes or
 no, a number or a text that belongs to one object; the fields of its screen
 that use that name show it, and it goes when the object is removed.
+
+In a game with several players, game numbers are the same for everyone. The
+server keeps them and sends each change to every player. A change made on a
+player's machine, such as a coin their character picks up, shows there at
+once and goes to the server, which passes it on. Two players adding to the
+score at the same moment both count, because a change travels as the amount
+added.
+
+To make one in the blocks, choose Make a variable, pick "for every player"
+and type its name. Only numbers can be shared this way. The number gets its
+first value in the Game object: a block "set game number … to 0" in its
+"when the game starts". The Kit adds that object, from Library > Gameplay >
+Game rules, the first time a number is made; it has no shape and its GameRules
+script runs on the server, so a game with many players starts its numbers
+once. Each behavior's VARIABLES list shows the game numbers it uses and the
+ones the Game object starts, marked "every player".
 
 ### Touching
 

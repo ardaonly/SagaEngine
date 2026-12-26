@@ -142,6 +142,8 @@ BehaviorBlocksProjection ParseBehaviorBlocksProjection(const std::string& payloa
                 for (const auto& block : stack.value("blocks", Json::array())) parsed.blocks.push_back(ParseBlock(block));
                 type.loose.push_back(std::move(parsed));
             }
+            for (const auto& name : behavior.value("gameNumbers", Json::array()))
+                if (name.is_string()) type.gameNumbers.push_back(name.get<std::string>());
             for (const auto& missing : behavior.value("missingEvents", Json::array()))
                 type.missingEvents.push_back(missing.get<std::string>());
             for (const auto& variable : behavior.value("variables", Json::array()))

@@ -157,6 +157,9 @@ struct BehaviorBlocksType final
     /// lines at the end of the class so they do not run. Each one's id is
     /// "Door/@loose/<number>"; a parent id of "Door/@loose/+" makes a new one.
     std::vector<BehaviorBlockEvent> loose;
+    /// The game numbers it reads or changes, by name: values every behavior
+    /// and every player shares, such as a score.
+    std::vector<std::string> gameNumbers;
 };
 
 /// A palette entry; each slot's value is the value it starts with.

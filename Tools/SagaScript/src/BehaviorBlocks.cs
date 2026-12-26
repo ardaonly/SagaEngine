@@ -1140,6 +1140,8 @@ internal static partial class BehaviorBlocks
                 ["events"] = events,
                 ["missingEvents"] = missing,
                 ["variables"] = ProjectFields(type, text),
+                // The game numbers it uses, which every behavior and every player shares.
+                ["gameNumbers"] = ProjectGameNumbers(type),
                 // Blocks with no event, kept as comment lines; they do not run.
                 ["loose"] = ProjectLoose(type, text),
             });
@@ -1437,7 +1439,8 @@ internal static partial class BehaviorBlocks
     /// templateId, optional values), <c>delete</c> (blockId), <c>move</c>
     /// (blockId, parentId, index counted after the block is taken out),
     /// <c>addEvent</c> (typeName, event), <c>addVariable</c> (typeName,
-    /// name, valueKind), <c>addFunction</c> (typeName, name),
+    /// name, valueKind), <c>addGameNumber</c> (typeName, name, value: a
+    /// game number set when the game starts), <c>addFunction</c> (typeName, name),
     /// <c>duplicate</c> (blockId), <c>wrap</c> (blockId, templateId of a
     /// container such as control.if, optional values), <c>unwrap</c>
     /// (blockId of a container), <c>rename</c> (blockId of a field or a
@@ -1473,6 +1476,8 @@ internal static partial class BehaviorBlocks
             "addVariable" => AddVariable(source, Required(operation, "typeName"), Required(operation, "name"),
                 operation["valueKind"]?.GetValue<string>() ?? "Number"),
             "addFunction" => AddFunction(source, Required(operation, "typeName"), Required(operation, "name")),
+            "addGameNumber" => AddGameNumber(source, Required(operation, "typeName"), Required(operation, "name"),
+                operation["value"]?.GetValue<string>() ?? "0"),
             "duplicate" => Duplicate(source, Required(operation, "blockId")),
             "wrap" => Wrap(source, Required(operation, "blockId"), Template(Required(operation, "templateId")),
                 Values(operation)),

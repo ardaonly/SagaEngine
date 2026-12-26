@@ -3214,6 +3214,18 @@ void BehaviorBlocksCanvas::SetCodePlacement(BlockCodePlacement placement)
     }
 }
 
+void BehaviorBlocksCanvas::SetGameNumberMaker(std::function<std::string(const std::string&)> make)
+{
+    makeGameNumber_ = std::move(make);
+}
+
+void BehaviorBlocksCanvas::SetGameNumbers(std::vector<std::string> names)
+{
+    if (names == gameNumbers_) return;
+    gameNumbers_ = std::move(names);
+    Rebuild();
+}
+
 void BehaviorBlocksCanvas::SetObjectScripts(std::vector<std::string> names, int current,
     std::function<void(std::size_t)> open, std::function<std::string(std::size_t)> remove)
 {
@@ -3368,6 +3380,37 @@ void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QLayou
         sectionLayout->addWidget(frame, 0, Qt::AlignLeft);
     }
 
+    // Game numbers have no declaration: the list is the names this behavior
+    // uses and those the game starts, each once.
+    std::vector<std::string> numbers = type.gameNumbers;
+    for (const auto& name : gameNumbers_)
+        if (std::find(numbers.begin(), numbers.end(), name) == numbers.end()) numbers.push_back(name);
+    for (const auto& number : numbers)
+    {
+        const auto look = LookFor(theme_, kVariables, Part::Block);
+        auto* frame = new BlockFrame(section, look, chrome.accent, {}, {});
+        frame->setObjectName(QStringLiteral("SagaGameNumber"));
+        frame->setProperty("gameNumber", QString::fromStdString(number));
+        frame->setToolTip(QStringLiteral("Every behavior and every player sees the same %1.")
+            .arg(QString::fromStdString(number)));
+        auto* row = new QHBoxLayout(frame);
+        row->setContentsMargins(look.padLeft, 0, look.padRight, look.notch ? 6 : 0);
+        row->setSpacing(0);
+        if (look.marker.isValid())
+        {
+            row->addWidget(new Swatch(frame, look.marker, look.glyph ? 14 : 8,
+                look.glyph ? QString::fromLatin1(kGlyphs[kVariables]) : QString()));
+            row->addSpacing(7);
+        }
+        std::vector<BehaviorBlockToken> tokens;
+        if (ShowsCode())
+            tokens = {{"type", "Shared", -1}, {"p", "[", -1}, {"str", "\"" + number + "\"", -1}, {"p", "]", -1}};
+        else
+            tokens = {{"kw", "game number", -1}, {"var", number, -1}, {"w", "(every player)", -1}};
+        AddTokens(row, frame, tokens, {}, {}, kVariables, false, true);
+        sectionLayout->addWidget(frame, 0, Qt::AlignLeft);
+    }
+
     auto* make = new QToolButton(section);
     make->setObjectName(QStringLiteral("SagaBlocksTextButton"));
     make->setProperty("action", QString::fromStdString("saga.blocks.make-variable." + type.type));
@@ -3391,11 +3434,18 @@ void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QLayou
     kind->addItem(QStringLiteral("true or false"), QStringLiteral("Toggle"));
     kind->addItem(QStringLiteral("list of numbers"), QStringLiteral("NumberList"));
     kind->addItem(QStringLiteral("list of texts"), QStringLiteral("TextList"));
+    // For this object: a field of the behavior. For every player: a game number.
+    auto* owner = new QComboBox(form);
+    owner->setObjectName(QString::fromStdString("saga.blocks.variable-owner." + type.type));
+    owner->setAccessibleName(QStringLiteral("Who the variable is for"));
+    owner->addItem(QStringLiteral("for this object"), QStringLiteral("object"));
+    owner->addItem(QStringLiteral("for every player"), QStringLiteral("game"));
     auto* add = new QPushButton(QStringLiteral("Add"), form);
     add->setObjectName(QStringLiteral("SagaBlocksTextButton"));
     add->setProperty("action", QString::fromStdString("saga.blocks.variable-add." + type.type));
     formLayout->addWidget(name);
     formLayout->addWidget(kind);
+    formLayout->addWidget(owner);
     formLayout->addWidget(add);
     form->setVisible(false);
     QObject::connect(make, &QToolButton::clicked, form, [form, name]
@@ -3403,7 +3453,7 @@ void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QLayou
         form->setVisible(!form->isVisible());
         if (form->isVisible()) name->setFocus();
     });
-    const auto submit = [this, name, kind, typeName = type.type]
+    const auto submit = [this, name, kind, owner, typeName = type.type]
     {
         const auto value = name->text().trimmed().toStdString();
         if (value.empty())
@@ -3412,6 +3462,28 @@ void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QLayou
             return;
         }
         const auto valueKind = kind->currentData().toString().toStdString();
+        if (owner->currentData().toString() == QStringLiteral("game"))
+        {
+            if (valueKind != "Number")
+            {
+                SetStatus(QStringLiteral("Every player can share numbers only; pick number."));
+                return;
+            }
+            QTimer::singleShot(0, this, [this, typeName, value]
+            {
+                const auto made = QStringLiteral("%1 is a game number: every player sees the same one.")
+                    .arg(QString::fromStdString(value));
+                if (!makeGameNumber_)
+                {
+                    if (Apply({.kind = "addGameNumber", .value = "0", .typeName = typeName, .name = value}))
+                        SetStatus(made);
+                    return;
+                }
+                const auto failure = makeGameNumber_(value);
+                SetStatus(failure.empty() ? made : QString::fromStdString(failure));
+            });
+            return;
+        }
         QTimer::singleShot(0, this, [this, typeName, value, valueKind]
         { (void)Apply({.kind = "addVariable", .typeName = typeName, .name = value, .valueKind = valueKind}); });
     };

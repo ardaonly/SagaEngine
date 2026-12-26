@@ -1839,6 +1839,22 @@ public sealed class Lives : SagaBehavior
 }
 )cs";
 
+constexpr const char* kGameRules = R"cs(using SagaEngine.Scripting;
+
+/// <summary>
+/// The rules of the whole game. It runs on the server, so a game with many
+/// players has one copy of it. The game numbers set here start the game,
+/// and every player reads the same ones.
+/// </summary>
+[Server]
+public sealed class GameRules : SagaBehavior
+{
+    public override void OnStart()
+    {
+    }
+}
+)cs";
+
 constexpr const char* kRestartKey = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
@@ -1953,6 +1969,7 @@ constexpr NamedScript kScripts[] = {
     {"CoinGoal", kCoinGoal},
     {"Lives", kLives},
     {"RestartKey", kRestartKey},
+    {"GameRules", kGameRules},
     {"DayNightCycle", kDayNightCycle},
     {"FlickeringLight", kFlickeringLight},
 };
@@ -2196,6 +2213,11 @@ std::vector<KitItem> BuildParts()
         Components({Place(0, 0.05, 0, 6, 0.1, 1), Cube()}), "FinishLine"), 0.95f, 0.95f, 0.95f));
 
     // ─── Game rules ─────────────────────────────────────────────────────
+    add(Tinted(Part({"game", "Game", "rules", "Rules every player shares",
+        "Holds the rules of the whole game and the numbers every player sees, such as a score. "
+        "It has no shape and runs on the server.",
+        "game rules server score shared multiplayer every player variable"},
+        Components({Place(0, 0, 0)}), "GameRules"), 0.45f, 0.5f, 0.6f));
     add(Wearing(Part({"round-timer", "Round Timer", "rules", "Time limit",
         "Gives the round a time limit, then starts the scene again; hides in Play.",
         "timer countdown clock time limit round"},
