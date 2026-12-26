@@ -163,6 +163,11 @@ QLabel[role="keycap"] { color: {text}; background: {surface}; border: 1px solid 
 QFrame[role="playProblem"] { background: {surface}; border: 0; border-bottom: 1px solid {line}; border-left: 3px solid #D92D20; }
 QLabel[role="playProblemTitle"] { color: {text}; font-weight: 600; }
 QFrame[role="sceneBehaviorLine"] { background: {surface}; border: 0; border-top: 1px solid {line}; }
+QProgressBar#SagaModelImportProgress { background: {line}; border: 0; border-radius: 2px; }
+QProgressBar#SagaModelImportProgress::chunk { background: {accent}; border-radius: 2px; }
+QLabel#SagaModelImportStage { color: {text}; font-weight: 600; }
+QToolButton#SagaModelImportAction { color: {text}; border: 1px solid {line}; padding: 3px 10px; }
+QToolButton#SagaModelImportAction:hover { border-color: {lineStrong}; }
 QFrame#SagaProblemsRunCard { background: {surface}; border: 1px solid {line}; border-left: 3px solid #D92D20; }
 QLabel#SagaProblemsRunCode { font-family: "JetBrains Mono"; font-size: 12px; }
 QToolButton#SagaProblemsOpenLog { color: {text}; border: 1px solid {line}; padding: 4px 10px; }

@@ -212,7 +212,7 @@ bool IsModelArchive(const QString& file)
     return file.endsWith(".zip", Qt::CaseInsensitive) || file.endsWith(".rar", Qt::CaseInsensitive);
 }
 
-ModelImportResult ReadArchivedModel(const ModelArchive& input, int index)
+ModelImportResult ReadArchivedModel(const ModelArchive& input, int index, const ModelSurfaceProgress& progress)
 {
     ModelImportResult result;
     try
@@ -225,14 +225,14 @@ ModelImportResult ReadArchivedModel(const ModelArchive& input, int index)
             throw std::runtime_error("The selected archive entry is invalid.");
         const auto leaf = model.path.section('/', -1);
         result.part = ImportModelPartBytes(std::filesystem::path(leaf.toStdU16String()), reader.Bytes(model.size),
-                                           DecodeModelPng, result.problem);
+                                           DecodeModelPng, result.problem, progress);
     }
     catch (const std::runtime_error& error) { result.problem = error.what(); }
     catch (const std::exception&) { result.problem = "Could not read the selected model."; }
     return result;
 }
 
-ModelImportResult PrepareModelImport(const QString& file)
+ModelImportResult PrepareModelImport(const QString& file, const ModelSurfaceProgress& progress)
 {
     ModelImportResult result;
     try
@@ -240,10 +240,10 @@ ModelImportResult PrepareModelImport(const QString& file)
         if (IsModelArchive(file))
         {
             auto archive = Scan(file);
-            if (archive->models.size() == 1) return ReadArchivedModel(*archive, 0);
+            if (archive->models.size() == 1) return ReadArchivedModel(*archive, 0, progress);
             result.choices = std::move(archive);
         }
-        else result.part = ImportLocalModelPart(QFileInfo(file).filesystemFilePath(), DecodeModelPng, result.problem);
+        else result.part = ImportLocalModelPart(QFileInfo(file).filesystemFilePath(), DecodeModelPng, result.problem, progress);
     }
     catch (const std::runtime_error& error) { result.problem = error.what(); }
     catch (const std::exception&) { result.problem = "Could not read this model."; }

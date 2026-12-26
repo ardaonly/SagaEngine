@@ -39,6 +39,6 @@ struct ModelImportResult
 bool IsModelArchive(const QString& file);
 
 /// Worker functions. Only a multi-model archive needs a second call.
-ModelImportResult PrepareModelImport(const QString& file);
-ModelImportResult ReadArchivedModel(const ModelArchive& archive, int index);
+ModelImportResult PrepareModelImport(const QString& file, const ModelSurfaceProgress& progress = {});
+ModelImportResult ReadArchivedModel(const ModelArchive& archive, int index, const ModelSurfaceProgress& progress = {});
 } // namespace SagaEditor

@@ -24,6 +24,14 @@ the view. For precise placement, drag the file onto a surface or the
 ground in the viewport. The marker follows the current snapping settings.
 An invalid file or a scene change while loading cancels the import.
 
+A strip below the viewport shows the file name and the current operation.
+The bar moves while the duration is unknown. During surface conversion the
+counter shows completed surfaces out of the total, counting shared surfaces
+once. **Cancel** stops placement, even if the reader is still finishing a
+mesh. After placement, **Preparing viewport** means the editor is updating
+the preview. If this fails, the model stays in the scene. Hover over an
+error to read the full message and use **Close** to dismiss it.
+
 You can also choose or drop a local `.zip` or `.rar`. A single eligible
 model goes straight into the scene. For several models, search by file
 or folder name, select one and click **Import**. Saga reads it in memory.

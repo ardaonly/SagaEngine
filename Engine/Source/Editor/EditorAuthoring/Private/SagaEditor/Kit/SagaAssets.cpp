@@ -452,7 +452,8 @@ KitItem ModelPart(const std::string& id, const std::string& title)
 }
 
 std::optional<KitItem> GlbPart(const fs::path& name, const std::vector<std::uint8_t>& bytes,
-                               const std::string& hash, SagaModelDecoder decodePng, std::string& problem)
+                               const std::string& hash, SagaModelDecoder decodePng, std::string& problem,
+                               const ModelSurfaceProgress& progress)
 {
     const auto scene = SagaEngine::Resources::ImportStaticScene(bytes, problem);
     if (!scene) return {};
@@ -468,6 +469,7 @@ std::optional<KitItem> GlbPart(const fs::path& name, const std::vector<std::uint
     auto part = ModelPart(simple ? prefix : "", std::string(stem.begin(), stem.end()));
     part.fits2D = false;
     std::size_t total = 0;
+    if (progress && !progress(0, scene->surfaces.size())) return {};
     for (const auto& surface : scene->surfaces)
     {
         // Project cards and portable Kit parts expect glb.<32 hex digits>.
@@ -488,6 +490,7 @@ std::optional<KitItem> GlbPart(const fs::path& name, const std::vector<std::uint
             return {};
         }
         part.models.push_back({id, std::move(data)});
+        if (progress && !progress(part.models.size(), scene->surfaces.size())) return {};
     }
     if (simple) return part;
 
@@ -552,7 +555,8 @@ std::optional<KitItem> ImportGlbPart(const fs::path& file, SagaModelDecoder deco
     return ImportLocalModelPart(file, decodePng, problem);
 }
 
-std::optional<KitItem> ImportLocalModelPart(const fs::path& file, SagaModelDecoder decodePng, std::string& problem)
+std::optional<KitItem> ImportLocalModelPart(const fs::path& file, SagaModelDecoder decodePng, std::string& problem,
+                                            const ModelSurfaceProgress& progress)
 {
     problem.clear();
     std::error_code error;
@@ -578,11 +582,12 @@ std::optional<KitItem> ImportLocalModelPart(const fs::path& file, SagaModelDecod
         return {};
     }
 
-    return ImportModelPartBytes(file.filename(), bytes, decodePng, problem);
+    return ImportModelPartBytes(file.filename(), bytes, decodePng, problem, progress);
 }
 
 std::optional<KitItem> ImportModelPartBytes(const fs::path& name, const std::vector<std::uint8_t>& bytes,
-                                            SagaModelDecoder decodePng, std::string& problem)
+                                            SagaModelDecoder decodePng, std::string& problem,
+                                            const ModelSurfaceProgress& progress)
 {
     problem.clear();
     const auto ext = name.extension().u8string();
@@ -597,16 +602,18 @@ std::optional<KitItem> ImportModelPartBytes(const fs::path& name, const std::vec
     // remain independent. Keep the full digest in the source, never a local path.
     const std::string_view raw{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
     const auto hash = Sha256Hex(raw);
-    if (format == ".glb") return GlbPart(name, bytes, hash, decodePng, problem);
+    if (format == ".glb") return GlbPart(name, bytes, hash, decodePng, problem, progress);
 
     const auto model = SagaEngine::Resources::ImportObjModel(raw, problem);
     if (!model) return {};
+    if (progress && !progress(0, 1)) return {};
     const auto id = "obj." + hash.substr(0, 32);
     std::string data;
     problem = EncodeModel(*model, id, decodePng,
         {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"},
          {"origin", "OBJ sha256:" + hash}}, data);
     if (!problem.empty()) return {};
+    if (progress && !progress(1, 1)) return {};
     const auto stem = name.stem().u8string();
     auto part = ModelPart(id, std::string(stem.begin(), stem.end()));
     part.models.push_back({id, std::move(data)});

@@ -23,7 +23,9 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFutureWatcher>
+#include <QLabel>
 #include <QLineEdit>
+#include <QProgressBar>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QMimeData>
@@ -389,6 +391,89 @@ TEST_F(GlbDropTests, LocalFilesCopyToThePointerAndReuseTheirSource)
     EXPECT_TRUE(importButton->isHidden());
 }
 
+TEST_F(GlbDropTests, ProgressBelongsToTheActiveFileAndCancelNeverPlacesIt)
+{
+    auto* frame = viewport.DockWidget();
+    frame->setParent(&dock);
+    surface->resize(800, 600);
+    auto* strip = frame->findChild<QFrame*>("SagaModelImportStrip");
+    auto* bar = frame->findChild<QProgressBar*>("SagaModelImportProgress");
+    auto* action = frame->findChild<QToolButton*>("SagaModelImportAction");
+    auto* stage = frame->findChild<QLabel*>("SagaModelImportStage");
+    auto* label = frame->findChild<QLabel*>("SagaModelImportName");
+    ASSERT_TRUE(strip && bar && action && stage && label);
+    EXPECT_TRUE(strip->isHidden());
+    auto* scene = workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    const auto before = scene->Entities().size();
+    const auto sources = workspace.Project()->sources.size();
+    const auto file = root / "Medals.glb";
+    MedalScene fixture;
+    fixture.Write(file);
+    data.setUrls({QUrl::fromLocalFile(QString::fromStdU16String(file.u16string()))});
+
+    ASSERT_TRUE(drop());
+    EXPECT_FALSE(strip->isHidden());
+    EXPECT_EQ(label->text(), QStringLiteral("Medals.glb"));
+    EXPECT_EQ(bar->maximum(), 0);
+    EXPECT_TRUE(action->isEnabled());
+    action->click();
+    ASSERT_TRUE(wait());
+    EXPECT_TRUE(stage->text().contains("cancelled"));
+    EXPECT_TRUE(bar->isHidden());
+    EXPECT_EQ(scene->Entities().size(), before);
+    EXPECT_EQ(workspace.Project()->sources.size(), sources);
+    EXPECT_EQ(refreshed, 0);
+
+    // Do not leave a success indicator on a malformed file.
+    const auto bad = root / "Broken.glb";
+    std::ofstream(bad, std::ios::binary) << "broken";
+    data.setUrls({QUrl::fromLocalFile(QString::fromStdU16String(bad.u16string()))});
+    ASSERT_TRUE(drop());
+    ASSERT_TRUE(wait());
+    EXPECT_EQ(label->text(), QStringLiteral("Broken.glb"));
+    EXPECT_TRUE(stage->text().contains("failed"));
+    EXPECT_TRUE(bar->isHidden());
+    action->click();
+    EXPECT_TRUE(strip->isHidden());
+
+    data.setUrls({QUrl::fromLocalFile(QString::fromStdU16String(file.u16string()))});
+    int surfaceCount = 0;
+    const auto connection = QObject::connect(bar, &QProgressBar::valueChanged, bar, [&](int)
+    {
+        if (bar->maximum() > surfaceCount) surfaceCount = bar->maximum();
+    });
+    ASSERT_TRUE(drop());
+    EXPECT_FALSE(bar->isHidden());
+    EXPECT_EQ(bar->maximum(), 0);
+    ASSERT_TRUE(wait());
+    QObject::disconnect(connection);
+    EXPECT_EQ(surfaceCount, 3);
+    EXPECT_TRUE(stage->text().contains("3 surfaces"));
+    EXPECT_EQ(bar->value(), bar->maximum());
+    EXPECT_EQ(workspace.Project()->sources.size(), sources + 3);
+    EXPECT_EQ(refreshed, 1);
+}
+
+TEST_F(GlbDropTests, CanStopBetweenSurfacesBeforeEncodingTheWholeModel)
+{
+    const auto file = root / "Medals.glb";
+    MedalScene fixture;
+    fixture.doc["materials"][0]["pbrMetallicRoughness"].erase("baseColorTexture");
+    fixture.Write(file);
+    std::vector<std::size_t> counts;
+    std::string problem;
+    const auto part = SagaEditor::ImportLocalModelPart(file, nullptr, problem,
+        [&](std::size_t prepared, std::size_t total)
+        {
+            EXPECT_EQ(total, 3u);
+            counts.push_back(prepared);
+            return prepared < 2;
+        });
+    EXPECT_FALSE(part);
+    EXPECT_EQ(counts, (std::vector<std::size_t>{0, 1, 2}));
+}
+
 TEST_F(GlbDropTests, PlacesEverySurfaceWithItsOwnMaterialAndSharesInstancesAsOneUndoStep)
 {
     auto* scene = workspace.ActiveScene();
@@ -489,6 +574,9 @@ TEST_F(GlbDropTests, DroppingAnArchivePlacesOnlyTheChosenModelAtThePointer)
     EXPECT_FALSE(importButton->isEnabled());
     auto* picker = surface->findChild<QDialog*>("SagaArchivePicker");
     ASSERT_NE(picker, nullptr);
+    auto* progress = frame->findChild<QFrame*>("SagaModelImportStrip");
+    ASSERT_NE(progress, nullptr);
+    EXPECT_TRUE(progress->isHidden());
     picker->reject();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     EXPECT_TRUE(importButton->isEnabled());

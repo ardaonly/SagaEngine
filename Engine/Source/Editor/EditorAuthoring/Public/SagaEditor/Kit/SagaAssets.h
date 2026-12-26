@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -123,14 +124,20 @@ using SagaModelDecoder = std::optional<SagaModelImage> (*)(const std::vector<std
 [[nodiscard]] std::optional<KitItem> ImportGlbPart(const std::filesystem::path& file, SagaModelDecoder decodePng,
                                                   std::string& problem);
 
+/// Worker-side callback. Reports zero before encoding and advances once per
+/// finished surface. Return false to discard the import before placement.
+using ModelSurfaceProgress = std::function<bool(std::size_t prepared, std::size_t total)>;
+
 /// Read a local GLB or OBJ on a worker. OBJ imports geometry without external materials.
 [[nodiscard]] std::optional<KitItem> ImportLocalModelPart(const std::filesystem::path& file,
-                                                         SagaModelDecoder decodePng, std::string& problem);
+                                                         SagaModelDecoder decodePng, std::string& problem,
+                                                         const ModelSurfaceProgress& progress = {});
 
 /// The name supplies only a display name and format. Never open a path from an archive.
 [[nodiscard]] std::optional<KitItem> ImportModelPartBytes(const std::filesystem::path& name,
                                                          const std::vector<std::uint8_t>& bytes,
-                                                         SagaModelDecoder decodePng, std::string& problem);
+                                                         SagaModelDecoder decodePng, std::string& problem,
+                                                         const ModelSurfaceProgress& progress = {});
 
 /// Use the converted project source even when the original file is gone.
 [[nodiscard]] KitPlacement PlaceImportedModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,

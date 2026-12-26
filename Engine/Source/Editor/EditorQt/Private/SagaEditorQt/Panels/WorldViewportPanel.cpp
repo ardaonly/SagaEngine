@@ -4,6 +4,7 @@
 #include "SagaEditor/Panels/KitPanel.h"
 #include "ModelArchive.h"
 #include "ModelPicker.h"
+#include "ModelImportStrip.h"
 #include "SelectionLayoutMenu.h"
 #include "ObjectPaintTool.h"
 #include "ViewportBoxSelection.h"
@@ -35,6 +36,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QFutureWatcher>
+#include <QPromise>
 #include <QDeadlineTimer>
 #include <QCursor>
 #include <QElapsedTimer>
@@ -241,6 +243,7 @@ public:
                 contentBuilds.Cancel();
                 contentDeferred = true;
             }
+            const bool forImport = !importBuild.empty() && result.request.operationId == importBuild;
             auto completed = contentBuilds.Complete(std::move(result), current);
             if (deferPending) return;
             if (completed.publish)
@@ -249,7 +252,11 @@ public:
                 diagnosticLabel->hide();
                 publishedInputs = std::move(verified);
                 if (contentListener) contentListener(completed.contentRoot);
-                if (contentRoot == completed.contentRoot && snapGeometryReady) return;
+                if (contentRoot == completed.contentRoot && snapGeometryReady)
+                {
+                    if (forImport) FinishImportPreview(true);
+                    return;
+                }
                 // A held feature ID belongs to the old mesh topology.
                 if (transformDrag && meshPreview)
                 {
@@ -259,11 +266,13 @@ public:
                 }
                 contentRoot = completed.contentRoot;
                 RebuildScene();
+                if (forImport) FinishImportPreview(snapGeometryReady);
             }
             else if (!completed.stale && !completed.diagnosticCode.empty())
             {
                 if (contentListener) contentListener({});
                 contentDiagnostic = completed.diagnosticCode + ": " + completed.diagnosticMessage;
+                if (forImport) FinishImportPreview(false, QString::fromStdString(completed.diagnosticMessage));
                 if (contentRoot.empty())
                 {
                     diagnosticLabel->setText(QString::fromStdString(contentDiagnostic));
@@ -756,6 +765,39 @@ public:
     // and only a copy action is ever accepted from the file manager.
     std::optional<SagaEngine::Math::Vec3> modelPoint;
     bool importingModel = false;
+    QPointer<ModelImportStrip> importStrip = new ModelImportStrip(this);
+
+    // Only a scan requested after placement may finish the current preview.
+    std::string importedEntity;
+    std::string importBuild;
+    QString importSummary;
+
+    void ClearImportPreview()
+    {
+        importedEntity.clear();
+        importBuild.clear();
+        importSummary.clear();
+    }
+
+    void FinishImportPreview(bool ready, const QString& detail = {})
+    {
+        if (importedEntity.empty()) return;
+        if (ready) importStrip->Finish(importSummary, true);
+        else importStrip->Finish(tr("Model added. Preview unavailable. %1").arg(detail), false, true);
+        ClearImportPreview();
+    }
+
+    void LayoutImportStrip()
+    {
+        // Standalone viewports do not have the editor's dock layout.
+        if (importStrip && importStrip->parentWidget() == this)
+        {
+            const int h = importStrip->sizeHint().height();
+            importStrip->setGeometry(0, height() - h, width(), h);
+            importStrip->raise();
+        }
+    }
+
     std::function<void(const std::string&)> runCommand;
 
     bool CanImportModel() const
@@ -831,13 +873,13 @@ public:
         const auto target = observedScene;
         const auto history = journal;
         const auto cursor = mapToGlobal(position.toPoint());
-        QToolTip::showText(cursor, !archive && IsModelArchive(file) ? tr("Reading model archive...") :
-                                                                     tr("Importing 3D model..."), this);
+        QToolTip::hideText();
+        ClearImportPreview();
 
         importingModel = true;
         NotifyViewChanged();
         // The document may change during the scan, the choice, or decompression.
-        const auto finish = [this, revision, expected, target, history, cursor]
+        const auto finish = [this, revision, expected, target, history]
         {
             importingModel = false;
             if (shuttingDown) return false;
@@ -845,22 +887,28 @@ public:
             if (!CanImportModel() || observedScene != target || journal != history ||
                 workspace->RevisionFence() != revision || workspace->Generation() != expected)
             {
-                QToolTip::showText(cursor, tr("The scene changed. Import the model again."), this);
+                importStrip->Finish(tr("Scene changed. Import the model again."), false, true);
                 return false;
             }
             return true;
         };
         auto* job = new QFutureWatcher<ModelImportResult>(this);
         job->setObjectName(QStringLiteral("SagaModelImport"));
+        const auto label = archive && index >= 0 && static_cast<std::size_t>(index) < archive->models.size()
+            ? archive->models[index].path.section('/', -1) : QFileInfo(file).fileName();
+        importStrip->Start(job, label, !archive && IsModelArchive(file));
+        LayoutImportStrip();
         QObject::connect(job, &QFutureWatcher<ModelImportResult>::finished, this,
             [this, job, finish, file, position, point, target, at, cursor]
         {
             job->deleteLater();
-            if (!finish()) return;
+            if (shuttingDown) return;
+            const bool accepted = importStrip->EndRead();
+            if (!finish() || !accepted || job->isCanceled()) return;
             auto result = job->future().takeResult();
             if (result.choices)
             {
-                QToolTip::hideText();
+                importStrip->Reset();
                 importingModel = true;
                 NotifyViewChanged();
                 auto* picker = new ModelPicker(*result.choices, this);
@@ -885,15 +933,26 @@ public:
                     message->setTextFormat(Qt::PlainText);
                     message->open();
                 }
-                else QToolTip::showText(cursor, tr("Model import failed. %1").arg(problem), this);
+                importStrip->Finish(tr("Import failed. %1").arg(problem), false, true);
                 return;
             }
+            importStrip->Busy(tr("Adding to scene…"));
+            importStrip->repaint();
             const auto placed = PlaceKitItem(*workspace, *journal, *result.part, std::nullopt, at);
             if (!placed.entityId)
             {
-                QToolTip::showText(cursor, QString::fromStdString(placed.failure), this);
+                importStrip->Finish(QString::fromStdString(placed.failure), false, true);
                 return;
             }
+            importedEntity = *placed.entityId;
+            const auto count = result.part->models.size();
+            importSummary = count == 1 ? tr("Model added") : tr("Added · %1 surfaces").arg(count);
+            if (CanRenderViewport())
+            {
+                importStrip->Busy(tr("Preparing viewport…"));
+                QueueContentScan();
+            }
+            else FinishImportPreview(true);
             if (result.part->models.front().id.starts_with("obj."))
                 QToolTip::showText(cursor, tr("OBJ geometry added. For textures, use a GLB with an embedded PNG."), this);
             else
@@ -905,8 +964,18 @@ public:
         });
         // Never capture the scene, project, widgets or the drag event on the worker.
         job->setFuture(QtConcurrent::run([file, archive = std::move(archive), index]
+            (QPromise<ModelImportResult>& promise)
         {
-            return archive ? ReadArchivedModel(*archive, index) : PrepareModelImport(file);
+            const ModelSurfaceProgress progress = [&promise](std::size_t prepared, std::size_t total)
+            {
+                if (promise.isCanceled()) return false;
+                if (!prepared) promise.setProgressRange(0, static_cast<int>(total));
+                promise.setProgressValue(static_cast<int>(prepared));
+                return true;
+            };
+            auto result = archive ? ReadArchivedModel(*archive, index, progress)
+                                  : PrepareModelImport(file, progress);
+            if (!promise.isCanceled()) promise.addResult(std::move(result));
         }));
     }
 
@@ -1275,6 +1344,7 @@ protected:
     void hideEvent(QHideEvent* event) override
     {
         qApp->removeEventFilter(this);
+        FinishImportPreview(true);
         SetGameCamera(false);
         if (contentBuildTimer.isActive()) contentDeferred = true;
         contentBuildTimer.stop();
@@ -1303,6 +1373,7 @@ protected:
         if (paint) paint->CancelStroke();
         CancelBox();
         diagnosticLabel->setGeometry(rect());
+        LayoutImportStrip();
         resizeDeferred = true;
         if (CanRenderViewport()) resizeTimer.start();
         QWidget::resizeEvent(event);
@@ -2056,6 +2127,8 @@ private:
         const bool switched = observedScene != nextScene;
         if (switched)
         {
+            if (!importingModel) importStrip->Reset();
+            ClearImportPreview();
             modelPoint.reset();
             CancelBox();
             StopPainting();
@@ -2075,6 +2148,11 @@ private:
             {
                 CancelBox();
                 ++layoutRevision;
+                if (!importedEntity.empty() && !observedScene->FindEntity(importedEntity))
+                {
+                    importStrip->Reset();
+                    ClearImportPreview();
+                }
                 cachedFrame.reset();
                 if (paint) paint->CancelStroke();
                 ClearGizmoDrag();
@@ -2146,7 +2224,12 @@ private:
         if (contentDeferred) return;
         auto request = CaptureViewportContentInputs(
             *workspace, "viewport-" + std::to_string(++nextContentOperation));
-        if (!request) return;
+        if (!request)
+        {
+            FinishImportPreview(false);
+            return;
+        }
+        if (!importedEntity.empty()) importBuild = request->operationId;
         if (auto start = contentBuilds.Request(std::move(*request))) LaunchContentBuild(*start);
     }
 
@@ -2794,6 +2877,8 @@ private:
 
     void DetachWorkspace()
     {
+        if (importStrip) importStrip->Reset();
+        ClearImportPreview();
         modelPoint.reset();
         StopPainting();
         CancelBox();
@@ -3026,6 +3111,8 @@ struct WorldViewportPanel::Impl
         column->addWidget(playProblem);
         matte = new CameraMatte(surface, frame);
         column->addWidget(matte, 1);
+        // Keep the row outside the native render surface on every backend.
+        column->addWidget(surface->importStrip);
         // The closed Code Box is one line under the scene: what the selected
         // object runs, and the button that opens it there.
         behaviorLine = new QFrame(frame);
