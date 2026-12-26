@@ -103,7 +103,9 @@ TEST(KitLibraryTests, EveryLookIsASagaAssetsModel)
     const auto catalog = SagaEditor::LoadSagaAssetCatalog(
         std::filesystem::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor" / "SagaAssets");
     ASSERT_TRUE(catalog.has_value());
-    for (const auto& part : SagaEditor::KitLibraryParts())
+    auto parts = SagaEditor::KitLibraryParts();
+    parts.insert(parts.end(), SagaEditor::KitTemplates().begin(), SagaEditor::KitTemplates().end());
+    for (const auto& part : parts)
     {
         if (part.look.empty()) continue;
         const auto* item = catalog->Find(part.look);
@@ -217,4 +219,39 @@ TEST(KitLibraryTests, TheLibraryShelvesTheNewPartsAndOffersTemplatesFirst)
     ASSERT_FALSE(home.empty());
     EXPECT_EQ(home.front().id, "templates");
     EXPECT_EQ(home.front().entries.size(), 6u);
+}
+
+TEST(KitLibraryTests, SuggestionsOfferWhatWorksWithTheLastPartAndWhatTheSceneLacks)
+{
+    const auto entries = SagaEditor::BuildToolboxEntries(SagaEditor::SagaKitItems(), nullptr);
+    const auto keys = [](const std::vector<SagaEditor::ToolboxSuggestion>& suggestions)
+    {
+        std::vector<std::string> found;
+        for (const auto& suggestion : suggestions)
+        {
+            EXPECT_FALSE(suggestion.reason.empty()) << suggestion.entry->key;
+            found.push_back(suggestion.entry->key);
+        }
+        return found;
+    };
+    const auto contains = [](const std::vector<std::string>& list, const char* key)
+    { return std::find(list.begin(), list.end(), key) != list.end(); };
+
+    // A Locked Door just added: its Key first.
+    auto found = keys(SagaEditor::ToolboxSuggestions(entries, {"saga/locked-door"}, "saga/locked-door"));
+    ASSERT_FALSE(found.empty());
+    EXPECT_EQ(found.front(), "saga/key");
+    EXPECT_TRUE(contains(found, "saga/player")) << "the door opens for the player";
+
+    // Lava and a jumping player: a checkpoint and solid ground, nothing already there.
+    found = keys(SagaEditor::ToolboxSuggestions(entries, {"saga/lava", "saga/jumping-player", "saga/goal"}, {}));
+    EXPECT_TRUE(contains(found, "saga/checkpoint"));
+    EXPECT_TRUE(contains(found, "saga/baseplate"));
+    EXPECT_FALSE(contains(found, "saga/player")) << "the scene has a player";
+    EXPECT_FALSE(contains(found, "saga/goal")) << "already used";
+
+    // An empty scene, or one with only scenery, needs no advice.
+    EXPECT_TRUE(SagaEditor::ToolboxSuggestions(entries, {}, {}).empty());
+    EXPECT_TRUE(SagaEditor::ToolboxSuggestions(entries, {"saga/object.cube"}, {}).empty());
+    EXPECT_LE(SagaEditor::ToolboxSuggestions(entries, {"saga/coin", "saga/lava", "saga/chaser"}, "saga/coin", {}, 3).size(), 3u);
 }

@@ -169,6 +169,25 @@ struct ToolboxShelf
                                                     const ToolboxHistory* history,
                                                     std::optional<bool> twoDimensional = std::nullopt);
 
+/// A part the Library suggests, and why.
+struct ToolboxSuggestion
+{
+    const ToolboxEntry* entry = nullptr;
+    std::string reason; ///< "Opens the Locked Door", in a few words.
+};
+
+/// What to add next: first the parts that work with `lastAdded` (a Key
+/// for a Locked Door, a Teleport Exit for a Teleporter), then what the
+/// scene lacks for the parts it has (a player for coins to react to, a
+/// checkpoint where there are dangers, solid ground for a jumping player,
+/// a goal). `used` holds the Kit keys the scene uses. Nothing already used
+/// is suggested, and at most `limit` come back.
+[[nodiscard]] std::vector<ToolboxSuggestion> ToolboxSuggestions(const std::vector<ToolboxEntry>& entries,
+                                                                const std::vector<std::string>& used,
+                                                                const std::string& lastAdded,
+                                                                std::optional<bool> twoDimensional = std::nullopt,
+                                                                std::size_t limit = 6);
+
 /// The themes the entries have, in catalog order.
 [[nodiscard]] std::vector<ToolboxGroup> ToolboxThemes(const std::vector<ToolboxEntry>& entries);
 

@@ -39,6 +39,8 @@
 #include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QShortcut>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -364,6 +366,32 @@ std::string BehaviorWords(const std::string& moduleId)
 }
 } // namespace
 
+/// Up and Down in the quick insert box move through its results.
+class KitQuickInsertKeys final : public QObject
+{
+public:
+    KitQuickInsertKeys(QObject* parent, QListWidget* results) : QObject(parent), results_(results) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::KeyPress && results_)
+        {
+            const int key = static_cast<QKeyEvent*>(event)->key();
+            if (key == Qt::Key_Down || key == Qt::Key_Up)
+            {
+                const int row = results_->currentRow() + (key == Qt::Key_Down ? 1 : -1);
+                if (row >= 0 && row < results_->count()) results_->setCurrentRow(row);
+                return true;
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QPointer<QListWidget> results_;
+};
+
 struct KitPanel::Impl
 {
     QWidget* widget = nullptr;
@@ -384,6 +412,7 @@ struct KitPanel::Impl
     QToolButton* save = nullptr;
     QToolButton* importPart = nullptr;
     std::string lastChosenPart; ///< The last part chosen in the Library or My Kit.
+    QPointer<QWidget> quickInsertOver; ///< What the quick insert opens over: the scene view.
     QToolButton* undoDelete = nullptr;
     std::filesystem::path deleted; ///< The part last deleted, in My Kit's bin.
     std::function<std::optional<KitPartDetails>(const std::string&, const KitPartDetails&,
@@ -675,6 +704,10 @@ struct KitPanel::Impl
         layout->addWidget(undoDelete, 0, Qt::AlignLeft);
         QObject::connect(undoDelete, &QToolButton::clicked, [this] { BringBackDeleted(); });
         QObject::connect(importPart, &QToolButton::clicked, [this] { ImportPart(); });
+        // "/" anywhere in the editor but a text box opens the quick insert.
+        auto* slash = new QShortcut(QKeySequence(QStringLiteral("/")), widget);
+        slash->setContext(Qt::ApplicationShortcut);
+        QObject::connect(slash, &QShortcut::activated, widget, [this] { OpenQuickInsert(quickInsertOver); });
 
 
         QObject::connect(search, &QLineEdit::textChanged, [this] { Populate(); });
@@ -1229,6 +1262,9 @@ struct KitPanel::Impl
     void Used(const std::string& key, const std::string& entityId = {})
     {
         history.Use(key);
+        // Suggestions and the project's uses follow what was just added.
+        if (Current() == kLibraryTab || Current() == kProjectTab)
+            QMetaObject::invokeMethod(widget, [this] { Populate(); }, Qt::QueuedConnection);
         // A copy of a My Kit part is remembered, so it can be updated with it.
         if (const auto* part = FindPart(key); part && !entityId.empty() && workspace && workspace->ActiveScene())
             RecordKitUse(ProjectRoot(), workspace->ActiveScene()->SceneId(), entityId, *part);
@@ -1450,11 +1486,26 @@ struct KitPanel::Impl
                 query.sort = static_cast<ToolboxSort>(sortOrders->checkedAction()->data().toInt());
             shelves = SearchToolbox(entries, query, &history);
         }
+        const bool home = choice == QLatin1String("home") && text.isEmpty() && !narrowed;
+        bool suggested = !home;
+        const auto addSuggestions = [&]
+        {
+            suggested = true;
+            const auto suggestions = Suggestions(twoD);
+            if (suggestions.empty()) return;
+            AddHeader("Suggested for this scene", suggestions.size());
+            for (const auto& suggestion : suggestions)
+                if (const auto* part = FindPart(suggestion.entry->key))
+                    AddSuggestionCard(*part, suggestion.reason);
+        };
         for (const auto& shelf : shelves)
         {
+            // What the scene could use comes after Favorites and Recent.
+            if (!suggested && shelf.id != "favorites" && shelf.id != "recent") addSuggestions();
             AddHeader(shelf.title, shelf.entries.size());
             for (const auto* entry : shelf.entries) AddEntryCard(*entry);
         }
+        if (!suggested) addSuggestions();
         int active = (behaviorOnly->isChecked() ? 1 : 0) + (favoritesOnly->isChecked() ? 1 : 0) +
                      (theme.isEmpty() ? 0 : 1);
         filter->setText(active ? QStringLiteral("Filter (%1)").arg(active) : QStringLiteral("Filter"));
@@ -1901,6 +1952,139 @@ struct KitPanel::Impl
             menu.addAction("Remove from Recent", [this, key] { history.Forget(key); Populate(); });
         if (key.rfind("mine/", 0) == 0) AddMineActions(menu, key);
         menu.exec(at);
+    }
+
+    // ─── Suggestions and quick insert ───────────────────────────────────
+
+    /// What to add next, for the open scene: what works with the part added
+    /// last, then what the scene's parts need around them.
+    std::vector<ToolboxSuggestion> Suggestions(std::optional<bool> twoD) const
+    {
+        if (!workspace || !workspace->ActiveScene()) return {};
+        std::vector<std::string> used;
+        for (const auto& use : ProjectUses().parts) used.push_back(use.key);
+        // Anything solid is ground a jumping player can stand on.
+        for (const auto& entity : workspace->ActiveScene()->Entities())
+            if (std::any_of(entity.components.begin(), entity.components.end(),
+                            [](const auto& component) { return component.type == "Collider"; }))
+            {
+                used.push_back("saga/solid-block");
+                break;
+            }
+        const auto& recent = history.Recent();
+        const std::string last = recent.empty() ? std::string{} : recent.front();
+        // The part added last counts only while the scene still has it.
+        const bool stillThere = std::find(used.begin(), used.end(), last) != used.end();
+        return ToolboxSuggestions(entries, used, stillThere ? last : std::string{}, twoD);
+    }
+
+    void AddSuggestionCard(const KitItem& part, const std::string& reason)
+    {
+        QString tip = "<b>" + Q(part.displayName).toHtmlEscaped() + "</b><br>" + Q(reason).toHtmlEscaped();
+        if (!part.description.empty()) tip += "<br>" + Q(part.description).toHtmlEscaped();
+        tip += "<br><i>Click, then click in the scene to place it. Double-click adds it at once.</i>";
+        AddCard(PartIcon(part), part.displayName, part.key, tip, reason, PartTag(part));
+    }
+
+    QPointer<QFrame> quickInsert;
+
+    /// A search box over the scene: type, then Enter adds the first match
+    /// where the scene view looks. Escape closes it.
+    void OpenQuickInsert(QWidget* over)
+    {
+        if (quickInsert) quickInsert->close();
+        QWidget* host = over ? over : widget;
+        auto* frame = new QFrame(host->window(), Qt::Popup);
+        frame->setObjectName(QStringLiteral("SagaKitQuickInsert"));
+        frame->setAttribute(Qt::WA_DeleteOnClose);
+        frame->setFrameShape(QFrame::StyledPanel);
+        auto* rows = new QVBoxLayout(frame);
+        rows->setContentsMargins(8, 8, 8, 8);
+        auto* box = new QLineEdit(frame);
+        box->setObjectName(QStringLiteral("SagaKitQuickInsertSearch"));
+        box->setPlaceholderText("Add to the scene: type what you want");
+        auto* found = new QListWidget(frame);
+        found->setObjectName(QStringLiteral("SagaKitQuickInsertResults"));
+        found->setMinimumHeight(220);
+        rows->addWidget(box);
+        rows->addWidget(found);
+        const auto fill = [this, found](const QString& text)
+        {
+            found->clear();
+            const auto twoD = SceneIsTwoDimensional();
+            std::vector<const ToolboxEntry*> matches;
+            if (text.trimmed().isEmpty())
+            {
+                for (const auto& suggestion : Suggestions(twoD)) matches.push_back(suggestion.entry);
+                for (const auto& key : history.Recent())
+                    if (const auto* entry = FindToolboxEntry(entries, key)) matches.push_back(entry);
+            }
+            else
+            {
+                ToolboxQuery query;
+                query.text = text.trimmed().toStdString();
+                query.category = "";
+                query.fitsTwoDimensional = twoD;
+                for (const auto& shelf : SearchToolbox(entries, query, &history))
+                    for (const auto* entry : shelf.entries) matches.push_back(entry);
+                // Saved parts too.
+                ToolboxQuery mine = query;
+                mine.category = "my-kit";
+                for (const auto& shelf : SearchToolbox(entries, mine, &history))
+                    for (const auto* entry : shelf.entries) matches.push_back(entry);
+                // What the name itself says comes first: the whole name, then a name that starts so.
+                const QString typed = text.trimmed();
+                const auto rank = [&typed](const ToolboxEntry* entry)
+                {
+                    const QString title = Q(entry->title);
+                    if (title.compare(typed, Qt::CaseInsensitive) == 0) return 0;
+                    if (title.startsWith(typed, Qt::CaseInsensitive)) return 1;
+                    if (title.contains(typed, Qt::CaseInsensitive)) return 2;
+                    return 3;
+                };
+                std::stable_sort(matches.begin(), matches.end(),
+                                 [&rank](const ToolboxEntry* a, const ToolboxEntry* b) { return rank(a) < rank(b); });
+            }
+            std::set<std::string> shown;
+            for (const auto* entry : matches)
+            {
+                if (found->count() >= 12 || !shown.insert(entry->key).second) continue;
+                if (entry->kind == ToolboxKind::Picture) continue; // pictures are copied, not placed
+                auto* row = new QListWidgetItem(Q(entry->title + (entry->tagline.empty() ? "" : "  ·  " + entry->tagline)), found);
+                row->setData(kKeyRole, Q(entry->key));
+                if (const auto* part = FindPart(entry->key)) row->setIcon(PartIcon(*part));
+                else if (const auto* item = assets && entry->key.starts_with("asset/") ? assets->Find(entry->key.substr(6))
+                                                                                        : nullptr)
+                    row->setIcon(Picture(*assets, *item));
+            }
+            if (found->count() > 0) found->setCurrentRow(0);
+        };
+        QObject::connect(box, &QLineEdit::textChanged, frame, fill);
+        const auto add = [this, frame, found]
+        {
+            auto* row = found->currentItem();
+            if (!row) return;
+            const auto key = row->data(kKeyRole).toString().toStdString();
+            frame->close();
+            if (key.rfind("asset/", 0) == 0)
+            {
+                std::optional<KitPlacementAt> at;
+                if (viewCentre)
+                    if (const auto centre = viewCentre()) at = KitPlacementAt{*centre, 0.0f, false};
+                (void)AddModel(key.substr(6), at);
+            }
+            else Place(key);
+        };
+        QObject::connect(box, &QLineEdit::returnPressed, frame, add);
+        QObject::connect(found, &QListWidget::itemActivated, frame, [add](QListWidgetItem*) { add(); });
+        box->installEventFilter(new KitQuickInsertKeys(box, found));
+        fill({});
+        frame->resize(360, 300);
+        const QPoint centre = host->mapToGlobal(host->rect().center());
+        frame->move(centre - QPoint(180, 150));
+        frame->show();
+        box->setFocus();
+        quickInsert = frame;
     }
 
     // ─── In this project ────────────────────────────────────────────────
@@ -2358,6 +2542,14 @@ void KitPanel::SetPartDetailsAsker(std::function<std::optional<KitPartDetails>(
 {
     m_impl->askDetails = std::move(ask);
 }
+
+void KitPanel::OpenQuickInsert(QWidget* over)
+{
+    if (over) m_impl->quickInsertOver = over;
+    m_impl->OpenQuickInsert(m_impl->quickInsertOver);
+}
+
+void KitPanel::SetQuickInsertHost(QWidget* over) { m_impl->quickInsertOver = over; }
 
 void KitPanel::SetPartFileAsker(std::function<std::filesystem::path(bool save, const std::string& suggestedName)> ask)
 {

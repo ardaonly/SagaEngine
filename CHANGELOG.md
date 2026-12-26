@@ -69,6 +69,13 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   Library, as one step to undo. Copies of a My Kit part show when it has a
   newer version and update to it in one step. A model nothing wears can be
   taken out of the project.
+- Press **/** anywhere in the editor but a text box to add a part by name:
+  type, then Enter puts the first match where the scene view looks. With
+  nothing typed it lists what goes with the scene. The Library's first page
+  also suggests what works with the part added last (a Key for a Locked
+  Door, a Teleport Exit for a Teleporter) and what the scene lacks for its
+  parts (a player, a checkpoint near dangers, solid ground for a jumping
+  player, a way to win).
 - Several scenes in one project. **+ Scene** above your objects (or File >
   New 2D Scene / New 3D Scene) names and adds a scene and opens it, and the
   scene picker beside it switches between them. Play starts in the scene you

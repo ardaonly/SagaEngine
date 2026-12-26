@@ -5019,3 +5019,66 @@ TEST(QtAuthoringPanelsTests, InThisProjectFindsCopiesUpdatesAndReplacesThemAndTa
     EXPECT_EQ(text.str().find("saga.pearl"), std::string::npos);
     kit.OnShutdown();
 }
+
+TEST(QtAuthoringPanelsTests, SlashAddsAPartByNameAndTheLibrarySuggestsWhatGoesWithIt)
+{
+    (void)Application();
+    Fixture fixture;
+    ControlledProject project(fixture.root / "Quick", *fixture.client);
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::KitPanel kit;
+    kit.SetDocumentWorkspace(&project.workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.SetBackpackFolder(fixture.root / "Backpack");
+    kit.SetSagaAssetsFolder(fs::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor" / "SagaAssets");
+    kit.OnInit();
+    QWidget host;
+    host.resize(800, 600);
+    host.show();
+    auto& scene = *project.workspace.ActiveScene();
+
+    // The quick insert: type a name, Enter adds the first match.
+    kit.OpenQuickInsert(&host);
+    QFrame* popup = nullptr;
+    for (auto* top : QApplication::topLevelWidgets())
+        if (top->objectName() == QStringLiteral("SagaKitQuickInsert") && top->isVisible()) popup = qobject_cast<QFrame*>(top);
+    ASSERT_NE(popup, nullptr);
+    auto* box = popup->findChild<QLineEdit*>("SagaKitQuickInsertSearch");
+    auto* results = popup->findChild<QListWidget*>("SagaKitQuickInsertResults");
+    ASSERT_TRUE(box && results);
+    box->setText(QStringLiteral("locked door"));
+    ASSERT_GT(results->count(), 0);
+    EXPECT_TRUE(results->item(0)->text().startsWith(QStringLiteral("Locked Door")));
+    Q_EMIT box->returnPressed();
+    EXPECT_NE(scene.FindEntity("locked-door"), nullptr);
+
+    // The Library's first page then suggests its Key, and a player for it.
+    auto* cards = kit.Widget()->findChild<QListWidget*>("SagaKitCards");
+    auto* category = kit.Widget()->findChild<QComboBox*>("SagaKitCategory");
+    category->setCurrentIndex(category->findData(QStringLiteral("home")));
+    QApplication::processEvents();
+    int heading = -1;
+    for (int row = 0; row < cards->count(); ++row)
+        if (cards->item(row)->text() == QStringLiteral("Suggested for this scene")) heading = row;
+    ASSERT_GE(heading, 0);
+    ASSERT_LT(heading + 1, cards->count());
+    EXPECT_EQ(cards->item(heading + 1)->text(), QStringLiteral("Key"));
+    EXPECT_EQ(cards->item(heading + 1)->data(SagaEditor::kKitCardTaglineRole).toString(),
+              QStringLiteral("Opens the Locked Door"));
+
+    // An empty box lists the suggestions; arrows choose, Enter adds.
+    kit.OpenQuickInsert(&host);
+    popup = nullptr;
+    for (auto* top : QApplication::topLevelWidgets())
+        if (top->objectName() == QStringLiteral("SagaKitQuickInsert") && top->isVisible()) popup = qobject_cast<QFrame*>(top);
+    ASSERT_NE(popup, nullptr);
+    results = popup->findChild<QListWidget*>("SagaKitQuickInsertResults");
+    box = popup->findChild<QLineEdit*>("SagaKitQuickInsertSearch");
+    ASSERT_GT(results->count(), 0);
+    EXPECT_TRUE(results->item(0)->text().startsWith(QStringLiteral("Key")));
+    Q_EMIT box->returnPressed();
+    EXPECT_NE(scene.FindEntity("key"), nullptr);
+    kit.OnShutdown();
+}

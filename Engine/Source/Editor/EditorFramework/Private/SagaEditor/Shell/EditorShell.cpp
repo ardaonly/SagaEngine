@@ -1496,6 +1496,9 @@ void EditorShell::ApplyStudioLayout(bool restoreLayout)
             auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport"));
             return viewport ? viewport->CentrePoint() : std::nullopt;
         });
+        // "/" opens the Kit's quick insert over the scene view.
+        if (auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")))
+            kit->SetQuickInsertHost(viewport->Widget());
         // In a 2D scene a click on a Tiles card paints with it in the scene.
         kit->SetTilePainter([this](const std::string& tileId, const std::string& name)
         {

@@ -2320,6 +2320,13 @@ public:
         return *this;
     }
 
+    /// The Saga Assets model its card shows; the parts keep their own shapes.
+    TemplateBuilder& Card(const char* look)
+    {
+        item_.look = look;
+        return *this;
+    }
+
     KitItem Done(float r, float g, float b, bool fits2D = false)
     {
         item_.cardTint = {r, g, b};
@@ -2362,6 +2369,7 @@ std::vector<KitItem> BuildTemplates(const std::vector<KitItem>& parts)
         .Add("fall-zone", 0, -8, 22, Size{80, 0.2, 80})
         .Add("restart-key", 5, 1, 0)
         .Controls({"Jump", "Restart"});
+    obby.Card("saga.flag");
     templates.push_back(obby.Done(0.95f, 0.5f, 0.2f));
 
     // Collect the coins before time runs out.
@@ -2382,6 +2390,7 @@ std::vector<KitItem> BuildTemplates(const std::vector<KitItem>& parts)
         .Add("round-timer", -13, 0.5, -13)
         .Add("coin-goal", 13, 0.5, -13)
         .Controls({});
+    collect.Card("saga.coin");
     templates.push_back(collect.Done(1.0f, 0.78f, 0.25f));
 
     // Survive in a walled arena.
@@ -2401,6 +2410,7 @@ std::vector<KitItem> BuildTemplates(const std::vector<KitItem>& parts)
         .Add("lives", -14, 0.5, 14)
         .Add("round-timer", 14, 0.5, 14)
         .Controls({"Jump"});
+    arena.Card("mix.shield");
     templates.push_back(arena.Done(0.85f, 0.25f, 0.25f));
 
     // A running race against the clock.
@@ -2422,6 +2432,7 @@ std::vector<KitItem> BuildTemplates(const std::vector<KitItem>& parts)
         .Add("fall-zone", 0, -8, 30, Size{60, 0.2, 100})
         .Add("restart-key", 5, 1, 0)
         .Controls({"Jump", "Restart"});
+    race.Card("mix.trophy");
     templates.push_back(race.Done(0.3f, 0.6f, 1.0f));
 
     // A level seen from the side.
@@ -2443,6 +2454,7 @@ std::vector<KitItem> BuildTemplates(const std::vector<KitItem>& parts)
         .Add("big-star", 46, 2, 0)
         .Add("goal", 50, 1.5, 0)
         .Controls({"Jump"});
+    side.Card("saga.ace");
     templates.push_back(side.Done(0.3f, 0.75f, 0.45f, true));
 
     // A small maze seen through the player's eyes.
@@ -2461,6 +2473,7 @@ std::vector<KitItem> BuildTemplates(const std::vector<KitItem>& parts)
         .Add("flickering-lamp", 0, 2.5, 0)
         .Add("goal", 8, 1.5, 10)
         .Controls({"Jump", "Look"});
+    maze.Card("mix.torch");
     templates.push_back(maze.Done(0.45f, 0.45f, 0.55f));
     return templates;
 }

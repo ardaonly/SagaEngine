@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <initializer_list>
 #include <map>
+#include <set>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -503,6 +505,117 @@ std::vector<ToolboxShelf> ToolboxHome(const std::vector<ToolboxEntry>& entries, 
         fromKeys(home.id, home.title, keys, 12);
     }
     return shelves;
+}
+
+namespace
+{
+struct Partner
+{
+    const char* part;
+    const char* partner;
+    const char* reason;
+};
+
+/// Parts that work together, and what the second does for the first.
+/// "saga/solid-block" in the used keys stands for any solid ground.
+constexpr Partner kPartners[] = {
+    {"saga/coin", "saga/coin-goal", "Wins once enough coins are in"},
+    {"saga/coin", "saga/round-timer", "Collect them against the clock"},
+    {"saga/coin", "saga/big-star", "Worth five coins"},
+    {"saga/respawning-coin", "saga/coin-gate", "Opens once enough are in"},
+    {"saga/key", "saga/locked-door", "The Key opens it"},
+    {"saga/key", "saga/treasure-chest", "The Key opens it"},
+    {"saga/locked-door", "saga/key", "Opens the Locked Door"},
+    {"saga/treasure-chest", "saga/key", "Opens the Treasure Chest"},
+    {"saga/switch", "saga/switch-door", "Opens while the Switch is on"},
+    {"saga/pressure-plate", "saga/switch-door", "Opens while the plate is pressed"},
+    {"saga/switch-door", "saga/switch", "Opens the Switch Door"},
+    {"saga/switch-door", "saga/pressure-plate", "Opens the Switch Door"},
+    {"saga/teleporter", "saga/teleport-exit", "Where the Teleporter sends you"},
+    {"saga/teleport-exit", "saga/teleporter", "Sends the player to the exit"},
+    {"saga/coin-gate", "saga/coin", "Collect these to open the gate"},
+    {"saga/lava", "saga/checkpoint", "Where the player comes back"},
+    {"saga/lava", "saga/shield", "Safe from lava for a while"},
+    {"saga/chaser", "saga/shield", "Safe from the chaser for a while"},
+    {"saga/chaser", "saga/lives", "Three tries before game over"},
+    {"saga/spike-trap", "saga/checkpoint", "Where the player comes back"},
+    {"saga/spinning-bar", "saga/jumping-player", "Jump over the bar"},
+    {"saga/falling-platform", "saga/fall-zone", "Catches the player who falls"},
+    {"saga/blinking-platform", "saga/fall-zone", "Catches the player who falls"},
+    {"saga/lives", "saga/extra-life", "One more life to pick up"},
+    {"saga/round-timer", "saga/extra-time", "More seconds to pick up"},
+    {"saga/round-timer", "saga/coin-goal", "Something to win before time is up"},
+    {"saga/jumping-player", "saga/baseplate", "Solid ground to stand on"},
+    {"saga/jumping-player", "saga/checkpoint", "Where the player comes back"},
+    {"saga/first-person-player", "saga/baseplate", "Solid ground to stand on"},
+    {"saga/side-scroller-player", "saga/solid-block", "Something to run and jump on"},
+    {"saga/checkpoint", "saga/goal", "The finish"},
+    {"saga/finish-line", "saga/speed-pad", "Faster runs to the line"},
+    {"saga/speed-boost", "saga/round-timer", "A race against the clock"},
+};
+
+bool UsesAny(const std::set<std::string>& used, std::initializer_list<const char*> keys)
+{
+    return std::any_of(keys.begin(), keys.end(), [&used](const char* key) { return used.contains(key); });
+}
+} // namespace
+
+std::vector<ToolboxSuggestion> ToolboxSuggestions(const std::vector<ToolboxEntry>& entries,
+                                                  const std::vector<std::string>& usedKeys,
+                                                  const std::string& lastAdded,
+                                                  std::optional<bool> twoDimensional, std::size_t limit)
+{
+    const std::set<std::string> used(usedKeys.begin(), usedKeys.end());
+    std::vector<ToolboxSuggestion> suggestions;
+    const auto suggest = [&](const char* key, const std::string& reason)
+    {
+        if (suggestions.size() >= limit || used.contains(key)) return;
+        const auto* entry = FindToolboxEntry(entries, key);
+        if (!entry || !Fits(*entry, twoDimensional)) return;
+        if (std::any_of(suggestions.begin(), suggestions.end(),
+                        [entry](const ToolboxSuggestion& kept) { return kept.entry == entry; })) return;
+        suggestions.push_back({entry, reason});
+    };
+    for (const auto& partner : kPartners)
+        if (lastAdded == partner.part) suggest(partner.partner, partner.reason);
+
+    // What the scene's parts need around them.
+    const bool gameplay = std::any_of(used.begin(), used.end(), [&entries](const std::string& key)
+    {
+        const auto* entry = FindToolboxEntry(entries, key);
+        return entry && entry->category == "gameplay";
+    });
+    if (!gameplay) return suggestions;
+    const bool player = UsesAny(used, {"saga/player", "saga/jumping-player", "saga/first-person-player",
+                                       "saga/side-scroller-player"});
+    if (!player) suggest("saga/player", "The parts here react to the player");
+    if (UsesAny(used, {"saga/lava", "saga/chaser", "saga/spike-trap", "saga/spinning-bar", "saga/laser-gate",
+                       "saga/crusher", "saga/patrolling-enemy", "saga/fall-zone"}) &&
+        !UsesAny(used, {"saga/checkpoint", "saga/spawn-point"}))
+        suggest("saga/checkpoint", "Dangers here send the player back to it");
+    if (UsesAny(used, {"saga/jumping-player", "saga/first-person-player", "saga/side-scroller-player"}) &&
+        !UsesAny(used, {"saga/baseplate", "saga/solid-block"}))
+        suggest("saga/baseplate", "Jumping players need solid ground");
+    if (UsesAny(used, {"saga/coin", "saga/respawning-coin", "saga/big-star"}) &&
+        !UsesAny(used, {"saga/coin-goal", "saga/goal", "saga/finish-line"}))
+        suggest("saga/coin-goal", "Wins once enough coins are in");
+    if (!UsesAny(used, {"saga/goal", "saga/finish-line", "saga/coin-goal"}))
+        suggest("saga/goal", "Gives the game a finish");
+    // A partner whose job the scene already has done is left out.
+    const bool won = UsesAny(used, {"saga/goal", "saga/finish-line", "saga/coin-goal"});
+    const bool ground = UsesAny(used, {"saga/baseplate", "saga/solid-block"});
+    const bool comeBack = UsesAny(used, {"saga/checkpoint", "saga/spawn-point"});
+    for (const auto& key : usedKeys)
+        for (const auto& partner : kPartners)
+        {
+            const std::string_view name = partner.partner;
+            if (key != partner.part || (won && name == "saga/coin-goal") ||
+                (ground && (name == "saga/baseplate" || name == "saga/solid-block")) ||
+                (comeBack && name == "saga/checkpoint"))
+                continue;
+            suggest(partner.partner, partner.reason);
+        }
+    return suggestions;
 }
 
 std::vector<ToolboxGroup> ToolboxThemes(const std::vector<ToolboxEntry>& entries)

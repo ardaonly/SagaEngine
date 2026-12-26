@@ -485,13 +485,17 @@ KitItem KitItemInScene(EditorDocumentWorkspace& workspace, const KitItem& part, 
         if (note) *note = "Its " + part.look + " model was not found, so it keeps its shape.";
         return part;
     }
+    Json components = Json::parse(part.objects.front().componentsJson, nullptr, false);
+    if (!components.is_array()) return part;
+    // A part with no shape of its own, such as a template, only shows the model on its card.
+    if (std::none_of(components.begin(), components.end(), [](const Json& component)
+        { return component.is_object() && component.value("type", std::string{}) == "MeshRenderer"; }))
+        return part;
     if (auto problem = RegisterSagaModel(workspace, *catalog, *item, decodePng); !problem.empty())
     {
         if (note) *note = "It keeps its shape: " + problem;
         return part;
     }
-    Json components = Json::parse(part.objects.front().componentsJson, nullptr, false);
-    if (!components.is_array()) return part;
     bool dressed = false;
     for (auto& component : components)
     {

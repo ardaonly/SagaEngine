@@ -87,6 +87,13 @@ public:
     /// scene view. Without one, a part goes where its own place says.
     void SetViewCentre(std::function<std::optional<std::array<float, 3>>()> centre);
 
+    /// Opens the quick insert over `over` (or the scene view it was given):
+    /// a search box where Enter adds the first match where the view looks.
+    /// "/" anywhere in the editor but a text box opens it too.
+    void OpenQuickInsert(QWidget* over = nullptr);
+    /// What the quick insert opens over, such as the scene view.
+    void SetQuickInsertHost(QWidget* over);
+
     /// The part being placed by pointing, if any.
     [[nodiscard]] std::string PlacingKey() const;
 
