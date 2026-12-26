@@ -4,13 +4,22 @@ namespace SagaEngine.Scripting;
 /// <summary>
 /// Numbers every behavior in the running game can read and change, such as a
 /// score, the number of coins left or the current level. A value that was never
-/// set reads as 0. They live only while the game runs: they are not saved and
-/// not sent to other players.
+/// set reads as 0. They live only while the game runs and are not saved.
 /// </summary>
+/// <remarks>
+/// In a multiplayer game they are the same for every player: the server keeps
+/// them and sends each change to everyone. A change made on a player's machine
+/// shows there at once and goes to the server, which passes it on, so a player
+/// who takes a coin adds to the score everyone sees. Two players adding at the
+/// same moment both count, because a change is sent as the amount added.
+/// </remarks>
 public sealed class SharedValues
 {
     private readonly Dictionary<string, float> values = new(StringComparer.Ordinal);
     private readonly object sync = new();
+    // What changed since the hub last sent: names for the server, requests for a player.
+    private readonly HashSet<string> changed = new(StringComparer.Ordinal);
+    private readonly List<(string Name, bool Add, float Value)> requests = new();
 
     /// <summary>The value called <paramref name="name"/>, or 0 when it was never set.</summary>
     public float Get(string name)
@@ -30,6 +39,8 @@ public sealed class SharedValues
         lock (sync)
         {
             values[name] = value;
+            changed.Add(name);
+            requests.Add((name, false, value));
         }
     }
 
@@ -39,6 +50,60 @@ public sealed class SharedValues
         lock (sync)
         {
             values[name] = (values.TryGetValue(name, out var value) ? value : 0f) + amount;
+            changed.Add(name);
+            requests.Add((name, true, amount));
+        }
+    }
+
+    /// <summary>The values that changed since the last call, for the server to send.</summary>
+    internal List<(string Name, float Value)> TakeChanged()
+    {
+        lock (sync)
+        {
+            var list = changed.Select(name => (name, values[name])).ToList();
+            changed.Clear();
+            requests.Clear();
+            return list;
+        }
+    }
+
+    /// <summary>The changes made since the last call, for a player's machine to send to the server.</summary>
+    internal List<(string Name, bool Add, float Value)> TakeRequests()
+    {
+        lock (sync)
+        {
+            var list = requests.ToList();
+            changed.Clear();
+            requests.Clear();
+            return list;
+        }
+    }
+
+    /// <summary>Every value, for a player who just joined.</summary>
+    internal List<(string Name, float Value)> All()
+    {
+        lock (sync)
+        {
+            return values.Select(item => (item.Key, item.Value)).ToList();
+        }
+    }
+
+    /// <summary>A value the server sent: it replaces this machine's own.</summary>
+    internal void Receive(string name, float value)
+    {
+        lock (sync)
+        {
+            values[name] = value;
+        }
+    }
+
+    /// <summary>A player's change, on the server: it counts and goes on to everyone.</summary>
+    internal void Request(string name, bool add, float value)
+    {
+        lock (sync)
+        {
+            values[name] = add ? (values.TryGetValue(name, out var old) ? old : 0f) + value : value;
+            changed.Add(name);
         }
     }
 }
@@ -101,4 +166,7 @@ internal sealed class GameSession
 {
     public SharedValues Values { get; } = new();
     public MessageBoard Messages { get; } = new();
+
+    /// <summary>The frame whose game number changes the network hub already sent.</summary>
+    public long ValuesSentBatch { get; set; } = -1;
 }

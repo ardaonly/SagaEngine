@@ -4,7 +4,8 @@
 ///
 /// Reads joins, leaves and messages once per frame, keeps the player list,
 /// decides which behaviors run on this machine, and carries RPCs (channel 0)
-/// and [Sync] values (channel 1). Everything runs on the script thread under
+/// and [Sync] values (channel 1), and the game numbers every behavior shares
+/// (channel 1 too, under entity 0). Everything runs on the script thread under
 /// the bridge's lock, so nothing here locks.
 
 using System.Collections.Concurrent;
@@ -249,6 +250,7 @@ internal sealed class NetHub
     /// <summary>Sends the behavior's [Sync] values if they changed.</summary>
     public void AfterUpdate(SagaScript script)
     {
+        SendValues(script.Session);
         if (Role == NetRole.Offline) return;
         var members = SyncMembers.Of(script.GetType());
         if (members.Length == 0 || !IsAuthority(script)) return;
@@ -290,7 +292,11 @@ internal sealed class NetHub
             isLocal: Role == NetRole.Client && id == LocalPlayerId);
         players.Add(player);
         if (player.IsLocal) LocalPlayer = player;
-        if (Role == NetRole.Server) SendSyncTo(id);
+        if (Role == NetRole.Server)
+        {
+            SendSyncTo(id);
+            if (scripts.Count > 0) SendValuesTo(id, scripts[0].Session.Values.All());
+        }
         Announce(player, joined: true);
     }
 
@@ -521,6 +527,11 @@ internal sealed class NetHub
         var reader = new NetReader(bytes);
         var entity = reader.ReadInt64();
         var typeName = reader.ReadString();
+        if (entity == 0)
+        {
+            ReceiveValues(from, typeName, reader);
+            return;
+        }
         if (!byEntityType.TryGetValue((entity, typeName), out var script)) return;
         if (Role == NetRole.Server)
         {
@@ -565,6 +576,98 @@ internal sealed class NetHub
         }
         foreach (var (key, bytes) in relayedSync)
             Send(player, SyncChannel, bytes, true, byEntityType.GetValueOrDefault(key));
+    }
+
+    // ─── Game numbers ───────────────────────────────────────────────────────
+    // Message: entity 0, "@values" (server to players: name, value…) or
+    // "@changes" (a player to the server: name, added, value…).
+
+    private const string ValuesKey = "@values";
+    private const string ChangesKey = "@changes";
+
+    /// <summary>Sends what changed in the game numbers, once a frame.</summary>
+    private void SendValues(GameSession session)
+    {
+        if (session.ValuesSentBatch == batch) return;
+        session.ValuesSentBatch = batch;
+        EnsureInfo();
+        switch (Role)
+        {
+        case NetRole.Server:
+            var changed = session.Values.TakeChanged();
+            if (changed.Count > 0) SendValuesTo(ScriptNet.Everyone, changed);
+            break;
+        case NetRole.Client:
+            var changes = session.Values.TakeRequests();
+            SendInParts(ScriptNet.Server, ChangesKey, changes, (message, item) =>
+            {
+                message.Write(item.Name);
+                message.Write(item.Add);
+                message.Write(item.Value);
+            }, item => item.Name);
+            break;
+        default:
+            session.Values.TakeChanged();
+            break;
+        }
+    }
+
+    private void SendValuesTo(uint to, List<(string Name, float Value)> values) =>
+        SendInParts(to, ValuesKey, values, (message, item) =>
+        {
+            message.Write(item.Name);
+            message.Write(item.Value);
+        }, item => item.Name);
+
+    /// <summary>Sends the items in as few messages as fit under the message size.</summary>
+    private void SendInParts<T>(uint to, string kind, List<T> items, Action<NetWriter, T> write,
+        Func<T, string> nameOf)
+    {
+        var count = 0;
+        foreach (var item in items)
+        {
+            // A name, its length and at most a flag and a number.
+            var size = System.Text.Encoding.UTF8.GetByteCount(nameOf(item)) + 4 + 1 + 4;
+            if (size + 64 > ScriptNet.MaxMessageBytes)
+            {
+                Log(ScriptLogLevel.Warn, $"The game number '{nameOf(item)[..32]}…' has too long a name to send.");
+                continue;
+            }
+            if (count > 0 && writer.Length + size > ScriptNet.MaxMessageBytes)
+            {
+                Send(to, SyncChannel, writer.Bytes, true);
+                count = 0;
+            }
+            if (count == 0)
+            {
+                writer.Clear();
+                writer.Write(0L);
+                writer.Write(kind);
+            }
+            write(writer, item);
+            ++count;
+        }
+        if (count > 0) Send(to, SyncChannel, writer.Bytes, true);
+    }
+
+    private void ReceiveValues(uint from, string kind, NetReader reader)
+    {
+        if (scripts.Count == 0) return;
+        var values = scripts[0].Session.Values;
+        if (kind == ValuesKey && Role == NetRole.Client && from == ScriptNet.Server)
+        {
+            while (reader.Remaining > 0) values.Receive(reader.ReadString(), reader.ReadSingle());
+        }
+        else if (kind == ChangesKey && Role == NetRole.Server && from != 0)
+        {
+            while (reader.Remaining > 0)
+            {
+                var name = reader.ReadString();
+                var add = reader.ReadBool();
+                var value = reader.ReadSingle();
+                if (float.IsFinite(value)) values.Request(name, add, value);
+            }
+        }
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────────
