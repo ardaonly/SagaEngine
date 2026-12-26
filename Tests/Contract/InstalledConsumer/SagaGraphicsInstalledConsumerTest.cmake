@@ -52,6 +52,7 @@ set(_required_installed_files
     "Licenses/ThirdParty/Vendor/Diligent/xxHash-License.txt"
     "Licenses/ThirdParty/Vendor/meshoptimizer/LICENSE"
     "Licenses/ThirdParty/Vendor/XeGTAO/LICENSE"
+    "Licenses/ThirdParty/Vendor/box2d/LICENSE"
 
     "include/SagaEngine/Graphics/Graphics.h"
     "lib/cmake/SagaEngine/SagaEngineConfig.cmake"

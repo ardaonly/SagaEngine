@@ -88,7 +88,8 @@ retained in the vendor tree.
 |---|---:|---|---|
 | SMAA (Subpixel Morphological Antialiasing) | upstream commit `71c806a8` | MIT | Shader source and lookup tables from the `Vendor/SMAA/` submodule, compiled into the renderer |
 | XeGTAO (ground truth ambient occlusion) | upstream commit `a5b1686c` | MIT | `XeGTAO.h` and `XeGTAO.hlsli` copied into `Vendor/XeGTAO/`, compiled into the renderer |
-| meshoptimizer | 1.3, upstream commit `9e1f07b1` | MIT | Four source files and `meshoptimizer.h` copied into `Vendor/meshoptimizer/src/`, built as the `VendorMeshoptimizer` static library and linked into the engine to make meshes' levels of detail |
+| meshoptimizer | 1.3, upstream commit `9e1f07b1` | MIT | Four source files and `meshoptimizer.h` from the `Vendor/meshoptimizer/` submodule, built as the `VendorMeshoptimizer` static library and linked into the engine to make meshes' levels of detail |
+| Box2D | 3.2.0, upstream commit `178495ba` | MIT | The `src/` and `include/box2d/` files from the `Vendor/box2d/` submodule, built as the `VendorBox2D` static library and linked into the engine for the physics of 2D scenes |
 
 `Vendor/SMAA/` is a submodule pinned to <https://github.com/iryoku/smaa>,
 with the upstream `LICENSE.txt` at its root.
@@ -104,16 +105,23 @@ renderer, the license is installed with the development SDK under
 `Licenses/ThirdParty/Vendor/XeGTAO/` and with distributions under
 `licenses/ThirdParty/XeGTAO/`.
 
-`Vendor/meshoptimizer/src/` holds five unmodified files from
-<https://github.com/zeux/meshoptimizer> (`src/`): `meshoptimizer.h`,
+`Vendor/meshoptimizer/` is a submodule pinned to
+<https://github.com/zeux/meshoptimizer>, with the upstream `LICENSE.md` at its
+root. Only five of its files are built: `src/meshoptimizer.h`,
 `allocator.cpp`, `simplifier.cpp`, `vcacheoptimizer.cpp` and
-`vfetchoptimizer.cpp`. The upstream `LICENSE.md`, unchanged but named
-`LICENSE`, sits in `Vendor/meshoptimizer/` with the commit they came from in
-`UPSTREAM_COMMIT.txt`. Because the code is compiled into the engine, the
-license is installed with the development SDK under
+`vfetchoptimizer.cpp`; the rest of the upstream repository is not part of
+SagaEngine. Because the code is compiled into the engine, the license is
+installed, named `LICENSE`, with the development SDK under
 `Licenses/ThirdParty/Vendor/meshoptimizer/` and with distributions under
-`licenses/ThirdParty/meshoptimizer/`. The rest of the upstream repository is
-not part of SagaEngine.
+`licenses/ThirdParty/meshoptimizer/`.
+
+`Vendor/box2d/` is a submodule pinned to the 3.2.0 release of
+<https://github.com/erincatto/box2d>, with the upstream `LICENSE` at its root.
+Only its `src/` and `include/box2d/` files are built; the upstream samples,
+tests, benchmarks and build files are not part of SagaEngine. Because the code
+is compiled into the engine, the license is installed with the development SDK
+under `Licenses/ThirdParty/Vendor/box2d/` and with distributions under
+`licenses/ThirdParty/box2d/`.
 
 ## Editor dependencies
 

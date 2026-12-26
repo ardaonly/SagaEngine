@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
-# meshoptimizer's simplifier and cache optimizers, copied unchanged into
-# Vendor/meshoptimizer/src from the upstream commit in UPSTREAM_COMMIT.txt.
-# The renderer uses them to make a mesh's coarser levels of detail.
+# meshoptimizer's simplifier and cache optimizers, from the
+# Vendor/meshoptimizer submodule pinned to an upstream commit. Only these four
+# sources are built. The renderer uses them to make a mesh's coarser levels of
+# detail.
 
 function(saga_setup_meshoptimizer_vendor)
     set(_saga_meshopt_root "${SAGA_ROOT}/Vendor/meshoptimizer/src")
@@ -13,7 +14,9 @@ function(saga_setup_meshoptimizer_vendor)
     )
     foreach(_saga_meshopt_file meshoptimizer.h ${_saga_meshopt_sources})
         if(NOT EXISTS "${_saga_meshopt_root}/${_saga_meshopt_file}")
-            message(FATAL_ERROR "Vendor/meshoptimizer/src/${_saga_meshopt_file} is missing")
+            message(FATAL_ERROR
+                "The meshoptimizer submodule is missing. Initialize it with:\n"
+                "  git submodule update --init Vendor/meshoptimizer")
         endif()
     endforeach()
     list(TRANSFORM _saga_meshopt_sources PREPEND "${_saga_meshopt_root}/")

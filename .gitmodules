@@ -4,3 +4,9 @@
 [submodule "Vendor/SMAA"]
 	path = Vendor/SMAA
 	url = https://github.com/iryoku/smaa.git
+[submodule "Vendor/box2d"]
+	path = Vendor/box2d
+	url = https://github.com/erincatto/box2d.git
+[submodule "Vendor/meshoptimizer"]
+	path = Vendor/meshoptimizer
+	url = https://github.com/zeux/meshoptimizer.git

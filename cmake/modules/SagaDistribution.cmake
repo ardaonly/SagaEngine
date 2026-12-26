@@ -422,13 +422,19 @@ function(saga_setup_distribution)
 
     # The engine in every product carries meshoptimizer's code, so its MIT
     # notice ships with them.
-    install(FILES "${SAGA_ROOT}/Vendor/meshoptimizer/LICENSE"
+    install(FILES "${SAGA_ROOT}/Vendor/meshoptimizer/LICENSE.md"
         DESTINATION licenses/ThirdParty/meshoptimizer
+        RENAME LICENSE
         COMPONENT SagaDistribution
     )
     # So does the renderer's embedded XeGTAO shader code.
     install(FILES "${SAGA_ROOT}/Vendor/XeGTAO/LICENSE"
         DESTINATION licenses/ThirdParty/XeGTAO
+        COMPONENT SagaDistribution
+    )
+    # And Box2D, which every product's engine carries for 2D physics.
+    install(FILES "${SAGA_ROOT}/Vendor/box2d/LICENSE"
+        DESTINATION licenses/ThirdParty/box2d
         COMPONENT SagaDistribution
     )
 

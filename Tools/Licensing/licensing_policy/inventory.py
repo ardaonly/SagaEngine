@@ -261,7 +261,7 @@ def upstream_license_evidence(
         "LICENSE.txt",
         "LICENSE.TXT",
         "License.txt",
-        "LICENSE",
+        "LICENSE.md",
         "COPYING",
         "COPYING.txt",
     )

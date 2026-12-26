@@ -18,13 +18,19 @@ function(saga_setup_install)
     )
 
     # meshoptimizer is compiled into the engine; its MIT notice goes with it.
-    install(FILES "${SAGA_ROOT}/Vendor/meshoptimizer/LICENSE"
+    install(FILES "${SAGA_ROOT}/Vendor/meshoptimizer/LICENSE.md"
         DESTINATION "Licenses/ThirdParty/Vendor/meshoptimizer"
+        RENAME LICENSE
         COMPONENT SagaDevelopment
     )
     # So is XeGTAO's shader code, embedded in the renderer.
     install(FILES "${SAGA_ROOT}/Vendor/XeGTAO/LICENSE"
         DESTINATION "Licenses/ThirdParty/Vendor/XeGTAO"
+        COMPONENT SagaDevelopment
+    )
+    # And Box2D, the 2D physics engine.
+    install(FILES "${SAGA_ROOT}/Vendor/box2d/LICENSE"
+        DESTINATION "Licenses/ThirdParty/Vendor/box2d"
         COMPONENT SagaDevelopment
     )
     install(TARGETS
@@ -39,6 +45,7 @@ function(saga_setup_install)
         SagaUiBackend
         SagaPersistenceBackend
         VendorMeshoptimizer
+        VendorBox2D
         EXPORT SagaEngineTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
             COMPONENT SagaDevelopment
