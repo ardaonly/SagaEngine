@@ -42,9 +42,22 @@ struct GameplayPiece
 /// (as above), "Jump" (Space, a gamepad's bottom button), "Look" (the
 /// mouse), "Use" (E) and "Restart" (R). Other ids are skipped. `added`
 /// gets the ids that were added. Nothing when none was added.
+/// `problems` gets, in plain words, each wanted control that still won't
+/// work: one the map has as another kind (a "Move" that is a button), or
+/// one whose keys all belong to other controls.
 [[nodiscard]] std::optional<std::string> InputMapWithActions(std::string_view inputMapJson,
                                                              const std::vector<std::string>& actionIds,
-                                                             std::vector<std::string>* added = nullptr);
+                                                             std::vector<std::string>* added = nullptr,
+                                                             std::vector<std::string>* problems = nullptr);
+
+/// The kind a Kit part reads a built-in control as: "Axis2D" for Move and
+/// Look, "Button" for the others.
+[[nodiscard]] std::string ExpectedControlKind(std::string_view actionId);
+
+/// The sentence for a control the map has as another kind than the part
+/// reads it, saying what happens in Play and how to fix it.
+[[nodiscard]] std::string ControlKindProblem(std::string_view actionId, std::string_view mapKind,
+                                             std::string_view partKind);
 
 /// The keys that play the game, for the status bar while it runs: the keys
 /// of the Move action ("W", "A", "S", "D") and what they do ("or arrow keys

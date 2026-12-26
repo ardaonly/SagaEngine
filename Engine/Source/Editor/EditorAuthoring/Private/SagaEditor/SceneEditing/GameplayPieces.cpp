@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -560,9 +561,29 @@ const GameplayPiece* FindGameplayPiece(std::string_view id)
     return found == pieces.end() ? nullptr : &*found;
 }
 
+std::string ExpectedControlKind(const std::string_view actionId)
+{
+    return actionId == "Move" || actionId == "Look" ? "Axis2D" : "Button";
+}
+
+std::string ControlKindProblem(const std::string_view actionId, const std::string_view mapKind,
+                               const std::string_view partKind)
+{
+    const auto said = [](std::string_view kind)
+    {
+        return kind == "Axis2D" ? std::string("a direction (Axis2D)")
+             : kind == "Axis1D" ? std::string("an amount (Axis1D)") : std::string("a button");
+    };
+    return "The project's controls already have \"" + std::string(actionId) + "\" as " + said(mapKind) +
+        ", but this part reads it as " + said(partKind) + ", so in Play it reads as " +
+        (partKind == "Button" ? "not pressed" : "zero") + ". Change \"" + std::string(actionId) +
+        "\" to " + std::string(partKind) + " in the controls file.";
+}
+
 std::optional<std::string> InputMapWithActions(std::string_view inputMapJson,
                                                const std::vector<std::string>& actionIds,
-                                               std::vector<std::string>* added)
+                                               std::vector<std::string>* added,
+                                               std::vector<std::string>* problems)
 {
     nlohmann::json map;
     try { map = nlohmann::json::parse(inputMapJson); }
@@ -572,10 +593,12 @@ std::optional<std::string> InputMapWithActions(std::string_view inputMapJson,
     // Keys another action already uses stay with it: one key, one action.
     std::set<std::pair<std::string, std::string>> taken;
     std::set<std::string> present;
+    std::map<std::string, std::string> kinds;
     for (const auto& action : map["actions"])
     {
         if (!action.is_object()) continue;
         present.insert(action.value("actionId", std::string{}));
+        kinds[action.value("actionId", std::string{})] = action.value("valueType", std::string{"Button"});
         if (action.contains("context") || !action.contains("bindings") || !action["bindings"].is_array())
             continue;
         for (const auto& binding : action["bindings"])
@@ -583,9 +606,17 @@ std::optional<std::string> InputMapWithActions(std::string_view inputMapJson,
                 taken.emplace(binding.value("device", std::string{}), binding.value("control", std::string{}));
     }
     bool changed = false;
+    const auto known = [](const std::string& id)
+    { return id == "Move" || id == "Jump" || id == "Look" || id == "Use" || id == "Restart"; };
     for (const auto& id : actionIds)
     {
-        if (present.contains(id)) continue;
+        if (present.contains(id))
+        {
+            // A control of the same name but another kind reads as nothing.
+            if (problems && known(id) && kinds[id] != ExpectedControlKind(id))
+                problems->push_back(ControlKindProblem(id, kinds[id], ExpectedControlKind(id)));
+            continue;
+        }
         auto bindings = nlohmann::json::array();
         const auto bind = [&](const char* device, const char* control, const char* direction = nullptr)
         {
@@ -632,7 +663,14 @@ std::optional<std::string> InputMapWithActions(std::string_view inputMapJson,
             bind("Gamepad", "Select");
         }
         else continue;
-        if (bindings.empty()) continue;
+        if (bindings.empty())
+        {
+            if (problems)
+                problems->push_back("Every key \"" + id + "\" would use already belongs to another control, "
+                    "so \"" + id + "\" was not added and this part can't use it. Give \"" + id +
+                    "\" a free key in the controls file.");
+            continue;
+        }
         action["bindings"] = std::move(bindings);
         map["actions"].push_back(std::move(action));
         if (added) added->push_back(id);

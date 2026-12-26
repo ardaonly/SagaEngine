@@ -400,12 +400,15 @@ namespace
 /// Adds the controls `item` reads to the project's controls file, and says
 /// which keys were added: " W A S D and the arrow keys were added to the
 /// project's controls." Empty when nothing was needed.
-std::string ControlsNoteFor(EditorDocumentWorkspace& workspace, const KitItem& item, bool sayWhenMissing);
+std::string ControlsNoteFor(EditorDocumentWorkspace& workspace, const KitItem& item, bool sayWhenMissing,
+                            std::vector<std::string>& problems);
 
 /// Puts the input actions a saved part carries into the project's
 /// controls file when it lacks them. A key another action uses stays with
-/// that action. The ids that were added.
-std::vector<std::string> AddCarriedControls(EditorDocumentWorkspace& workspace, const KitItem& item)
+/// that action. The ids that were added. `problems` gets each carried
+/// control that still won't work, in plain words.
+std::vector<std::string> AddCarriedControls(EditorDocumentWorkspace& workspace, const KitItem& item,
+                                            std::vector<std::string>& problems)
 {
     std::vector<std::string> added;
     if (item.controlActions.empty() || !workspace.EnsureInputMap()) return added;
@@ -413,11 +416,13 @@ std::vector<std::string> AddCarriedControls(EditorDocumentWorkspace& workspace, 
     Json map = Json::parse(maps.front()->Text(), nullptr, false);
     if (!map.is_object() || !map.contains("actions") || !map["actions"].is_array()) return added;
     std::set<std::string> present;
+    std::map<std::string, std::string> kinds;
     std::set<std::pair<std::string, std::string>> taken;
     for (const auto& action : map["actions"])
     {
         if (!action.is_object()) continue;
         present.insert(action.value("actionId", std::string{}));
+        kinds[action.value("actionId", std::string{})] = action.value("valueType", std::string{"Button"});
         if (action.contains("bindings") && action["bindings"].is_array())
             for (const auto& binding : action["bindings"])
                 if (binding.is_object())
@@ -428,7 +433,14 @@ std::vector<std::string> AddCarriedControls(EditorDocumentWorkspace& workspace, 
         auto action = Json::parse(text, nullptr, false);
         if (!action.is_object()) continue;
         const auto id = action.value("actionId", std::string{});
-        if (id.empty() || present.contains(id)) continue;
+        if (id.empty()) continue;
+        const auto kind = action.value("valueType", std::string{"Button"});
+        if (present.contains(id))
+        {
+            // Same name, another kind: the part's code would read nothing.
+            if (kinds[id] != kind) problems.push_back(ControlKindProblem(id, kinds[id], kind));
+            continue;
+        }
         if (action.contains("bindings") && action["bindings"].is_array())
         {
             Json kept = Json::array();
@@ -437,6 +449,16 @@ std::vector<std::string> AddCarriedControls(EditorDocumentWorkspace& workspace, 
                     taken.emplace(binding.value("device", std::string{}), binding.value("control", std::string{})).second)
                     kept.push_back(binding);
             action["bindings"] = std::move(kept);
+        }
+        // A direction with no key left would stop Play when the project is
+        // built; a button with none just waits for one.
+        const bool unbound = !action.contains("bindings") || !action["bindings"].is_array() ||
+                             action["bindings"].empty();
+        if (unbound)
+        {
+            problems.push_back("Every key \"" + id + "\" uses already belongs to another control, so "
+                "this part can't use it yet. Give \"" + id + "\" a free key in the controls file.");
+            if (kind != "Button") continue;
         }
         // A context that this project doesn't have would make the map invalid.
         action.erase("context");
@@ -461,14 +483,20 @@ std::string BringModels(EditorDocumentWorkspace& workspace, const KitItem& item)
 
 std::string ControlsNote(EditorDocumentWorkspace& workspace, const KitItem& item, bool sayWhenMissing = true)
 {
+    std::vector<std::string> problems;
     std::string carried;
-    for (const auto& id : AddCarriedControls(workspace, item)) carried += (carried.empty() ? "" : ", ") + id;
+    for (const auto& id : AddCarriedControls(workspace, item, problems))
+        carried += (carried.empty() ? "" : ", ") + id;
     if (!carried.empty()) carried = " Its controls (" + carried + ") were added to the project's controls.";
-    if (!item.steeredWithMove && item.controls.empty()) return carried;
-    return ControlsNoteFor(workspace, item, sayWhenMissing) + carried;
+    std::string note = !item.steeredWithMove && item.controls.empty()
+        ? carried : ControlsNoteFor(workspace, item, sayWhenMissing, problems) + carried;
+    // What still won't work is said where the part was added, not first in Play.
+    for (const auto& problem : problems) note += " " + problem;
+    return note;
 }
 
-std::string ControlsNoteFor(EditorDocumentWorkspace& workspace, const KitItem& item, bool sayWhenMissing)
+std::string ControlsNoteFor(EditorDocumentWorkspace& workspace, const KitItem& item, bool sayWhenMissing,
+                            std::vector<std::string>& problems)
 {
     std::vector<std::string> wanted;
     if (item.steeredWithMove) wanted.push_back("Move");
@@ -479,7 +507,7 @@ std::string ControlsNoteFor(EditorDocumentWorkspace& workspace, const KitItem& i
         return sayWhenMissing ? " It can't be steered yet: " + problem : "";
     const auto& maps = workspace.InputMaps();
     std::vector<std::string> added;
-    const auto updated = InputMapWithActions(maps.front()->Text(), wanted, &added);
+    const auto updated = InputMapWithActions(maps.front()->Text(), wanted, &added, &problems);
     if (!updated || !maps.front()->ReplaceText(*updated)) return {};
     std::vector<std::string> phrases;
     for (const auto& id : added)

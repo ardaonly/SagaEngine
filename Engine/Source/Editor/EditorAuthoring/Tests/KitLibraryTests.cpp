@@ -205,6 +205,26 @@ TEST(KitLibraryTests, PartsBringTheControlsTheyRead)
         if (action["actionId"] == "Jump")
             for (const auto& binding : action["bindings"]) EXPECT_NE(binding["control"], "Space");
 
+    // A control the map has as another kind, or with every key taken, is
+    // said when the part is added, instead of reading as nothing in Play.
+    std::vector<std::string> problems;
+    const std::string moveAsButton =
+        R"({"actions":[{"actionId":"Move","bindings":[{"device":"Keyboard","control":"M"}]}]})";
+    EXPECT_FALSE(SagaEditor::InputMapWithActions(moveAsButton, {"Move"}, nullptr, &problems).has_value());
+    ASSERT_EQ(problems.size(), 1u);
+    EXPECT_NE(problems[0].find("\"Move\" as a button"), std::string::npos) << problems[0];
+    EXPECT_NE(problems[0].find("reads as zero"), std::string::npos) << problems[0];
+    problems.clear();
+    const std::string restartKeysTaken = R"({"actions":[)"
+        R"({"actionId":"Reload","bindings":[{"device":"Keyboard","control":"R"}]},)"
+        R"({"actionId":"Map","bindings":[{"device":"Gamepad","control":"Select"}]}]})";
+    EXPECT_FALSE(SagaEditor::InputMapWithActions(restartKeysTaken, {"Restart"}, nullptr, &problems).has_value());
+    ASSERT_EQ(problems.size(), 1u);
+    EXPECT_NE(problems[0].find("Give \"Restart\" a free key"), std::string::npos) << problems[0];
+    problems.clear();
+    EXPECT_FALSE(SagaEditor::InputMapWithActions(*map, {"Move", "Jump"}, nullptr, &problems).has_value());
+    EXPECT_TRUE(problems.empty()) << "controls of the right kind say nothing";
+
     const SagaEditor::KitItem* jumper = nullptr;
     for (const auto& part : SagaEditor::KitLibraryParts())
         if (part.key == "saga/jumping-player") jumper = &part;
