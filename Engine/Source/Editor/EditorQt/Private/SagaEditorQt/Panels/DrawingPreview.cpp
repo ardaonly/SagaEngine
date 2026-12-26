@@ -88,6 +88,8 @@ struct DrawingPreview::State
     QString message = "Close the outline to preview it.";
     PictureView view{192, 32, 19, false};
     double thickness = 0;
+    double widthScale = 1, heightScale = 1;
+    bool resizing = false;
     QColor tint;
     QPointF last;
     bool turning = false;
@@ -122,6 +124,7 @@ DrawingPreview::DrawingPreview(QWidget* parent) : QWidget(parent), state_(std::m
         state.dirty = true;
         setCursor(state.mesh ? Qt::OpenHandCursor : Qt::ArrowCursor);
         update();
+        if (buildFinished) buildFinished();
     });
 }
 
@@ -129,6 +132,8 @@ DrawingPreview::~DrawingPreview()
 {
     if (state_->pending) state_->pending->store(true);
 }
+
+bool DrawingPreview::Ready() const { return state_->mesh != nullptr; }
 
 void DrawingPreview::Build()
 {
@@ -156,11 +161,15 @@ void DrawingPreview::SetOutline(std::string unitSource)
     update();
 }
 
-void DrawingPreview::SetAppearance(double thickness, const QColor& tint)
+void DrawingPreview::SetAppearance(double thickness, const QColor& tint, double widthScale, double heightScale,
+                                   bool resizing)
 {
     auto& s = *state_;
     if ((thickness == 0) != (s.thickness == 0)) SetFront(thickness == 0);
     s.thickness = thickness;
+    s.widthScale = widthScale;
+    s.heightScale = heightScale;
+    s.resizing = resizing;
     s.tint = tint;
     s.dirty = true;
     update();
@@ -214,7 +223,9 @@ void DrawingPreview::paintEvent(QPaintEvent*)
         return;
     }
 
-    const auto size = std::clamp(std::min(width(), height()), 96, 240);
+    // Keep the frame stable during a drag. The full-resolution image returns on release.
+    const auto frame = std::clamp(std::min(width(), height()), 96, 240);
+    const auto size = s.resizing ? std::min(frame, 144) : frame;
     if (s.dirty || size != s.view.size)
     {
         // For a straight extrusion, scaling the compiled unit mesh along Z is exact.
@@ -223,6 +234,8 @@ void DrawingPreview::paintEvent(QPaintEvent*)
         mesh.color = {s.tint.redF(), s.tint.greenF(), s.tint.blueF(), 1.f};
         s.view.size = size;
         PictureObject object{&mesh};
+        object.world[0] = float(s.widthScale);
+        object.world[5] = float(s.heightScale);
         PictureMesh flat;
         if (s.thickness > 0)
             object.world[10] = float(s.thickness);
@@ -237,6 +250,7 @@ void DrawingPreview::paintEvent(QPaintEvent*)
         s.image = QImage(pixels.rgba8.data(), size, size, QImage::Format_RGBA8888).copy();
         s.dirty = false;
     }
-    painter.drawImage((width() - size) / 2, (height() - size) / 2, s.image);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, size != frame);
+    painter.drawImage(QRect((width() - frame) / 2, (height() - frame) / 2, frame, frame), s.image);
 }
 } // namespace SagaEditor

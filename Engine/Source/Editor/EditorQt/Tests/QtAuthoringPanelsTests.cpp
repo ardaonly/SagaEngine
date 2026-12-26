@@ -51,6 +51,7 @@
 #include <QFocusEvent>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QDialog>
 #include <QGroupBox>
 #include <QToolButton>
 #include <QFrame>
@@ -2829,6 +2830,83 @@ void ShowWholeLibrary(QWidget* kit)
     const int everything = category->findData(QString());
     ASSERT_GE(everything, 0);
     category->setCurrentIndex(everything);
+}
+
+TEST(QtAuthoringPanelsTests, CanvasEditsOnlyTheVisibleChildAndKeepsTheParentSelected)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::KitPanel kit;
+    kit.SetDocumentWorkspace(&fixture.workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.SetBackpackFolder(fixture.root / "Backpack");
+    kit.OnInit();
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.SetEditAppearanceHandler([&](const std::string& id) { kit.EditAppearance(id); });
+    inspector.OnInit();
+
+    // Exercise the actual Kit action. Never leave a modal loop open on failure.
+    auto* create = kit.Widget()->findChild<QAction*>("SagaKitNewBox");
+    ASSERT_TRUE(create);
+    const auto respond = [](bool cancel, bool edit)
+    {
+        QTimer::singleShot(0, [cancel, edit]
+        {
+            auto* window = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(window);
+            auto* save = window->findChild<QPushButton*>("DrawingSave");
+            if (!save) { window->done(0); FAIL() << "Expected Canvas"; }
+            if (cancel) { window->reject(); return; }
+            if (edit)
+            {
+                EXPECT_FALSE(save->isEnabled());
+                window->findChild<QPushButton*>("FaceInset")->click();
+                window->findChild<QPushButton*>("FaceApply")->click();
+            }
+            save->click();
+            if (window->isVisible())
+            {
+                window->done(0);
+                FAIL() << "The drawing was not applied";
+            }
+        });
+    };
+    respond(false, false);
+    create->trigger();
+    const auto box = fixture.workspace.OpenDrawing("drawing.box");
+    ASSERT_TRUE(box);
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_TRUE(scene->SetAppearance("door", "drawing.box.mesh", "drawing.box.material"));
+    const auto selected = SagaEditor::SceneSelectionId(scene->SceneId(), "root");
+    selection.SetSelection(selected);
+    QApplication::processEvents();
+    auto* edit = inspector.Widget()->findChild<QToolButton*>("SagaInspectorEditAppearance");
+    ASSERT_TRUE(edit && edit->isEnabled() && !edit->isHidden());
+    respond(true, false);
+    edit->click();
+    EXPECT_FALSE(fixture.workspace.OpenDrawing("drawing.box-copy"));
+    EXPECT_FALSE(journal.CanUndo());
+    respond(false, true);
+    edit->click();
+    ASSERT_TRUE(fixture.workspace.OpenDrawing("drawing.box-copy"));
+    EXPECT_EQ(scene->FindEntity("root")->components.size(), 1u);
+    EXPECT_EQ(selection.GetPrimary(), selected);
+    EXPECT_NE(scene->FindEntity("door")->components.back().canonicalProperties.find("drawing.box-copy.mesh"),
+              std::string::npos);
+    journal.Undo();
+    EXPECT_FALSE(fixture.workspace.OpenDrawing("drawing.box-copy"));
+    EXPECT_EQ(fixture.workspace.OpenDrawing("drawing.box")->source, box->source);
+    journal.Redo();
+    EXPECT_TRUE(fixture.workspace.OpenDrawing("drawing.box-copy"));
+    EXPECT_EQ(selection.GetPrimary(), selected);
+    inspector.OnShutdown();
+    kit.OnShutdown();
 }
 
 TEST(QtAuthoringPanelsTests, TheKitFitsAColumnBesideTheScene)

@@ -389,6 +389,66 @@ TEST_F(DrawingTest, MovingPointInTexturedCopyKeepsDepthPivotUvAndMaterial)
     }
 }
 
+TEST_F(DrawingTest, CylinderDimensionsSurviveSavingAndDraggingIsOneStep)
+{
+    DrawingDialog dialog(nullptr, "post", {}, false, save, DrawingDialog::Start::Cylinder);
+    ASSERT_NE(Show(dialog), nullptr);
+    auto* x = dialog.findChild<QDoubleSpinBox*>("DrawingWidth");
+    auto* y = dialog.findChild<QDoubleSpinBox*>("DrawingHeight");
+    auto* z = dialog.findChild<QDoubleSpinBox*>("DrawingThickness");
+    auto* drag = dialog.findChild<QLabel*>("DrawingWidthHandle");
+    ASSERT_TRUE(x && y && z && drag);
+    EXPECT_DOUBLE_EQ(x->value(), 1.3);
+    EXPECT_DOUBLE_EQ(y->value(), 1.3);
+    EXPECT_DOUBLE_EQ(z->value(), 1);
+    Mouse(drag, QEvent::MouseButtonPress, 0, 0);
+    Mouse(drag, QEvent::MouseMove, 4, 0);
+    Mouse(drag, QEvent::MouseMove, 8, 0);
+    Mouse(drag, QEvent::MouseButtonRelease, 8, 0);
+    EXPECT_GT(x->value(), 1.3);
+    dialog.findChild<QPushButton*>("DrawingUndo")->click();
+    EXPECT_DOUBLE_EQ(x->value(), 1.3);
+    EXPECT_FALSE(dialog.findChild<QPushButton*>("DrawingUndo")->isEnabled());
+    x->setValue(0.25);
+    y->setValue(0.25);
+    z->setValue(3);
+    dialog.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_EQ(Points().size(), 32);
+    const auto before = Points();
+    DrawingDialog reopen(nullptr, "post", saved, false, save);
+    ASSERT_NE(Show(reopen), nullptr);
+    EXPECT_DOUBLE_EQ(reopen.findChild<QDoubleSpinBox*>("DrawingWidth")->value(), 0.25);
+    EXPECT_DOUBLE_EQ(reopen.findChild<QDoubleSpinBox*>("DrawingHeight")->value(), 0.25);
+    EXPECT_DOUBLE_EQ(reopen.findChild<QDoubleSpinBox*>("DrawingThickness")->value(), 3);
+    reopen.findChild<QPushButton*>("DrawingFlat")->click();
+    reopen.findChild<QPushButton*>("DrawingSave")->click();
+    EXPECT_EQ(Points(), before);
+    EXPECT_FALSE(Model()["geometry"].toObject()["profile"].toObject().contains("thickness"));
+}
+
+TEST_F(DrawingTest, NewBoxUsesFaceToolsAndApplyingRequiresAnActualChange)
+{
+    DrawingDialog box(nullptr, "block", {}, false, save, DrawingDialog::Start::Box);
+    Show(box);
+    auto* view = box.findChild<QWidget*>("FaceViewport");
+    ASSERT_TRUE(view && view->isVisible());
+    box.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_TRUE(Model()["geometry"].toObject().contains("quadMesh"));
+    DrawingDialog edit(nullptr, "block-copy", saved, true, save, DrawingDialog::Start::Drawing, "DoorMesh");
+    Show(edit);
+    auto* apply = edit.findChild<QPushButton*>("DrawingSave");
+    EXPECT_FALSE(apply->isEnabled());
+    EXPECT_TRUE(edit.findChild<QLabel*>("DrawingStatus")->text().contains("DoorMesh"));
+    edit.findChild<QPushButton*>("FaceInset")->click();
+    edit.findChild<QPushButton*>("FaceApply")->click();
+    EXPECT_TRUE(apply->isEnabled());
+    edit.findChild<QPushButton*>("DrawingUndo")->click();
+    EXPECT_FALSE(apply->isEnabled());
+    edit.findChild<QPushButton*>("DrawingRedo")->click();
+    apply->click();
+    EXPECT_EQ(id, "drawing.block-copy");
+}
+
 TEST_F(DrawingTest, UnsupportedSourcesAreNeverFlattened)
 {
     DrawingDialog dialog(nullptr, "foreign", R"({"geometry":{"vertices":[]}})", false, save);

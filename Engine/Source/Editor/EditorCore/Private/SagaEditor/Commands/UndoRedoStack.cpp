@@ -43,8 +43,7 @@ void UndoRedoStack::Undo()
     if (!CanUndo())
         return;
 
-    m_history[m_cursor - 1]->Undo();
-    --m_cursor;
+    if (m_history[m_cursor - 1]->Replay(true)) --m_cursor;
 }
 
 void UndoRedoStack::Redo()
@@ -52,8 +51,7 @@ void UndoRedoStack::Redo()
     if (!CanRedo())
         return;
 
-    m_history[m_cursor]->Execute();
-    ++m_cursor;
+    if (m_history[m_cursor]->Replay(false)) ++m_cursor;
 }
 
 void UndoRedoStack::Clear()

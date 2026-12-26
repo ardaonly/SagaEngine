@@ -3,6 +3,7 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
+#include "SagaEditor/Kit/DrawingAppearance.h"
 #include "SagaEditor/Kit/SagaAssets.h"
 
 #include <gtest/gtest.h>
@@ -199,6 +200,141 @@ TEST_F(ProjectDrawingTest, SharedPartsMustDeclareBothHalvesOfAnImportedAppearanc
             EXPECT_NE(problem.find("needs a source"), std::string::npos) << problem;
             EXPECT_FALSE(fs::exists(root / "Shared"));
         }
+}
+
+TEST_F(ProjectDrawingTest, EditingOneChildKeepsTheOtherCopyAndItsParentThroughUndoAndReopen)
+{
+    auto* scene = workspace.ActiveScene();
+    ASSERT_TRUE(scene->AddComponent("root", R"({"type":"ScriptBehavior","behaviorTypeId":"Interact",
+        "authoringSource":"Scripts/Door.cs","instanceConfiguration":{},"requiredCapabilities":[]})"));
+    const std::string components = R"([{"type":"Transform","position":[0,1,0],"rotation":[0,0,0,1],"scale":[1,1,1]},
+        {"type":"MeshRenderer","meshAssetId":"drawing.star.mesh","materialAssetId":"drawing.star.material"}])";
+    const auto door = scene->CreateEntity("DoorMesh", "root", components);
+    const auto other = scene->CreateEntity("Other", "root", components);
+    ASSERT_TRUE(door && other);
+    const auto parent = scene->FindEntity("root")->components.back().canonicalProperties;
+    const auto unchanged = scene->FindEntity(*other)->components.back().canonicalProperties;
+    const auto targets = SagaEditor::DrawingTargets(workspace, "root");
+    ASSERT_EQ(targets.size(), 2u);
+    const auto target = std::find_if(targets.begin(), targets.end(),
+        [&](const auto& t) { return t.entityId == *door; });
+    ASSERT_NE(target, targets.end());
+    EXPECT_EQ(target->modelId, id);
+    const auto manifest = Read(root / "Project.sagaproj");
+    auto copy = source;
+    copy.replace(copy.find(id), id.size(), "drawing.door");
+    copy.replace(copy.find("[1,0,0,1]"), 9, "[0,1,0,1]");
+    SagaEditor::UndoRedoStack journal;
+    const auto result = ApplyDrawingAppearance(workspace, journal, *target, "drawing.door", copy, source);
+    ASSERT_TRUE(result.empty()) << result;
+    const auto check = [&](const SagaEditor::SceneDocument& doc, const std::string& model)
+    {
+        EXPECT_EQ(doc.FindEntity("root")->components.back().canonicalProperties, parent);
+        EXPECT_EQ(doc.FindEntity(*other)->components.back().canonicalProperties, unchanged);
+        const auto* changed = doc.FindEntity(*door);
+        EXPECT_EQ(changed->parentEntityId, "root");
+        EXPECT_NE(changed->components.back().canonicalProperties.find(model + ".material"), std::string::npos);
+        EXPECT_NE(changed->components.back().canonicalProperties.find(model + ".mesh"), std::string::npos);
+        EXPECT_EQ(Read(file), source);
+    };
+    check(*scene, "drawing.door");
+    const auto newFile = root / "Content/Models/drawing.door/model.asset.json";
+    EXPECT_EQ(Read(newFile), copy);
+    Write(file, source + "\n");
+    journal.Undo();
+    EXPECT_TRUE(journal.CanUndo());
+    EXPECT_FALSE(journal.CanRedo());
+    EXPECT_EQ(Read(newFile), copy);
+    Write(file, source);
+    journal.Undo();
+    check(*scene, id);
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_FALSE(fs::exists(newFile));
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+
+    // A foreign file appearing in the meantime cannot be replaced or consume Redo.
+    Write(newFile, "other artist");
+    journal.Redo();
+    EXPECT_TRUE(journal.CanRedo());
+    EXPECT_EQ(Read(newFile), "other artist");
+    check(*scene, id);
+    fs::remove(newFile);
+    fs::remove(newFile.parent_path());
+    journal.Redo();
+    check(*scene, "drawing.door");
+    ASSERT_EQ(scene->Save(), SagaEditor::DocumentSaveStatus::Saved);
+    journal.Undo();
+    check(*scene, id);
+    EXPECT_EQ(Read(newFile), copy) << "The saved scene still needs its model.";
+    journal.Redo();
+    check(*scene, "drawing.door");
+    SagaEditor::EditorDocumentWorkspace reopened(client);
+    ASSERT_TRUE(reopened.OpenProject(root));
+    check(*reopened.ActiveScene(), "drawing.door");
+    ASSERT_TRUE(reopened.OpenDrawing("drawing.door"));
+    EXPECT_EQ(reopened.OpenDrawing("drawing.door")->source, copy);
+}
+
+TEST_F(ProjectDrawingTest, SceneChangeDuringRegistrationRollsBackOnlyThePendingCopy)
+{
+    auto* scene = workspace.ActiveScene();
+    ASSERT_TRUE(scene->SetAppearance("root", id + ".mesh", id + ".material"));
+    const auto target = SagaEditor::DrawingTargets(workspace, "root").at(0);
+    const auto original = Read(root / "Project.sagaproj");
+    auto draft = source;
+    draft.replace(draft.find(id), id.size(), "drawing.temp");
+    SagaEditor::UndoRedoStack journal;
+    bool interrupted = false;
+    const auto token = workspace.SubscribeChanges([&]
+    {
+        if (interrupted || !workspace.OpenDrawing("drawing.temp")) return;
+        interrupted = true;
+        EXPECT_TRUE(scene->RenameEntity("root", "Concurrent edit"));
+    });
+    const auto error = ApplyDrawingAppearance(workspace, journal, target, "drawing.temp", draft, source);
+    workspace.UnsubscribeChanges(token);
+    EXPECT_TRUE(interrupted);
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_FALSE(fs::exists(root / "Content/Models/drawing.temp"));
+    EXPECT_EQ(Read(root / "Project.sagaproj"), original);
+    EXPECT_EQ(scene->FindEntity("root")->name, "Concurrent edit");
+    EXPECT_EQ(SagaEditor::DrawingTargets(workspace, "root").front().modelId, id);
+}
+
+TEST_F(ProjectDrawingTest, ApplyingAnExistingDrawingNeverDeletesTheKitSource)
+{
+    auto* scene = workspace.ActiveScene();
+    ASSERT_TRUE(scene->SetAppearance("root", "saga.primitive.cube.mesh", "saga.primitive.cube.material"));
+    const auto target = SagaEditor::DrawingTargets(workspace, "root").at(0);
+    SagaEditor::UndoRedoStack journal;
+    ASSERT_TRUE(ApplyDrawingAppearance(workspace, journal, target, id, {}, source).empty());
+    journal.Undo();
+    EXPECT_EQ(Read(file), source);
+    EXPECT_EQ(SagaEditor::DrawingTargets(workspace, "root").front().modelId, "saga.primitive.cube");
+    journal.Redo();
+    EXPECT_EQ(SagaEditor::DrawingTargets(workspace, "root").front().modelId, id);
+}
+
+TEST_F(ProjectDrawingTest, StaleAppearanceOrExternalChangeLeavesNoDraftOrUndoStep)
+{
+    auto* scene = workspace.ActiveScene();
+    ASSERT_TRUE(scene->SetAppearance("root", id + ".mesh", id + ".material"));
+    const auto targets = SagaEditor::DrawingTargets(workspace, "root");
+    ASSERT_EQ(targets.size(), 1u);
+    const auto original = Read(root / "Project.sagaproj");
+    auto draft = source;
+    draft.replace(draft.find(id), id.size(), "drawing.next");
+    SagaEditor::UndoRedoStack journal;
+    Write(file, source + "\n");
+    EXPECT_FALSE(ApplyDrawingAppearance(workspace, journal, targets.front(), "drawing.next", draft, source).empty());
+    Write(file, source);
+    ASSERT_TRUE(scene->RenameEntity("root", "Updated"));
+    EXPECT_FALSE(ApplyDrawingAppearance(workspace, journal, targets.front(), "drawing.next", draft, source).empty());
+    EXPECT_FALSE(fs::exists(root / "Content/Models/drawing.next"));
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(Read(root / "Project.sagaproj"), original);
+    EXPECT_EQ(SagaEditor::DrawingTargets(workspace, "root").front().modelId, id);
 }
 
 TEST_F(ProjectDrawingTest, ReopenAndEditPreservesRegistrationAndRejectsStaleWrites)

@@ -65,6 +65,8 @@ public:
 
     /// Runs an editor command by id; Packages opens the Packages panel.
     void SetCommandRunner(std::function<void(const std::string&)> run);
+    /// Open Canvas for the selected world object without changing scene selection.
+    void EditAppearance(const std::string& entityId);
 
     /// With a placer, one click on a part's card starts placing it by
     /// pointing in the scene: `begin` gets the part's name, how wide it

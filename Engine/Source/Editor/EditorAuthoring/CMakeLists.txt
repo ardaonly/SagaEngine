@@ -26,6 +26,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Gizmos/RangeRing.cpp
         Private/SagaEditor/SceneEditing/SceneTransformSelection.cpp
         Private/SagaEditor/Kit/KitItems.cpp
+        Private/SagaEditor/Kit/DrawingAppearance.cpp
         Private/SagaEditor/Kit/SagaAssets.cpp
         Private/SagaEditor/Kit/PartPicture.cpp
         Private/SagaEditor/Kit/KitLibrary.cpp
@@ -119,6 +120,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/PrefabEditing/PrefabOverrideResolver.h
         Public/SagaEditor/SceneEditing/GameplayPieces.h
         Public/SagaEditor/Kit/KitItems.h
+        Public/SagaEditor/Kit/DrawingAppearance.h
         Public/SagaEditor/Kit/SagaAssets.h
         Public/SagaEditor/Kit/PartPicture.h
         Public/SagaEditor/Kit/KitLibrary.h

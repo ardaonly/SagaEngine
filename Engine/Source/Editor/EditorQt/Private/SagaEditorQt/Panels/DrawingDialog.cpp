@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -56,6 +57,28 @@ struct Shape
 };
 
 constexpr int MaxPoints = 256;
+
+// A cylinder has an editable circular profile. Boxes open in FaceModel.
+Shape Cylinder()
+{
+    Shape result;
+    result.closed = true;
+    result.thickness = 1;
+    for (int i = 0; i < 32; ++i)
+    {
+        const auto angle = i * std::numbers::pi / 16;
+        result.points.push_back({"p" + QString::number(i + 1),
+                                 {0.65 * std::cos(angle), 0.65 * std::sin(angle)}});
+    }
+    return result;
+}
+
+QRectF Bounds(const Shape& shape)
+{
+    QPolygonF corners;
+    for (const auto& point : shape.points) corners << point.position;
+    return corners.boundingRect();
+}
 
 // Zero-based indices refer to the editable order. Edge i starts at point i.
 struct OutlineIssue
@@ -209,9 +232,7 @@ public:
         setMouseTracking(true);
         setCursor(Qt::CrossCursor);
         setAccessibleName("Drawing surface");
-        for (const auto& p : shape.points)
-            half = std::max({half, std::abs(p.position.x()-shape.pivot.x()) * 1.2,
-                             std::abs(p.position.y()-shape.pivot.y()) * 1.2});
+        fit();
     }
 
     bool loadTexture(const QJsonObject& model)
@@ -242,7 +263,7 @@ public:
     bool dragging() const { return start.has_value(); }
     bool sizing = false;
 
-    void beginThickness()
+    void beginSizing()
     {
         if (start) return;
         sizing = true;
@@ -258,13 +279,36 @@ public:
         else record(before);
     }
 
+    void setExtent(bool horizontal, double size)
+    {
+        if (!shape.closed || (start && !sizing)) return;
+        const Shape& base = start ? *start : shape;
+        const auto bounds = Bounds(base);
+        const double extent = horizontal ? bounds.width() : bounds.height();
+        if (extent <= 0 || size <= 0) { refresh(); return; }
+        auto resized = base;
+        const double anchor = horizontal ? base.pivot.x() : base.pivot.y();
+        for (auto& corner : resized.points)
+        {
+            auto& axis = horizontal ? corner.position.rx() : corner.position.ry();
+            axis = anchor + (axis - anchor) * size / extent;
+            if (std::abs(axis) > 16384) { refresh(); return; }
+        }
+        if (!CheckOutline(resized).message.isEmpty()) { refresh(); return; }
+        const Shape before = shape;
+        shape = std::move(resized);
+        fit();
+        if (sizing) refresh();
+        else record(before);
+    }
+
     void finishDrag(bool cancel)
     {
         if (!start) return;
         Shape before = std::move(*start);
         start.reset();
         sizing = false;
-        if (cancel) { shape = before; selected = -1; }
+        if (cancel) { shape = before; selected = -1; fit(); }
         record(before);
     }
     void step(bool back)
@@ -275,6 +319,7 @@ public:
         (back ? redo : undo).push_back(shape);
         shape = std::move(from.back());
         from.pop_back();
+        fit();
         selected = -1;
         refresh();
     }
@@ -329,6 +374,13 @@ private:
     std::vector<Shape> undo, redo;
     std::optional<Shape> start;
     double half = 2.0;
+    void fit()
+    {
+        half = 2.0;
+        for (const auto& p : shape.points)
+            half = std::max({half, std::abs(p.position.x() - shape.pivot.x()) * 1.2,
+                             std::abs(p.position.y() - shape.pivot.y()) * 1.2});
+    }
     int serial = 0;
     std::optional<QPointF> hover;
     double scale() const { return std::min(width(), height()) / (2.0 * half); }
@@ -433,7 +485,7 @@ private:
     void keyPressEvent(QKeyEvent* event) override
     {
         const int key = event->key();
-        if (key == Qt::Key_Escape && start) { finishDrag(true); return; }
+        if (key == Qt::Key_Escape && start && !sizing) { finishDrag(true); return; }
         if (key == Qt::Key_Delete || key == Qt::Key_Backspace) { removePoint(); return; }
         if (key == Qt::Key_Return || key == Qt::Key_Enter) { closeShape(); return; }
         if (!start && selected >= 0 && key >= Qt::Key_Left && key <= Qt::Key_Down)
@@ -582,6 +634,43 @@ public:
     }
 };
 
+// The label drags continuously. The adjacent field also accepts exact scene units.
+class ExtentHandle final : public QLabel
+{
+public:
+    ExtentHandle(Surface* surface, bool horizontal, QWidget* parent)
+        : QLabel(horizontal ? "X  Width" : "Y  Height", parent), surface_(surface), horizontal_(horizontal)
+    {
+        setCursor(Qt::SizeHorCursor);
+        setToolTip("Drag left or right to resize around the pivot");
+        setObjectName(horizontal ? "DrawingWidthHandle" : "DrawingHeightHandle");
+    }
+private:
+    Surface* surface_;
+    bool horizontal_;
+    double initial_ = 0, pressed_ = 0;
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() != Qt::LeftButton || surface_->dragging()) return;
+        const auto bounds = Bounds(surface_->shape);
+        initial_ = horizontal_ ? bounds.width() : bounds.height();
+        pressed_ = event->globalPosition().x();
+        surface_->beginSizing();
+    }
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (!surface_->sizing || !event->buttons().testFlag(Qt::LeftButton)) return;
+        const double delta = event->globalPosition().x() - pressed_;
+        const double units = delta * std::max(initial_, 1.0) / 100.0;
+        const auto size = initial_ + (surface_->snap ? std::round(units * 10) / 10 : units);
+        surface_->setExtent(horizontal_, std::clamp(size, 0.00001, 32768.0));
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton && surface_->sizing) surface_->finishDrag(false);
+    }
+};
+
 class Swatch final : public QToolButton
 {
 public:
@@ -612,7 +701,7 @@ QPushButton* Button(const char* title, const char* name, QWidget* parent)
 } // namespace
 
 DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std::string& source,
-                             bool copy, Save save) : QDialog(parent)
+                             bool copy, Save save, Start start, const std::string& targetName) : QDialog(parent)
 {
     setObjectName("SagaDrawingDialog");
     setWindowTitle("Saga Canvas  |  Saga Studio");
@@ -620,9 +709,11 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     auto* body = new QVBoxLayout(this);
     body->setContentsMargins(16,16,16,16);
     body->setSpacing(12);
+    const bool applying = !targetName.empty();
     const auto model = QJsonDocument::fromJson(QByteArray::fromStdString(source)).object();
-    const bool solid = model["geometry"].toObject().contains("quadMesh");
-    const auto initial = solid ? std::optional<Shape>(Shape{}) : ReadShape(source);
+    const bool solid = model["geometry"].toObject().contains("quadMesh") || (source.empty() && start == Start::Box);
+    const auto initial = solid ? std::optional<Shape>(Shape{}) :
+        source.empty() && start == Start::Cylinder ? std::optional<Shape>(Cylinder()) : ReadShape(source);
     auto* surface = initial ? new Surface(*initial, this) : nullptr;
     if (!surface || !surface->loadTexture(model))
     {
@@ -635,6 +726,8 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     }
     auto* top = new QHBoxLayout;
     auto* title = new QLabel("Saga Canvas", this);
+    if (applying)
+        setWindowTitle(QString::fromStdString(targetName) + " | Edit appearance | Saga Canvas");
     title->setProperty("role", "sectionTitle");
     auto font = title->font();
     font.setBold(true);
@@ -647,7 +740,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     field->setReadOnly(!source.empty() && !copy);
     top->addWidget(field, 1);
     auto* switchTool = Button("Model in 3D", "DrawingModel3D", this);
-    switchTool->setVisible(source.empty());
+    switchTool->setVisible(source.empty() && start == Start::Drawing);
     top->addWidget(switchTool);
     auto* undo = Button("Undo", "DrawingUndo", this);
     auto* redo = Button("Redo", "DrawingRedo", this);
@@ -658,7 +751,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     body->addLayout(pages, 1);
     auto* drawingPage = new QWidget(this);
     pages->addWidget(drawingPage);
-    auto* faces = (solid || source.empty()) ? new FaceModel(this, source) : nullptr;
+    auto* faces = (solid || (source.empty() && start == Start::Drawing)) ? new FaceModel(this, source) : nullptr;
     if (faces) pages->addWidget(faces);
     if (solid) pages->setCurrentWidget(faces);
     const auto modeling = [pages, faces] { return faces && pages->currentWidget() == faces; };
@@ -707,8 +800,33 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     connect(front, &QPushButton::clicked, preview, [preview] { preview->SetFront(true); });
     connect(orbit, &QPushButton::clicked, preview, [preview] { preview->SetFront(false); });
 
+    auto* sizes = new QGridLayout;
+    sizes->setHorizontalSpacing(10);
+    sizes->setVerticalSpacing(4);
+    auto addExtent = [&](int col, bool horizontal)
+    {
+        auto* handle = new ExtentHandle(surface, horizontal, panel);
+        handle->setFont(font);
+        auto* field = new DepthInput(panel);
+        field->setObjectName(horizontal ? "DrawingWidth" : "DrawingHeight");
+        field->setAccessibleName(horizontal ? "Width in scene units" : "Height in scene units");
+        field->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        field->setDecimals(5);
+        field->setRange(0, 32768);
+        field->setSpecialValueText("-");
+        field->setSingleStep(0.1);
+        field->setKeyboardTracking(false);
+        handle->setBuddy(field);
+        sizes->addWidget(handle, 0, col);
+        sizes->addWidget(field, 1, col);
+        connect(field, &QDoubleSpinBox::valueChanged, this,
+                [surface, horizontal](double v) { surface->setExtent(horizontal, v); });
+        return std::pair{handle, field};
+    };
+    const auto xSize = addExtent(0, true), ySize = addExtent(1, false);
+    tools->addLayout(sizes);
     auto* depthRow = new QHBoxLayout;
-    auto* depthLabel = new QLabel("Thickness", panel);
+    auto* depthLabel = new QLabel("Z  Thickness", panel);
     depthLabel->setFont(font);
     depthRow->addWidget(depthLabel, 1);
     auto* depth = new DepthInput(panel);
@@ -776,12 +894,13 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     status->setTextFormat(Qt::PlainText);
     bottom->addWidget(status, 1);
     auto* cancel = Button("Cancel", "DrawingCancel", this);
-    auto* commit = Button(copy ? "Save copy" : "Save drawing", "DrawingSave", this);
+    auto* commit = Button(applying ? "Save && apply" : copy ? "Save copy" :
+                          start == Start::Drawing ? "Save drawing" : "Save model", "DrawingSave", this);
     commit->setProperty("kind", "primary");
     bottom->addWidget(cancel);
     bottom->addWidget(commit);
     body->addLayout(bottom);
-    surface->changed = [=, this, shown = std::vector<Corner>{}]() mutable
+    surface->changed = [=, this, shown = std::vector<Corner>{}, compiled = QSizeF{}]() mutable
     {
         static const QRegularExpression validName("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$");
         const bool named = validName.match(field->text()).hasMatch();
@@ -794,9 +913,11 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
             switchTool->setText("Draw in 2D");
             switchTool->setEnabled(!faces->Busy() && !faces->Dirty());
             switchTool->setToolTip("Undo model changes before starting a flat drawing.");
-            commit->setText(copy ? "Save copy" : "Save model");
-            commit->setEnabled(named && faces->Supported() && !faces->Busy());
-            status->setText(!named ? nameHint : copy ? "Saving a copy keeps the original unchanged."
+            commit->setText(applying ? "Save && apply" : copy ? "Save copy" : "Save model");
+            commit->setEnabled(named && faces->Supported() && !faces->Busy() && (!applying || faces->Dirty()));
+            status->setText(!named ? QString(nameHint) : applying
+                            ? "Save a new model and apply only to " + QString::fromStdString(targetName) + "."
+                            : copy ? "Saving a copy keeps the original unchanged."
                             : "Select a face and drag to shape it. Escape cancels a drag.");
             return;
         }
@@ -804,7 +925,8 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         switchTool->setText("Model in 3D");
         switchTool->setEnabled(!surface->dragging() && shape == *initial);
         switchTool->setToolTip("Start with a box on an empty canvas. Undo drawing changes first.");
-        commit->setText(copy ? "Save copy" : "Save drawing");
+        commit->setText(applying ? "Save && apply" : copy ? "Save copy" :
+                        start == Start::Cylinder ? "Save model" : "Save drawing");
         const auto total = int(shape.points.size());
         dirty_ = shape != *initial || field->text() != QString::fromStdString(name);
         count->setText(QString("%1 points").arg(total));
@@ -821,6 +943,14 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         undo->setEnabled(!surface->dragging() && surface->canUndo());
         redo->setEnabled(!surface->dragging() && surface->canRedo());
         const bool outlineDrag = surface->dragging() && !surface->sizing;
+        const auto bounds = Bounds(shape);
+        for (const auto& [handle, number] : {xSize, ySize})
+        {
+            const QSignalBlocker block(number);
+            handle->setEnabled(valid && !outlineDrag);
+            number->setEnabled(valid && !surface->dragging());
+            number->setValue(handle == xSize.first ? bounds.width() : bounds.height());
+        }
         {
             const QSignalBlocker blockNumber(depth), blockSlider(slider);
             depth->setValue(shape.thickness);
@@ -836,19 +966,28 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
             shown.clear();
             preview->SetOutline({});
         }
-        else if (!outlineDrag && shown != shape.points)
+        else if (!surface->dragging() && shown != shape.points)
         {
             shown = shape.points;
+            compiled = bounds.size();
             Shape unit = shape;
             unit.thickness = 1;
             preview->SetOutline(Source(unit, "drawing.preview", source));
         }
-        preview->SetAppearance(shape.thickness, shape.fill);
+        preview->SetAppearance(shape.thickness, shape.fill,
+            valid && compiled.width() > 0 ? bounds.width() / compiled.width() : 1,
+            valid && compiled.height() > 0 ? bounds.height() / compiled.height() : 1, surface->sizing);
         const QString issue = named ? surface->issue.message : nameHint;
-        commit->setEnabled(issue.isEmpty() && !surface->dragging());
-        status->setText(!issue.isEmpty() ? issue : copy ? "Saving a copy keeps the original unchanged."
+        commit->setEnabled(issue.isEmpty() && !surface->dragging() &&
+                           (!applying || (shape != *initial && preview->Ready())));
+        status->setText(!issue.isEmpty() ? issue : applying && !preview->Ready()
+                           ? "A successful preview is required before applying to the scene."
+                           : applying
+                           ? "Save a new drawing and apply only to " + QString::fromStdString(targetName) + "."
+                           : copy ? "Saving a copy keeps the original unchanged."
                            : "Saved drawings appear in Kit under In this project.");
     };
+    if (applying) preview->buildFinished = [surface] { surface->changed(); };
     if (faces)
     {
         faces->changed = [surface] { surface->changed(); };
@@ -872,7 +1011,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     connect(field, &QLineEdit::textChanged, this, [surface] { surface->changed(); });
     connect(depth, &QDoubleSpinBox::valueChanged, this, [surface](double v) { surface->setThickness(v); });
     connect(flat, &QPushButton::clicked, this, [surface] { surface->setThickness(0); });
-    connect(slider, &QSlider::sliderPressed, this, [surface] { surface->beginThickness(); });
+    connect(slider, &QSlider::sliderPressed, this, [surface] { surface->beginSizing(); });
     connect(slider, &QSlider::valueChanged, this, [surface](int v) { surface->setThickness(v / 100.0); });
     connect(slider, &QSlider::sliderReleased, this, [surface] { surface->finishDrag(false); });
     connect(snap, &QCheckBox::toggled, this, [surface](bool on) { surface->snap = on; surface->setFocus(); });
@@ -883,7 +1022,13 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(commit, &QPushButton::clicked, this, [=, this]
     {
-        if (!modeling()) depth->interpretText();
+        if (!modeling())
+        {
+            xSize.second->interpretText();
+            ySize.second->interpretText();
+            depth->interpretText();
+        }
+        if (!commit->isEnabled()) return;
         const auto id = "drawing." + field->text().toStdString();
         const auto error = save(id, modeling() ? faces->Source(id) : Source(surface->shape, id, source));
         if (!error.empty()) { status->setText(QString::fromStdString(error)); return; }

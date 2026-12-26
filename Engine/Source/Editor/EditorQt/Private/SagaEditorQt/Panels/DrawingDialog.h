@@ -11,9 +11,11 @@ namespace SagaEditor
 class DrawingDialog final : public QDialog
 {
 public:
+    enum class Start { Drawing, Box, Cylinder };
     using Save = std::function<std::string(const std::string& id, const std::string& bytes)>;
     DrawingDialog(QWidget* parent, const std::string& name, const std::string& source,
-                  bool copy, Save save);
+                  bool copy, Save save, Start start = Start::Drawing,
+                  const std::string& targetName = {});
     void reject() override;
 
 private:

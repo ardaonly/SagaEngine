@@ -345,6 +345,8 @@ struct InspectorPanel::Impl
     QLineEdit* headerName = nullptr;
     QLabel* headerPath = nullptr;
     QToolButton* headerMore = nullptr;
+    QToolButton* appearance = nullptr;
+    std::function<void(const std::string&)> editAppearance;
     QToolButton* settingsTab = nullptr;
     QToolButton* blocksTab = nullptr;
     /// Position, rotation and size fold under one line.
@@ -509,6 +511,19 @@ struct InspectorPanel::Impl
         top->addWidget(headerMore, 0, Qt::AlignTop);
         column->addLayout(top);
 
+        appearance = new QToolButton(objectHeader);
+        appearance->setObjectName("SagaInspectorEditAppearance");
+        appearance->setText("Edit appearance...");
+        appearance->setToolTip("Edit just this object's drawing or choose one from the project");
+        appearance->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        column->addWidget(appearance, 0, Qt::AlignLeft);
+        QObject::connect(appearance, &QToolButton::clicked, appearance, [this]
+        {
+            if (!editAppearance || !selectionMgr || selectionMgr->Count() != 1) return;
+            const auto id = selectedEntityId;
+            if (!id.empty()) editAppearance(id);
+        });
+
         auto* tabs = new QHBoxLayout();
         tabs->setSpacing(18);
         settingsTab = new QToolButton(objectHeader);
@@ -579,6 +594,13 @@ struct InspectorPanel::Impl
                                              EditorIconColor::Category, 32).pixmap(32, 32));
         if (!headerName->hasFocus()) headerName->setText(QString::fromStdString(entity.name));
         headerPath->setText(PathOf(entity));
+        const bool drawable = std::any_of(entity.components.begin(), entity.components.end(),
+            [](const auto& c) { return c.type == "MeshRenderer"; });
+        const auto& objects = workspace->ActiveScene()->Entities();
+        appearance->setVisible(editAppearance && entity.place == "World" &&
+            (drawable || std::any_of(objects.begin(), objects.end(),
+                [&](const auto& child) { return child.parentEntityId == entity.entityId; })));
+        appearance->setEnabled(journal && selectionMgr && selectionMgr->Count() == 1);
         const bool canOpen = openScript && FirstBehaviorScript() != nullptr;
         blocksTab->setEnabled(canOpen);
         blocksTab->setToolTip(canOpen ? QStringLiteral("Show this object's behavior as blocks")
@@ -2158,6 +2180,14 @@ void InspectorPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace) no
 void InspectorPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
 {
     m_impl->journal = journal;
+}
+
+void InspectorPanel::SetEditAppearanceHandler(std::function<void(const std::string&)> edit)
+{
+    m_impl->editAppearance = std::move(edit);
+    if (m_impl->selectionMgr)
+        if (const auto* entity = m_impl->ResolveEntity(m_impl->selectionMgr->GetPrimary()))
+            m_impl->ShowObjectHeader(*entity);
 }
 
 void InspectorPanel::SetOpenScriptHandler(std::function<void(CSharpSourceDocument&)> handler)

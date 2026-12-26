@@ -27,6 +27,15 @@ public:
     /// Reverse this action exactly.
     virtual void Undo() = 0;
 
+    /// A command that depends on external state can refuse a replay without
+    /// moving the history cursor. Ordinary in-memory actions always succeed.
+    virtual bool Replay(bool undo)
+    {
+        if (undo) Undo();
+        else Execute();
+        return true;
+    }
+
     /// Human-readable label shown in the Undo/Redo menu items.
     [[nodiscard]] virtual std::string GetLabel() const = 0;
 };

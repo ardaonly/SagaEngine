@@ -7,6 +7,7 @@
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
+#include "SagaEditor/Kit/DrawingAppearance.h"
 #include "SagaEditor/Kit/PartPicture.h"
 #include "SagaEditor/Kit/SagaAssets.h"
 #include "ModelPng.h"
@@ -46,6 +47,8 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QInputDialog>
+#include <QTimer>
 #include <QApplication>
 #include <QDrag>
 #include <QMimeData>
@@ -388,6 +391,7 @@ struct KitPanel::Impl
     QLabel* notice = nullptr;
     QToolButton* save = nullptr;
     QToolButton* drawing = nullptr;
+    QToolButton* newModel = nullptr;
     QToolButton* importPart = nullptr;
     std::string lastChosenPart; ///< The last part chosen in the Library or My Kit.
     /// Lives exactly as long as this Impl, so calls queued for it and its
@@ -573,6 +577,21 @@ struct KitPanel::Impl
         BindThemedIcon(drawing, [this](const QIcon& icon) { drawing->setIcon(icon); }, EditorIcon::Add,
                        EditorIconSurface::Theme, EditorIconColor::Mono);
         top->addWidget(drawing);
+        newModel = new QToolButton(widget);
+        newModel->setObjectName("SagaKitNewModel");
+        newModel->setText("New model");
+        newModel->setToolTip("Start with an editable box or cylinder");
+        newModel->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        newModel->setPopupMode(QToolButton::InstantPopup);
+        BindThemedIcon(newModel, [this](const QIcon& icon) { newModel->setIcon(icon); }, EditorIcon::Part,
+                       EditorIconSurface::Theme, EditorIconColor::Mono);
+        auto* solids = new QMenu(newModel);
+        solids->addAction("Box", [this] { EditDrawing({}, DrawingDialog::Start::Box); })
+            ->setObjectName("SagaKitNewBox");
+        solids->addAction("Cylinder", [this] { EditDrawing({}, DrawingDialog::Start::Cylinder); })
+            ->setObjectName("SagaKitNewCylinder");
+        newModel->setMenu(solids);
+        top->addWidget(newModel);
         save = new QToolButton(widget);
         save->setObjectName("SagaKitSave");
         save->setText("Save selected to My Kit");
@@ -662,7 +681,7 @@ struct KitPanel::Impl
                 body->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
                 parts->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
                 for (QWidget* item : std::initializer_list<QWidget*>{category, filter, sorting, drawing,
-                                                                     save, importPart, search, packages})
+                                                                     newModel, save, importPart, search, packages})
                 {
                     top->removeWidget(item);
                     findRow->removeWidget(item);
@@ -675,7 +694,7 @@ struct KitPanel::Impl
                 column = tall;
                 divider->setVisible(!tall);
                 caption->setVisible(!tall);
-                for (QToolButton* button : {drawing, save, importPart, packages})
+                for (QToolButton* button : {drawing, newModel, save, importPart, packages})
                     button->setToolButtonStyle(tall ? Qt::ToolButtonIconOnly
                                                     : Qt::ToolButtonTextBesideIcon);
             }));
@@ -1643,6 +1662,8 @@ struct KitPanel::Impl
         save->setEnabled(canSave);
         drawing->setVisible(Current() == kLibraryTab || Current() == kProjectTab);
         drawing->setEnabled(workspace && workspace->IsOpen());
+        newModel->setVisible(Current() == kLibraryTab || Current() == kProjectTab);
+        newModel->setEnabled(drawing->isEnabled());
         importPart->setVisible(Current() == kMineTab);
     }
 
@@ -1654,7 +1675,90 @@ struct KitPanel::Impl
 
     // ─── Actions ─────────────────────────────────────────────────────────────
 
-    void EditDrawing(const std::string& id)
+    void RefreshAppearance()
+    {
+        pictureMeshes.reset();
+        partPictures.clear();
+        previewedId.clear();
+        if (Current() == kProjectTab) Populate();
+        if (runCommand) runCommand("saga.command.package.refresh");
+    }
+
+    std::function<void(const std::string&)> AppearanceReplay()
+    {
+        // History can outlive the panel. Refresh after the journal moves its cursor.
+        return [this, guard = QPointer<QObject>(lifetime.get())](const std::string& error)
+        {
+            if (!guard) return;
+            QTimer::singleShot(0, guard, [this, error]
+            {
+                if (!error.empty()) QMessageBox::warning(widget, "Edit appearance", Q(error));
+                else RefreshAppearance();
+            });
+        };
+    }
+
+    void EditAppearance(const std::string& selected)
+    {
+        if (!workspace || !journal || !selection || selection->Count() != 1 || SelectedEntity() != selected)
+            return;
+        StopPointing();
+        const auto targets = DrawingTargets(*workspace, selected);
+        if (targets.empty())
+        {
+            QMessageBox::information(widget, "Edit appearance", "This object has no drawable parts.");
+            return;
+        }
+        const auto* target = &targets.front();
+        if (targets.size() > 1)
+        {
+            QStringList choices;
+            for (const auto& item : targets)
+                choices << Q(item.name) + "  (" + Q(item.entityId) + ")";
+            const auto choice = QInputDialog::getItem(widget, "Edit appearance", "Which part?",
+                                                       choices, 0, false);
+            const auto index = choices.indexOf(choice);
+            if (index < 0) return;
+            target = &targets[std::size_t(index)];
+        }
+        if (!workspace || !selection || selection->Count() != 1 || SelectedEntity() != selected ||
+            workspace->Generation() != target->generation) return;
+        if (workspace->OpenDrawing(target->modelId))
+        {
+            EditDrawing(target->modelId, DrawingDialog::Start::Drawing, *target);
+            return;
+        }
+        // A mesh without a profile cannot be reverse-engineered into editable
+        // points. Offer an explicit replacement from this project instead.
+        QStringList names;
+        std::vector<std::string> ids;
+        for (const auto& entry : workspace->SourceListing())
+            if (entry.kind == "static-model" && entry.id.starts_with("drawing."))
+            {
+                names << Q(entry.id.substr(8));
+                ids.push_back(entry.id);
+            }
+        if (ids.empty())
+        {
+            QMessageBox::information(widget, "Edit appearance",
+                "Create a drawing or model in Kit first. You can then apply it to this part.");
+            return;
+        }
+        const auto choice = QInputDialog::getItem(widget, "Edit appearance",
+            "Apply a project drawing only to " + Q(target->name) + ":", names, 0, false);
+        const auto index = names.indexOf(choice);
+        if (index < 0 || !workspace || !journal || !selection || selection->Count() != 1 ||
+            SelectedEntity() != selected) return;
+        const auto& id = ids[std::size_t(index)];
+        const auto drawingSource = workspace->OpenDrawing(id);
+        const auto problem = drawingSource ? ApplyDrawingAppearance(*workspace, *journal, *target,
+            id, {}, drawingSource->source, AppearanceReplay()) : "The drawing is unavailable.";
+        if (!problem.empty()) QMessageBox::warning(widget, "Edit appearance", Q(problem));
+        else RefreshAppearance();
+    }
+
+    void EditDrawing(const std::string& id, DrawingDialog::Start start = DrawingDialog::Start::Drawing,
+                     std::optional<DrawingTarget> target = {})
     {
         if (!workspace || !workspace->IsOpen()) return;
         StopPointing();
@@ -1664,8 +1768,10 @@ struct KitPanel::Impl
             ShowNotice("This project drawing could not be opened. Check its source file.");
             return;
         }
-        const bool copy = opened && opened->copyOnly;
-        std::string name = opened ? (id.starts_with("drawing.") ? id.substr(8) : id) : "shape";
+        const bool copy = opened && (target || opened->copyOnly);
+        std::string name = opened ? (id.starts_with("drawing.") ? id.substr(8) : id)
+            : start == DrawingDialog::Start::Box ? "box" :
+              start == DrawingDialog::Start::Cylinder ? "cylinder" : "shape";
         std::replace(name.begin(), name.end(), '.', '-');
         if (copy) name = name.substr(0, 36) + "-copy";
         if (!opened || copy)
@@ -1678,27 +1784,31 @@ struct KitPanel::Impl
         }
         const auto original = workspace;
         const auto generation = workspace->Generation();
+        const auto selected = target ? SelectedEntity() : std::string{};
         std::string saved;
         DrawingDialog dialog(widget, name, opened ? opened->source : std::string{}, copy,
             [&](const std::string& next, const std::string& bytes) -> std::string
             {
                 if (workspace != original || workspace->Generation() != generation)
                     return "The project changed. Reopen the drawing before saving.";
-                if (copy)
+                if (target && (!journal || !selection || selection->Count() != 1 || SelectedEntity() != selected))
+                    return "The selection changed. Reopen the appearance editor.";
+                if (copy && !target)
                 {
                     const auto now = workspace->OpenDrawing(id);
                     if (!now || now->source != opened->source)
                         return "The original changed. Reopen it before making a copy.";
                 }
-                const auto problem = workspace->SaveDrawing(next, opened && !copy ? opened->source : std::string{}, bytes);
+                const auto problem = target
+                    ? ApplyDrawingAppearance(*workspace, *journal, *target, next, bytes,
+                                             opened->source, AppearanceReplay())
+                    : workspace->SaveDrawing(next, opened && !copy ? opened->source : std::string{}, bytes);
                 if (problem.empty()) saved = next;
                 return problem;
-            });
+            }, start, target ? target->name : std::string{});
         if (dialog.exec() != QDialog::Accepted || saved.empty()) return;
-        if (runCommand) runCommand("saga.command.package.refresh");
-        pictureMeshes.reset();
-        partPictures.clear();
-        previewedId.clear();
+        RefreshAppearance();
+        if (target) return;
         Show(kProjectTab);
         search->clear();
         Populate();
@@ -2714,6 +2824,11 @@ void KitPanel::SetSelectionManager(SelectionManager* selection)
         m_impl->selectionSubscribed = true;
     }
     m_impl->UpdateSave();
+}
+
+void KitPanel::EditAppearance(const std::string& entityId)
+{
+    m_impl->EditAppearance(entityId);
 }
 
 void KitPanel::SetCommandRunner(std::function<void(const std::string&)> run)

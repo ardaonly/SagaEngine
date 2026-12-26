@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QWidget>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -16,8 +17,11 @@ public:
 
     // The caller supplies the same profile at unit depth for every slider position.
     void SetOutline(std::string unitSource);
-    void SetAppearance(double thickness, const QColor& tint);
+    void SetAppearance(double thickness, const QColor& tint, double widthScale, double heightScale,
+                       bool resizing);
     void SetFront(bool front);
+    bool Ready() const;
+    std::function<void()> buildFinished;
 
 private:
     struct State;

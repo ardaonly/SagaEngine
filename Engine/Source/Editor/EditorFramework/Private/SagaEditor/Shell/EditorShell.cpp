@@ -800,6 +800,11 @@ void EditorShell::RegisterDefaultPanels()
     inspector->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
     inspector->SetSelectionManager(&m_host->GetSelectionManager());
     inspector->SetUndoRedoStack(&m_host->GetUndoRedoStack());
+    inspector->SetEditAppearanceHandler([this](const std::string& entityId)
+    {
+        if (auto* panel = dynamic_cast<KitPanel*>(FindPanel("saga.panel.kit")))
+            panel->EditAppearance(entityId);
+    });
     auto* inspectorPanel = inspector.get();
     RegisterPanel(std::move(inspector), UIDockArea::Right);
     auto sources = std::make_unique<AssetBrowserPanel>();
