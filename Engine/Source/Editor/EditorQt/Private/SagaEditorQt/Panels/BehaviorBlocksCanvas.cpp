@@ -3225,6 +3225,51 @@ void BehaviorBlocksCanvas::SetStackLetGoOutside(
     stackLetGoOutside_ = std::move(copy);
 }
 
+void BehaviorBlocksCanvas::SetWatcher(std::function<std::string(const Watch&)> watch)
+{
+    watch_ = std::move(watch);
+    Rebuild();
+}
+
+void BehaviorBlocksCanvas::SetWatched(std::vector<std::string> keys)
+{
+    if (keys == watched_) return;
+    watched_ = std::move(keys);
+    Rebuild();
+}
+
+QToolButton* BehaviorBlocksCanvas::WatchButton(QWidget* parent, const std::string& type, const std::string& name,
+                                               bool gameNumber, bool whole)
+{
+    const auto key = (gameNumber ? std::string("@game") : type) + "/" + name;
+    const bool shown = std::find(watched_.begin(), watched_.end(), key) != watched_.end();
+    auto* eye = new QToolButton(parent);
+    eye->setObjectName(QString::fromStdString("saga.blocks.watch." + key));
+    eye->setCheckable(true);
+    eye->setChecked(shown);
+    eye->setAutoRaise(true);
+    eye->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    eye->setIcon(MakeEditorIcon(shown ? EditorIcon::Visible : EditorIcon::Hidden, EditorIconSurface::Theme,
+        EditorIconColor::Mono, 14));
+    eye->setAccessibleName(QStringLiteral("Show %1 while playing").arg(QString::fromStdString(name)));
+    eye->setToolTip(shown
+        ? QStringLiteral("Shown in the top left corner while playing. Click to take it off.")
+        : QStringLiteral("Show this value in the top left corner while playing."));
+    QObject::connect(eye, &QToolButton::clicked, this, [this, type, name, gameNumber, shown, whole]
+    {
+        QTimer::singleShot(0, this, [this, type, name, gameNumber, shown, whole]
+        {
+            if (!watch_) return;
+            const auto failure = watch_({type, name, gameNumber, !shown, whole});
+            SetStatus(!failure.empty() ? QString::fromStdString(failure)
+                : !shown ? QStringLiteral("%1 shows in the top left corner while playing.")
+                    .arg(QString::fromStdString(name))
+                : QStringLiteral("%1 is off the screen.").arg(QString::fromStdString(name)));
+        });
+    });
+    return eye;
+}
+
 void BehaviorBlocksCanvas::SetGameNumbers(std::vector<std::string> names)
 {
     if (names == gameNumbers_) return;
@@ -3365,6 +3410,13 @@ void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QLayou
             tokens.push_back({"w", "(" + ReadableType(variable.type).toStdString() + ")", -1});
         }
         AddTokens(row, frame, tokens, variable.id, variable.inputs, kVariables, false, true);
+        // Numbers can be watched while playing.
+        if (watch_ && !variable.constant &&
+            (variable.type == "float" || variable.type == "int" || variable.type == "double"))
+        {
+            row->addSpacing(6);
+            row->addWidget(WatchButton(frame, type.type, variable.name, false, variable.type == "int"));
+        }
         frame->clicked = [this, id = variable.id] { Select(id); };
         frame->hovered = [this, frame](bool entered) { Hover(frame, entered); };
         frame->doubleClicked = [this, line = variable.startLine] { if (lineActivated_) lineActivated_(line); };
@@ -3414,6 +3466,11 @@ void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QLayou
         else
             tokens = {{"kw", "game number", -1}, {"var", number, -1}, {"w", "(every player)", -1}};
         AddTokens(row, frame, tokens, {}, {}, kVariables, false, true);
+        if (watch_)
+        {
+            row->addSpacing(6);
+            row->addWidget(WatchButton(frame, type.type, number, true));
+        }
         sectionLayout->addWidget(frame, 0, Qt::AlignLeft);
     }
 

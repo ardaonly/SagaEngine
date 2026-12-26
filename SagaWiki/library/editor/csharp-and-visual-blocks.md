@@ -210,6 +210,15 @@ script runs on the server, so a game with many players starts its numbers
 once. Each behavior's VARIABLES list shows the game numbers it uses and the
 ones the Game object starts, marked "every player".
 
+To watch a number while playing, click the eye beside it in VARIABLES. Its
+value then shows in the top left corner of the game, on a values panel that
+comes with the engine and has room for eight values. The eye adds a block
+"show … on the screen as …" to the behavior's "every frame" (for a game
+number, to the Game object's), puts a line for it in the project's screen
+file, `Content/UI/runtime.ui.json`, made and named in the project when it
+has none, and has the Game object show the panel when the game starts.
+Clicking the open eye takes the value off the panel; the block stays.
+
 ### Touching
 
 Two objects touch when their colliders overlap or their surfaces meet,

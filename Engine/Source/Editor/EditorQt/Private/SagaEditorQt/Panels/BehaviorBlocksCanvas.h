@@ -144,6 +144,22 @@ public:
     /// Game numbers the game already has, such as those its Game object
     /// starts; each behavior's list shows them beside the ones it uses.
     void SetGameNumbers(std::vector<std::string> names);
+    /// The eye beside a number variable shows it on the values panel while
+    /// playing, or takes it off. Gets the behavior type, the name, whether
+    /// it is a game number and whether to show it; returns why it could
+    /// not, or empty. No handler, no eyes.
+    struct Watch
+    {
+        std::string type;
+        std::string name;
+        bool gameNumber = false;
+        bool show = true;
+        bool whole = false; ///< An int: written to the screen as a whole number.
+    };
+    void SetWatcher(std::function<std::string(const Watch&)> watch);
+    /// The values the panel shows: "Door/speed" for a variable of Door,
+    /// "@game/score" for a game number. Their eyes are open.
+    void SetWatched(std::vector<std::string> keys);
     /// An event's stack let go outside the canvas, such as on an object in
     /// Objects: gets where on the screen, the event's method (OnUpdate) and
     /// its blocks' C#, and copies them there. Returns what to tell the
@@ -242,6 +258,10 @@ private:
     std::function<std::string(std::size_t)> removeObjectScript_;
     std::function<std::string(const std::string&)> makeGameNumber_;
     std::vector<std::string> gameNumbers_;
+    std::function<std::string(const Watch&)> watch_;
+    std::vector<std::string> watched_;
+    QToolButton* WatchButton(QWidget* parent, const std::string& type, const std::string& name, bool gameNumber,
+                             bool whole = false);
     std::function<std::string(QPoint, const std::string&, const std::string&)> stackLetGoOutside_;
     void BuildObjectScripts();
     QWidget* paletteColumn_ = nullptr;

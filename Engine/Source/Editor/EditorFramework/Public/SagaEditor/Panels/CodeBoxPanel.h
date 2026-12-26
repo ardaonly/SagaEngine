@@ -100,6 +100,9 @@ public:
     /// the creator, or empty when no object was there.
     void SetOnStackLetGo(
         std::function<std::string(int globalX, int globalY, const std::string& event, const std::string& code)> copy);
+    /// The object the listed scripts belong to: an eye beside a variable
+    /// shows that object's value while playing.
+    void SetSelectedObject(std::string entityId);
     /// Adds the blocks' C# at the end of the event in the script's behavior,
     /// adding the event when it has none. Empty on success, otherwise why not.
     std::string CopyBlocksInto(CSharpSourceDocument& script, const std::string& event, const std::string& code);

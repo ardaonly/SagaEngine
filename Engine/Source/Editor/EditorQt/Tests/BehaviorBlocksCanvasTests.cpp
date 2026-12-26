@@ -1485,3 +1485,42 @@ TEST(BehaviorBlocksCanvasTests, AStackLetGoOutsideTheCanvasIsCopiedAndStaysPut)
     EXPECT_EQ(copied.size(), 1u) << "moved within the canvas, it only moves";
     EXPECT_NE(section->pos(), before);
 }
+
+TEST(BehaviorBlocksCanvasTests, AnEyeBesideANumberShowsItWhilePlaying)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.SetGameNumbers({"score"});
+    EXPECT_EQ(Find<QToolButton>(canvas, QStringLiteral("saga.blocks.watch.Door/speed")), nullptr)
+        << "no eyes while nothing can show a value";
+
+    std::vector<SagaEditor::BehaviorBlocksCanvas::Watch> asked;
+    canvas.SetWatcher([&asked](const SagaEditor::BehaviorBlocksCanvas::Watch& watch)
+    {
+        asked.push_back(watch);
+        return std::string{};
+    });
+    auto* speed = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.watch.Door/speed"));
+    auto* score = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.watch.@game/score"));
+    ASSERT_NE(speed, nullptr) << "a number variable has an eye";
+    ASSERT_NE(score, nullptr) << "so has a game number";
+    EXPECT_FALSE(speed->isChecked());
+    speed->click();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(asked.size(), 1u);
+    EXPECT_EQ(asked.front().type, "Door");
+    EXPECT_EQ(asked.front().name, "speed");
+    EXPECT_FALSE(asked.front().gameNumber);
+    EXPECT_TRUE(asked.front().show);
+
+    canvas.SetWatched({"@game/score"});
+    score = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.watch.@game/score"));
+    ASSERT_NE(score, nullptr);
+    EXPECT_TRUE(score->isChecked()) << "a value on the panel has its eye open";
+    score->click();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(asked.size(), 2u);
+    EXPECT_TRUE(asked.back().gameNumber);
+    EXPECT_FALSE(asked.back().show) << "an open eye takes it off";
+}

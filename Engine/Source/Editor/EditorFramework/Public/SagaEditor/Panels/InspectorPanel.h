@@ -111,6 +111,8 @@ public:
     /// The script the object runs first, made and added when it runs none.
     /// Empty on success, otherwise why not; the script is not opened.
     std::string ScriptForObject(const std::string& entityId, CSharpSourceDocument*& script);
+    /// The scene id of the selected object; empty when none is selected.
+    [[nodiscard]] std::string SelectedObjectId() const;
     /// Told the scripts the selected object runs, in its order, whenever
     /// the selection or the object changes; empty when nothing is selected.
     void SetObjectScriptsHandler(std::function<void(std::vector<CSharpSourceDocument*>)> handler);

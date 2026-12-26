@@ -66,6 +66,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Scripting/ScriptProjectionSession.cpp
         Private/SagaEditor/Scripting/SagaScriptLanguageServiceSession.cpp
         Private/SagaEditor/VisualBlocks/BehaviorBlocksController.cpp
+        Private/SagaEditor/VisualBlocks/ValuesPanel.cpp
         Private/SagaEditor/VisualBlocks/ControlledBlockEditController.cpp
         Private/SagaEditor/Workspace/EditorDocumentWorkspace.cpp
         Private/SagaEditor/Workspace/ProjectViewState.cpp
@@ -141,6 +142,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Scripting/ScriptProjectionSession.h
         Public/SagaEditor/Scripting/SagaScriptLanguageServiceSession.h
         Public/SagaEditor/VisualBlocks/BehaviorBlocksController.h
+        Public/SagaEditor/VisualBlocks/ValuesPanel.h
         Public/SagaEditor/VisualBlocks/ControlledBlockEditController.h
         Public/SagaEditor/SceneEditing/SceneHierarchyAdapter.h
         Public/SagaEditor/SceneEditing/SceneViewportController.h
@@ -195,6 +197,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/ScriptProjectionSessionTests.cpp
         Tests/ControlledBlockEditControllerTests.cpp
         Tests/BehaviorBlocksControllerTests.cpp
+        Tests/ValuesPanelTests.cpp
         Tests/ViewportCameraTests.cpp
         Tests/EditorRenderSceneSnapshotTests.cpp
         Tests/GizmoPlacementTests.cpp

@@ -842,9 +842,10 @@ void EditorShell::RegisterDefaultPanels()
         return "Copied the blocks to " + name + ".";
     });
     // The selected object's scripts are listed above its blocks.
-    inspectorPanel->SetObjectScriptsHandler([this, codeBoxPanel](std::vector<CSharpSourceDocument*> scripts)
+    inspectorPanel->SetObjectScriptsHandler([this, codeBoxPanel, inspectorPanel](std::vector<CSharpSourceDocument*> scripts)
     {
         m_selectedScripts = scripts;
+        codeBoxPanel->SetSelectedObject(inspectorPanel->SelectedObjectId());
         codeBoxPanel->SetObjectScripts(std::move(scripts));
         SyncBehaviorLine();
     });

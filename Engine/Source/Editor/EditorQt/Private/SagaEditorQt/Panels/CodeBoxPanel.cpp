@@ -14,6 +14,7 @@
 #include "SagaEditor/Scripting/ScriptProjectionSession.h"
 #include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
 #include "SagaEditor/VisualBlocks/BehaviorBlocksController.h"
+#include "SagaEditor/VisualBlocks/ValuesPanel.h"
 #include "SagaEditor/VisualBlocks/ControlledBlockEditController.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditorQt/EditorIcons.h"
@@ -466,6 +467,8 @@ struct CodeBoxPanel::Impl
     /// The selected object's scripts, listed above its blocks.
     std::vector<CSharpSourceDocument*> objectScripts;
     std::function<std::string(CSharpSourceDocument&)> removeScript;
+    /// The object the open scripts belong to, for the values it shows.
+    std::string selectedObject;
 
     CSharpSourceDocument* FindScript(std::string_view stem) const
     {
@@ -493,22 +496,157 @@ struct CodeBoxPanel::Impl
 
     /// A number every player shares starts in the Game object's rules; the
     /// Game object comes from the Kit when the scene has none.
+    /// The object in the open scene that runs the Game object's rules, if any.
+    std::string GameObjectId() const
+    {
+        const auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+        if (!scene) return {};
+        const auto id = "\"" + BehaviorIdFromClassName(kGameRulesScript) + "\"";
+        for (const auto& entity : scene->Entities())
+            for (const auto& component : entity.components)
+                if (component.type == "BehaviorAttachment" && component.canonicalProperties.find(id) != std::string::npos)
+                    return entity.entityId;
+        return {};
+    }
+
+    /// The Game object's rules, with the object added from the Kit when the
+    /// open scene has none; `failure` says why not when it is null.
+    CSharpSourceDocument* EnsureGameRules(std::string& failure)
+    {
+        if (!workspace || !journal || !blocksController)
+        {
+            failure = "Open a project first.";
+            return nullptr;
+        }
+        auto* rules = FindScript(kGameRulesScript);
+        if (rules && !GameObjectId().empty()) return rules;
+        if (!workspace->ActiveScene())
+        {
+            failure = "Open a scene first: the Game object goes in it.";
+            return nullptr;
+        }
+        const auto& parts = KitLibraryParts();
+        const auto game = std::find_if(parts.begin(), parts.end(),
+            [](const KitItem& part) { return part.key == "saga/game"; });
+        if (game == parts.end())
+        {
+            failure = "The Kit has no Game object.";
+            return nullptr;
+        }
+        const auto placed = PlaceKitItem(*workspace, *journal, *game, std::nullopt);
+        if (!placed.failure.empty())
+        {
+            failure = placed.failure;
+            return nullptr;
+        }
+        rules = FindScript(kGameRulesScript);
+        if (!rules) failure = "The Game object was added, but its rules could not be opened.";
+        return rules;
+    }
+
+    /// Adds C# statements at the end of an event of the behavior, adding the event when it has none.
+    std::string AddToEvent(CSharpSourceDocument& script, const std::string& type, const std::string& event,
+                           const std::string& code)
+    {
+        if (!blocksController) return "Open a C# behavior first.";
+        const BehaviorBlockOperation paste{.kind = "paste", .parentId = type + "/" + event, .value = code};
+        auto failure = blocksController->Apply(script, paste);
+        if (failure.empty()) return {};
+        if (!blocksController->Apply(script, {.kind = "addEvent", .typeName = type, .event = event}).empty())
+            return failure;
+        return blocksController->Apply(script, paste);
+    }
+
+    /// The behavior id the runtime knows a class of the script by.
+    static std::string BehaviorIdOf(const CSharpSourceDocument& script, const std::string& type)
+    {
+        const auto text = script.Text();
+        static const std::regex attribute(R"re(SagaBehaviorModule\(\s*"([^"]+)")re");
+        std::smatch found;
+        if (std::regex_search(text, found, attribute)) return found[1].str();
+        const auto plain = BehaviorIdFromClassName(type);
+        const auto tail = plain.substr(plain.rfind('/') + 1);
+        for (const auto& id : BehaviorIdsDeclaredIn(text))
+            if (id.size() >= tail.size() && id.compare(id.size() - tail.size(), tail.size(), tail) == 0 &&
+                (id.size() == tail.size() || id[id.size() - tail.size() - 1] == '/' ||
+                 id[id.size() - tail.size() - 1] == '.'))
+                return id;
+        return plain;
+    }
+
+    std::filesystem::path ProjectRoot() const
+    {
+        return workspace && workspace->Project() ? std::filesystem::path(workspace->Project()->rootPath)
+                                                 : std::filesystem::path{};
+    }
+
+    /// The eye beside a number: shows it on the values panel while playing.
+    std::string Watch(const BehaviorBlocksCanvas::Watch& watch)
+    {
+        const auto root = ProjectRoot();
+        if (root.empty() || !document) return "Open a project first.";
+        std::string failure;
+        auto* rules = EnsureGameRules(failure);
+        if (!rules) return failure;
+        const auto gameId = GameObjectId();
+        const auto rulesId = BehaviorIdOf(*rules, kGameRulesScript);
+        WatchedValue value{watch.gameNumber ? rulesId : BehaviorIdOf(*document, watch.type),
+                           watch.gameNumber ? gameId : selectedObject, watch.name, watch.name,
+                           watch.whole ? "Int32" : "Double"};
+        if (value.entityId.empty()) return "Select the object that runs this script first.";
+        if (!watch.show)
+        {
+            failure = UnwatchValue(root, value);
+            if (failure.empty()) ShareWatched();
+            return failure;
+        }
+        // The panel shows once the Game object says so, when the game starts.
+        const std::string shown = "Screen.Text(\"" + std::string(kValuesPanelKey) + "\", \"" + kValuesPanelShown + "\");";
+        if (rules->Text().find(shown) == std::string::npos)
+            if (failure = AddToEvent(*rules, kGameRulesScript, "OnStart", shown); !failure.empty()) return failure;
+        // The behavior writes the value to the screen every frame.
+        auto& writer = watch.gameNumber ? *rules : *document;
+        const auto writes = "Screen.Number(\"" + watch.name + "\", " +
+            (watch.gameNumber ? "Shared.Get(\"" + watch.name + "\")" : watch.name) + ");";
+        if (writer.Text().find("Screen.Number(\"" + watch.name + "\"") == std::string::npos)
+            if (failure = AddToEvent(writer, watch.gameNumber ? std::string(kGameRulesScript) : watch.type,
+                    "OnUpdate", writes); !failure.empty()) return failure;
+        failure = WatchValue(root, value, {rulesId, gameId});
+        if (failure.empty()) ShareWatched();
+        return failure;
+    }
+
+    /// Opens the eyes of the values the panel shows, for the open script and the game numbers.
+    void ShareWatched()
+    {
+        std::vector<std::string> keys;
+        const auto root = ProjectRoot();
+        if (!root.empty())
+        {
+            if (const auto* rules = FindScript(kGameRulesScript))
+                for (const auto& key : WatchedKeys(root, BehaviorIdOf(*rules, kGameRulesScript), GameObjectId()))
+                    keys.push_back("@game/" + key);
+            if (document && !selectedObject.empty())
+            {
+                static const std::regex classes(R"re(\bclass\s+(\w+))re");
+                const auto text = document->Text();
+                for (auto match = std::sregex_iterator(text.begin(), text.end(), classes);
+                     match != std::sregex_iterator(); ++match)
+                {
+                    const auto type = (*match)[1].str();
+                    for (const auto& key : WatchedKeys(root, BehaviorIdOf(*document, type), selectedObject))
+                        keys.push_back(type + "/" + key);
+                }
+            }
+        }
+        blockCanvas->SetWatched(std::move(keys));
+    }
+
     std::string MakeGameNumber(const std::string& name)
     {
-        if (!workspace || !journal || !blocksController) return "Open a project first.";
-        auto* rules = FindScript(kGameRulesScript);
-        if (!rules)
-        {
-            if (!workspace->ActiveScene()) return "Open a scene first: the Game object goes in it.";
-            const auto& parts = KitLibraryParts();
-            const auto game = std::find_if(parts.begin(), parts.end(),
-                [](const KitItem& part) { return part.key == "saga/game"; });
-            if (game == parts.end()) return "The Kit has no Game object.";
-            const auto placed = PlaceKitItem(*workspace, *journal, *game, std::nullopt);
-            if (!placed.failure.empty()) return placed.failure;
-            rules = FindScript(kGameRulesScript);
-            if (!rules) return "The Game object was added, but its rules could not be opened.";
-        }
+        std::string problem;
+        auto* rules = EnsureGameRules(problem);
+        if (!rules) return problem;
         auto failure = blocksController->Apply(*rules,
             {.kind = "addGameNumber", .value = "0", .typeName = kGameRulesScript, .name = name});
         if (failure.empty()) ShareGameNumbers();
@@ -737,6 +875,7 @@ struct CodeBoxPanel::Impl
             return failure;
         });
         blockCanvas->SetGameNumberMaker([this](const std::string& name) { return MakeGameNumber(name); });
+        blockCanvas->SetWatcher([this](const BehaviorBlocksCanvas::Watch& watch) { return Watch(watch); });
         blockCanvas->SetStackPositionsChanged([this](const std::map<std::string, QPoint>& positions)
         { SaveStackPositions(blocksLayoutPath, positions); });
         blockCanvas->SetLineActivated([this](std::uint32_t line)
@@ -993,6 +1132,7 @@ struct CodeBoxPanel::Impl
                     document->Snapshot().canonicalSourcePath.filename().generic_string()),
                     QString::fromStdString(document->Text()));
                 ShareGameNumbers();
+                ShareWatched();
                 blockCanvas->Present(std::move(result));
                 if (pendingBlockLine != 0)
                     blockCanvas->SelectAtLine(static_cast<int>(std::exchange(pendingBlockLine, 0)));
@@ -2039,6 +2179,11 @@ void CodeBoxPanel::SetOnStackLetGo(
     impl_->blockCanvas->SetStackLetGoOutside(
         [copy = std::move(copy)](QPoint global, const std::string& event, const std::string& code)
         { return copy(global.x(), global.y(), event, code); });
+}
+
+void CodeBoxPanel::SetSelectedObject(std::string entityId)
+{
+    impl_->selectedObject = std::move(entityId);
 }
 
 std::string CodeBoxPanel::CopyBlocksInto(CSharpSourceDocument& script, const std::string& event,

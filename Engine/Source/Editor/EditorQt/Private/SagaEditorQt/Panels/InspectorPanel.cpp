@@ -377,6 +377,7 @@ struct InspectorPanel::Impl
     std::function<void(CSharpSourceDocument&)> openScript;
     std::function<void(std::vector<CSharpSourceDocument*>)> objectScripts;
     std::vector<CSharpSourceDocument*> lastObjectScripts;
+    std::string lastObjectEntity;
     std::function<void(CSharpSourceDocument&, std::uint32_t)> openScriptLine;
     std::function<void(CSharpSourceDocument&, const std::string&)> findReferences;
     std::function<std::string(const std::string&)> readDepth;
@@ -1940,8 +1941,11 @@ struct InspectorPanel::Impl
                 if (script && std::find(scripts.begin(), scripts.end(), script) == scripts.end())
                     scripts.push_back(script);
             }
-        if (scripts == lastObjectScripts) return;
+        // Two objects can run the same scripts; the values they show are their own.
+        const auto entityId = ResolveEntity(selected) ? ResolveEntity(selected)->entityId : std::string{};
+        if (scripts == lastObjectScripts && entityId == lastObjectEntity) return;
         lastObjectScripts = scripts;
+        lastObjectEntity = entityId;
         objectScripts(std::move(scripts));
     }
 
@@ -2197,6 +2201,11 @@ std::string InspectorPanel::RemoveScriptFromSelected(const CSharpSourceDocument&
 std::string InspectorPanel::AddNewScript()
 {
     return m_impl->AddNewScript();
+}
+
+std::string InspectorPanel::SelectedObjectId() const
+{
+    return m_impl->lastObjectEntity;
 }
 
 std::string InspectorPanel::ScriptForObject(const std::string& entityId, CSharpSourceDocument*& script)
