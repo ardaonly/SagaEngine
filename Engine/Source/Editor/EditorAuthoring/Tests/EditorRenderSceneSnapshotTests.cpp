@@ -6,6 +6,65 @@
 
 #include <gtest/gtest.h>
 
+TEST(EditorRenderSceneSnapshotTests, PrimaryCameraTracksParentAndLensWithoutChangingTheDocument)
+{
+    SagaEditor::SceneDocument scene(TestSourceRoot() /
+        "Samples/StarterArena/Scenes/StarterArena.sagascene");
+    ASSERT_TRUE(scene.Load());
+    SagaEditor::EditorRenderSceneSnapshotBuilder builder;
+    const auto revision = scene.Snapshot().inMemoryRevision;
+    const auto first = builder.Build(scene);
+    ASSERT_TRUE(first.Succeeded());
+    ASSERT_TRUE(first.snapshot.gameCamera);
+    EXPECT_EQ(scene.Snapshot().inMemoryRevision, revision);
+    EXPECT_FLOAT_EQ(first.snapshot.gameCamera->verticalFovDegrees, 60.0f);
+    EXPECT_FLOAT_EQ(first.snapshot.gameCamera->orthographicSize, 0.0f);
+    EXPECT_FLOAT_EQ(first.snapshot.gameCamera->nearClip, 0.1f);
+    EXPECT_FLOAT_EQ(first.snapshot.gameCamera->farClip, 200.0f);
+
+    SagaEditor::SceneTransformReadModel parent;
+    parent.position = {2, 1, -1};
+    parent.rotation = {0, 0, .7071067811865476, .7071067811865476};
+    ASSERT_TRUE(scene.SetTransform("starter-arena", parent));
+    const auto moved = builder.Build(scene);
+    ASSERT_TRUE(moved.snapshot.gameCamera);
+    EXPECT_EQ(builder.LastPropertyParseCount(), 0u);
+    EXPECT_EQ(moved.snapshot.gameCamera->worldTransform,
+              SagaEditor::SceneEntityWorldTransform(scene, "main-camera"));
+    EXPECT_NE(moved.snapshot.gameCamera->worldTransform, first.snapshot.gameCamera->worldTransform);
+
+    ASSERT_TRUE(scene.SetDimension(SagaEditor::SceneDimension::TwoD));
+    ASSERT_TRUE(scene.SetComponentProperty("main-camera", "Camera", "orthographicSize", "1.95"));
+    const auto flat = builder.Build(scene);
+    ASSERT_TRUE(flat.snapshot.gameCamera);
+    EXPECT_FLOAT_EQ(flat.snapshot.gameCamera->orthographicSize, 1.95f);
+    ASSERT_TRUE(scene.SetDimension(SagaEditor::SceneDimension::ThreeD));
+    const auto perspective = builder.Build(scene);
+    ASSERT_TRUE(perspective.snapshot.gameCamera);
+    EXPECT_FLOAT_EQ(perspective.snapshot.gameCamera->orthographicSize, 0.0f);
+}
+
+TEST(EditorRenderSceneSnapshotTests, CameraPreviewRequiresOnePrimaryInWorld)
+{
+    SagaEditor::SceneDocument scene(TestSourceRoot() /
+        "Samples/StarterArena/Scenes/StarterArena.sagascene");
+    ASSERT_TRUE(scene.Load());
+    SagaEditor::EditorRenderSceneSnapshotBuilder builder;
+    ASSERT_TRUE(builder.Build(scene).snapshot.gameCamera);
+    ASSERT_TRUE(scene.SetComponentProperty("main-camera", "Camera", "primary", "false"));
+    EXPECT_FALSE(builder.Build(scene).snapshot.gameCamera);
+    ASSERT_TRUE(scene.SetComponentProperty("main-camera", "Camera", "primary", "true"));
+    const auto copy = scene.DuplicateEntity("main-camera");
+    ASSERT_TRUE(copy);
+    const auto ambiguous = builder.Build(scene);
+    EXPECT_TRUE(ambiguous.Succeeded());
+    EXPECT_FALSE(ambiguous.snapshot.gameCamera);
+    ASSERT_TRUE(scene.SetPlace(*copy, "ServerStorage"));
+    EXPECT_TRUE(builder.Build(scene).snapshot.gameCamera);
+    ASSERT_TRUE(scene.DeleteEntities({"main-camera"}));
+    EXPECT_FALSE(builder.Build(scene).snapshot.gameCamera);
+}
+
 TEST(EditorRenderSceneSnapshotTests, RebuildsOnlyAffectedWorldTransforms)
 {
     SagaEditor::SceneDocument scene(TestSourceRoot() /

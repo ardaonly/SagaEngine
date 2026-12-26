@@ -23,6 +23,7 @@ struct EditorRenderEntitySnapshot
     std::string meshArtifactId;
     std::string materialArtifactId;
     float boundsRadius = 1.0f;
+    bool inWorld = true;
 };
 
 struct EditorDirectionalLightSnapshot
@@ -33,12 +34,25 @@ struct EditorDirectionalLightSnapshot
     bool castsShadows = true;
 };
 
+/// Authored camera before scripts run. Keep the world rotation, including roll.
+struct EditorGameCameraSnapshot
+{
+    SagaEngine::Math::AffineTransform worldTransform{};
+    float nearClip = 0.1f;
+    float farClip = 100.0f;
+    float verticalFovDegrees = 60.0f;
+    float orthographicSize = 0.0f; // Positive half-height for an orthographic camera.
+};
+
 struct EditorRenderSceneSnapshot
 {
     std::string sceneId;
     std::vector<EditorRenderEntitySnapshot> entities;
     std::optional<EditorDirectionalLightSnapshot> directionalLight;
     std::string revisionHash;
+    // A game view only includes objects in World, even when editing a template.
+    std::optional<EditorGameCameraSnapshot> gameCamera;
+    std::optional<EditorDirectionalLightSnapshot> worldLight;
 };
 
 struct EditorRenderSceneSnapshotResult
@@ -61,6 +75,7 @@ private:
     template<class T> struct Entry { T value; bool used = false; };
     std::unordered_map<std::string, Entry<MeshIds>> meshes_;
     std::unordered_map<std::string, Entry<EditorDirectionalLightSnapshot>> lights_;
+    std::unordered_map<std::string, Entry<std::optional<EditorGameCameraSnapshot>>> cameras_;
     std::unordered_map<std::string, Entry<std::optional<Tilemap>>> tilemaps_;
     std::size_t parseCount_ = 0;
     std::size_t previousMeshCount_ = 0;

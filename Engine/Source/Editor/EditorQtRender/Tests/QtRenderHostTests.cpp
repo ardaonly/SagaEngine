@@ -65,9 +65,11 @@ public:
         const std::uint8_t*) override { return static_cast<SagaEngine::Render::TextureHandle>(1); }
     void DestroyTexture(SagaEngine::Render::TextureHandle) override {}
     void BeginFrame() override { ++begins; }
-    void Submit(const SagaEngine::Render::Scene::Camera&,
+    void Submit(const SagaEngine::Render::Scene::Camera& camera,
                 const SagaEngine::Render::Scene::RenderView& view) override
     {
+        lastCamera = camera;
+        cameraCut = view.cameraCut;
         draws = view.DrawCount(); lighting = view.lighting; environment = view.environment;
         if (!view.drawItems.empty()) firstModelX = view.drawItems.front().model.TransformPoint({}).x;
         drawMaterials.clear();
@@ -78,6 +80,8 @@ public:
     int shutdowns = 0, begins = 0, ends = 0;
     std::uint32_t lastWidth = 0, lastHeight = 0;
     std::size_t draws = 0;
+    SagaEngine::Render::Scene::Camera lastCamera{};
+    bool cameraCut = false;
     float firstModelX = 0.f;
     std::vector<SagaEngine::Render::World::MaterialId> drawMaterials;
     SagaEngine::Render::Scene::RenderLightingData lighting{};
@@ -141,6 +145,65 @@ TEST(QtRenderHostTests, ShowsTheGameSkyAndAPreviewSunWhenTheSceneHasNone)
     ASSERT_TRUE(host.RequestFrame({}));
     EXPECT_FALSE(backend->lighting.directionalEnabled);
     EXPECT_TRUE(backend->environment.sky.enabled) << "The sky stays: the game always draws it";
+}
+
+TEST(QtRenderHostTests, CameraPreviewRespectsRollAspectClipPlanesAndReturnToEdit)
+{
+    RecordingBackend* backend = nullptr;
+    SagaEditor::QtRenderHost host([&]
+    {
+        auto instance = std::make_unique<RecordingBackend>();
+        backend = instance.get();
+        return instance;
+    });
+    ASSERT_TRUE(host.Attach(Surface()));
+    EXPECT_FALSE(host.RequestGameCameraFrame());
+    EXPECT_EQ(backend->begins, 0);
+
+    SagaEditor::EditorRenderSceneSnapshot scene;
+    scene.gameCamera.emplace();
+    auto& lens = *scene.gameCamera;
+    lens.worldTransform.position = {2, 1, 5};
+    lens.worldTransform.rotation = {0, 0, 0.70710678f, 0.70710678f};
+    lens.orthographicSize = 2.0f;
+    lens.nearClip = 0.25f;
+    lens.farClip = 40.0f;
+    ASSERT_TRUE(host.LoadScene(scene, {}));
+    ASSERT_TRUE(host.HasGameCamera());
+    ASSERT_TRUE(host.RequestGameCameraFrame());
+    EXPECT_TRUE(backend->cameraCut);
+    EXPECT_FALSE(backend->lighting.directionalEnabled) << "No editor preview sun";
+    const auto& camera = backend->lastCamera;
+    EXPECT_FLOAT_EQ(camera.position.x, 2.0f);
+    EXPECT_NEAR(camera.view.At(1, 0), -1.0f, 0.00001f);
+    EXPECT_FLOAT_EQ(camera.projection.At(1, 1), 0.5f);
+    EXPECT_NEAR(camera.projection.At(0, 0), 0.5f * 360 / 640, 0.00001f);
+    EXPECT_NEAR(camera.projection.TransformPoint({0, 0, -0.25f}).z, 0.0f, 0.00001f);
+    EXPECT_NEAR(camera.projection.TransformPoint({0, 0, -40.0f}).z, 1.0f, 0.00001f);
+
+    const auto builds = host.Status().viewBuilds;
+    host.Resize(800, 800, 1.0f);
+    ASSERT_TRUE(host.RequestGameCameraFrame());
+    EXPECT_FALSE(backend->cameraCut);
+    EXPECT_FLOAT_EQ(camera.projection.At(0, 0), 0.5f);
+    EXPECT_EQ(host.Status().viewBuilds, builds);
+
+    lens.orthographicSize = 0.0f;
+    lens.verticalFovDegrees = 90.0f;
+    ASSERT_TRUE(host.LoadScene(scene, {}));
+    ASSERT_TRUE(host.RequestGameCameraFrame());
+    EXPECT_NEAR(camera.projection.At(1, 1), 1.0f, 0.00001f);
+    EXPECT_FLOAT_EQ(camera.projection.At(3, 2), -1.0f);
+    host.Hide();
+    EXPECT_FALSE(host.RequestGameCameraFrame());
+    host.Show();
+    ASSERT_TRUE(host.RequestFrame({}));
+    EXPECT_TRUE(backend->cameraCut);
+    EXPECT_TRUE(backend->lighting.directionalEnabled);
+    scene.gameCamera.reset();
+    ASSERT_TRUE(host.LoadScene(scene, {}));
+    EXPECT_FALSE(host.RequestGameCameraFrame());
+    EXPECT_EQ(backend->begins, backend->ends);
 }
 
 TEST(QtRenderHostTests, RejectsUnknownNativeSurfaceAndSupportsDeviceLossState)
@@ -215,6 +278,19 @@ TEST(QtRenderHostTests, ConsumesSagaPackagerCookedStarterArenaArtifacts)
     EXPECT_EQ(backend->drawMaterials[1], normal[1]);
     EXPECT_NE(backend->drawMaterials[2], normal[2]);
     const auto highlighted = backend->drawMaterials;
+
+    ASSERT_TRUE(host.RequestGameCameraFrame());
+    EXPECT_EQ(backend->drawMaterials, normal);
+    auto stored = sceneData;
+    stored.entities[1].inWorld = false;
+    ASSERT_TRUE(host.LoadScene(stored, contentRoot));
+    ASSERT_TRUE(host.RequestGameCameraFrame());
+    ASSERT_EQ(backend->drawMaterials.size(), 2u);
+    EXPECT_EQ(backend->drawMaterials[0], normal[0]);
+    EXPECT_EQ(backend->drawMaterials[1], normal[2]);
+    ASSERT_TRUE(host.LoadScene(sceneData, contentRoot));
+    ASSERT_TRUE(host.RequestFrame({}));
+    EXPECT_EQ(backend->drawMaterials, highlighted);
 
     auto other = sceneData;
     other.sceneId += "-other";

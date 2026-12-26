@@ -275,6 +275,7 @@ public:
                     diagnosticLabel->setGeometry(rect());
                     diagnosticLabel->show();
                 }
+                SetGameCamera(false);
             }
             if (completed.nextRequest) LaunchContentBuild(*completed.nextRequest);
             else if (completed.stale && workspace && !contentBuildTimer.isActive()) QueueContentScan();
@@ -302,8 +303,42 @@ public:
         journal = value;
     }
 
+    bool ShowingGameCamera() const noexcept { return gameCamera; }
+
+    // The navigation camera belongs to the editor. Never replace it with the
+    // authored camera, including while saving bookmarks or closing a project.
+    void SetGameCamera(bool on)
+    {
+        if (gameCamera == on) return;
+        if (on)
+        {
+            QString problem;
+            if (placing || paint || previousTool || transformDrag ||
+                (tiles && tiles->Drawing()))
+                problem = tr("Finish the current tool or press Esc before previewing the camera.");
+            else if (!contentDiagnostic.empty())
+                problem = tr("Fix the content build before previewing the camera.");
+            else if (!observedScene || !snapGeometryReady || !host.Status().backendReady ||
+                     host.LoadedSceneId() != observedScene->SceneId())
+                problem = tr("Wait for the scene to finish loading.");
+            else if (!host.HasGameCamera())
+                problem = tr("Set one Camera in World as primary to preview the scene.");
+            if (!problem.isEmpty())
+            {
+                QToolTip::showText(QCursor::pos(), problem, this);
+                return;
+            }
+            ResetViewportInput();
+            hoveredHandle = GizmoHandle::None;
+        }
+        gameCamera = on;
+        RequestFrame();
+        NotifyViewChanged();
+    }
+
     void SetMode(ViewportMode value)
     {
+        SetGameCamera(false);
         StopPainting();
         StopFlight();
         CancelBox();
@@ -331,6 +366,7 @@ public:
     /// Select only picks objects; Move, Rotate and Scale show their gizmo.
     void SetTool(std::optional<GizmoMode> tool)
     {
+        SetGameCamera(false);
         StopTiles(false);
         if (transformDrag) EndGizmoDrag(false);
         selectOnly = !tool.has_value();
@@ -346,6 +382,7 @@ public:
     void SetTileTool(const std::string& tileId, const std::string& tileName = {})
     {
         if (!TwoDimensionalScene() || shuttingDown) return;
+        SetGameCamera(false);
         StopPainting();
         EndPlacing();
         if (transformDrag) EndGizmoDrag(false);
@@ -448,6 +485,7 @@ public:
                       std::function<void()> ended, float footprint,
                       std::function<bool(const std::string&)> onObject = {})
     {
+        SetGameCamera(false);
         EndPlacing();
         StopTiles();
         if (!observedScene || shuttingDown || !place) { if (ended) ended(); return; }
@@ -544,6 +582,7 @@ public:
     /// The point a part would stand on under the middle of the view.
     std::optional<std::array<float, 3>> CentrePoint()
     {
+        SetGameCamera(false);
         const auto point = PlacementPoint(QPointF(width() / 2.0, height() / 2.0));
         if (!point) return std::nullopt;
         return std::array<float, 3>{point->x, point->y, point->z};
@@ -826,6 +865,7 @@ public:
             { SyncViewStateRoot(); BindScene(); QueueContentScan(); });
         }
         SyncViewStateRoot(); BindScene(); StartContentBuild();
+        NotifyViewChanged();
     }
 
     ViewportCameraPose Pose() const
@@ -994,10 +1034,53 @@ public:
     }
 
 protected:
+    // A pick, brush stroke or fly key would operate on the hidden editor camera.
+    bool event(QEvent* event) override
+    {
+        if (gameCamera)
+        {
+            switch (event->type())
+            {
+                case QEvent::ShortcutOverride:
+                    if (static_cast<QKeyEvent*>(event)->key() != Qt::Key_Escape) break;
+                    event->accept();
+                    return true;
+                case QEvent::KeyPress:
+                    if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape)
+                        SetGameCamera(false);
+                    event->accept();
+                    return true;
+                case QEvent::DragEnter:
+                case QEvent::DragMove:
+                case QEvent::Drop:
+                    event->ignore();
+                    return true;
+                case QEvent::MouseButtonPress:
+                    setFocus(Qt::MouseFocusReason);
+                    [[fallthrough]];
+                case QEvent::MouseButtonDblClick:
+                case QEvent::MouseButtonRelease:
+                case QEvent::MouseMove:
+                case QEvent::Wheel:
+                case QEvent::KeyRelease:
+                case QEvent::ContextMenu:
+                    event->accept();
+                    return true;
+                default: break;
+            }
+        }
+        return QWidget::event(event);
+    }
+
     QPaintEngine* paintEngine() const override { return nullptr; }
     void paintEvent(QPaintEvent*) override
     {
         if (!CanRenderViewport()) return;
+        if (gameCamera)
+        {
+            if (snapGeometryReady && host.RequestGameCameraFrame()) return;
+            SetGameCamera(false);
+        }
         FlushGizmoPreview();
         if (transformDrag && !previousTool) host.PreviewTransforms(*transformDrag);
         UpdateGizmoOverlay();
@@ -1028,6 +1111,7 @@ protected:
     void hideEvent(QHideEvent* event) override
     {
         qApp->removeEventFilter(this);
+        SetGameCamera(false);
         if (contentBuildTimer.isActive()) contentDeferred = true;
         contentBuildTimer.stop();
         resizeTimer.stop();
@@ -1592,7 +1676,7 @@ private:
 
     bool CanFly() const noexcept
     {
-        return !shuttingDown && !transformDrag && !controller.GetConfig().planar &&
+        return !gameCamera && !shuttingDown && !transformDrag && !controller.GetConfig().planar &&
                camera.mode == ProjectionMode::Perspective;
     }
 
@@ -1813,6 +1897,7 @@ private:
             StopPainting();
             StopTiles(false);
             EndPlacing();
+            gameCamera = false;
             pendingPick.reset();
             snapshotBuilder = {};
             ++layoutRevision;
@@ -1871,6 +1956,7 @@ private:
             camera.pitchRadians = -0.45;
             mode = ViewportMode::Perspective;
         }
+        if (changed) SetGameCamera(false);
         if (changed) StopPainting();
         if (changed) StopTiles(false);
         if (changed) RequestFrame();
@@ -1885,6 +1971,7 @@ private:
         auto built = snapshotBuilder.Build(*observedScene);
         if (built.Succeeded())
             snapGeometryReady = host.LoadScene(std::move(built.snapshot), contentRoot);
+        if (!snapGeometryReady || !host.HasGameCamera()) SetGameCamera(false);
         RequestFrame();
     }
 
@@ -2549,6 +2636,7 @@ private:
         StopFlight();
         pendingPick.reset();
         EndGizmoDrag(false);
+        gameCamera = false;
         SaveViewState();
         viewStateRoot.clear();
         if (observedScene && sceneSubscription != SceneDocument::InvalidChangeSubscription)
@@ -2582,6 +2670,7 @@ private:
     QElapsedTimer flightInfo;
     FlyDirection flightMask = FlyDirection::None;
     bool snapGeometryReady = false;
+    bool gameCamera = false;
     std::unique_ptr<ObjectPaintTool> paint;
     bool meshPreview = false;
     ViewportPlacementSettings placement;
@@ -2631,6 +2720,7 @@ struct WorldViewportPanel::Impl
     /// a viewport used on its own (as in tests) stays the bare surface.
     QWidget* frame = nullptr;
     SceneToolbar* toolbar = nullptr;
+    QToolButton* cameraButton = nullptr;
     PlayProblemStrip* playProblem = nullptr;
     QFrame* behaviorLine = nullptr;
     QLabel* behaviorText = nullptr;
@@ -2665,7 +2755,39 @@ struct WorldViewportPanel::Impl
 
     void Sync()
     {
-        if (toolbar) toolbar->Show(State());
+        if (!toolbar) return;
+        // Add the switch once to the existing row. Leave the frame and any
+        // additional scene actions installed by the host in their original order.
+        if (!cameraButton && toolbar->layout())
+        {
+            cameraButton = new QToolButton(toolbar);
+            cameraButton->setObjectName(QStringLiteral("SagaSceneCamera"));
+            cameraButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            cameraButton->setCheckable(true);
+            cameraButton->setFocusPolicy(Qt::NoFocus);
+            cameraButton->setCursor(Qt::PointingHandCursor);
+            SetButtonKind(cameraButton, "sceneTool");
+            BindThemedIcon(cameraButton, [button = cameraButton](const QIcon& icon)
+            { button->setIcon(icon); }, EditorIcon::Camera, EditorIconSurface::Theme, EditorIconColor::Mono);
+            QObject::connect(cameraButton, &QToolButton::clicked, cameraButton, [this](bool on)
+            {
+                surface->SetGameCamera(on);
+                cameraButton->setChecked(surface->ShowingGameCamera());
+                surface->setFocus(Qt::OtherFocusReason);
+            });
+            toolbar->layout()->addWidget(cameraButton);
+        }
+        const bool preview = surface->ShowingGameCamera();
+        auto state = State();
+        if (preview) state.hasScene = false;
+        toolbar->Show(state);
+        if (!cameraButton) return;
+        cameraButton->setEnabled(surface->Scene() != nullptr);
+        cameraButton->setChecked(preview);
+        cameraButton->setText(preview ? QStringLiteral("Back to edit") : QStringLiteral("Camera"));
+        cameraButton->setToolTip(preview
+            ? QStringLiteral("Return to the editor view (Esc)")
+            : QStringLiteral("Preview the primary camera without starting Play"));
     }
 
     void BuildFrame()

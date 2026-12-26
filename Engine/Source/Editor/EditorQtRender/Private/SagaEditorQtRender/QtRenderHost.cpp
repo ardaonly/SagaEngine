@@ -212,6 +212,8 @@ struct QtRenderHost::Impl
     std::unordered_set<SelectableId> highlighted;
     std::unordered_multimap<SelectableId, std::size_t> drawsBySelection;
     std::optional<SagaEngine::Render::Scene::RenderView> cachedView;
+    std::optional<SagaEngine::Render::Scene::RenderView> gameView;
+    bool lastFrameWasGame = false;
     bool previewSun = true;
     std::vector<TransformGizmoLine> overlayLines;
     SagaEngine::Render::Backend::RenderOverlayTextureHandle overlayTexture{};
@@ -228,6 +230,7 @@ struct QtRenderHost::Impl
     void ClearBindings()
     {
         cachedView.reset();
+        gameView.reset();
         drawsBySelection.clear();
         pickIndex.reset();
         pickedSinceBind = false;
@@ -492,32 +495,55 @@ struct QtRenderHost::Impl
         RB::RenderBackendOverlayFrame(*backend, frame);
     }
 
-    SagaEngine::Render::Scene::Camera Camera(const ViewportCamera& source) const
+    SagaEngine::Render::Scene::Camera MakeCamera(const SagaEngine::Math::Vec3& eye,
+        const SagaEngine::Math::Vec3& target, const SagaEngine::Math::Vec3& up,
+        float fov, float halfHeight, float nearPlane, float farPlane) const
     {
         SagaEngine::Render::Scene::Camera camera;
-        camera.position = source.GetPosition();
-        camera.view = SagaEngine::Math::Mat4::LookAtRH(camera.position, source.pivot, source.GetUp());
+        camera.position = eye;
+        camera.view = SagaEngine::Math::Mat4::LookAtRH(eye, target, up);
         const float aspect = surface.height ? static_cast<float>(surface.width) / surface.height : 1.0f;
-        camera.projection = source.mode == ProjectionMode::Perspective ?
-            SagaEngine::Math::Mat4::PerspectiveRH_ZO(source.fovYRadians, aspect,
-                source.nearPlane, source.farPlane) :
-            SagaEngine::Math::Mat4::OrthoRH_ZO(-source.orthoHalfHeight * aspect,
-                source.orthoHalfHeight * aspect, -source.orthoHalfHeight,
-                source.orthoHalfHeight, source.nearPlane, source.farPlane);
+        camera.projection = halfHeight > 0.0f ?
+            SagaEngine::Math::Mat4::OrthoRH_ZO(-halfHeight * aspect, halfHeight * aspect,
+                -halfHeight, halfHeight, nearPlane, farPlane) :
+            SagaEngine::Math::Mat4::PerspectiveRH_ZO(fov, aspect, nearPlane, farPlane);
         camera.RecomputeViewProj();
         camera.RecomputeFrustum();
         return camera;
     }
 
-    // The camera and overlay are submitted separately. Draw order matches entities.
-    const SagaEngine::Render::Scene::RenderView& View()
+    SagaEngine::Render::Scene::Camera Camera(const ViewportCamera& source) const
     {
-        if (!cachedView)
+        return MakeCamera(source.GetPosition(), source.pivot, source.GetUp(), source.fovYRadians,
+            source.mode == ProjectionMode::Perspective ? 0.0f : source.orthoHalfHeight,
+            source.nearPlane, source.farPlane);
+    }
+
+    SagaEngine::Render::Scene::Camera GameCamera(const EditorGameCameraSnapshot& source) const
+    {
+        const auto& pose = source.worldTransform;
+        const auto forward = pose.rotation.Rotate({0.0f, 0.0f, -1.0f});
+        const auto up = pose.rotation.Rotate({0.0f, 1.0f, 0.0f});
+        constexpr float pi = 3.14159265358979323846f;
+        return MakeCamera(pose.position, pose.position + forward, up,
+            source.verticalFovDegrees * pi / 180.0f, source.orthographicSize,
+            source.nearClip, source.farClip);
+    }
+
+    // The camera and overlay are submitted separately. Draw order matches entities.
+    const SagaEngine::Render::Scene::RenderView& View(bool game = false)
+    {
+        auto& view = game ? gameView : cachedView;
+        const bool cut = game != lastFrameWasGame || (game && !view);
+        if (!view)
         {
-            cachedView.emplace(BuildView());
+            view.emplace(BuildView(game));
             ++status.viewBuilds;
         }
-        return *cachedView;
+        // Discard temporal history when changing lenses in either direction.
+        view->cameraCut = cut;
+        lastFrameWasGame = game;
+        return *view;
     }
 
     void SetWorld(std::size_t i, const SagaEngine::Math::AffineTransform& world) noexcept
@@ -559,7 +585,7 @@ struct QtRenderHost::Impl
         highlighted = std::move(next);
     }
 
-    SagaEngine::Render::Scene::RenderView BuildView() const
+    SagaEngine::Render::Scene::RenderView BuildView(bool game) const
     {
         SagaEngine::Render::Scene::RenderView view;
         view.drawItems.reserve(entities.size());
@@ -569,24 +595,27 @@ struct QtRenderHost::Impl
             item.entity = entity.renderId;
             item.mesh = entity.mesh;
             const auto index = static_cast<std::size_t>(entity.renderId);
-            item.material = highlighted.contains(entity.selectionId) ?
-                highlightedMaterials.at(snapshot.entities[index].materialArtifactId) : entity.material;
-            item.model = SagaEngine::Math::Mat4::FromAffine(entity.world);
+            const auto& source = snapshot.entities[index];
+            if (game && !source.inWorld) continue;
+            item.material = !game && highlighted.contains(entity.selectionId) ?
+                highlightedMaterials.at(source.materialArtifactId) : entity.material;
+            item.model = SagaEngine::Math::Mat4::FromAffine(game ? source.worldTransform : entity.world);
             view.drawItems.push_back(item);
         }
         // The same sky, fog, ambient and tone mapping the game uses, so the
         // viewport shows what the player will see.
         view.environment = SagaEngine::Render::Scene::MakeOutdoorEnvironment();
-        if (snapshot.directionalLight)
+        const auto& sun = game ? snapshot.worldLight : snapshot.directionalLight;
+        if (sun)
         {
             view.lighting.directionalEnabled = true;
-            view.lighting.shadowsEnabled = snapshot.directionalLight->castsShadows;
-            view.lighting.directional.direction = snapshot.directionalLight->direction;
-            view.lighting.directional.color = snapshot.directionalLight->color;
-            view.lighting.directional.intensity = snapshot.directionalLight->intensity;
+            view.lighting.shadowsEnabled = sun->castsShadows;
+            view.lighting.directional.direction = sun->direction;
+            view.lighting.directional.color = sun->color;
+            view.lighting.directional.intensity = sun->intensity;
             view.lighting.ambient = {{1.0f, 1.0f, 1.0f}, 0.12f};
         }
-        else if (previewSun)
+        else if (!game && previewSun)
             SagaEngine::Render::Scene::ApplyPreviewSunIfUnlit(view.lighting);
         return view;
     }
@@ -631,6 +660,8 @@ bool QtRenderHost::LoadScene(EditorRenderSceneSnapshot snapshot,
     if (impl_->status.backendReady && cookedContentRoot == impl_->contentRoot &&
         impl_->SameBindings(snapshot))
     {
+        // Placement and the world light may change without changing mesh bindings.
+        impl_->gameView.reset();
         // Restore the old bind pose before comparing the committed transforms.
         ClearTransformPreview();
         for (std::size_t i = 0; i < impl_->entities.size(); ++i)
@@ -743,6 +774,27 @@ bool QtRenderHost::RequestFrame(const ViewportCamera& camera)
     impl_->SubmitOverlay();
     impl_->backend->EndFrame();
     ++impl_->status.framesRendered; impl_->status.drawCount = view.DrawCount();
+    return true;
+}
+
+bool QtRenderHost::HasGameCamera() const noexcept
+{
+    return impl_->snapshot.gameCamera.has_value();
+}
+
+bool QtRenderHost::RequestGameCameraFrame()
+{
+    if (!HasGameCamera() || !impl_->backend || !impl_->status.backendReady ||
+        impl_->status.state != QtRenderHostState::Attached ||
+        !impl_->surface.width || !impl_->surface.height ||
+        impl_->entities.size() != impl_->snapshot.entities.size()) return false;
+    const auto& view = impl_->View(true);
+    const auto camera = impl_->GameCamera(*impl_->snapshot.gameCamera);
+    impl_->backend->BeginFrame();
+    impl_->backend->Submit(camera, view);
+    impl_->backend->EndFrame();
+    ++impl_->status.framesRendered;
+    impl_->status.drawCount = view.DrawCount();
     return true;
 }
 

@@ -104,6 +104,9 @@ public:
     [[nodiscard]] std::optional<GizmoVertexSource> LayoutMesh(
         const EditorRenderEntitySnapshot& entity, std::uint32_t instance) const;
     [[nodiscard]] bool RequestFrame(const ViewportCamera& camera);
+    /// Draw the authored primary camera without editor overlays or selection tint.
+    [[nodiscard]] bool HasGameCamera() const noexcept;
+    [[nodiscard]] bool RequestGameCameraFrame();
     /// Renders and captures before presentation advances the swapchain. This
     /// explicit evidence path avoids readback cost during normal UI frames.
     [[nodiscard]] std::optional<QtRenderFrameEvidence> CaptureFrame(

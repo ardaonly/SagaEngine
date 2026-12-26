@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -41,6 +42,31 @@ const SceneComponentReadModel* Component(const SceneEntityReadModel& entity,
         [type](const auto& component) { return component.type == type; });
     return found == entity.components.end() ? nullptr : &*found;
 }
+
+// SceneDocument validates the JSON numbers as doubles. Check the renderer's
+// float range as well, without preventing edits to a scene with no usable camera.
+std::optional<EditorGameCameraSnapshot> ReadCamera(const Json& properties)
+{
+    if (!properties.value("primary", false)) return std::nullopt;
+    EditorGameCameraSnapshot lens;
+    lens.nearClip = properties.at("nearClip").get<float>();
+    lens.farClip = properties.at("farClip").get<float>();
+    if (!(lens.nearClip > 0 && lens.farClip > lens.nearClip && std::isfinite(lens.farClip)))
+        return std::nullopt;
+    const auto projection = properties.at("projection").get<std::string>();
+    if (projection == "Orthographic")
+    {
+        lens.orthographicSize = properties.at("orthographicSize").get<float>();
+        if (!(lens.orthographicSize > 0 && std::isfinite(lens.orthographicSize))) return std::nullopt;
+    }
+    else if (projection == "Perspective")
+    {
+        lens.verticalFovDegrees = properties.at("verticalFovDegrees").get<float>();
+        if (!(lens.verticalFovDegrees > 0 && lens.verticalFovDegrees < 180)) return std::nullopt;
+    }
+    else return std::nullopt;
+    return lens;
+}
 }
 
 EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocument& document)
@@ -54,6 +80,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
     parseCount_ = 0;
     for (auto& pair : meshes_) pair.second.used = false;
     for (auto& pair : lights_) pair.second.used = false;
+    for (auto& pair : cameras_) pair.second.used = false;
     for (auto& pair : tilemaps_) pair.second.used = false;
     const auto decode = [this](auto& cache, const std::string& source, auto parse) -> const auto&
     {
@@ -71,6 +98,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
     };
 
     EditorRenderSceneSnapshotResult result;
+    std::size_t primaryCount = 0;
     result.snapshot.sceneId = document.SceneId();
     result.snapshot.revisionHash = HashDocumentBytes(document.Snapshot().baseDiskHash +
         std::to_string(document.Snapshot().inMemoryRevision));
@@ -106,6 +134,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
                 meshes_.clear();
                 lights_.clear();
                 tilemaps_.clear();
+                cameras_.clear();
                 result.diagnostics.push_back("Scene snapshot parent is missing: " + *parentId);
                 return result;
             }
@@ -115,6 +144,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
                 meshes_.clear();
                 lights_.clear();
                 tilemaps_.clear();
+                cameras_.clear();
                 result.diagnostics.push_back("Scene snapshot encountered a parent cycle: " + parent->entityId);
                 return result;
             }
@@ -143,6 +173,21 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
         }
         const auto& entity = entities[i];
         const auto& worldTransform = world[i];
+        const bool inWorld = entity.place == "World";
+        if (const auto* camera = Component(entity, "Camera"); inWorld && camera)
+        {
+            try
+            {
+                if (auto lens = decode(cameras_, camera->canonicalProperties, ReadCamera))
+                {
+                    lens->worldTransform = worldTransform;
+                    result.snapshot.gameCamera = *lens;
+                    ++primaryCount;
+                }
+            }
+            catch (const Json::exception&)
+            { result.diagnostics.push_back("Camera properties are malformed: " + entity.entityId); }
+        }
         if (const auto* mesh = Component(entity, "MeshRenderer"))
         {
             try
@@ -154,6 +199,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
                 });
                 EditorRenderEntitySnapshot renderEntity;
                 renderEntity.sceneEntityId = entity.entityId;
+                renderEntity.inWorld = inWorld;
                 renderEntity.worldTransform = worldTransform;
                 renderEntity.meshArtifactId = ids.mesh;
                 renderEntity.materialArtifactId = ids.material;
@@ -188,6 +234,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
                     const AffineTransform affine = local;
                     EditorRenderEntitySnapshot renderEntity;
                     renderEntity.sceneEntityId = entity.entityId;
+                    renderEntity.inWorld = inWorld;
                     renderEntity.worldTransform = worldTransform.CombineWith(affine);
                     renderEntity.meshArtifactId = tile->meshAssetId;
                     renderEntity.materialArtifactId = tile->materialAssetId;
@@ -212,14 +259,18 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
                 });
                 snapshot.direction = worldTransform.rotation.Rotate({0.0f, -1.0f, 0.0f});
                 result.snapshot.directionalLight = snapshot;
+                if (inWorld) result.snapshot.worldLight = snapshot;
             }
             catch (const Json::exception&)
             { result.diagnostics.push_back("DirectionalLight properties are malformed: " + entity.entityId); }
         }
     }
+    // Never guess which camera to use while the user is switching primaries.
+    if (primaryCount != 1) result.snapshot.gameCamera.reset();
     const auto unused = [](const auto& pair) { return !pair.second.used; };
     std::erase_if(meshes_, unused);
     std::erase_if(lights_, unused);
+    std::erase_if(cameras_, unused);
     std::erase_if(tilemaps_, unused);
     auto& rendered = result.snapshot.entities;
     previousMeshCount_ = rendered.size();
