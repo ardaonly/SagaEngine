@@ -708,6 +708,7 @@ bool EditorShell::CanCloseWorkspace()
 void EditorShell::RegisterDefaultPanels()
 {
     auto hierarchy = std::make_unique<HierarchyPanel>();
+    auto* hierarchyPanel = hierarchy.get();
     hierarchy->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
     hierarchy->SetUndoRedoStack(&m_host->GetUndoRedoStack());
     hierarchy->SetSelectionManager(&m_host->GetSelectionManager());
@@ -825,6 +826,21 @@ void EditorShell::RegisterDefaultPanels()
     // The bin beside a listed script takes it off the selected object.
     codeBoxPanel->SetOnRemoveScript([inspectorPanel](CSharpSourceDocument& script)
     { return inspectorPanel->RemoveScriptFromSelected(script); });
+    // An event's blocks let go on an object in Objects are copied to the
+    // script it runs first, or to a new one named after it.
+    codeBoxPanel->SetOnStackLetGo([this, hierarchyPanel, inspectorPanel, codeBoxPanel](
+        int x, int y, const std::string& event, const std::string& code) -> std::string
+    {
+        const auto target = hierarchyPanel->ObjectAt(x, y);
+        if (!target) return {};
+        CSharpSourceDocument* script = nullptr;
+        if (auto failure = inspectorPanel->ScriptForObject(*target, script); !failure.empty()) return failure;
+        if (auto failure = codeBoxPanel->CopyBlocksInto(*script, event, code); !failure.empty()) return failure;
+        std::string name = *target;
+        if (const auto* scene = m_host->GetDocumentWorkspace().ActiveScene())
+            if (const auto* entity = scene->FindEntity(*target)) name = entity->name;
+        return "Copied the blocks to " + name + ".";
+    });
     // The selected object's scripts are listed above its blocks.
     inspectorPanel->SetObjectScriptsHandler([this, codeBoxPanel](std::vector<CSharpSourceDocument*> scripts)
     {

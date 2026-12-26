@@ -94,6 +94,15 @@ public:
     /// What the bin beside a listed script does: takes it off the selected
     /// object. Returns why it could not, or empty. No handler, no bin.
     void SetOnRemoveScript(std::function<std::string(CSharpSourceDocument&)> remove);
+    /// What letting an event's blocks go outside the canvas does, at that
+    /// point of the screen: copies them to the object there. Gets the
+    /// event's method (OnUpdate) and the blocks' C#; returns what to tell
+    /// the creator, or empty when no object was there.
+    void SetOnStackLetGo(
+        std::function<std::string(int globalX, int globalY, const std::string& event, const std::string& code)> copy);
+    /// Adds the blocks' C# at the end of the event in the script's behavior,
+    /// adding the event when it has none. Empty on success, otherwise why not.
+    std::string CopyBlocksInto(CSharpSourceDocument& script, const std::string& event, const std::string& code);
     /// Whether a chosen turn, distance or time in the blocks opens its panel.
     void SetBlockValuePanel(bool shown);
     /// The open scene is 2D: a turn is drawn as on the screen, not from above.

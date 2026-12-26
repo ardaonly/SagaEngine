@@ -2028,6 +2028,40 @@ void CodeBoxPanel::SetOnNewScript(std::function<std::string()> newScript)
 {
     impl_->blockCanvas->SetNewScriptHandler(std::move(newScript));
 }
+void CodeBoxPanel::SetOnStackLetGo(
+    std::function<std::string(int, int, const std::string&, const std::string&)> copy)
+{
+    if (!copy)
+    {
+        impl_->blockCanvas->SetStackLetGoOutside({});
+        return;
+    }
+    impl_->blockCanvas->SetStackLetGoOutside(
+        [copy = std::move(copy)](QPoint global, const std::string& event, const std::string& code)
+        { return copy(global.x(), global.y(), event, code); });
+}
+
+std::string CodeBoxPanel::CopyBlocksInto(CSharpSourceDocument& script, const std::string& event,
+                                         const std::string& code)
+{
+    if (!impl_->blocksController) return "Open a C# behavior first.";
+    // The behavior class: one derived from SagaBehavior, else the first class.
+    static const std::regex behavior(R"re(\bclass\s+(\w+)\s*:\s*SagaBehavior\b)re");
+    static const std::regex anyClass(R"re(\bclass\s+(\w+)\s*:)re");
+    const auto text = script.Text();
+    std::smatch found;
+    if (!std::regex_search(text, found, behavior) && !std::regex_search(text, found, anyClass))
+        return "That object's script has no behavior to copy blocks into.";
+    const auto type = found[1].str();
+    const BehaviorBlockOperation paste{.kind = "paste", .parentId = type + "/" + event, .value = code};
+    auto failure = impl_->blocksController->Apply(script, paste);
+    if (failure.empty()) return {};
+    // Its behavior has no such event yet: add it, then the blocks.
+    if (!impl_->blocksController->Apply(script, {.kind = "addEvent", .typeName = type, .event = event}).empty())
+        return failure;
+    return impl_->blocksController->Apply(script, paste);
+}
+
 void CodeBoxPanel::SetOnRemoveScript(std::function<std::string(CSharpSourceDocument&)> remove)
 {
     impl_->removeScript = std::move(remove);

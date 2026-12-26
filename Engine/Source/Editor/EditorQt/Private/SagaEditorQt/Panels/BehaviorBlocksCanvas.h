@@ -144,6 +144,12 @@ public:
     /// Game numbers the game already has, such as those its Game object
     /// starts; each behavior's list shows them beside the ones it uses.
     void SetGameNumbers(std::vector<std::string> names);
+    /// An event's stack let go outside the canvas, such as on an object in
+    /// Objects: gets where on the screen, the event's method (OnUpdate) and
+    /// its blocks' C#, and copies them there. Returns what to tell the
+    /// creator; empty when nothing took the stack. The stack stays put.
+    void SetStackLetGoOutside(
+        std::function<std::string(QPoint global, const std::string& event, const std::string& code)> copy);
     /// Whether a chosen measure in the side list opens its value panel.
     void SetValuePanelEnabled(bool enabled);
     /// A 2D scene: the angle dial is drawn as on the screen, not from above.
@@ -236,6 +242,7 @@ private:
     std::function<std::string(std::size_t)> removeObjectScript_;
     std::function<std::string(const std::string&)> makeGameNumber_;
     std::vector<std::string> gameNumbers_;
+    std::function<std::string(QPoint, const std::string&, const std::string&)> stackLetGoOutside_;
     void BuildObjectScripts();
     QWidget* paletteColumn_ = nullptr;
     QWidget* categoryList_ = nullptr;

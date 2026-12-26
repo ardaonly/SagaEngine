@@ -3219,6 +3219,12 @@ void BehaviorBlocksCanvas::SetGameNumberMaker(std::function<std::string(const st
     makeGameNumber_ = std::move(make);
 }
 
+void BehaviorBlocksCanvas::SetStackLetGoOutside(
+    std::function<std::string(QPoint, const std::string&, const std::string&)> copy)
+{
+    stackLetGoOutside_ = std::move(copy);
+}
+
 void BehaviorBlocksCanvas::SetGameNumbers(std::vector<std::string> names)
 {
     if (names == gameNumbers_) return;
@@ -3661,17 +3667,35 @@ QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
     AddTokens(row, hat, {{ShowsCode() || event.kind == "function" ? "fn" : "w", hatText, -1}}, event.id, {}, kEvents, true, false);
     hat->clicked = [this, id = event.id] { Select(id); };
     hat->hovered = [this, hat](bool entered) { Hover(hat, entered); };
-    // Dragging the hat moves the whole stack, as in Scratch.
+    // Dragging the hat moves the whole stack. Let go on an object outside
+    // the canvas, it copies the stack there and goes back where it was.
+    auto start = std::make_shared<std::optional<QPoint>>();
+    std::string code;
+    for (const auto& block : event.blocks)
+        code += (code.empty() ? "" : "\n") + (block.text.empty() ? block.code : block.text);
     hat->EnableMoving(
-        [section](QPoint delta)
+        [section, start](QPoint delta)
         {
+            if (!*start) *start = section->pos();
             const QPoint place(std::max(0, section->x() + delta.x()), std::max(0, section->y() + delta.y()));
             section->setProperty(kFreePosition, place);
             section->move(place);
             section->raise();
         },
-        [this, section, id = event.id]
+        [this, section, start, id = event.id, method = event.event, code]
         {
+            const auto from = std::exchange(*start, std::nullopt);
+            const auto global = QCursor::pos();
+            if (stackLetGoOutside_ && from && !method.empty() && !code.empty() &&
+                !QRect(mapToGlobal(QPoint(0, 0)), size()).contains(global))
+            {
+                section->setProperty(kFreePosition, *from);
+                section->move(*from);
+                eventsLayout_->invalidate();
+                const auto told = stackLetGoOutside_(global, method, code);
+                if (!told.empty()) SetStatus(QString::fromStdString(told));
+                return;
+            }
             positions_[id] = QPoint(static_cast<int>(std::lround(section->x() / zoom_)),
                 static_cast<int>(std::lround(section->y() / zoom_)));
             section->setProperty(kFreePosition, section->pos());

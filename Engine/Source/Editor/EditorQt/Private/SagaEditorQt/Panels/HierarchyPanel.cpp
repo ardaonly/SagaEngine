@@ -1576,6 +1576,30 @@ void HierarchyPanel::SetKindGroups(bool groups)
 
 bool HierarchyPanel::KindGroups() const noexcept { return m_impl->kindGroups; }
 
+std::optional<std::string> HierarchyPanel::ObjectAt(int globalX, int globalY) const
+{
+    const QPoint global(globalX, globalY);
+    const auto idOf = [](const QVariant& value) -> std::optional<std::string>
+    {
+        const auto id = value.toString().toStdString();
+        return id.empty() ? std::nullopt : std::optional<std::string>(id);
+    };
+    if (m_impl->cards && m_impl->cards->isVisible())
+    {
+        const auto at = m_impl->cards->viewport()->mapFromGlobal(global);
+        if (m_impl->cards->viewport()->rect().contains(at))
+            if (auto* item = m_impl->cards->itemAt(at)) return idOf(item->data(Qt::UserRole + 1));
+    }
+    if (m_impl->tree && m_impl->tree->isVisible())
+    {
+        const auto at = m_impl->tree->viewport()->mapFromGlobal(global);
+        if (m_impl->tree->viewport()->rect().contains(at))
+            if (auto* item = m_impl->tree->itemAt(at))
+                if (!item->data(0, kGroupRole).isValid()) return idOf(item->data(0, Qt::UserRole + 1));
+    }
+    return std::nullopt;
+}
+
 void HierarchyPanel::SetSearchText(const std::string& text)
 {
     m_impl->searchBox->setText(QString::fromStdString(text));

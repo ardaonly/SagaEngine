@@ -108,6 +108,9 @@ public:
     /// Takes a script off the selected object in one undo step. The C#
     /// file stays in the project. Empty on success, otherwise why it could not.
     std::string RemoveScriptFromSelected(const CSharpSourceDocument& script);
+    /// The script the object runs first, made and added when it runs none.
+    /// Empty on success, otherwise why not; the script is not opened.
+    std::string ScriptForObject(const std::string& entityId, CSharpSourceDocument*& script);
     /// Told the scripts the selected object runs, in its order, whenever
     /// the selection or the object changes; empty when nothing is selected.
     void SetObjectScriptsHandler(std::function<void(std::vector<CSharpSourceDocument*>)> handler);

@@ -1676,13 +1676,14 @@ struct InspectorPanel::Impl
     /// Makes (or reuses) the C# file for the typed name, attaches it to the
     /// selected entity and shows it in the Code box. Empty on success,
     /// otherwise why it could not.
-    std::string AddBehavior(std::string_view typed)
+    std::string AddBehavior(std::string_view typed, std::string entityId = {}, bool open = true,
+                            CSharpSourceDocument** made = nullptr)
     {
-        if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty())
-            return "Select an object in an open scene first.";
         // Making the script changes the project, and the panels refresh
         // while it happens: hold on to the object the user picked.
-        const std::string entityId = selectedEntityId;
+        if (entityId.empty()) entityId = selectedEntityId;
+        if (!workspace || !workspace->ActiveScene() || !journal || entityId.empty())
+            return "Select an object in an open scene first.";
         const auto plan = PlanNewBehavior(typed, entityId);
         if (plan.className.empty()) return "The name needs at least one letter.";
         const auto* entity = workspace->ActiveScene()->FindEntity(entityId);
@@ -1705,8 +1706,43 @@ struct InspectorPanel::Impl
             return "Could not add " + plan.className + " to this object. " +
                 (scene->Diagnostics().empty() ? std::string("The scene refused it.")
                                               : scene->Diagnostics().front().message);
-        if (openScript) openScript(*script);
+        if (made) *made = script;
+        if (open && openScript) openScript(*script);
         return {};
+    }
+
+    /// The script an object runs first; one named after it is made and
+    /// added when it runs none, as "+ New script" would. Nothing is opened.
+    std::string ScriptFor(const std::string& entityId, CSharpSourceDocument*& out)
+    {
+        out = nullptr;
+        if (!workspace || !workspace->ActiveScene() || !journal) return "Open a scene first.";
+        const auto* entity = workspace->ActiveScene()->FindEntity(entityId);
+        if (!entity) return "That object is not in the open scene.";
+        for (const auto& component : entity->components)
+            if (component.type == "BehaviorAttachment")
+                if (auto* script = FindBehaviorScript(ParseComponent(component)
+                        .value(QStringLiteral("behaviorModuleId")).toString().toStdString()))
+                {
+                    out = script;
+                    return {};
+                }
+        const std::string base = (BehaviorClassNameFromText(entity->name).empty() ? std::string("My")
+                                                                                 : entity->name) + " Script";
+        for (int number = 1; number < 1000; ++number)
+        {
+            const auto name = number == 1 ? base : base + " " + std::to_string(number);
+            const auto plan = PlanNewBehavior(name, entityId);
+            if (plan.className.empty()) return "The object's name needs at least one letter.";
+            const bool taken = std::any_of(workspace->Scripts().begin(), workspace->Scripts().end(),
+                [&](const auto& script)
+                {
+                    return script->Snapshot().canonicalSourcePath.filename().string() == plan.fileName ||
+                        script->Snapshot().canonicalSourcePath.stem().string() == plan.className;
+                });
+            if (!taken) return AddBehavior(name, entityId, false, &out);
+        }
+        return "That object has too many scripts already.";
     }
 
     /// A new script for the selected object, named after it: the first of
@@ -2161,6 +2197,11 @@ std::string InspectorPanel::RemoveScriptFromSelected(const CSharpSourceDocument&
 std::string InspectorPanel::AddNewScript()
 {
     return m_impl->AddNewScript();
+}
+
+std::string InspectorPanel::ScriptForObject(const std::string& entityId, CSharpSourceDocument*& script)
+{
+    return m_impl->ScriptFor(entityId, script);
 }
 
 void InspectorPanel::SetObjectScriptsHandler(std::function<void(std::vector<CSharpSourceDocument*>)> handler)

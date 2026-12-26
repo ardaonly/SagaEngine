@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -87,6 +88,9 @@ public:
     void SetNetworkCostVisibility(NetworkCostVisibility visibility);
     /// Shows a measurement now; playing says whether it is from a running game.
     void ShowNetworkCost(const NetworkCostView& view, bool playing);
+    /// The object whose row or card is under a point of the screen, such as
+    /// where blocks were let go; nothing when no object is there.
+    [[nodiscard]] std::optional<std::string> ObjectAt(int globalX, int globalY) const;
 
 private:
     struct Impl;                    ///< Qt widgets live here — header stays clean.

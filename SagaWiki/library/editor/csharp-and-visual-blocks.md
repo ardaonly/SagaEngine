@@ -45,6 +45,11 @@ never get in each other's way. Above the blocks, `SCRIPTS` lists every script
 the selected object runs, the open one marked; clicking another opens it.
 The bin beside a script takes it off the object in one undo step; its C#
 file stays in `Scripts/`, so it can be added to this or another object again.
+To give another object the same blocks, drag an event's top block out of the
+canvas and let go on that object in Objects. Its blocks are added at the end
+of the same event in the first script that object runs, the event too when
+it has none; an object with no script gets a new one named after it. The
+stack you dragged stays where it was.
 
 Inspector > Add Component > New Behavior... asks for a name, turns it into a
 class name (`door opener` becomes `DoorOpener`; accented letters lose their

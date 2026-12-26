@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QCursor>
 #include <QCoreApplication>
 #include <QDoubleSpinBox>
 #include <QFocusEvent>
@@ -1437,4 +1438,50 @@ TEST(BehaviorBlocksCanvasTests, AVariableForEveryPlayerIsAGameNumberEveryBehavio
     QCoreApplication::processEvents();
     ASSERT_EQ(made.size(), 1u);
     EXPECT_EQ(made.front(), "laps");
+}
+
+TEST(BehaviorBlocksCanvasTests, AStackLetGoOutsideTheCanvasIsCopiedAndStaysPut)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.resize(900, 600);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.show();
+    QCoreApplication::processEvents();
+    std::vector<std::pair<std::string, std::string>> copied;
+    canvas.SetStackLetGoOutside([&copied](QPoint, const std::string& event, const std::string& code)
+    {
+        copied.emplace_back(event, code);
+        return std::string("Copied the blocks to Coin.");
+    });
+    auto hats = Frames(canvas, "SagaBlockHat");
+    ASSERT_EQ(hats.size(), 1u);
+    auto* hat = hats.front();
+    auto* section = hat->parentWidget();
+    const auto before = section->pos();
+    const auto drag = [&](QPoint to)
+    {
+        const QPointF start(10, 10);
+        const auto global = hat->mapToGlobal(start);
+        QMouseEvent press(QEvent::MouseButtonPress, start, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(hat, &press);
+        const QPointF local = hat->mapFromGlobal(QPointF(to));
+        QMouseEvent move(QEvent::MouseMove, local, QPointF(to), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(hat, &move);
+        QCursor::setPos(to);
+        QMouseEvent release(QEvent::MouseButtonRelease, local, QPointF(to), Qt::LeftButton, Qt::NoButton,
+            Qt::NoModifier);
+        QCoreApplication::sendEvent(hat, &release);
+        QCoreApplication::processEvents();
+    };
+
+    drag(canvas.mapToGlobal(QPoint(canvas.width() + 300, 40)));
+    ASSERT_EQ(copied.size(), 1u) << "let go outside the canvas, the stack is offered for copying";
+    EXPECT_EQ(copied.front().first, "OnUpdate");
+    EXPECT_NE(copied.front().second.find("Self.Rotate(0, 90 * deltaTime, 0);"), std::string::npos);
+    EXPECT_EQ(section->pos(), before) << "the stack goes back where it was";
+
+    drag(canvas.mapToGlobal(QPoint(300, 300)));
+    EXPECT_EQ(copied.size(), 1u) << "moved within the canvas, it only moves";
+    EXPECT_NE(section->pos(), before);
 }
