@@ -412,6 +412,10 @@ struct KitPanel::Impl
     QToolButton* save = nullptr;
     QToolButton* importPart = nullptr;
     std::string lastChosenPart; ///< The last part chosen in the Library or My Kit.
+    /// Lives exactly as long as this Impl, so calls queued for it and its
+    /// shortcuts stop with it, though the Kit's widget may outlive it.
+    std::unique_ptr<QObject> lifetime = std::make_unique<QObject>();
+    bool repopulateQueued = false;
     QPointer<QWidget> quickInsertOver; ///< What the quick insert opens over: the scene view.
     QToolButton* undoDelete = nullptr;
     std::filesystem::path deleted; ///< The part last deleted, in My Kit's bin.
@@ -707,7 +711,7 @@ struct KitPanel::Impl
         // "/" anywhere in the editor but a text box opens the quick insert.
         auto* slash = new QShortcut(QKeySequence(QStringLiteral("/")), widget);
         slash->setContext(Qt::ApplicationShortcut);
-        QObject::connect(slash, &QShortcut::activated, widget, [this] { OpenQuickInsert(quickInsertOver); });
+        QObject::connect(slash, &QShortcut::activated, lifetime.get(), [this] { OpenQuickInsert(quickInsertOver); });
 
 
         QObject::connect(search, &QLineEdit::textChanged, [this] { Populate(); });
@@ -744,7 +748,13 @@ struct KitPanel::Impl
         BindThemedIcon(cards, [this](const QIcon&) { Populate(); }, EditorIcon::Part);
     }
 
-    ~Impl() { Detach(); }
+    ~Impl()
+    {
+        // Nothing queued for this Impl runs once it is gone.
+        lifetime.reset();
+        if (quickInsert) quickInsert->close();
+        Detach();
+    }
 
     // ─── Asset preview ───────────────────────────────────────────────────────
 
@@ -1263,8 +1273,15 @@ struct KitPanel::Impl
     {
         history.Use(key);
         // Suggestions and the project's uses follow what was just added.
-        if (Current() == kLibraryTab || Current() == kProjectTab)
-            QMetaObject::invokeMethod(widget, [this] { Populate(); }, Qt::QueuedConnection);
+        if ((Current() == kLibraryTab || Current() == kProjectTab) && !repopulateQueued)
+        {
+            repopulateQueued = true;
+            QMetaObject::invokeMethod(lifetime.get(), [this]
+            {
+                repopulateQueued = false;
+                Populate();
+            }, Qt::QueuedConnection);
+        }
         // A copy of a My Kit part is remembered, so it can be updated with it.
         if (const auto* part = FindPart(key); part && !entityId.empty() && workspace && workspace->ActiveScene())
             RecordKitUse(ProjectRoot(), workspace->ActiveScene()->SceneId(), entityId, *part);
