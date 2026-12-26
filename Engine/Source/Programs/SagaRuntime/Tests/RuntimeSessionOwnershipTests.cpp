@@ -1885,3 +1885,50 @@ TEST(RuntimeFrameLoopTests, RejectsMissingEnvelopeBeforeStartingSubsystems)
 }
 
 } // namespace
+
+TEST(RuntimeScriptSessionTests, StoredObjectsWaitOutOfPlayAndTheirCopiesPlay)
+{
+    using Place = Play::RuntimeScenePlace;
+    Play::RuntimeSceneArtifact scene;
+    scene.schemaVersion = 3;
+    Play::RuntimeSceneEntity start{.entityId = "start", .name = "Start", .kind = "PlayerStart"};
+    start.transform.position = {5.0, 0.5, 2.0};
+    scene.entities.push_back(start);
+    scene.entities.push_back({.entityId = "crate", .name = "Crate", .kind = "Part",
+                              .place = Place::ServerStorage});
+    scene.entities.push_back({.entityId = "lid", .name = "Lid", .kind = "Part",
+                              .place = Place::ServerStorage, .parentEntityId = "crate"});
+    scene.entities.push_back({.entityId = "hero", .name = "Hero", .kind = "Character",
+                              .place = Place::PlayerTemplate});
+
+    // A server or a player: the template waits for players to join.
+    RuntimeWorld shared(scene, false);
+    EXPECT_TRUE(shared.IsActive(0));
+    EXPECT_FALSE(shared.IsActive(1));
+    EXPECT_FALSE(shared.IsVisible(1));
+    EXPECT_FALSE(shared.IsActive(2));  // inside the stored crate
+    EXPECT_FALSE(shared.IsActive(3));
+    EXPECT_EQ(shared.Definitions()[1].place, Place::ServerStorage);
+    EXPECT_EQ(shared.Definitions()[3].place, Place::PlayerTemplate);
+
+    // A copy of the crate is in play, lid and all, and lives in the world.
+    const auto copy = shared.Script().CloneEntity(shared.Handle("crate"));
+    ASSERT_TRUE(copy.Succeeded());
+    ASSERT_EQ(shared.EntityCount(), 6U);
+    EXPECT_TRUE(shared.IsActive(4));
+    EXPECT_TRUE(shared.IsVisible(4));
+    EXPECT_TRUE(shared.IsActive(5));
+    EXPECT_EQ(shared.Definitions()[4].place, Place::World);
+    EXPECT_EQ(shared.Definitions()[5].place, Place::World);
+    EXPECT_FALSE(shared.IsActive(1));  // the original stays stored
+
+    // Offline, the template is the one player's character, at the start.
+    RuntimeWorld single(scene, true);
+    EXPECT_TRUE(single.IsActive(3));
+    EXPECT_EQ(single.Definitions()[3].place, Place::World);
+    const auto at = single.Script().GetPosition(single.Handle("hero"));
+    ASSERT_TRUE(at.Succeeded());
+    EXPECT_FLOAT_EQ(at.position.x, 5.0F);
+    EXPECT_FLOAT_EQ(at.position.z, 2.0F);
+    EXPECT_FALSE(single.IsActive(1));  // storage stays stored
+}

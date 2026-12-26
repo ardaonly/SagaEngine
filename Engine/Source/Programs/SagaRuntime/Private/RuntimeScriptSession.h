@@ -29,6 +29,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace SagaEngine::Scripting { class CSharpBehaviorBackend; }
@@ -58,6 +59,19 @@ struct RuntimeEntityDefinition
     double farClip = 1000.0;
     /// Above zero for an orthographic (2D) camera: half the height it shows.
     double orthographicSize = 0.0;
+    /// What the object is (empty before scene schema 3).
+    std::string kind;
+    /// Where it lives. Only World objects start their behaviors; a copy of a
+    /// stored object lives in the world.
+    SagaRuntime::Play::RuntimeScenePlace place = SagaRuntime::Play::RuntimeScenePlace::World;
+};
+
+/// A copy made of a stored object: the object copied and the copy's
+/// entities, its top first, in the order they were made.
+struct RuntimeStoredCopy
+{
+    SagaEngine::Scripting::ScriptEntityHandle source;
+    std::vector<SagaEngine::Scripting::ScriptEntityHandle> entities;
 };
 
 /// The world a Play session runs: one Simulation::WorldState holding every
@@ -71,7 +85,12 @@ struct RuntimeEntityDefinition
 class RuntimeWorld
 {
 public:
-    explicit RuntimeWorld(const SagaRuntime::Play::RuntimeSceneArtifact& scene);
+    /// Objects in server storage and in the player template start out of
+    /// play: inactive and hidden. `singlePlayer` (an offline game) puts the
+    /// player template in play at once, at the first player start, as the
+    /// one player's character.
+    explicit RuntimeWorld(const SagaRuntime::Play::RuntimeSceneArtifact& scene,
+                          bool singlePlayer = true);
     RuntimeWorld(const RuntimeWorld&) = delete;
     RuntimeWorld& operator=(const RuntimeWorld&) = delete;
 
@@ -82,6 +101,22 @@ public:
     { return script_; }
     [[nodiscard]] const SagaEngine::Simulation::WorldState& State() const noexcept
     { return state_; }
+
+    /// A 2D scene: bodies move on the X/Y plane and turn only around Z.
+    [[nodiscard]] bool TwoDimensional() const noexcept { return twoDimensional_; }
+
+    // ── Stored objects in a multiplayer game ───────────────────────────
+
+    /// Copies made of stored objects since the last call, by scripts or for
+    /// players. The server shares them with every player.
+    [[nodiscard]] std::vector<RuntimeStoredCopy> TakeStoredCopies()
+    { return std::exchange(storedCopies_, {}); }
+    /// Copies the player template for a player who joined, standing at the
+    /// next player start in turn. Returns the tops of the copies, for the
+    /// player to own. Nothing for a scene without a player template.
+    std::vector<SagaEngine::Scripting::ScriptEntityHandle> AddPlayer(std::uint32_t player);
+    /// Removes the copies made for a player who left.
+    void RemovePlayer(std::uint32_t player);
 
     /// Entities ever added, destroyed ones included.
     [[nodiscard]] std::size_t EntityCount() const noexcept { return definitions_.size(); }
@@ -120,6 +155,12 @@ private:
     SagaEngine::Simulation::WorldState state_;
     SagaEngine::Scripting::WorldStateScriptWorld script_{state_};
     std::vector<RuntimeEntityDefinition> definitions_;
+    bool twoDimensional_ = false;
+    std::vector<std::size_t> templateTops_;  ///< Player template objects with no parent.
+    std::vector<std::size_t> playerStarts_;  ///< Player starts in the world.
+    std::size_t nextStart_ = 0;
+    std::map<std::uint32_t, std::vector<SagaEngine::Scripting::ScriptEntityHandle>> playerCopies_;
+    std::vector<RuntimeStoredCopy> storedCopies_;
     mutable std::unique_ptr<SagaEngine::Core::JobSystem> transformJobs_;
     mutable std::vector<SagaEngine::ECS::EntityHandle> entityOrder_;
 };

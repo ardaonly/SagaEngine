@@ -37,11 +37,12 @@ namespace
             entity.scriptBehaviors, entity.actionBindings, entity.triggerParticipant,
             entity.triggerVolume, entity.eventBindings, entity.rigidBody, entity.collider,
             entity.primaryCamera, entity.verticalFovDegrees, entity.nearClip, entity.farClip,
-            entity.orthographicSize};
+            entity.orthographicSize, entity.kind, entity.place};
 }
 } // namespace
 
-RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene)
+RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene, const bool singlePlayer)
+    : twoDimensional_(scene.twoDimensional)
 {
     namespace ECS = SagaEngine::ECS;
     const auto f = [](const double value) { return static_cast<float>(value); };
@@ -72,6 +73,41 @@ RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene)
     for (std::size_t index = 0; index < definitions_.size(); ++index)
         if (const auto& parent = scene.entities[index].parentEntityId)
             (void)script_.SetParent(HandleAt(index), script_.Find(*parent));
+    // Stored objects wait out of play. Their children follow them: a
+    // child is only active and visible when its ancestors are.
+    using Place = Play::RuntimeScenePlace;
+    const Play::RuntimeSceneEntity* start = nullptr;
+    for (const auto& entity : scene.entities)
+        if (entity.kind == "PlayerStart" && entity.place == Place::World)
+        {
+            start = &entity;
+            break;
+        }
+    for (std::size_t index = 0; index < definitions_.size(); ++index)
+    {
+        const auto& entity = scene.entities[index];
+        if (entity.kind == "PlayerStart" && entity.place == Place::World) playerStarts_.push_back(index);
+        if (entity.place == Place::PlayerTemplate && !singlePlayer && !entity.parentEntityId)
+            templateTops_.push_back(index);
+        if (entity.place == Place::World) continue;
+        if (entity.place == Place::PlayerTemplate && singlePlayer)
+        {
+            // The one player's character: the template itself, so it keeps
+            // its ids, standing where the first player start is.
+            definitions_[index].place = Place::World;
+            if (!entity.parentEntityId && start)
+            {
+                auto transform = ToTransform(entity.transform);
+                const auto at = ToTransform(start->transform);
+                transform.position = at.position;
+                transform.rotation = at.rotation;
+                (void)script_.Set(HandleAt(index), ECS::TransformComponent{transform, {}});
+            }
+            continue;
+        }
+        if (!entity.parentEntityId)
+            (void)script_.Set(HandleAt(index), ECS::EntityStateComponent{false, false});
+    }
     // Entities scripts create get a bare definition: an id and a name.
     script_.SetEntityCreatedListener([this](const Scripting::ScriptEntityHandle handle)
     {
@@ -87,13 +123,66 @@ RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene)
         [this](const Scripting::ScriptEntityHandle original, const Scripting::ScriptEntityHandle copy)
     {
         auto definition = definitions_[original.value - 1];
+        if (definition.place != Play::RuntimeScenePlace::World)
+        {
+            // One record per copy made: its top, then the children under it.
+            const auto parent = script_.Parent(copy);
+            auto* last = storedCopies_.empty() ? nullptr : &storedCopies_.back();
+            if (last && parent.IsValid() &&
+                std::any_of(last->entities.begin(), last->entities.end(),
+                    [&](const auto made) { return made.value == parent.value; }))
+                last->entities.push_back(copy);
+            else
+                storedCopies_.push_back({original, {copy}});
+        }
         definition.entityId = std::string(script_.StableId(copy));
         definition.name = std::string(script_.Name(copy));
         definition.actionBindings.clear();
         definition.eventBindings.clear();
         definition.primaryCamera = false;
+        // A copy of a stored object is in play: it lives in the world, and
+        // the top of the copy turns on, since the original waited switched off.
+        if (definition.place != Play::RuntimeScenePlace::World)
+        {
+            definition.place = Play::RuntimeScenePlace::World;
+            if (!script_.Parent(copy).IsValid())
+                (void)script_.Set(copy, ECS::EntityStateComponent{true, true});
+        }
         definitions_.push_back(std::move(definition));
     });
+}
+
+std::vector<Scripting::ScriptEntityHandle> RuntimeWorld::AddPlayer(const std::uint32_t player)
+{
+    std::vector<Scripting::ScriptEntityHandle> tops;
+    for (const auto index : templateTops_)
+    {
+        const auto made = script_.CloneEntity(HandleAt(index));
+        if (!made.succeeded) continue;
+        // Players take the starts in turn; with none, the template's own spot.
+        if (!playerStarts_.empty())
+        {
+            const auto start = HandleAt(playerStarts_[nextStart_ % playerStarts_.size()]);
+            if (const auto at = script_.GetPosition(start); at.Succeeded())
+                (void)script_.SetPosition(made.entity, at.position);
+            if (const auto turn = script_.GetRotation(start); turn.Succeeded())
+                (void)script_.SetRotation(made.entity, turn.rotation);
+        }
+        tops.push_back(made.entity);
+    }
+    if (!tops.empty()) ++nextStart_;
+    auto& mine = playerCopies_[player];
+    mine.insert(mine.end(), tops.begin(), tops.end());
+    return tops;
+}
+
+void RuntimeWorld::RemovePlayer(const std::uint32_t player)
+{
+    const auto found = playerCopies_.find(player);
+    if (found == playerCopies_.end()) return;
+    for (const auto top : found->second)
+        if (!script_.IsDestroyed(top)) (void)script_.DestroyEntity(top);
+    playerCopies_.erase(found);
 }
 
 std::optional<std::size_t> RuntimeWorld::IndexOf(
@@ -683,6 +772,8 @@ std::optional<RuntimePlayError> RuntimeScriptSession::StartEntity(const std::siz
     if (world.IsDestroyed(index)) return std::nullopt;
     // Copied: starting the behavior may add entities and move the definitions.
     const auto entity = world.Definitions()[index];
+    // A stored object's behaviors run on its copies, not on the original.
+    if (entity.place != Play::RuntimeScenePlace::World) return std::nullopt;
     // Each behavior on the entity is its own instance, started in scene order.
     for (const auto& behavior : entity.scriptBehaviors)
         if (behavior.enabled)

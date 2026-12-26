@@ -19,6 +19,7 @@
 #include <memory>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace SagaRuntimeApp
 {
@@ -167,7 +168,9 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     RuntimeScriptContracts contracts;
     if (auto error = contracts.Read(envelope, artifacts)) return fail(*error);
 
-    auto world = std::make_unique<RuntimeWorld>(artifacts.scene);
+    // Offline, the player template is the one player's character at once.
+    const bool singlePlayer = netOptions.role == RuntimeNetRole::Offline;
+    auto world = std::make_unique<RuntimeWorld>(artifacts.scene, singlePlayer);
     RuntimeStateStore stateStore(contracts.stateWrites);
     RuntimeScriptInputPort inputPort(std::move(contracts.inputReads), std::move(contracts.inputContexts));
     const auto profile = headless || smokeInteractions ? std::filesystem::path{}
@@ -213,7 +216,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         artifacts.scene = artifacts.scenes[index].artifact;
         controlPort.SetCurrentScene(artifacts.scene.artifactId);
         stateStore.BeginScene();
-        world = std::make_unique<RuntimeWorld>(artifacts.scene);
+        world = std::make_unique<RuntimeWorld>(artifacts.scene, singlePlayer);
         net.BeginScene(world->Script(), world->EntityCount(), artifacts.scene.artifactId);
     };
     const auto unknownScene = [&]
@@ -239,6 +242,23 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         return std::nullopt;
+    };
+    // Server: each player who joins gets a copy of the player template to
+    // move, and every copy of a stored object goes to the players. A
+    // player makes the same copies when the server's word arrives.
+    const auto shareCopies = [&]
+    {
+        std::vector<std::pair<std::uint32_t, std::vector<SagaEngine::Scripting::ScriptEntityHandle>>> owners;
+        if (net.IsServer())
+            for (const auto& arrival : net.TakeArrivals())
+            {
+                if (arrival.joined) owners.emplace_back(arrival.player.id, world->AddPlayer(arrival.player.id));
+                else world->RemovePlayer(arrival.player.id);
+            }
+        for (const auto& copy : world->TakeStoredCopies())
+            if (net.IsServer()) (void)net.ShareCopy(copy.source, copy.entities);
+        for (const auto& [player, tops] : owners)
+            for (const auto top : tops) (void)net.SetOwner(top, player);
     };
     if (auto error = joinWorld()) return fail(*error);
     if (!net.Ready())
@@ -315,9 +335,16 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
             RuntimeGameplaySession gameplay(*world, inputPort, triggers,
                 [&](double fixedDelta)
                 {
-                    if (net.Role() == RuntimeNetRole::Offline) return scripts.Update(fixedDelta);
+                    if (net.Role() == RuntimeNetRole::Offline)
+                    {
+                        const bool updated = scripts.Update(fixedDelta);
+                        (void)world->TakeStoredCopies();
+                        return updated;
+                    }
                     net.BeginFrame(netNow());
+                    shareCopies();
                     const bool updated = scripts.Update(fixedDelta);
+                    shareCopies();
                     net.EndFrame(netNow(), fixedDelta);
                     // The server went away: end this player's game the way a script would.
                     if (net.Ended() && !controlPort.Requested()) (void)controlPort.RequestExit({});

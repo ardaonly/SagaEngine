@@ -9,6 +9,7 @@
 ///   4 Owner    server -> player, reliable: who moves an entity.
 ///   5 Moves    player -> server, unreliable: where its character went.
 ///   6 Scene    server -> player, reliable: the game moved to another scene.
+///   7 Copy     server -> player, reliable: the server copied a stored object.
 /// Game messages use channel kGameChannelBase + the game's channel.
 ///
 /// Reliable messages to one player arrive in order whatever their channel,
@@ -45,6 +46,7 @@ constexpr std::uint16_t kStateChannel = 3;
 constexpr std::uint16_t kOwnerChannel = 4;
 constexpr std::uint16_t kMovesChannel = 5;
 constexpr std::uint16_t kSceneChannel = 6;
+constexpr std::uint16_t kCopyChannel = 7;
 constexpr std::uint16_t kGameChannelBase = 64;
 
 constexpr std::size_t kMessageBudget = 1100;
@@ -189,6 +191,7 @@ RuntimeNetSession::RuntimeNetSession(RuntimeNetOptions options, Scripting::ISaga
     : options_(std::move(options))
     , world_(&world)
     , entityCount_(std::min(sceneEntityCount, kMaxEntities))
+    , sceneCount_(entityCount_)
     , state_(state)
     , gameIdentity_(std::move(gameIdentity))
     , owners_(entityCount_, 0)
@@ -316,8 +319,11 @@ bool RuntimeNetSession::Ready() const noexcept
 
 std::optional<std::size_t> RuntimeNetSession::IndexOf(Scripting::ScriptEntityHandle entity) const noexcept
 {
-    if (!entity.IsValid() || entity.value > entityCount_) return std::nullopt;
-    return static_cast<std::size_t>(entity.value - 1);
+    if (!entity.IsValid()) return std::nullopt;
+    if (entity.value <= sceneCount_) return static_cast<std::size_t>(entity.value - 1);
+    const auto copy = copyIndex_.find(entity.value);
+    if (copy == copyIndex_.end()) return std::nullopt;
+    return copy->second;
 }
 
 bool RuntimeNetSession::RunsBehaviorsOn(Scripting::ScriptEntityHandle entity) const
@@ -346,6 +352,69 @@ NetPeerId RuntimeNetSession::OwnerOf(Scripting::ScriptEntityHandle entity) const
 std::vector<RuntimeNetPlayerEvent> RuntimeNetSession::TakePlayerEvents()
 {
     return std::exchange(playerEvents_, {});
+}
+
+std::vector<RuntimeNetPlayerEvent> RuntimeNetSession::TakeArrivals()
+{
+    return std::exchange(arrivals_, {});
+}
+
+// ─── Copies of stored objects ───────────────────────────────────────────────
+
+void RuntimeNetSession::TrackCopy(std::span<const Scripting::ScriptEntityHandle> handles)
+{
+    for (const auto handle : handles)
+    {
+        if (handle.IsValid()) copyIndex_[handle.value] = entityCount_;
+        copies_.push_back(handle);
+        ++entityCount_;
+    }
+    owners_.resize(entityCount_, 0);
+    owned_.resize(entityCount_);
+    glides_.resize(entityCount_);
+    for (auto& peer : peers_) peer.sent.resize(entityCount_);
+}
+
+bool RuntimeNetSession::ShareCopy(Scripting::ScriptEntityHandle source,
+                                  std::span<const Scripting::ScriptEntityHandle> copy)
+{
+    if (!IsServer() || copy.empty() || entityCount_ + copy.size() > kMaxEntities) return false;
+    const auto from = IndexOf(source);
+    if (!from) return false;
+    shared_.push_back({static_cast<std::uint16_t>(entityCount_), static_cast<std::uint16_t>(*from),
+                       static_cast<std::uint16_t>(copy.size())});
+    TrackCopy(copy);
+    lastSendMs_ = 0; // Players see it this frame.
+    return true;
+}
+
+bool RuntimeNetSession::ServerSendCopy(PeerState& peer, const SharedCopy& copy)
+{
+    Writer writer;
+    writer.Put(copy.first);
+    writer.Put(copy.source);
+    writer.Put(copy.count);
+    if (!session_->Send(peer.id, kCopyChannel, writer.Bytes(), true)) return false;
+    CountCost(RuntimeNetCostKind::World, copy.first, {}, {}, writer.Size(), 1, 0, costRound_);
+    ++peer.nextCopy;
+    peer.known = std::max<std::size_t>(peer.known, copy.first + copy.count);
+    return true;
+}
+
+void RuntimeNetSession::ClientReceiveCopy(std::span<const std::uint8_t> bytes)
+{
+    Reader reader(bytes);
+    std::uint16_t first = 0, source = 0, count = 0;
+    if (!reader.Get(first) || !reader.Get(source) || !reader.Get(count) || count == 0) return;
+    if (first != entityCount_ || source >= entityCount_) return;
+    // The same copy the server made: CloneEntity makes a subtree's entities
+    // one after another, in the same order on every side.
+    std::vector<Scripting::ScriptEntityHandle> handles(count);
+    const auto made = world_->CloneEntity(HandleAt(source));
+    if (made.succeeded)
+        for (std::uint16_t i = 0; i < count; ++i)
+            handles[i] = Scripting::ScriptEntityHandle{made.entity.value + i};
+    TrackCopy(handles);
 }
 
 std::vector<RuntimeNetMessage> RuntimeNetSession::TakeMessages()
@@ -530,6 +599,7 @@ void RuntimeNetSession::ClientHandleMessage(Net::GameSessionEvent& event, bool e
         case kStateChannel: ClientReceiveState(event.bytes); break;
         case kOwnerChannel: ClientReceiveOwner(event.bytes); break;
         case kSceneChannel: ClientReceiveScene(event.bytes); break;
+        case kCopyChannel: ClientReceiveCopy(event.bytes); break;
         default:
             if (event.channel >= kGameChannelBase) ReceiveGameMessage(0, event);
             break;
@@ -554,6 +624,10 @@ void RuntimeNetSession::BeginScene(Scripting::ISagaScriptWorld& world,
 {
     world_ = &world;
     entityCount_ = std::min(sceneEntityCount, kMaxEntities);
+    sceneCount_ = entityCount_;
+    copies_.clear();
+    copyIndex_.clear();
+    shared_.clear();
     owners_.assign(entityCount_, 0);
     owned_.assign(entityCount_, {});
     glides_.assign(entityCount_, {});
@@ -571,9 +645,14 @@ void RuntimeNetSession::BeginScene(Scripting::ISagaScriptWorld& world,
         // OnStart runs after BeginScene. Publish its changes in the first
         // world instead of sending the authored defaults and waiting a tick.
         sceneStartPending_ = true;
+        // Each player gets the new scene's player template again.
+        arrivals_.clear();
+        for (const auto& player : players_) arrivals_.push_back({true, player});
         for (auto& peer : peers_)
         {
             peer.sent.assign(entityCount_, {});
+            peer.nextCopy = 0;
+            peer.known = sceneCount_;
             peer.stateRevision = 0;
             peer.sentEmptyWorld = false;
             peer.nextOwner = 0;
@@ -673,7 +752,14 @@ void RuntimeNetSession::CountCost(RuntimeNetCostKind kind, std::optional<std::si
                                   std::size_t bytes, std::uint32_t recipients,
                                   std::uint8_t fields, std::uint64_t round)
 {
-    if (cost_) cost_->Count(kind, entity, behavior, detail, bytes, recipients, fields, round);
+    if (!cost_) return;
+    // The meter names entities by their place in this side's world.
+    if (entity)
+    {
+        const auto handle = HandleAt(*entity);
+        entity = handle.IsValid() ? std::optional<std::size_t>(handle.value - 1) : std::nullopt;
+    }
+    cost_->Count(kind, entity, behavior, detail, bytes, recipients, fields, round);
 }
 
 std::uint64_t RuntimeNetSession::WireBytesSent() const
@@ -724,6 +810,7 @@ void RuntimeNetSession::ServerPeerJoined(NetPeerId id, const std::string& name)
     PeerState peer;
     peer.id = id;
     peer.sent.resize(entityCount_);
+    peer.known = sceneCount_;
     peers_.push_back(std::move(peer));
     // A newcomer starts in the game's first scene; send it to this one.
     if (!sceneId_.empty()) peers_.back().scenePending = !ServerSendScene(id);
@@ -733,6 +820,7 @@ void RuntimeNetSession::ServerPeerJoined(NetPeerId id, const std::string& name)
         ServerSendUpdate(peers_.back());
     }
     playerEvents_.push_back({true, {id, name}});
+    arrivals_.push_back({true, {id, name}});
     Observe({0, NetEventKind::Joined, id});
 }
 
@@ -754,6 +842,7 @@ void RuntimeNetSession::ServerPeerLeft(NetPeerId id, const std::string& name)
     session_->Broadcast(kPlayersChannel, left.Bytes(), true);
     CountCost(RuntimeNetCostKind::Players, std::nullopt, {}, {}, left.Size(), PlayerCount());
     playerEvents_.push_back({false, {id, name}});
+    arrivals_.push_back({false, {id, name}});
     Observe({0, NetEventKind::Left, id});
 }
 
@@ -795,10 +884,24 @@ bool RuntimeNetSession::ServerSendOwner(std::size_t index, NetPeerId to)
     writer.Put(static_cast<std::uint16_t>(index));
     writer.Put(owners_[index]);
     writer.Put(owned_[index].epoch);
-    if (to == kNetEveryone) session_->Broadcast(kOwnerChannel, writer.Bytes(), true);
-    else if (!session_->Send(to, kOwnerChannel, writer.Bytes(), true)) return false;
-    CountCost(RuntimeNetCostKind::Owner, index, {}, {}, writer.Size(),
-              to == kNetEveryone ? PlayerCount() : 1);
+    if (to == kNetEveryone && index < sceneCount_)
+    {
+        session_->Broadcast(kOwnerChannel, writer.Bytes(), true);
+        CountCost(RuntimeNetCostKind::Owner, index, {}, {}, writer.Size(), PlayerCount());
+        return true;
+    }
+    if (to == kNetEveryone)
+    {
+        // Only players who have the copy; the rest hear with the copy.
+        std::uint32_t recipients = 0;
+        for (const auto& peer : peers_)
+            if (index < peer.known && session_->Send(peer.id, kOwnerChannel, writer.Bytes(), true))
+                ++recipients;
+        CountCost(RuntimeNetCostKind::Owner, index, {}, {}, writer.Size(), recipients);
+        return true;
+    }
+    if (!session_->Send(to, kOwnerChannel, writer.Bytes(), true)) return false;
+    CountCost(RuntimeNetCostKind::Owner, index, {}, {}, writer.Size(), 1);
     return true;
 }
 
@@ -812,7 +915,10 @@ void RuntimeNetSession::ServerSendUpdate(PeerState& peer)
         peer.scenePending = false;
         peer.nextOwner = 0;
     }
-    while (peer.nextOwner < entityCount_)
+    // A copy before who owns it and before its first state.
+    while (peer.nextCopy < shared_.size())
+        if (!ServerSendCopy(peer, shared_[peer.nextCopy])) return;
+    while (peer.nextOwner < peer.known)
     {
         if (owners_[peer.nextOwner] != 0 && !ServerSendOwner(peer.nextOwner, peer.id)) return;
         ++peer.nextOwner;
@@ -822,7 +928,7 @@ void RuntimeNetSession::ServerSendUpdate(PeerState& peer)
 
 void RuntimeNetSession::ServerSendWorld(PeerState& peer)
 {
-    if (entityCount_ == 0)
+    if (peer.known == 0)
     {
         // An empty scene still needs one world message to release Ready().
         if (!peer.sentEmptyWorld)
@@ -845,7 +951,7 @@ void RuntimeNetSession::ServerSendWorld(PeerState& peer)
         writer.Clear();
         return true;
     };
-    for (std::size_t index = 0; index < entityCount_; ++index)
+    for (std::size_t index = 0; index < peer.known; ++index)
     {
         const auto now = Read(index);
         auto& sent = peer.sent[index];
@@ -890,7 +996,7 @@ void RuntimeNetSession::ServerSendWorld(PeerState& peer)
         sent = now;
         sent.outOfRange = fields == kFieldOutOfRange;
     }
-    (void)flush(entityCount_);
+    (void)flush(peer.known);
 }
 
 std::vector<std::array<float, 3>> RuntimeNetSession::ServerViewers(const PeerState& peer) const

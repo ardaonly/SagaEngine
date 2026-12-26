@@ -6,6 +6,7 @@
 /// a simulated network. The arena has a floor, a coin and two characters.
 
 #include "RuntimeNetSession.h"
+#include "RuntimeScriptSession.h"
 #include "RuntimeStateStore.h"
 
 #include <SagaEngine/Scripting/WorldStateScriptWorld.hpp>
@@ -1159,4 +1160,177 @@ TEST(RuntimeNetCost, ReportIsJsonBesideTheResult)
     EXPECT_NE(json.find("\"format\":\"saga.net-cost/1\""), std::string::npos);
     EXPECT_NE(json.find("\"name\":\"Score \\\"Board\\\"\""), std::string::npos);
     EXPECT_NE(json.find("\"kind\":\"shared\""), std::string::npos);
+}
+
+namespace
+{
+/// A process running a whole scene world, as SagaRuntime does.
+struct SceneProcess
+{
+    SceneProcess(const SagaRuntime::Play::RuntimeSceneArtifact& scene, RuntimeNetOptions options,
+                 SimNetwork& network, const std::string& address)
+        : world(scene, options.role == RuntimeNetRole::Offline)
+        , store(RuntimeStateStore::TypedWritePolicy{})
+    {
+        net = std::make_unique<RuntimeNetSession>(options, world.Script(), world.EntityCount(), store,
+                                                  "stored-copies-1");
+        const auto port = options.role == RuntimeNetRole::Server ? options.port : std::uint16_t{50000};
+        const auto error = net->Start(std::make_unique<SimSocket>(network, Net::NetworkAddress(address, port)));
+        EXPECT_FALSE(error.has_value()) << error.value_or("");
+    }
+
+    /// What the frame loop does around the scripts.
+    void ShareCopies()
+    {
+        std::vector<std::pair<std::uint32_t, std::vector<Scripting::ScriptEntityHandle>>> owners;
+        if (net->IsServer())
+            for (const auto& arrival : net->TakeArrivals())
+            {
+                if (arrival.joined) owners.emplace_back(arrival.player.id, world.AddPlayer(arrival.player.id));
+                else world.RemovePlayer(arrival.player.id);
+            }
+        for (const auto& copy : world.TakeStoredCopies())
+            if (net->IsServer()) (void)net->ShareCopy(copy.source, copy.entities);
+        for (const auto& [player, tops] : owners)
+            for (const auto top : tops) (void)net->SetOwner(top, player);
+    }
+
+    std::array<float, 3> Position(std::size_t index) const
+    {
+        const auto p = world.Script().GetPosition(RuntimeWorld::HandleAt(index)).position;
+        return {p.x, p.y, p.z};
+    }
+
+    RuntimeWorld world;
+    RuntimeStateStore store;
+    std::unique_ptr<RuntimeNetSession> net;
+};
+} // namespace
+
+TEST(RuntimeNetSession, EachPlayerGetsTheirOwnCopyOfThePlayerTemplate)
+{
+    namespace Play = SagaRuntime::Play;
+    using Place = Play::RuntimeScenePlace;
+    Play::RuntimeSceneArtifact scene;
+    scene.schemaVersion = 3;
+    scene.entities.push_back({.entityId = "floor", .name = "Floor", .kind = "Part"});
+    Play::RuntimeSceneEntity west{.entityId = "west", .name = "West", .kind = "PlayerStart"};
+    west.transform.position = {-4.0, 0.0, 0.0};
+    Play::RuntimeSceneEntity east{.entityId = "east", .name = "East", .kind = "PlayerStart"};
+    east.transform.position = {4.0, 0.0, 0.0};
+    scene.entities.push_back(west);
+    scene.entities.push_back(east);
+    scene.entities.push_back({.entityId = "hero", .name = "Hero", .kind = "Character",
+                              .place = Place::PlayerTemplate});
+    scene.entities.push_back({.entityId = "hat", .name = "Hat", .kind = "Part",
+                              .place = Place::PlayerTemplate, .parentEntityId = "hero"});
+    Play::RuntimeSceneEntity gem{.entityId = "gem", .name = "Gem", .kind = "Part",
+                                 .place = Place::ServerStorage};
+    gem.transform.position = {0.0, 2.0, 0.0};
+    scene.entities.push_back(gem);
+    constexpr std::size_t kSceneEntities = 6;
+
+    SimNetwork network;
+    SceneProcess server(scene, Server(), network, "10.0.0.1");
+    SceneProcess ada(scene, Client("Ada"), network, "10.0.0.11");
+    SceneProcess bora(scene, Client("Bora"), network, "10.0.0.12");
+    std::uint32_t now = 1000;
+    const auto run = [&](int frames)
+    {
+        for (int frame = 0; frame < frames; ++frame)
+        {
+            now += 16;
+            for (SceneProcess* process : {&ada, &bora, &server})
+            {
+                process->net->BeginFrame(now);
+                process->ShareCopies();
+                process->net->EndFrame(now, 0.016);
+            }
+        }
+    };
+    run(40); // Others' characters glide to where the server puts them.
+    ASSERT_TRUE(ada.net->Ready());
+    ASSERT_TRUE(bora.net->Ready());
+
+    // Two heroes with their hats, one for each player, at the two starts.
+    const auto adaId = ada.net->LocalPlayer();
+    const auto boraId = bora.net->LocalPlayer();
+    for (SceneProcess* process : {&server, &ada, &bora})
+    {
+        ASSERT_EQ(process->world.EntityCount(), kSceneEntities + 4);
+        EXPECT_EQ(process->net->SharedEntityCount(), kSceneEntities + 4);
+        EXPECT_FALSE(process->world.IsActive(3)); // the template itself stays stored
+        for (std::size_t index = kSceneEntities; index < kSceneEntities + 4; ++index)
+        {
+            EXPECT_TRUE(process->world.IsActive(index));
+            EXPECT_TRUE(process->world.IsVisible(index));
+        }
+        // Hats ride on their heroes.
+        EXPECT_EQ(process->world.Script().Parent(RuntimeWorld::HandleAt(kSceneEntities + 1)).value,
+                  RuntimeWorld::HandleAt(kSceneEntities).value);
+        const auto first = process->net->OwnerOf(RuntimeWorld::HandleAt(kSceneEntities));
+        const auto second = process->net->OwnerOf(RuntimeWorld::HandleAt(kSceneEntities + 2));
+        EXPECT_TRUE((first == adaId && second == boraId) || (first == boraId && second == adaId));
+        EXPECT_TRUE(Near(process->Position(kSceneEntities), {-4.0F, 0.0F, 0.0F}, 0.01F));
+        EXPECT_TRUE(Near(process->Position(kSceneEntities + 2), {4.0F, 0.0F, 0.0F}, 0.01F));
+    }
+
+    // Ada moves her own hero; the server and Bora see it.
+    const auto adaHero = ada.net->OwnerOf(RuntimeWorld::HandleAt(kSceneEntities)) == adaId
+        ? kSceneEntities : kSceneEntities + 2;
+    const std::array<float, 3> moved = adaHero == kSceneEntities
+        ? std::array<float, 3>{-3.0F, 0.0F, 1.0F} : std::array<float, 3>{3.0F, 0.0F, 1.0F};
+    (void)ada.world.Script().SetPosition(RuntimeWorld::HandleAt(adaHero), {moved[0], moved[1], moved[2]});
+    run(40);
+    EXPECT_TRUE(Near(server.Position(adaHero), moved));
+    EXPECT_TRUE(Near(bora.Position(adaHero), moved, 0.01F));
+
+    // A copy the server's rules make of a stored object reaches the players.
+    const auto copy = server.world.Script().CloneEntity(server.world.Handle("gem"));
+    ASSERT_TRUE(copy.Succeeded());
+    run(10);
+    for (SceneProcess* process : {&ada, &bora})
+    {
+        ASSERT_EQ(process->world.EntityCount(), kSceneEntities + 5);
+        EXPECT_TRUE(process->world.IsActive(kSceneEntities + 4));
+        EXPECT_TRUE(Near(process->Position(kSceneEntities + 4), {0.0F, 2.0F, 0.0F}));
+        EXPECT_EQ(process->net->OwnerOf(RuntimeWorld::HandleAt(kSceneEntities + 4)), 0U);
+        EXPECT_FALSE(process->world.IsActive(5)); // the stored gem stays stored
+    }
+
+    // A player joining late gets every copy and a hero of their own.
+    SceneProcess cem(scene, Client("Cem"), network, "10.0.0.13");
+    for (int frame = 0; frame < 20; ++frame)
+    {
+        run(1);
+        cem.net->BeginFrame(now);
+        cem.ShareCopies();
+        cem.net->EndFrame(now, 0.016);
+    }
+    ASSERT_TRUE(cem.net->Ready());
+    ASSERT_EQ(cem.world.EntityCount(), kSceneEntities + 7);
+    EXPECT_EQ(cem.net->OwnerOf(RuntimeWorld::HandleAt(kSceneEntities + 5)), cem.net->LocalPlayer());
+    EXPECT_TRUE(Near(cem.Position(adaHero), moved));
+    EXPECT_TRUE(cem.world.IsActive(kSceneEntities + 4));
+    // Starts are taken in turn: the third player stands at the first again.
+    EXPECT_TRUE(Near(cem.Position(kSceneEntities + 5), {-4.0F, 0.0F, 0.0F}, 0.01F));
+    EXPECT_EQ(ada.world.EntityCount(), kSceneEntities + 7);
+
+    // Bora leaves: their hero goes, for everyone.
+    const auto boraHero = adaHero == kSceneEntities ? kSceneEntities + 2 : kSceneEntities;
+    bora.net->Stop();
+    for (int frame = 0; frame < 20; ++frame)
+    {
+        now += 16;
+        for (SceneProcess* process : {&ada, &cem, &server})
+        {
+            process->net->BeginFrame(now);
+            process->ShareCopies();
+            process->net->EndFrame(now, 0.016);
+        }
+    }
+    EXPECT_TRUE(server.world.IsDestroyed(boraHero));
+    EXPECT_TRUE(ada.world.IsDestroyed(boraHero));
+    EXPECT_TRUE(cem.world.IsDestroyed(boraHero));
+    EXPECT_FALSE(ada.world.IsDestroyed(adaHero));
 }

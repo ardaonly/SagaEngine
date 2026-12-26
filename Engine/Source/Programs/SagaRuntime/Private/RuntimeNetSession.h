@@ -25,8 +25,11 @@
 /// until they come near again, when the server sends them whole.
 ///
 /// Both sides must run the same build of the game: entities are matched by
-/// their place in the scene. Entities scripts create at run time are not
-/// sent over the network.
+/// their place in the scene. Copies of stored objects (server storage and
+/// the player template) are sent too: the server tells each player which
+/// stored object was copied, the player makes the same copy, and from then
+/// on it is kept in step like a scene entity. Other entities scripts create
+/// at run time are not sent over the network.
 
 #pragma once
 
@@ -45,6 +48,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -158,6 +162,21 @@ public:
 
     [[nodiscard]] const std::vector<RuntimeNetPlayer>& Players() const noexcept { return players_; }
     [[nodiscard]] std::vector<RuntimeNetPlayerEvent> TakePlayerEvents();
+    /// Server: players who joined or left since the last call, for the host
+    /// to give each its own copy of the player template. Every player comes
+    /// again after BeginScene. Separate from what scripts see.
+    [[nodiscard]] std::vector<RuntimeNetPlayerEvent> TakeArrivals();
+
+    // ── Copies of stored objects ────────────────────────────────────────
+    /// Server: shares a copy the server made of `source`, a scene entity or
+    /// an earlier shared copy. `copy` lists the copy's entities in the order
+    /// CloneEntity made them, its top first. Every player makes the same
+    /// copy and keeps it in step from then on, players who join later too.
+    /// False for a client, an unknown source or too many entities.
+    bool ShareCopy(SagaEngine::Scripting::ScriptEntityHandle source,
+                   std::span<const SagaEngine::Scripting::ScriptEntityHandle> copy);
+    /// Entities kept in step: the scene's and the shared copies'.
+    [[nodiscard]] std::size_t SharedEntityCount() const noexcept { return entityCount_; }
 
     // ── Game messages ───────────────────────────────────────────────────
 
@@ -227,6 +246,15 @@ private:
         bool sentEmptyWorld = false;
         bool scenePending = false;
         std::size_t nextOwner = 0; ///< Resume the initial ownership list after a full queue.
+        std::size_t nextCopy = 0;  ///< Next shared copy to tell this player about.
+        std::size_t known = 0;     ///< Entities this player has: the scene's and the copies told.
+    };
+    /// A copy the server shared: its entities take net indices from `first`.
+    struct SharedCopy
+    {
+        std::uint16_t first = 0;
+        std::uint16_t source = 0;
+        std::uint16_t count = 0;
     };
     struct OwnedEntity
     {
@@ -245,8 +273,19 @@ private:
         std::array<float, 4> rotation{0.0F, 0.0F, 0.0F, 1.0F};
     };
 
+    /// Entities go by their net index on the wire: the scene's at their
+    /// place in the scene, the shared copies' after them in the order they
+    /// were shared. A scene entity's handle is its index + 1 on every side;
+    /// a copy has whatever handle this side's world gave it.
     [[nodiscard]] SagaEngine::Scripting::ScriptEntityHandle HandleAt(std::size_t index) const noexcept
-    { return SagaEngine::Scripting::ScriptEntityHandle{index + 1}; }
+    {
+        if (index < sceneCount_) return SagaEngine::Scripting::ScriptEntityHandle{index + 1};
+        const auto copy = index - sceneCount_;
+        return copy < copies_.size() ? copies_[copy] : SagaEngine::Scripting::ScriptEntityHandle{};
+    }
+    /// Starts keeping `handles` in step as the next net indices.
+    void TrackCopy(std::span<const SagaEngine::Scripting::ScriptEntityHandle> handles);
+    [[nodiscard]] bool ServerSendCopy(PeerState& peer, const SharedCopy& copy);
     [[nodiscard]] std::optional<std::size_t> IndexOf(
         SagaEngine::Scripting::ScriptEntityHandle entity) const noexcept;
     [[nodiscard]] EntityRecord Read(std::size_t index) const;
@@ -279,6 +318,7 @@ private:
     void ClientReceiveState(std::span<const std::uint8_t> bytes);
     void ClientReceiveOwner(std::span<const std::uint8_t> bytes);
     void ClientReceivePlayers(std::span<const std::uint8_t> bytes);
+    void ClientReceiveCopy(std::span<const std::uint8_t> bytes);
     void ClientSendMoves(std::uint32_t nowMs);
     void ClientGlide(double frameSeconds);
 
@@ -302,7 +342,12 @@ private:
 
     RuntimeNetOptions options_;
     SagaEngine::Scripting::ISagaScriptWorld* world_;
-    std::size_t entityCount_;
+    std::size_t entityCount_;      ///< Net indices in use: the scene's, then the copies'.
+    std::size_t sceneCount_;
+    std::vector<SagaEngine::Scripting::ScriptEntityHandle> copies_; ///< By net index - sceneCount_.
+    std::unordered_map<std::uint64_t, std::size_t> copyIndex_;     ///< Handle value to net index.
+    std::vector<SharedCopy> shared_;  ///< Server: every copy shared in this scene.
+    std::vector<RuntimeNetPlayerEvent> arrivals_;
     RuntimeStateStore& state_;
     std::string gameIdentity_;
     std::unique_ptr<SagaEngine::Networking::GameSession> session_;
