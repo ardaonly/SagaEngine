@@ -510,6 +510,21 @@ std::optional<KitItem> ImportLocalModelPart(const fs::path& file, SagaModelDecod
         return {};
     }
 
+    return ImportModelPartBytes(file.filename(), bytes, decodePng, problem);
+}
+
+std::optional<KitItem> ImportModelPartBytes(const fs::path& name, const std::vector<std::uint8_t>& bytes,
+                                            SagaModelDecoder decodePng, std::string& problem)
+{
+    problem.clear();
+    const auto ext = name.extension().u8string();
+    const auto format = Lower(std::string(ext.begin(), ext.end()));
+    if (name.has_parent_path() || (format != ".obj" && format != ".glb") ||
+        bytes.empty() || bytes.size() > 32U * 1024U * 1024U)
+    {
+        problem = "Expected a GLB or OBJ model up to 32 MiB.";
+        return {};
+    }
     // Reuse identical drops across folders. Different revisions of the same file
     // remain independent. Keep the full digest in the source, never a local path.
     const std::string_view raw{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
@@ -524,7 +539,7 @@ std::optional<KitItem> ImportLocalModelPart(const fs::path& file, SagaModelDecod
         {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"},
          {"origin", (obj ? "OBJ sha256:" : "GLB sha256:") + hash}}, data);
     if (!problem.empty()) return {};
-    const auto stem = file.stem().u8string();
+    const auto stem = name.stem().u8string();
     auto part = ModelPart(id, std::string(stem.begin(), stem.end()));
     part.models.push_back({id, std::move(data)});
     part.fits2D = false;

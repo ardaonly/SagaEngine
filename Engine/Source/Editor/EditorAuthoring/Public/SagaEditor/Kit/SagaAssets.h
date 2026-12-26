@@ -126,6 +126,11 @@ using SagaModelDecoder = std::optional<SagaModelImage> (*)(const std::vector<std
 [[nodiscard]] std::optional<KitItem> ImportLocalModelPart(const std::filesystem::path& file,
                                                          SagaModelDecoder decodePng, std::string& problem);
 
+/// The name supplies only a display name and format. Never open a path from an archive.
+[[nodiscard]] std::optional<KitItem> ImportModelPartBytes(const std::filesystem::path& name,
+                                                         const std::vector<std::uint8_t>& bytes,
+                                                         SagaModelDecoder decodePng, std::string& problem);
+
 /// Use the converted project source even when the original file is gone.
 [[nodiscard]] KitPlacement PlaceImportedModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                                               const std::string& id, const std::string& title,
