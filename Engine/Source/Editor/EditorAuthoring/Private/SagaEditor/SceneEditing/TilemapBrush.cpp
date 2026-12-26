@@ -23,6 +23,14 @@ constexpr std::uint32_t kShade = 0x66191513u;  ///< A faint dark edge under the 
 /// A long stroke still draws; past this many cells only the newest show.
 constexpr std::size_t kOutlinedCells = 2000;
 
+/// Saga's own terrain tile `tileId`, or nullptr.
+const TilemapTile* SagaTerrainTile(std::string_view tileId)
+{
+    for (const auto& tile : SagaTerrainTiles())
+        if (tile.tileId == tileId) return &tile;
+    return nullptr;
+}
+
 const SceneComponentReadModel* TilemapOf(const SceneEntityReadModel& entity)
 {
     for (const auto& component : entity.components)
@@ -118,7 +126,7 @@ bool TilemapBrush::Begin(const SceneDocument& scene, std::string_view chosenEnti
         message_ = "These tiles cannot be read. Fix them in the inspector first.";
         return false;
     }
-    if (!Erasing() && !tilemap_.FindTile(tileId_))
+    if (!Erasing() && !tilemap_.FindTile(tileId_) && !SagaTerrainTile(tileId_))
     {
         message_ = "This tilemap has no " + tileId_ + " tile.";
         return false;
@@ -190,11 +198,20 @@ std::optional<std::string> TilemapBrush::Finish(SceneDocument& scene, UndoRedoSt
         }
         painted = std::move(*read);
     }
+    // Saga's terrains come into the tilemap the first time they are painted.
+    bool newTiles = false;
+    if (!Erasing() && !painted.FindTile(tileId_))
+        if (const auto* terrain = SagaTerrainTile(tileId_)) newTiles = AddSagaTerrain(painted, terrain->terrain);
     if (!PaintTilemapCells(painted, cells, tileId_)) return std::nullopt;
 
     SceneDocumentTransaction transaction(scene, journal);
     if (entityId_)
     {
+        if (newTiles && !transaction.SetComponentProperty(*entityId_, "Tilemap", "tiles", TilemapTilesJson(painted)))
+        {
+            message_ = "The tiles could not be changed.";
+            return std::nullopt;
+        }
         if (!transaction.SetComponentProperty(*entityId_, "Tilemap", "cells", TilemapCellsJson(painted)))
         {
             message_ = "The tiles could not be changed.";
@@ -244,8 +261,28 @@ std::vector<TransformGizmoLine> TilemapBrush::Overlay(const ViewportCamera& came
 
 std::vector<TilemapTile> TilemapBrushTiles(const SceneDocument& scene, std::string_view chosenEntityId)
 {
+    std::vector<TilemapTile> tiles = DefaultTilemap().tiles;
     if (const auto* entity = PickTilemap(scene, chosenEntityId))
-        if (auto read = ReadTilemap(TilemapOf(*entity)->canonicalProperties)) return std::move(read->tiles);
-    return DefaultTilemap().tiles;
+    {
+        auto read = ReadTilemap(TilemapOf(*entity)->canonicalProperties);
+        if (!read) return {};
+        tiles = std::move(read->tiles);
+    }
+    // Saga's terrains can be painted on any tilemap, and each terrain is one
+    // choice: painting picks which of its tiles each cell takes.
+    std::vector<TilemapTile> offered;
+    std::vector<std::string> terrains;
+    const auto offer = [&](const TilemapTile& tile)
+    {
+        if (!tile.terrain.empty())
+        {
+            if (std::find(terrains.begin(), terrains.end(), tile.terrain) != terrains.end()) return;
+            terrains.push_back(tile.terrain);
+        }
+        offered.push_back(tile);
+    };
+    for (const auto& tile : tiles) offer(tile);
+    for (const auto& tile : SagaTerrainTiles()) offer(tile);
+    return offered;
 }
 } // namespace SagaEditor

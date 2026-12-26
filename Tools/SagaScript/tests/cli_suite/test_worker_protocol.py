@@ -482,6 +482,14 @@ public sealed class Arrival : SagaBehavior
 {
     public override void OnStart() => World.ArriveAtEntry(Self);
 }
+public sealed class Swordsman : SagaBehavior
+{
+    public override void OnUpdate(float dt)
+    {
+        if (Self.AnimationEvent("hit") && Self.AnimationFrame > 1) Self.StopAnimation();
+        else if (!Self.IsPlayingAnimation("attack")) Self.PlayAnimation("attack", 2);
+    }
+}
 public sealed class Runner : SagaBehavior
 {
     public override void OnUpdate(float dt) => WalkWithInput(6, jumpAction: "Hop");
@@ -553,6 +561,9 @@ public sealed class Walker : SagaBehavior
         assert behaviors["StarterArena.Doorway"]["entityIds"] == []
         assert behaviors["StarterArena.Arrival"]["capabilities"] == [
             "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Transform.ReadWrite"]
+        # A sprite's clips are part of how it looks.
+        assert behaviors["StarterArena.Swordsman"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "World.Appearance.ReadWrite"]
         # Walking goes through physics; with input it also reads a move vector
         # and a jump press, by default or by the names given.
         runner = behaviors["StarterArena.Runner"]

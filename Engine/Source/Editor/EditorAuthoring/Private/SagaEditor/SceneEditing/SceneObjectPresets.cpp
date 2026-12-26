@@ -112,6 +112,8 @@ const std::vector<SceneComponentPreset>& BuiltinComponentPresets()
         {"Parallax", "Parallax", R"({"type":"Parallax","factor":[0.5,0.5]})"},
         // The screen darkens as the game leaves the scene and clears as it arrives.
         {"SceneFade", "Scene fade", R"({"type":"SceneFade","fadeOut":0.35,"fadeIn":0.35,"color":[0,0,0]})"},
+        // Seen from above nothing falls; a side view can pull another way.
+        {"Gravity2D", "2D gravity", R"({"type":"Gravity2D","gravity":[0,0]})"},
     };
     return presets;
 }
@@ -153,6 +155,7 @@ std::string ComponentDisplayName(std::string_view type)
         {"SpriteAnimation", "Animation"},
         {"Camera2D", "2D camera"},
         {"SceneFade", "Scene fade"},
+        {"Gravity2D", "2D gravity"},
     };
     for (const auto& [engineName, shownName] : names)
         if (engineName == type) return std::string(shownName);
@@ -173,6 +176,9 @@ std::string ComponentFieldDisplayName(std::string_view type, std::string_view ke
         {"playing", "Plays"},
         {"followMotion", "Follows movement"},
         {"faceMovement", "Faces movement"},
+        {"view", "Seen from"},
+        {"sortByY", "Lower is in front"},
+        {"events", "Events"},
         {"followEntityId", "Follows"},
         {"deadZone", "Free area"},
         {"pixelsPerUnit", "Pixels per meter"},

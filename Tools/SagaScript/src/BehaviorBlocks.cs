@@ -167,6 +167,17 @@ internal static partial class BehaviorBlocks
             "Self.Visible = {0};", [Toggle("visible")]),
         new("looks.color", Looks, "set color of {~} to {~} {color}", "Self.Color", BlockTemplateShape.AssignColor,
             "Self.Color = Color.{0};", [new("color", BlockSlotKind.Color, "Gold")]),
+        // A sprite's own clips: "attack" plays once, then it runs or stands again.
+        new("looks.play-animation", Looks, "play animation {clip}", "Self.PlayAnimation", BlockTemplateShape.Call,
+            "Self.PlayAnimation({0});", [Text("clip", "attack")])
+            { Description = "A clip that does not loop plays once. One that loops plays until the animation chooses again." },
+        new("looks.stop-animation", Looks, "let the animation choose its clip again", "Self.StopAnimation",
+            BlockTemplateShape.Call, "Self.StopAnimation();", []),
+        new("control.if-animation", Control, "if animation {clip} is playing", "Self.IsPlayingAnimation",
+            BlockTemplateShape.IfCall, "if (Self.IsPlayingAnimation({0}))\n{{\n}}", [Text("clip", "attack")]),
+        new("control.animation-event", Control, "when the animation reaches {event}", "Self.AnimationEvent",
+            BlockTemplateShape.IfCall, "if (Self.AnimationEvent({0}))\n{{\n}}", [Text("event", "hit")])
+            { Description = "Runs once each time the animation shows a frame marked with this event." },
         new("game.say", Looks, "say {message}", "Log.Info", BlockTemplateShape.Call,
             "Log.Info({0});", [Text("message", "Hello")]),
         new("game.active", Game, "keep {~} in the game {active}", "Self.Active", BlockTemplateShape.Assign,

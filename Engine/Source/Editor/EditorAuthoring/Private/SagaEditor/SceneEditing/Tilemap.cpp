@@ -47,12 +47,73 @@ bool InOrder(const TilemapCell& left, const TilemapCell& right)
     return left.y != right.y ? left.y < right.y : left.x < right.x;
 }
 
+Json TilesOf(const Tilemap& tilemap)
+{
+    auto tiles = Json::array();
+    for (const auto& tile : tilemap.tiles)
+    {
+        tiles.push_back({{"materialAssetId", tile.materialAssetId}, {"meshAssetId", tile.meshAssetId},
+                         {"name", tile.name}, {"solid", tile.solid}, {"tileId", tile.tileId}});
+        // Written only when set, so older tilemaps keep their text.
+        if (tile.oneWay) tiles.back()["oneWay"] = true;
+        if (!tile.terrain.empty())
+        {
+            tiles.back()["terrain"] = tile.terrain;
+            tiles.back()["edges"] = tile.edges;
+        }
+    }
+    return tiles;
+}
+
 Json CellsOf(const Tilemap& tilemap)
 {
     auto cells = Json::array();
     for (const auto& cell : tilemap.cells)
         cells.push_back({{"tileId", cell.tileId}, {"x", cell.x}, {"y", cell.y}});
     return cells;
+}
+
+/// The sides of the cell at (x, y) whose neighbor holds the terrain `terrain`.
+int JoinedSides(const Tilemap& tilemap, int x, int y, const std::string& terrain)
+{
+    const auto joins = [&](int atX, int atY)
+    {
+        const auto* cell = tilemap.CellAt(atX, atY);
+        const auto* tile = cell ? tilemap.FindTile(cell->tileId) : nullptr;
+        return tile != nullptr && tile->terrain == terrain;
+    };
+    return (joins(x, y + 1) ? kTerrainUp : 0) | (joins(x + 1, y) ? kTerrainRight : 0) |
+           (joins(x, y - 1) ? kTerrainDown : 0) | (joins(x - 1, y) ? kTerrainLeft : 0);
+}
+
+int SidesApart(int left, int right)
+{
+    int apart = 0;
+    for (int bits = left ^ right; bits != 0; bits &= bits - 1) ++apart;
+    return apart;
+}
+
+/// Gives each terrain cell among `cells` the tile of its terrain whose
+/// edges are closest to its neighbors, keeping its own tile on a tie.
+bool FitTerrain(Tilemap& tilemap, const std::set<std::pair<int, int>>& cells)
+{
+    bool changed = false;
+    for (const auto& [x, y] : cells)
+    {
+        const auto* cell = tilemap.CellAt(x, y);
+        const auto* current = cell ? tilemap.FindTile(cell->tileId) : nullptr;
+        if (current == nullptr || current->terrain.empty()) continue;
+        const auto sides = JoinedSides(tilemap, x, y, current->terrain);
+        const TilemapTile* best = current;
+        for (const auto& tile : tilemap.tiles)
+            if (tile.terrain == current->terrain && SidesApart(tile.edges, sides) < SidesApart(best->edges, sides))
+                best = &tile;
+        if (best == current) continue;
+        const auto at = std::lower_bound(tilemap.cells.begin(), tilemap.cells.end(), *cell, InOrder);
+        at->tileId = best->tileId;
+        changed = true;
+    }
+    return changed;
 }
 } // namespace
 
@@ -87,13 +148,19 @@ std::string TilemapProblem(std::string_view componentJson)
     std::set<std::string> tileIds;
     for (const auto& tile : component["tiles"])
     {
-        if (!tile.is_object() || !HasOnly(tile, {"tileId", "name", "meshAssetId", "materialAssetId", "solid", "oneWay"}) ||
+        if (!tile.is_object() ||
+            !HasOnly(tile, {"tileId", "name", "meshAssetId", "materialAssetId", "solid", "oneWay", "terrain", "edges"}) ||
             !NonEmpty(tile, "tileId") || !NonEmpty(tile, "name") || !NonEmpty(tile, "meshAssetId") ||
             !NonEmpty(tile, "materialAssetId") || !tile.contains("solid") || !tile["solid"].is_boolean())
             return "Each tile needs an id, a name, a mesh, a material and whether it is solid.";
         if (tile.contains("oneWay") && (!tile["oneWay"].is_boolean() ||
                                         (tile["oneWay"].get<bool>() && !tile["solid"].get<bool>())))
             return "Only a solid tile can be one-way.";
+        if (tile.contains("terrain") && !NonEmpty(tile, "terrain"))
+            return "A tile's terrain has a name.";
+        if (tile.contains("edges") && (!tile.contains("terrain") || !Coordinate(tile, "edges") ||
+                                       tile["edges"].get<double>() < 0 || tile["edges"].get<double>() > 15))
+            return "A terrain tile's edges are a whole number from 0 to 15.";
         if (!tileIds.insert(tile["tileId"].get<std::string>()).second)
             return "Two tiles have the same id.";
     }
@@ -124,7 +191,8 @@ std::optional<Tilemap> ReadTilemap(std::string_view componentJson)
     for (const auto& tile : component["tiles"])
         tilemap.tiles.push_back({tile["tileId"].get<std::string>(), tile["name"].get<std::string>(),
                                  tile["meshAssetId"].get<std::string>(), tile["materialAssetId"].get<std::string>(),
-                                 tile["solid"].get<bool>(), tile.value("oneWay", false)});
+                                 tile["solid"].get<bool>(), tile.value("oneWay", false),
+                                 tile.value("terrain", std::string{}), tile.value("edges", 0)});
     for (const auto& cell : component["cells"])
         tilemap.cells.push_back({cell["x"].get<int>(), cell["y"].get<int>(), cell["tileId"].get<std::string>()});
     std::sort(tilemap.cells.begin(), tilemap.cells.end(), InOrder);
@@ -133,15 +201,7 @@ std::optional<Tilemap> ReadTilemap(std::string_view componentJson)
 
 std::string TilemapJson(const Tilemap& tilemap)
 {
-    auto tiles = Json::array();
-    for (const auto& tile : tilemap.tiles)
-    {
-        tiles.push_back({{"materialAssetId", tile.materialAssetId}, {"meshAssetId", tile.meshAssetId},
-                         {"name", tile.name}, {"solid", tile.solid}, {"tileId", tile.tileId}});
-        // Written only when set, so older tilemaps keep their text.
-        if (tile.oneWay) tiles.back()["oneWay"] = true;
-    }
-    Json component{{"cellSize", tilemap.cellSize}, {"cells", CellsOf(tilemap)}, {"tiles", std::move(tiles)},
+    Json component{{"cellSize", tilemap.cellSize}, {"cells", CellsOf(tilemap)}, {"tiles", TilesOf(tilemap)},
                    {"type", "Tilemap"}};
     static constexpr const char* kLayers[] = {"Background", "Middle", "Foreground"};
     if (tilemap.layer != 0 && tilemap.layer >= 0 && tilemap.layer <= 2) component["layer"] = kLayers[tilemap.layer];
@@ -151,10 +211,14 @@ std::string TilemapJson(const Tilemap& tilemap)
 
 std::string TilemapCellsJson(const Tilemap& tilemap) { return CellsOf(tilemap).dump(); }
 
+std::string TilemapTilesJson(const Tilemap& tilemap) { return TilesOf(tilemap).dump(); }
+
 bool PaintTilemapCells(Tilemap& tilemap, std::span<const std::pair<int, int>> cells, std::string_view tileId)
 {
     if (!tileId.empty() && !tilemap.FindTile(tileId)) return false;
     bool changed = false;
+    // The painted cells and the cells around them fit their terrain after.
+    std::set<std::pair<int, int>> touched;
     for (const auto& [x, y] : cells)
     {
         if (std::abs(x) > kTilemapCellLimit || std::abs(y) > kTilemapCellLimit) continue;
@@ -173,8 +237,10 @@ bool PaintTilemapCells(Tilemap& tilemap, std::span<const std::pair<int, int>> ce
         }
         else tilemap.cells.insert(at, probe);
         changed = true;
+        static constexpr std::pair<int, int> kAround[] = {{0, 0}, {0, 1}, {1, 0}, {0, -1}, {-1, 0}};
+        for (const auto& [dx, dy] : kAround) touched.insert({x + dx, y + dy});
     }
-    return changed;
+    return FitTerrain(tilemap, touched) || changed;
 }
 
 std::pair<int, int> TilemapCellAt(const Tilemap& tilemap, double localX, double localY) noexcept
@@ -194,15 +260,53 @@ Tilemap DefaultTilemap()
     const auto tile = [](const char* id, const char* name, bool solid) -> TilemapTile
     {
         const std::string shape = std::string("saga.primitive.tile-") + id;
-        return {id, name, shape + ".mesh", shape + ".material", solid};
+        return {id, name, shape + ".mesh", shape + ".material", solid, false, {}, 0};
     };
     tilemap.tiles = {tile("floor", "Floor", false), tile("wall", "Wall", true), tile("barrier", "Barrier", true),
                      tile("metal", "Metal", true), tile("grid", "Grid", false)};
     return tilemap;
 }
 
+const std::vector<TilemapTile>& SagaTerrainTiles()
+{
+    static const std::vector<TilemapTile> tiles = []
+    {
+        std::vector<TilemapTile> all;
+        struct Terrain { const char* id; const char* name; bool solid; };
+        for (const auto& terrain : {Terrain{"grass", "Grass", false}, Terrain{"ground", "Ground", true},
+                                    Terrain{"water", "Water", true}})
+            for (int edges = 0; edges < 16; ++edges)
+            {
+                const auto id = std::string(terrain.id) + "-" + std::to_string(edges);
+                const auto picture = "saga.primitive.terrain-" + id;
+                all.push_back({id, terrain.name, picture + ".mesh", picture + ".material", terrain.solid, false,
+                               terrain.id, edges});
+            }
+        return all;
+    }();
+    return tiles;
+}
+
+bool AddSagaTerrain(Tilemap& tilemap, std::string_view terrain)
+{
+    bool added = false;
+    for (const auto& tile : SagaTerrainTiles())
+        if (tile.terrain == terrain && !tilemap.FindTile(tile.tileId))
+        {
+            tilemap.tiles.push_back(tile);
+            added = true;
+        }
+    return added;
+}
+
 std::optional<std::uint32_t> SagaTileColor(std::string_view meshAssetId) noexcept
 {
+    // Saga's terrains, whichever of their sixteen tiles it is.
+    constexpr std::pair<std::string_view, std::uint32_t> terrains[] = {
+        {"saga.primitive.terrain-grass-", 0x5FAE4Bu}, {"saga.primitive.terrain-ground-", 0x8C5E3Bu},
+        {"saga.primitive.terrain-water-", 0x3F86D6u}};
+    for (const auto& [prefix, color] : terrains)
+        if (meshAssetId.starts_with(prefix) && meshAssetId.ends_with(".mesh")) return color;
     constexpr std::pair<std::string_view, std::uint32_t> colors[] = {
         {"saga.primitive.tile-floor.mesh", 0xDBE0E6u}, {"saga.primitive.tile-wall.mesh", 0x6B788Cu},
         {"saga.primitive.tile-barrier.mesh", 0x7399CCu}, {"saga.primitive.tile-metal.mesh", 0x8C949Eu},

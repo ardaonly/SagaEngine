@@ -1607,6 +1607,9 @@ def test_tilemap_cells_are_checked_as_the_editor_checks_them() -> None:
         tiles = {f"saga.primitive.tile-{name}.{kind}" for name in ("floor", "wall", "barrier", "metal", "grid")
                  for kind in ("mesh", "material")}
         assert tiles <= set(artifact_hashes(assets))
+        terrains = {f"saga.primitive.terrain-{name}-{edges}.{kind}" for name in ("grass", "ground", "water")
+                    for edges in range(16) for kind in ("mesh", "material")}
+        assert terrains <= set(artifact_hashes(assets))
 
         scene_path = project / "Scenes" / "Main.sagascene"
         original_scene = load(scene_path)
@@ -1653,6 +1656,21 @@ def test_tilemap_cells_are_checked_as_the_editor_checks_them() -> None:
         assert "Scene.Component.TilemapInvalid" in scene_codes(ledges)
         assert "Scene.Component.TilemapInvalid" in scene_codes(
             {"tiles": [wall, {**ledge, "solid": False}], "cells": []}, dimension="2D")
+        # Saga's terrains: a picture for each way a tile's sides join more of it.
+        grass = [{"tileId": f"grass-{edges}", "name": "Grass", "meshAssetId": f"saga.primitive.terrain-grass-{edges}.mesh",
+                  "materialAssetId": f"saga.primitive.terrain-grass-{edges}.material", "solid": False,
+                  "terrain": "grass", "edges": edges} for edges in range(16)]
+        painted = {"tiles": [wall, *grass], "cells": [{"x": 0, "y": 0, "tileId": "grass-2"},
+                                                       {"x": 1, "y": 0, "tileId": "grass-8"}]}
+        assert not rejected & set(scene_codes(painted, dimension="2D"))
+        assert "Scene.Asset.Unresolved" in scene_codes(
+            {"tiles": [{**grass[0], "meshAssetId": "saga.primitive.terrain-grass-16.mesh"}]}, dimension="2D")
+        assert "Scene.Asset.Unresolved" in scene_codes(
+            {"tiles": [{**grass[0], "materialAssetId": "saga.primitive.terrain-lava-0.material"}]}, dimension="2D")
+        assert "Scene.Component.TilemapInvalid" in scene_codes(
+            {"tiles": [{**grass[0], "edges": 16}]}, dimension="2D")
+        assert "Scene.Component.TilemapInvalid" in scene_codes(
+            {"tiles": [{key: value for key, value in grass[0].items() if key != "terrain"}]}, dimension="2D")
 
 
 def test_sprites_draw_a_picture_and_2d_colliders_take_points() -> None:
@@ -1742,6 +1760,22 @@ def test_sprites_draw_a_picture_and_2d_colliders_take_points() -> None:
         assert "Scene.Component.SceneFadeInvalid" not in codes({"components": [transform, fade]})
         assert "Scene.Component.SceneFadeInvalid" in codes({"components": [transform, {**fade, "fadeIn": 8}]})
         assert "Scene.Component.SceneFadeInvalid" in codes({"components": [transform, {**fade, "color": [2, 0, 0]}]})
+        # Seen from above: lower sprites in front, clips by the way it walks,
+        # named moments on frames, and nothing falling.
+        above = {**animation, "view": "TopDown",
+                 "clips": [{**animation["clips"][0], "events": [{"frame": 2, "name": "step"}]}]}
+        codes_above = codes({"kind": "Sprite", "components": [
+            transform, {**sprite, "sortByY": True}, above, {"type": "Gravity2D", "gravity": [0, 0]}]})
+        assert not rejected & set(codes_above)
+        assert "Scene.Component.SpriteAnimationInvalid" not in codes_above
+        assert "Scene.Component.Gravity2DInvalid" not in codes_above
+        assert "Scene.Component.SpriteAnimationInvalid" in codes({"components": [transform, sprite, {
+            **above, "clips": [{**above["clips"][0], "events": [{"frame": 3, "name": "step"}]}]}]})
+        assert "Scene.Component.SpriteAnimationInvalid" in codes(
+            {"components": [transform, sprite, {**above, "view": "Isometric"}]})
+        assert "Scene.Component.SpriteInvalid" in codes({"components": [transform, {**sprite, "sortByY": 1}]})
+        assert "Scene.Component.Gravity2DInvalid" in codes(
+            {"components": [transform, {"type": "Gravity2D", "gravity": [0, -5000]}]})
 
         collider = {"type": "Collider", "shape": "Polygon", "size": [1, 1, 1], "center": [0, 0, 0],
                     "friction": 0.5, "restitution": 0, "isTrigger": False, "layer": 0,

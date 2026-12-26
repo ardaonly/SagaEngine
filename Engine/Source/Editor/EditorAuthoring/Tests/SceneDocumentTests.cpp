@@ -517,3 +517,36 @@ TEST(SceneDocumentTests, SceneFadeTakesSecondsAndAColor)
     EXPECT_TRUE(document.SetComponentProperty("door", "SceneFade", "color", "[1,1,1]"));
     std::filesystem::remove(path);
 }
+
+TEST(SceneDocumentTests, TopDownAnimationEventsAndGravityAreChecked)
+{
+    const auto path = std::filesystem::temp_directory_path() / ("saga_top_down_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sagascene");
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << R"({"schemaVersion":2,"sceneId":"level.scene","dimension":"2D","entities":[)"
+                R"({"entityId":"hero","name":"Hero","components":[{"type":"Transform",)"
+                R"("position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},)"
+                R"({"type":"Sprite","spriteAssetId":"hero","color":[1,1,1,1],"flipX":false,"flipY":false,)"
+                R"("layer":"Middle","order":0},)"
+                R"({"type":"SpriteAnimation","playing":"walk","followMotion":true,"faceMovement":true,)"
+                R"("clips":[{"name":"walk","frames":["hero-1","hero-2"],"framesPerSecond":8,"loop":true}]},)"
+                R"({"type":"Gravity2D","gravity":[0,0]}]}]})";
+    }
+    SagaEditor::SceneDocument document(path);
+    ASSERT_TRUE(document.Load());
+    EXPECT_TRUE(document.SetComponentProperty("hero", "Sprite", "sortByY", "true"));
+    EXPECT_FALSE(document.SetComponentProperty("hero", "Sprite", "sortByY", "2"));
+    EXPECT_TRUE(document.SetComponentProperty("hero", "SpriteAnimation", "view", "\"TopDown\""));
+    EXPECT_FALSE(document.SetComponentProperty("hero", "SpriteAnimation", "view", "\"Isometric\""));
+    // An event is on one of the clip's frames, counted from 1.
+    EXPECT_TRUE(document.SetComponentProperty("hero", "SpriteAnimation", "clips",
+        R"([{"name":"walk","frames":["hero-1","hero-2"],"framesPerSecond":8,"loop":true,)"
+        R"("events":[{"frame":2,"name":"step"}]}])"));
+    EXPECT_FALSE(document.SetComponentProperty("hero", "SpriteAnimation", "clips",
+        R"([{"name":"walk","frames":["hero-1","hero-2"],"framesPerSecond":8,"loop":true,)"
+        R"("events":[{"frame":3,"name":"step"}]}])"));
+    EXPECT_TRUE(document.SetComponentProperty("hero", "Gravity2D", "gravity", "[0,-20]"));
+    EXPECT_FALSE(document.SetComponentProperty("hero", "Gravity2D", "gravity", "[0,-5000]"));
+    std::filesystem::remove(path);
+}

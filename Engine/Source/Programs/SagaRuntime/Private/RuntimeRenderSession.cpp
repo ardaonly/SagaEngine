@@ -39,6 +39,15 @@ namespace SagaRuntimeApp
 {
 namespace
 {
+/// The draw order of a sprite seen from above, standing at height `y`:
+/// lower on the screen is drawn over higher up, a centimeter at a time, and
+/// its own order only breaks ties.
+[[nodiscard]] std::int32_t OrderSeenFromAbove(const double y, const std::int32_t order) noexcept
+{
+    const auto centimeters = std::isfinite(y) ? std::clamp(std::round(-y * 100.0), -3.0e7, 3.0e7) : 0.0;
+    return static_cast<std::int32_t>(centimeters) * 64 + std::clamp(order, -31, 31);
+}
+
 using Json = nlohmann::json;
 namespace Play = SagaRuntime::Play;
 
@@ -73,7 +82,6 @@ struct RuntimeRenderSession::Impl
     /// When the previous frame was drawn, for auto exposure's easing.
     std::optional<std::chrono::steady_clock::time_point> lastFrame;
     /// Each entity's place in its sprite flipbook, by entity index.
-    std::vector<SagaRuntime::Play::RuntimeSpriteAnimatorState> spriteAnimations;
     /// Where each 2D camera looks from, by entity index.
     std::vector<SagaRuntime::Play::RuntimeCamera2DState> cameras2D;
     /// The entity whose camera drew the previous frame: a switch to another
@@ -209,7 +217,6 @@ struct RuntimeRenderSession::Impl
 
     bool UploadResources()
     {
-        spriteAnimations.assign(world->Definitions().size(), {});
         cameras2D.assign(world->Definitions().size(), {});
         std::vector<const SagaRuntime::Play::RuntimeMeshRenderer*> pictures;
         for (const auto& entity : world->Definitions())
@@ -605,8 +612,6 @@ bool RuntimeRenderSession::RenderFrame(
     const auto transforms = world.WorldTransforms();
     const auto states = world.WorldStates();
     const auto& entities = world.Definitions();
-    // Copies made while playing get their own place in their flipbook.
-    if (impl_->spriteAnimations.size() < entities.size()) impl_->spriteAnimations.resize(entities.size());
     if (impl_->cameras2D.size() < entities.size()) impl_->cameras2D.resize(entities.size());
     // Draws that move less than the world with the camera, as far away
     // things do, by their place in the view's draws.
@@ -637,11 +642,12 @@ bool RuntimeRenderSession::RenderFrame(
         item.entity = static_cast<SagaEngine::Render::World::RenderEntityId>(nextEntity++);
         const auto* picture = &*entity.meshRenderer;
         bool faceLeft = false;
-        if (entity.sprite && entity.spriteAnimation)
+        auto* animator = entity.sprite ? impl_->world->SpriteAnimator(index) : nullptr;
+        if (animator != nullptr)
         {
             const auto& at = transforms[index].position;
             const auto frame = SagaRuntime::Play::AdvanceSpriteAnimation(*entity.spriteAnimation,
-                impl_->spriteAnimations[index], at.x, at.y, view.frameSeconds);
+                *animator, at.x, at.y, view.frameSeconds);
             if (frame.picture) picture = frame.picture;
             faceLeft = frame.faceLeft;
         }
@@ -662,7 +668,8 @@ bool RuntimeRenderSession::RenderFrame(
             for (std::size_t channel = 0; channel < 4; ++channel)
                 item.tint[channel] *= static_cast<float>(sprite->color[channel]);
             item.sortLayer = sprite->layer;
-            item.sortOrder = sprite->order;
+            item.sortOrder = sprite->sortByY
+                ? OrderSeenFromAbove(transforms[index].position.y, sprite->order) : sprite->order;
         }
         if (entity.parallax) parallaxDraws.emplace_back(view.drawItems.size(), *entity.parallax);
         view.drawItems.push_back(item);

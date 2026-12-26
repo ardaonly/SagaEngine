@@ -3,6 +3,7 @@
 #pragma once
 
 #include "RuntimeHost.h"
+#include "RuntimeSpriteAnimator.h"
 
 #include <SagaEngine/Core/Threading/JobSystem.h>
 #include <SagaEngine/ECS/Components/LightComponents.h>
@@ -112,6 +113,8 @@ public:
 
     /// A 2D scene: bodies move on the X/Y plane and turn only around Z.
     [[nodiscard]] bool TwoDimensional() const noexcept { return twoDimensional_; }
+    /// How things fall in a 2D scene, across and up, in meters a second each second.
+    [[nodiscard]] std::array<double, 2> Gravity2D() const noexcept { return gravity2D_; }
 
     // ── Stored objects in a multiplayer game ───────────────────────────
 
@@ -157,6 +160,10 @@ public:
     [[nodiscard]] const SagaEngine::ECS::DirectionalLightComponent* DirectionalLight(
         std::size_t index) const;
     [[nodiscard]] const SagaEngine::ECS::LocalLightComponent* LocalLight(std::size_t index) const;
+    /// Where the entity's sprite animation is, kept while the scene plays
+    /// for the picture drawn and the scripts that play its clips. nullptr
+    /// for an entity without a SpriteAnimation.
+    [[nodiscard]] SagaRuntime::Play::RuntimeSpriteAnimatorState* SpriteAnimator(std::size_t index);
 
 private:
     [[nodiscard]] std::span<const SagaEngine::ECS::EntityHandle> EntityOrder() const;
@@ -164,6 +171,7 @@ private:
     SagaEngine::Scripting::WorldStateScriptWorld script_{state_};
     std::vector<RuntimeEntityDefinition> definitions_;
     bool twoDimensional_ = false;
+    std::array<double, 2> gravity2D_{0.0, -9.81};
     std::vector<std::size_t> templateTops_;  ///< Player template objects with no parent.
     std::vector<std::size_t> playerStarts_;  ///< Player starts in the world.
     std::size_t nextStart_ = 0;
@@ -171,6 +179,32 @@ private:
     std::vector<RuntimeStoredCopy> storedCopies_;
     mutable std::unique_ptr<SagaEngine::Core::JobSystem> transformJobs_;
     mutable std::vector<SagaEngine::ECS::EntityHandle> entityOrder_;
+    std::vector<SagaRuntime::Play::RuntimeSpriteAnimatorState> spriteAnimators_;
+};
+
+/// Scripts play the clips of the sprite animations in the world it is given.
+class RuntimeAnimationPort final : public SagaEngine::Scripting::ISagaScriptAnimationPort
+{
+public:
+    /// The world of the scene that plays; nullptr between scenes.
+    void SetWorld(RuntimeWorld* world) noexcept { world_ = world; }
+
+    bool Play(SagaEngine::Scripting::ScriptEntityHandle entity, const std::string& clip,
+              double speed) override;
+    bool Stop(SagaEngine::Scripting::ScriptEntityHandle entity) override;
+    [[nodiscard]] bool IsPlaying(SagaEngine::Scripting::ScriptEntityHandle entity,
+                                 const std::string& clip) const override;
+    [[nodiscard]] int Frame(SagaEngine::Scripting::ScriptEntityHandle entity) const override;
+    bool TakeEvent(SagaEngine::Scripting::ScriptEntityHandle entity, const std::string& name) override;
+
+private:
+    struct Animated
+    {
+        const SagaRuntime::Play::RuntimeSpriteAnimation* animation = nullptr;
+        SagaRuntime::Play::RuntimeSpriteAnimatorState* state = nullptr;
+    };
+    [[nodiscard]] Animated Find(SagaEngine::Scripting::ScriptEntityHandle entity) const;
+    RuntimeWorld* world_ = nullptr;
 };
 
 class RuntimeScriptInputPort final : public SagaEngine::Scripting::ISagaScriptInputPort
@@ -374,7 +408,8 @@ public:
         const RuntimePlayArtifacts& artifacts, RuntimeWorld& world,
         RuntimeStateStore& stateStore, RuntimeScriptInputPort& inputPort, RuntimeControlPort& controlPort,
         SagaEngine::Scripting::ISagaScriptNetPort* netPort = nullptr,
-        SagaEngine::Scripting::ISagaScriptSoundPort* soundPort = nullptr);
+        SagaEngine::Scripting::ISagaScriptSoundPort* soundPort = nullptr,
+        SagaEngine::Scripting::ISagaScriptAnimationPort* animationPort = nullptr);
     [[nodiscard]] std::optional<RuntimePlayError> Start(
         const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
         const RuntimePlayArtifacts& artifacts, RuntimeWorld& world,

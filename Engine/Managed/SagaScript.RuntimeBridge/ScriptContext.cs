@@ -862,6 +862,46 @@ public sealed class GameObject
         Handle != 0 && Host is not null &&
         Host.Sound(SoundOperation.PlayAt, soundEvent, Handle, 0, out var play) ? play : 0;
 
+    /// <summary>
+    /// Plays the clip <paramref name="clip"/> of this object's sprite
+    /// animation, such as "attack", at <paramref name="speed"/> (1 plays it
+    /// as made, 2 twice as fast). A clip that does not loop plays once, then
+    /// the animation chooses its clip again, by how the object moves when it
+    /// follows motion. A clip that loops plays until
+    /// <see cref="StopAnimation"/>. Playing the clip that already plays only
+    /// changes its speed, so this can be called every update. False when the
+    /// object has no such clip.
+    /// </summary>
+    public bool PlayAnimation(string clip, float speed = 1F) =>
+        Handle != 0 && Host is not null && speed > 0F && speed <= 10F &&
+        Host.Animation(AnimationOperation.Play, Handle, clip, speed, out var played) && played != 0;
+
+    /// <summary>Lets the animation choose its clip again after <see cref="PlayAnimation"/>.</summary>
+    public void StopAnimation()
+    {
+        if (Handle != 0 && Host is not null) Host.Animation(AnimationOperation.Stop, Handle, "", 1, out _);
+    }
+
+    /// <summary>Whether <paramref name="clip"/> is the clip this object shows now.</summary>
+    public bool IsPlayingAnimation(string clip) =>
+        Handle != 0 && Host is not null &&
+        Host.Animation(AnimationOperation.IsPlaying, Handle, clip, 1, out var playing) && playing != 0;
+
+    /// <summary>The frame of the clip this object shows now, from 1; 0 before one shows.</summary>
+    public int AnimationFrame =>
+        Handle != 0 && Host is not null &&
+        Host.Animation(AnimationOperation.Frame, Handle, "", 1, out var frame) ? frame : 0;
+
+    /// <summary>
+    /// True once each time this object's animation showed a frame marked with
+    /// the event <paramref name="name"/>, such as "hit" on the frame a sword
+    /// lands. Ask in every update: an event nobody asks for is forgotten
+    /// after a while.
+    /// </summary>
+    public bool AnimationEvent(string name) =>
+        Handle != 0 && Host is not null &&
+        Host.Animation(AnimationOperation.TakeEvent, Handle, name, 1, out var happened) && happened != 0;
+
     public bool TryGetActive(out bool active)
     {
         active = false;
@@ -1072,8 +1112,12 @@ public unsafe struct NativeCallbackTable
     // Version 20: the object clicked this frame, or 0.
     public delegate* unmanaged[Cdecl]<long, long*, int> Clicked;
 
+    // Version 21: an object's sprite animation (entity, operation, clip or
+    // event name, speed, result).
+    public delegate* unmanaged[Cdecl]<long, long, int, byte*, double, int*, int> Animation;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 20;
+    public const int CurrentVersion = 21;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1618,6 +1662,28 @@ internal unsafe sealed class NativeScriptHost
         fixed (byte* pointer = argument.Bytes)
         {
             if (Callbacks.Sound(ContextHandle, pointer, (int)operation, entity, play, &value) !=
+                NativeCallbackStatus.Ok)
+                return false;
+        }
+        result = value;
+        return true;
+    }
+
+    /// <summary>
+    /// Plays, stops or asks about an object's sprite animation. Returns the
+    /// native result: 1 or 0, or the frame for <see cref="AnimationOperation.Frame"/>.
+    /// </summary>
+    public bool Animation(AnimationOperation operation, long entity, string name, double speed, out int result)
+    {
+        result = 0;
+        if (Callbacks.Animation == null || name is null || name.Length > 256 || name.Contains('\0'))
+            return false;
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(name, scratch);
+        var value = 0;
+        fixed (byte* pointer = argument.Bytes)
+        {
+            if (Callbacks.Animation(ContextHandle, entity, (int)operation, pointer, speed, &value) !=
                 NativeCallbackStatus.Ok)
                 return false;
         }

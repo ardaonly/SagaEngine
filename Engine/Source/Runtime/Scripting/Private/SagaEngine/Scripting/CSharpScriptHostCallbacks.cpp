@@ -1084,6 +1084,43 @@ namespace
     return NativeCallbackStatus::Ok;
 }
 
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::AnimationFromManaged(
+    const std::int64_t contextHandle, const std::int64_t entityHandle, const int operation,
+    const char* name, const double speed, int* result)
+{
+    auto* state = FindInstanceByContext(contextHandle);
+    if (state == nullptr || name == nullptr || result == nullptr ||
+        operation < static_cast<int>(ScriptAnimationOperation::Play) ||
+        operation > static_cast<int>(ScriptAnimationOperation::TakeEvent))
+        return NativeCallbackStatus::InvalidArgument;
+    const auto kind = static_cast<ScriptAnimationOperation>(operation);
+    if (kind == ScriptAnimationOperation::Play && !(std::isfinite(speed) && speed > 0.0 && speed <= 10.0))
+        return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityAppearance, "Animation"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!RequireWorld(*state, "Animation")) return NativeCallbackStatus::WorldUnavailable;
+    if (entityHandle <= 0)
+    {
+        RecordInvalidEntityHandle(*state, entityHandle, "Animation");
+        return NativeCallbackStatus::InvalidEntity;
+    }
+    const ScriptEntityHandle entity{static_cast<std::uint64_t>(entityHandle)};
+    if (!options.world->Exists(entity)) return NativeCallbackStatus::InvalidEntity;
+    *result = 0;
+    // A game that draws nothing, such as a headless server, animates nothing.
+    auto* port = options.animationPort;
+    if (port == nullptr) return NativeCallbackStatus::Ok;
+    switch (kind)
+    {
+    case ScriptAnimationOperation::Play: *result = port->Play(entity, name, speed) ? 1 : 0; break;
+    case ScriptAnimationOperation::Stop: *result = port->Stop(entity) ? 1 : 0; break;
+    case ScriptAnimationOperation::IsPlaying: *result = port->IsPlaying(entity, name) ? 1 : 0; break;
+    case ScriptAnimationOperation::Frame: *result = port->Frame(entity); break;
+    case ScriptAnimationOperation::TakeEvent: *result = port->TakeEvent(entity, name) ? 1 : 0; break;
+    }
+    return NativeCallbackStatus::Ok;
+}
+
 int CSharpScriptHost::Impl::LogCallback(const std::int64_t contextHandle,
                                         const int level,
                                         const char* message) noexcept
@@ -1681,6 +1718,13 @@ int CSharpScriptHost::Impl::ClickedCallback(const std::int64_t contextHandle,
     std::int64_t* entity) noexcept
 {
     SAGA_CALLBACK_BODY(impl->ClickedFromManaged(contextHandle, entity))
+}
+
+int CSharpScriptHost::Impl::AnimationCallback(const std::int64_t contextHandle,
+    const std::int64_t entityHandle, const int operation, const char* name, const double speed,
+    int* result) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->AnimationFromManaged(contextHandle, entityHandle, operation, name, speed, result))
 }
 
 int CSharpScriptHost::Impl::SetEntityVectorCallback(const std::int64_t contextHandle,

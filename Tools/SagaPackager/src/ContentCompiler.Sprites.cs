@@ -117,7 +117,7 @@ internal static partial class ContentCompiler
     }
 
     /// Adds the built-in sprite an artifact id names, such as
-    /// saga.primitive.sprite-circle.material.
+    /// saga.primitive.sprite-circle.material or a terrain tile's picture.
     private static void ResolveBuiltinSprite(string artifactId,
         List<(JsonObject Document, ContentCompileArtifact Entry)> artifacts, Dictionary<string, string> hashes)
     {
@@ -127,6 +127,136 @@ internal static partial class ContentCompiler
         {
             AddBuiltinSprite(sprite, artifacts, hashes);
         }
+        else if (BuiltinTerrainOf(artifactId) is { } terrain)
+        {
+            AddBuiltinTerrain(terrain.Kind, terrain.Edges, artifacts, hashes);
+        }
+    }
+
+    /// Saga's terrains for tilemaps: sixteen pictures each, one for every way
+    /// a tile's sides join more of it (1 up, 2 right, 4 down, 8 left), named
+    /// saga.primitive.terrain-<kind>-<edges>. The editor's tiles for them are
+    /// SagaTerrainTiles (Engine/Source/Editor/EditorAuthoring/.../Tilemap.h).
+    private static readonly string[] BuiltinTerrains = ["grass", "ground", "water"];
+
+    private const int BuiltinTerrainPixels = 32;
+
+    private static (string Kind, int Edges)? BuiltinTerrainOf(string artifactId)
+    {
+        const string prefix = BuiltinPrimitivePrefix + "terrain-";
+        if (!artifactId.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        var name = artifactId.EndsWith(".mesh", StringComparison.Ordinal) ? artifactId[prefix.Length..^".mesh".Length]
+            : artifactId.EndsWith(".material", StringComparison.Ordinal) ? artifactId[prefix.Length..^".material".Length]
+            : null;
+        var dash = name?.LastIndexOf('-') ?? -1;
+        if (dash <= 0) return null;
+        var kind = name![..dash];
+        var digits = name[(dash + 1)..];
+        if (!BuiltinTerrains.Contains(kind) || digits.Length is < 1 or > 2 || !digits.All(char.IsAsciiDigit) ||
+            (digits.Length == 2 && digits[0] == '0'))
+            return null;
+        var edges = int.Parse(digits, System.Globalization.CultureInfo.InvariantCulture);
+        return edges <= 15 ? (kind, edges) : null;
+    }
+
+    /// Pixel art for one terrain tile: its own ground in the middle, and a
+    /// rim, with rounded corners, on each side that doesn't join more of it.
+    private static string BuiltinTerrainPixelsRgba8(string kind, int edges)
+    {
+        const int size = BuiltinTerrainPixels;
+        const int last = size - 1;
+        bool Open(int side) => (edges & side) == 0;
+        var pixels = new byte[size * size * 4];
+        for (var y = 0; y < size; ++y)
+        {
+            for (var x = 0; x < size; ++x)
+            {
+                // How far the pixel is from the nearest side that is open;
+                // the picture's top row is y 0.
+                var rim = int.MaxValue;
+                if (Open(1)) rim = Math.Min(rim, y);
+                if (Open(2)) rim = Math.Min(rim, last - x);
+                if (Open(4)) rim = Math.Min(rim, last - y);
+                if (Open(8)) rim = Math.Min(rim, x);
+                // A corner where two open sides meet is rounded off.
+                var visible = true;
+                foreach (var (sideX, sideY, cornerX, cornerY) in new[] { (8, 1, 0, 0), (2, 1, last, 0), (2, 4, last, last), (8, 4, 0, last) })
+                {
+                    if (!Open(sideX) || !Open(sideY)) continue;
+                    const double radius = 3.0;
+                    var dx = Math.Abs(x - cornerX);
+                    var dy = Math.Abs(y - cornerY);
+                    if (dx < radius && dy < radius &&
+                        Math.Sqrt((radius - dx - 0.5) * (radius - dx - 0.5) + (radius - dy - 0.5) * (radius - dy - 0.5)) > radius)
+                        visible = false;
+                }
+                // The same speckles every build: a hash of the pixel's place.
+                var hash = (uint)(x * 73856093) ^ (uint)(y * 19349663) ^ (uint)(kind.Length * 83492791);
+                hash = (hash ^ (hash >> 13)) * 0x5bd1e995u;
+                var speck = (int)((hash ^ (hash >> 15)) & 0xFF);
+                var (r, g, b) = kind switch
+                {
+                    "grass" => rim switch
+                    {
+                        0 => (52, 108, 44),
+                        1 => (70, 134, 56),
+                        _ => speck < 36 ? (80, 152, 64) : speck > 232 ? (128, 198, 96) : (95, 174, 75),
+                    },
+                    // Earth with a grass cap where its top is open, for a level seen from the side.
+                    "ground" => Open(1) && y <= 4 ? (y == 0 ? (132, 206, 98) : y == 4 ? (58, 116, 48) : (95, 174, 75))
+                        : rim == 0 ? (92, 60, 36)
+                        : speck < 50 ? (118, 78, 48) : speck > 228 ? (164, 114, 74) : (140, 94, 59),
+                    _ => rim switch
+                    {
+                        0 or 1 => (214, 236, 250),
+                        2 => (150, 200, 240),
+                        _ => (x + y / 4 * 5) % 11 == 0 && y % 4 == 1 ? (122, 182, 236) : (63, 134, 214),
+                    },
+                };
+                var at = (y * size + x) * 4;
+                pixels[at] = (byte)r;
+                pixels[at + 1] = (byte)g;
+                pixels[at + 2] = (byte)b;
+                pixels[at + 3] = visible ? (byte)255 : (byte)0;
+            }
+        }
+        return Convert.ToBase64String(pixels);
+    }
+
+    private static void AddBuiltinTerrain(string kind, int edges,
+        List<(JsonObject Document, ContentCompileArtifact Entry)> artifacts, Dictionary<string, string> hashes)
+    {
+        var assetId = BuiltinPrimitivePrefix + "terrain-" + kind + "-" + edges.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (hashes.ContainsKey(assetId + ".mesh")) return;
+        var definition = new JsonObject
+        {
+            ["assetId"] = assetId,
+            ["edges"] = edges,
+            ["kind"] = "terrain",
+            ["pixels"] = BuiltinTerrainPixels,
+            ["terrain"] = kind,
+        };
+        var sourceHash = CanonicalJson.Hash(CanonicalJson.Serialize(definition));
+        JsonObject Provenance() => new()
+        {
+            ["author"] = "SagaEngine contributors",
+            ["license"] = "MPL-2.0",
+            ["origin"] = "SagaEngine built-in terrain",
+        };
+        AddArtifact(Artifact(assetId + ".mesh", "renderer.mesh", sourceHash,
+            SpriteQuadPayload(1, 1, 0.5, 0.5), Provenance(), ["renderer.solid"]), artifacts, hashes);
+        AddArtifact(Artifact(assetId + ".material", "renderer.material", sourceHash, new JsonObject
+        {
+            ["albedo"] = new JsonObject
+            {
+                ["height"] = BuiltinTerrainPixels,
+                ["rgba8"] = BuiltinTerrainPixelsRgba8(kind, edges),
+                ["width"] = BuiltinTerrainPixels,
+            },
+            ["baseColor"] = new JsonArray(1.0, 1.0, 1.0, 1.0),
+            ["shader"] = "renderer.solid",
+            ["surface"] = "sprite",
+        }, Provenance(), ["renderer.solid"]), artifacts, hashes);
     }
 
     private static readonly string[] SpriteLayers = ["Background", "Middle", "Foreground"];
@@ -139,7 +269,7 @@ internal static partial class ContentCompiler
         List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
     {
         RejectUnknown(component, entityId + "#Sprite",
-            ["type", "spriteAssetId", "color", "flipX", "flipY", "layer", "order"], diagnostics);
+            ["type", "spriteAssetId", "color", "flipX", "flipY", "layer", "order", "sortByY"], diagnostics);
         var assetId = String(component, "spriteAssetId", entityId, diagnostics);
         var color = NumberArray(component, "color", entityId, diagnostics);
         var layer = String(component, "layer", entityId, diagnostics);
@@ -149,12 +279,13 @@ internal static partial class ContentCompiler
             component.TryGetProperty("flipX", out var flipX) && flipX.ValueKind is JsonValueKind.True or JsonValueKind.False &&
             component.TryGetProperty("flipY", out var flipY) && flipY.ValueKind is JsonValueKind.True or JsonValueKind.False &&
             component.TryGetProperty("order", out var order) && order.ValueKind == JsonValueKind.Number &&
-            order.TryGetInt32(out var orderValue) && orderValue is >= -1000000 and <= 1000000;
+            order.TryGetInt32(out var orderValue) && orderValue is >= -1000000 and <= 1000000 &&
+            (!component.TryGetProperty("sortByY", out var sortByY) || sortByY.ValueKind is JsonValueKind.True or JsonValueKind.False);
         if (!valid)
         {
             diagnostics.Add(Error("Scene.Component.SpriteInvalid", entityId,
                 "Sprite requires spriteAssetId, color[4] from 0 to 1, flipX, flipY, a layer of Background, " +
-                "Middle or Foreground, and a whole order."));
+                "Middle or Foreground, and a whole order; sortByY is true or false."));
             return null;
         }
         var meshId = assetId + ".mesh";
@@ -192,6 +323,8 @@ internal static partial class ContentCompiler
             ["order"] = component.GetProperty("order").GetInt32(),
             ["type"] = "Sprite",
         };
+        // Seen from above: the lower on the screen is drawn in front.
+        if (component.TryGetProperty("sortByY", out var sorted) && sorted.GetBoolean()) sprite["sortByY"] = true;
         return (renderer, sprite);
     }
 
@@ -202,19 +335,23 @@ internal static partial class ContentCompiler
         List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
     {
         RejectUnknown(component, entityId + "#SpriteAnimation",
-            ["type", "clips", "playing", "followMotion", "faceMovement"], diagnostics);
+            ["type", "clips", "playing", "followMotion", "faceMovement", "view"], diagnostics);
         var playing = String(component, "playing", entityId, diagnostics);
+        var view = "Side";
+        if (component.TryGetProperty("view", out var viewValue))
+            view = viewValue.ValueKind == JsonValueKind.String ? viewValue.GetString() ?? "" : "";
         var valid = component.TryGetProperty("clips", out var clips) && clips.ValueKind == JsonValueKind.Array &&
             clips.GetArrayLength() is >= 1 and <= 64 &&
             component.TryGetProperty("followMotion", out var follow) && follow.ValueKind is JsonValueKind.True or JsonValueKind.False &&
-            component.TryGetProperty("faceMovement", out var face) && face.ValueKind is JsonValueKind.True or JsonValueKind.False;
+            component.TryGetProperty("faceMovement", out var face) && face.ValueKind is JsonValueKind.True or JsonValueKind.False &&
+            view is "Side" or "TopDown";
         var names = new HashSet<string>(StringComparer.Ordinal);
         var compiledClips = new JsonArray();
         if (valid)
         {
             foreach (var clip in component.GetProperty("clips").EnumerateArray())
             {
-                RejectUnknown(clip, entityId + "#SpriteAnimation.clip", ["name", "frames", "framesPerSecond", "loop"],
+                RejectUnknown(clip, entityId + "#SpriteAnimation.clip", ["name", "frames", "framesPerSecond", "loop", "events"],
                     diagnostics);
                 if (clip.ValueKind != JsonValueKind.Object ||
                     !clip.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String ||
@@ -255,23 +392,48 @@ internal static partial class ContentCompiler
                     });
                 }
                 if (!valid) break;
-                compiledClips.Add(new JsonObject
+                var compiledClip = new JsonObject
                 {
                     ["frames"] = compiledFrames,
                     ["framesPerSecond"] = fps.GetDouble(),
                     ["loop"] = loop.GetBoolean(),
                     ["name"] = name.GetString(),
-                });
+                };
+                // Named moments on frames, from 1, that scripts wait for.
+                if (clip.TryGetProperty("events", out var events))
+                {
+                    var compiledEvents = new JsonArray();
+                    valid = events.ValueKind == JsonValueKind.Array && events.GetArrayLength() <= 16;
+                    foreach (var item in valid ? events.EnumerateArray().ToList() : new List<JsonElement>())
+                    {
+                        RejectUnknown(item, entityId + "#SpriteAnimation.clip.event", ["frame", "name"], diagnostics);
+                        if (item.ValueKind != JsonValueKind.Object ||
+                            !item.TryGetProperty("frame", out var at) || at.ValueKind != JsonValueKind.Number ||
+                            !at.TryGetInt32(out var atFrame) ||
+                            atFrame < 1 || atFrame > compiledFrames.Count ||
+                            !item.TryGetProperty("name", out var eventName) || eventName.ValueKind != JsonValueKind.String ||
+                            string.IsNullOrWhiteSpace(eventName.GetString()))
+                        {
+                            valid = false;
+                            break;
+                        }
+                        compiledEvents.Add(new JsonObject { ["frame"] = atFrame, ["name"] = eventName.GetString() });
+                    }
+                    if (!valid) break;
+                    compiledClip["events"] = compiledEvents;
+                }
+                compiledClips.Add(compiledClip);
             }
         }
         if (!valid || !names.Contains(playing))
         {
             diagnostics.Add(Error("Scene.Component.SpriteAnimationInvalid", entityId,
                 "SpriteAnimation needs 1 to 64 clips, each with a name of its own, 1 to 256 pictures, " +
-                "0 to 120 frames a second and loop, and plays one of them; followMotion and faceMovement are true or false."));
+                "0 to 120 frames a second and loop, at most 16 events on their frames, and plays one of them; " +
+                "followMotion and faceMovement are true or false, and view is Side or TopDown."));
             return null;
         }
-        return new JsonObject
+        var compiled = new JsonObject
         {
             ["clips"] = compiledClips,
             ["faceMovement"] = component.GetProperty("faceMovement").GetBoolean(),
@@ -279,6 +441,8 @@ internal static partial class ContentCompiler
             ["playing"] = playing,
             ["type"] = "SpriteAnimation",
         };
+        if (view == "TopDown") compiled["view"] = view;
+        return compiled;
     }
 
     /// A 2D camera's following, easing, bounds and pixel-perfect view.
@@ -344,6 +508,21 @@ internal static partial class ContentCompiler
         if (Seconds(component, "fadeOut") && Seconds(component, "fadeIn") && color) return true;
         diagnostics.Add(Error("Scene.Component.SceneFadeInvalid", entityId,
             "SceneFade requires fadeOut and fadeIn from 0 to 5 seconds and color[3], each 0..1."));
+        return false;
+    }
+
+    /// <summary>Which way and how hard things fall in a 2D scene; 0, 0 seen from above.</summary>
+    private static bool CheckGravity2D(JsonElement component, string entityId,
+        List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
+    {
+        RejectUnknown(component, entityId + "#Gravity2D", ["type", "gravity"], diagnostics);
+        if (component.TryGetProperty("gravity", out var gravity) && gravity.ValueKind == JsonValueKind.Array &&
+            gravity.GetArrayLength() == 2 && gravity.EnumerateArray().All(item =>
+                item.ValueKind == JsonValueKind.Number && item.TryGetDouble(out var value) &&
+                double.IsFinite(value) && value is >= -1000 and <= 1000))
+            return true;
+        diagnostics.Add(Error("Scene.Component.Gravity2DInvalid", entityId,
+            "Gravity2D requires gravity[2], across and up, each from -1000 to 1000."));
         return false;
     }
 }

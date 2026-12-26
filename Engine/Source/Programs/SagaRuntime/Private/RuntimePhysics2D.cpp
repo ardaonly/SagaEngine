@@ -149,7 +149,9 @@ Physics::Physics2DWorld& RuntimePhysics2D::Physics()
 void RuntimePhysics2D::Create()
 {
     Physics::Physics2DConfig config;
-    config.gravity = {0.0f, Physics::kDefaultGravity};
+    // A scene seen from above has no down: its Gravity2D is 0, 0.
+    const auto gravity = world_.Gravity2D();
+    config.gravity = {static_cast<float>(gravity[0]), static_cast<float>(gravity[1])};
     physics_.emplace(config);
 }
 

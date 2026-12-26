@@ -67,6 +67,13 @@ internal static partial class ContentCompiler
                 {
                     AddBuiltinSprite(sprite, artifacts, assetHashes);
                 }
+                foreach (var terrain in BuiltinTerrains)
+                {
+                    for (var edges = 0; edges < 16; ++edges)
+                    {
+                        AddBuiltinTerrain(terrain, edges, artifacts, assetHashes);
+                    }
+                }
             }
             if (domain is "scenes" or "all")
             {
@@ -770,6 +777,10 @@ internal static partial class ContentCompiler
                         break;
                     case "SceneFade" when sceneSchema >= 2:
                         if (CheckSceneFade(component, entityId, diagnostics))
+                            components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
+                        break;
+                    case "Gravity2D" when sceneSchema >= 2:
+                        if (CheckGravity2D(component, entityId, diagnostics))
                             components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
                     case "SpriteAnimation" when sceneSchema >= 2:

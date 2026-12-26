@@ -81,6 +81,8 @@ struct EditorSpriteLook
     bool flipY = false;
     std::int32_t layer = 1;
     std::int32_t order = 0;
+    /// Seen from above: drawn by how low it stands, then by its order.
+    bool sortByY = false;
 };
 
 /// Owned by one viewport. Snapshots own their data and never refer back to the builder.

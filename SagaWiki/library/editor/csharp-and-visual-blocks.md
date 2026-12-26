@@ -457,6 +457,39 @@ goes on. Without speakers, or with `--headless`, the game runs silent and
 `PlaySound` returns 0. Playing sounds needs the `World.Audio.Play`
 capability, which the script tool grants on its own.
 
+### Sprite animations
+
+A sprite with an Animation plays its clips by itself: with "Follows
+movement" on it shows "idle", "run", "jump" and "fall" as the object moves.
+A behavior can play a clip of its own on top, such as an attack, and wait
+for a moment in it:
+
+| Block | C# | What it does |
+| --- | --- | --- |
+| play animation "attack" | `Self.PlayAnimation("attack");` | Plays the clip. One that does not loop plays once, then the animation chooses again; one that loops plays until it is stopped. |
+| let the animation choose its clip again | `Self.StopAnimation();` | Hands the choice back to the animation. |
+| if animation "attack" is playing | `if (Self.IsPlayingAnimation("attack"))` | Whether that clip shows now. |
+| when the animation reaches "hit" | `if (Self.AnimationEvent("hit"))` | Runs once each time the animation shows a frame marked "hit". |
+
+`Self.PlayAnimation("dance", 2)` plays a clip twice as fast, and
+`Self.AnimationFrame` says which frame shows, from 1. Playing the clip that
+already plays changes only its speed, so the block can sit in "Every frame".
+A clip marks its moments in the scene file, on frames counted from 1:
+
+```json
+{ "name": "attack", "frames": ["hero-attack-1", "hero-attack-2", "hero-attack-3"],
+  "framesPerSecond": 12, "loop": false, "events": [{ "frame": 2, "name": "hit" }] }
+```
+
+An Animation "Seen from" `"TopDown"` is for a world seen from above: it
+shows "walk-up", "walk-down" and "walk-side" by the way the object walks,
+and "idle-up", "idle-down" and "idle-side" by the way it last faced, with
+"walk", "run" and "idle" for the clips it doesn't have. Animations play
+where the game is drawn; a server without a window, or another player's
+machine in a multiplayer game, shows the clips its own animations choose.
+They need the `World.Appearance.ReadWrite` capability, which the script tool
+grants on its own.
+
 ### Detect, math and lists
 
 Three more categories cover what a game asks and works out. A block in them

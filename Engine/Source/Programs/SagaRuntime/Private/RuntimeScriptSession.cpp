@@ -55,6 +55,7 @@ namespace
 RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene, const bool singlePlayer)
     : twoDimensional_(scene.twoDimensional)
 {
+    gravity2D_ = Play::Gravity2DOf(scene);
     namespace ECS = SagaEngine::ECS;
     const auto f = [](const double value) { return static_cast<float>(value); };
     definitions_.reserve(scene.entities.size());
@@ -261,6 +262,57 @@ const SagaEngine::ECS::DirectionalLightComponent* RuntimeWorld::DirectionalLight
 const SagaEngine::ECS::LocalLightComponent* RuntimeWorld::LocalLight(const std::size_t index) const
 {
     return script_.Get<SagaEngine::ECS::LocalLightComponent>(HandleAt(index));
+}
+
+Play::RuntimeSpriteAnimatorState* RuntimeWorld::SpriteAnimator(const std::size_t index)
+{
+    if (index >= definitions_.size() || !definitions_[index].spriteAnimation) return nullptr;
+    // Copies made while playing get their own place in their flipbook.
+    if (spriteAnimators_.size() < definitions_.size()) spriteAnimators_.resize(definitions_.size());
+    return &spriteAnimators_[index];
+}
+
+RuntimeAnimationPort::Animated RuntimeAnimationPort::Find(const Scripting::ScriptEntityHandle entity) const
+{
+    if (world_ == nullptr) return {};
+    const auto index = world_->IndexOf(entity);
+    if (!index || world_->IsDestroyed(*index)) return {};
+    auto* state = world_->SpriteAnimator(*index);
+    if (state == nullptr) return {};
+    return {&*world_->Definitions()[*index].spriteAnimation, state};
+}
+
+bool RuntimeAnimationPort::Play(const Scripting::ScriptEntityHandle entity, const std::string& clip,
+                                const double speed)
+{
+    const auto found = Find(entity);
+    return found.state != nullptr && Play::PlaySpriteClip(*found.animation, *found.state, clip, speed);
+}
+
+bool RuntimeAnimationPort::Stop(const Scripting::ScriptEntityHandle entity)
+{
+    const auto found = Find(entity);
+    if (found.state == nullptr) return false;
+    Play::StopSpriteClip(*found.state);
+    return true;
+}
+
+bool RuntimeAnimationPort::IsPlaying(const Scripting::ScriptEntityHandle entity, const std::string& clip) const
+{
+    const auto found = Find(entity);
+    return found.state != nullptr && Play::SpriteClipShowing(*found.animation, *found.state, clip);
+}
+
+int RuntimeAnimationPort::Frame(const Scripting::ScriptEntityHandle entity) const
+{
+    const auto found = Find(entity);
+    return found.state != nullptr ? Play::SpriteFrameShowing(*found.state) : 0;
+}
+
+bool RuntimeAnimationPort::TakeEvent(const Scripting::ScriptEntityHandle entity, const std::string& name)
+{
+    const auto found = Find(entity);
+    return found.state != nullptr && Play::TakeSpriteEvent(*found.state, name);
 }
 
 bool RuntimeScriptInputPort::Compile(const InputMap& input, Compiled& compiled)
@@ -623,7 +675,8 @@ Scripting::CSharpScriptHostOptions MakeHostOptions(
     const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
     RuntimeWorld& world, RuntimeStateStore& stateStore,
     RuntimeScriptInputPort& inputPort, RuntimeControlPort& controlPort,
-    Scripting::ISagaScriptNetPort* netPort, Scripting::ISagaScriptSoundPort* soundPort)
+    Scripting::ISagaScriptNetPort* netPort, Scripting::ISagaScriptSoundPort* soundPort,
+    Scripting::ISagaScriptAnimationPort* animationPort)
 {
     const auto& launch = artifacts.launch;
     const auto& nativeScriptLibrary = artifacts.nativeScriptLibrary;
@@ -639,6 +692,7 @@ Scripting::CSharpScriptHostOptions MakeHostOptions(
     hostOptions.runtimePort = &controlPort;
     hostOptions.netPort = netPort;
     hostOptions.soundPort = soundPort;
+    hostOptions.animationPort = animationPort;
     // A behavior that throws or misuses an object is reported, and the game
     // goes on, so one mistake doesn't end a whole play session.
     hostOptions.keepUpdatingAfterScriptErrors = true;
@@ -682,9 +736,10 @@ RuntimeScriptSession::RuntimeScriptSession(
     const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
     RuntimeWorld& world, RuntimeStateStore& stateStore,
     RuntimeScriptInputPort& inputPort, RuntimeControlPort& controlPort,
-    Scripting::ISagaScriptNetPort* netPort, Scripting::ISagaScriptSoundPort* soundPort)
+    Scripting::ISagaScriptNetPort* netPort, Scripting::ISagaScriptSoundPort* soundPort,
+    Scripting::ISagaScriptAnimationPort* animationPort)
     : host(MakeHostOptions(envelope, artifacts, world, stateStore, inputPort, controlPort, netPort,
-          soundPort)),
+          soundPort, animationPort)),
       lifecycle(host)
 {
 }

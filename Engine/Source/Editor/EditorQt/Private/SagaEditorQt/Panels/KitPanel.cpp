@@ -1196,6 +1196,7 @@ struct KitPanel::Impl
             if (!text.isEmpty() && !Q(tile.name).contains(text, Qt::CaseInsensitive)) continue;
             QString tip = "<b>" + Q(tile.name).toHtmlEscaped() + "</b>";
             if (tile.solid) tip += "<br>Solid: players and bodies cannot pass it.";
+            if (!tile.terrain.empty()) tip += "<br>Its edges and corners fit themselves as you paint.";
             tip += "<br><i>Click, then click or drag in the scene to paint it. Esc stops.</i>";
             AddCard(TileCard(tile), tile.name, "tile/" + tile.tileId, tip, tile.solid ? "Solid" : "");
         }

@@ -87,3 +87,101 @@ TEST(RuntimeSpriteAnimatorTests, MotionPicksIdleRunJumpAndFallAndTheSpriteFacesI
     RuntimeSpriteAnimatorState missing;
     EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, missing, 0, 0, 0.0)), "idle-0.mesh");
 }
+
+TEST(RuntimeSpriteAnimatorTests, AScriptPlaysAClipOnceThenMotionChoosesAgain)
+{
+    RuntimeSpriteAnimation animation;
+    animation.clips = {Clip("idle", 2), Clip("run", 4), Clip("attack", 3, 10.0, false)};
+    animation.playing = "idle";
+    animation.followMotion = true;
+    RuntimeSpriteAnimatorState state;
+    (void)AdvanceSpriteAnimation(animation, state, 0, 0, 0.0);
+    EXPECT_FALSE(PlaySpriteClip(animation, state, "dance", 1.0));
+    EXPECT_FALSE(PlaySpriteClip(animation, state, "attack", 0.0));
+    ASSERT_TRUE(PlaySpriteClip(animation, state, "attack", 1.0));
+    EXPECT_TRUE(SpriteClipShowing(animation, state, "attack"));
+    // Running doesn't take over while the attack plays.
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 0.2, 0, 0.1)), "attack-0.mesh");
+    EXPECT_EQ(SpriteFrameShowing(state), 1);
+    // Playing it again every update doesn't start it over.
+    EXPECT_TRUE(PlaySpriteClip(animation, state, "attack", 1.0));
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 0.4, 0, 0.1)), "attack-1.mesh");
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 0.6, 0, 0.1)), "attack-2.mesh");
+    // Past its last frame the attack is over and the run shows from its start.
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 0.8, 0, 0.1)), "attack-2.mesh");
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 1.0, 0, 0.1)), "run-0.mesh");
+    EXPECT_FALSE(SpriteClipShowing(animation, state, "attack"));
+    EXPECT_TRUE(SpriteClipShowing(animation, state, "run"));
+}
+
+TEST(RuntimeSpriteAnimatorTests, ALoopAScriptPlaysKeepsItsSpeedUntilItStops)
+{
+    RuntimeSpriteAnimation animation;
+    animation.clips = {Clip("idle", 2), Clip("dance", 4, 10.0)};
+    animation.playing = "idle";
+    animation.followMotion = true;
+    RuntimeSpriteAnimatorState state;
+    (void)AdvanceSpriteAnimation(animation, state, 0, 0, 0.0);
+    ASSERT_TRUE(PlaySpriteClip(animation, state, "dance", 2.0));
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 0, 0, 0.1)), "dance-0.mesh");
+    // Twice as fast: a tenth of a second moves two frames on.
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 0, 0, 0.1)), "dance-2.mesh");
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 0, 0, 1.0)), "dance-2.mesh");
+    StopSpriteClip(state);
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 0, 0, 0.1)), "idle-0.mesh");
+}
+
+TEST(RuntimeSpriteAnimatorTests, FramesWithEventsAreTakenOnceEach)
+{
+    RuntimeSpriteAnimation animation;
+    auto swing = Clip("swing", 4, 10.0);
+    swing.events = {{3, "hit"}, {1, "start"}};
+    animation.clips = {swing};
+    animation.playing = "swing";
+    RuntimeSpriteAnimatorState state;
+    (void)AdvanceSpriteAnimation(animation, state, 0, 0, 0.0);
+    EXPECT_TRUE(TakeSpriteEvent(state, "start"));
+    EXPECT_FALSE(TakeSpriteEvent(state, "start"));
+    EXPECT_FALSE(TakeSpriteEvent(state, "hit"));
+    // A long frame that skips past the third frame still counts it.
+    (void)AdvanceSpriteAnimation(animation, state, 0, 0, 0.35);
+    EXPECT_EQ(SpriteFrameShowing(state), 4);
+    EXPECT_TRUE(TakeSpriteEvent(state, "hit"));
+    EXPECT_FALSE(TakeSpriteEvent(state, "hit"));
+    // Round the loop again: both happen once more.
+    (void)AdvanceSpriteAnimation(animation, state, 0, 0, 0.1);
+    EXPECT_TRUE(TakeSpriteEvent(state, "start"));
+    (void)AdvanceSpriteAnimation(animation, state, 0, 0, 0.2);
+    EXPECT_TRUE(TakeSpriteEvent(state, "hit"));
+
+    // Events nobody takes don't pile up for ever.
+    for (int round = 0; round < 100; ++round) (void)AdvanceSpriteAnimation(animation, state, 0, 0, 0.4);
+    EXPECT_LE(state.events.size(), kMaximumSpriteEvents);
+}
+
+TEST(RuntimeSpriteAnimatorTests, SeenFromAboveItWalksAndStandsFacingItsWay)
+{
+    RuntimeSpriteAnimation animation;
+    animation.clips = {Clip("idle-down", 1), Clip("idle-up", 1), Clip("idle-side", 1),
+                       Clip("walk-down", 4), Clip("walk-up", 4), Clip("walk", 4)};
+    animation.playing = "idle-down";
+    animation.followMotion = true;
+    animation.faceMovement = true;
+    animation.topDown = true;
+    RuntimeSpriteAnimatorState state;
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 0, 0, 0.0)), "idle-down-0.mesh");
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 0, 0.2, 0.1)), "walk-up-0.mesh");
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 0, 0.2, 0.1)), "idle-up-0.mesh");
+    EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, 0, 0.0, 0.1)), "walk-down-0.mesh");
+    // No walk-side clip: walking across shows "walk", mirrored to the left.
+    auto frame = AdvanceSpriteAnimation(animation, state, -0.2, 0.05, 0.1);
+    EXPECT_EQ(Shown(frame), "walk-0.mesh");
+    EXPECT_TRUE(frame.faceLeft);
+    frame = AdvanceSpriteAnimation(animation, state, -0.2, 0.05, 0.1);
+    EXPECT_EQ(Shown(frame), "idle-side-0.mesh");
+    EXPECT_TRUE(frame.faceLeft);
+    // Facing up or down is never mirrored.
+    frame = AdvanceSpriteAnimation(animation, state, -0.2, -0.15, 0.1);
+    EXPECT_EQ(Shown(frame), "walk-down-0.mesh");
+    EXPECT_FALSE(frame.faceLeft);
+}

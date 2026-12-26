@@ -1140,6 +1140,38 @@ TEST(RuntimeSceneArtifactLoaderTests, ReadsSpritesAndTwoDimensionalColliderShape
     auto noColor = faded;
     noColor["entities"][0]["components"][5].erase("color");
     EXPECT_TRUE(HasDiagnostic(load(noColor), "Runtime.Scene.SceneFadeInvalid"));
+
+    // Seen from above: lower sprites in front, clips by the way it walks,
+    // named moments on frames and nothing falling.
+    auto above = animated;
+    above["entities"][0]["components"][4]["sortByY"] = true;
+    above["entities"][0]["components"][5]["view"] = "TopDown";
+    above["entities"][0]["components"][5]["clips"][0]["events"] =
+        Json::array({{{"frame", 2}, {"name", "step"}}});
+    above["entities"][0]["components"].push_back({{"type", "Gravity2D"}, {"gravity", {0, 0}}});
+    const auto fromAbove = load(above);
+    ASSERT_TRUE(fromAbove.Succeeded()) << fromAbove.diagnostics.front().code;
+    const auto& seen = fromAbove.value->entities.front();
+    EXPECT_TRUE(seen.sprite->sortByY);
+    EXPECT_TRUE(seen.spriteAnimation->topDown);
+    ASSERT_EQ(seen.spriteAnimation->clips[0].events.size(), 1u);
+    EXPECT_EQ(seen.spriteAnimation->clips[0].events[0].frame, 2u);
+    EXPECT_EQ(seen.spriteAnimation->clips[0].events[0].name, "step");
+    EXPECT_EQ(Gravity2DOf(*fromAbove.value)[1], 0.0);
+    EXPECT_FALSE(load(animated).value->entities.front().spriteAnimation->topDown);
+    EXPECT_DOUBLE_EQ(Gravity2DOf(*load(payload).value)[1], -9.81);
+    auto pastTheEnd = above;
+    pastTheEnd["entities"][0]["components"][5]["clips"][0]["events"][0]["frame"] = 3;
+    EXPECT_TRUE(HasDiagnostic(load(pastTheEnd), "Runtime.Scene.SpriteAnimationInvalid"));
+    auto sideways = above;
+    sideways["entities"][0]["components"][5]["view"] = "Isometric";
+    EXPECT_TRUE(HasDiagnostic(load(sideways), "Runtime.Scene.SpriteAnimationInvalid"));
+    auto notABool = above;
+    notABool["entities"][0]["components"][4]["sortByY"] = 1;
+    EXPECT_TRUE(HasDiagnostic(load(notABool), "Runtime.Scene.SpriteInvalid"));
+    auto heavy = above;
+    heavy["entities"][0]["components"][6]["gravity"] = {0, -5000};
+    EXPECT_TRUE(HasDiagnostic(load(heavy), "Runtime.Scene.Gravity2DInvalid"));
     std::error_code ignored;
     std::filesystem::remove_all(root, ignored);
 }

@@ -588,6 +588,37 @@ public:
     [[nodiscard]] virtual bool IsPlaying(std::uint32_t play) const = 0;
 };
 
+/// What a script asks of an object's sprite animation.
+enum class ScriptAnimationOperation : std::int32_t
+{
+    Play = 0,
+    Stop = 1,
+    IsPlaying = 2,
+    Frame = 3,
+    TakeEvent = 4,
+};
+
+/// Optional sprite animations supplied by the runtime: scripts play the
+/// clips of an object's SpriteAnimation. Without it nothing plays, quietly.
+class ISagaScriptAnimationPort
+{
+public:
+    virtual ~ISagaScriptAnimationPort() = default;
+    /// Plays the object's clip `clip` at `speed` (1 plays it as made). A clip
+    /// that does not loop plays once, then the animation chooses its clip
+    /// again. Playing the clip that already plays only changes its speed.
+    /// False for an object without such a clip.
+    virtual bool Play(ScriptEntityHandle entity, const std::string& clip, double speed) = 0;
+    /// Gives the choice of clip back to the animation itself.
+    virtual bool Stop(ScriptEntityHandle entity) = 0;
+    /// Whether `clip` is the clip that shows now.
+    [[nodiscard]] virtual bool IsPlaying(ScriptEntityHandle entity, const std::string& clip) const = 0;
+    /// The frame of the clip that shows now, from 1; 0 before one shows.
+    [[nodiscard]] virtual int Frame(ScriptEntityHandle entity) const = 0;
+    /// True once each time the animation showed a frame with the event `name`.
+    virtual bool TakeEvent(ScriptEntityHandle entity, const std::string& name) = 0;
+};
+
 /// Generic runtime control requests, intentionally free of game-specific policy.
 class ISagaScriptRuntimePort
 {

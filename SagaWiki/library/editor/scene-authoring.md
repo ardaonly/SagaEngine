@@ -34,6 +34,14 @@ A 2D scene is drawn by an orthographic camera. Its Camera component uses `"proje
 
 The editor's **2D** toolbar button and **View > 2D Scene** switch the open scene in one undoable step. Going to 2D turns each camera orthographic with a size of 5, faces it straight down the scene's -Z axis, and moves it back to at least z = 10. Going back to 3D restores a 60 degree perspective camera. While a 2D scene is open the viewport shows the front orthographic view, every mouse drag pans, and the wheel zooms.
 
+### Seen from above
+
+A 2D scene can be a side view, such as a platformer, or a world seen from above, such as an adventure. For the second, a Sprite's "Lower is in front" (`"sortByY": true`) draws the sprites lower on the screen over those higher up, so a character walks behind a tree and in front of it again; its order only breaks ties. A 2D gravity component (`{"type": "Gravity2D", "gravity": [0, 0]}`) on any object of the scene sets which way and how hard things fall there, across and up, in meters a second each second; 0, 0 makes nothing fall. Without one, things fall down at 9.81. The Kit's **Top-Down 2D Player** brings both: it walks in eight directions with W A S D, as fast one way as another, and E plays its "attack" clip.
+
+### Terrain tiles
+
+A tilemap tile can belong to a terrain (`"terrain": "grass"`) and say by its `"edges"` which of its sides join more of it: 1 up, 2 right, 4 down and 8 left, added up. Painting a terrain fits each cell it touches, and the cells around them, with the tile of that terrain whose edges match its neighbors, so edges and corners draw themselves; erasing fits the cells around again. A terrain with only some of its sixteen tiles takes the closest one. The Tiles tab offers Saga's own terrains, each as one card: **Grass** to walk on, **Ground** (solid earth with grass on top, for a side view) and **Water** (solid). Their sixteen tiles come into the tilemap the first time one is painted, in the same undoable step, and the packager draws their pictures.
+
 ## Several scenes
 
 A project can hold several scenes, each 2D or 3D on its own. The scene picker above the objects shows which one is open and switches to another. **+ Scene** next to it, or **File > New 2D Scene** and **File > New 3D Scene**, asks for a name and adds a scene: the file goes next to the project's first scene, named after the scene (`Level 2` becomes `Level2.sagascene` with the id `level-2.scene`), and the project file lists it and is saved straight away. A new 3D scene starts with ground, a sun and a camera; a new 2D scene with a sun and an orthographic camera.

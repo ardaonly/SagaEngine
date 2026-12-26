@@ -37,6 +37,11 @@ GAME_STUBS = BLOCK_STUBS.replace(
     "public void Set(string name, float value) { } public void Change(string name, float amount) { } }\n"
 )
 GAME_STUBS = GAME_STUBS.replace(
+    "public sealed class Entity { ",
+    "public sealed class Entity { public bool PlayAnimation(string clip, float speed = 1f) => false; "
+    "public void StopAnimation() { } public bool IsPlayingAnimation(string clip) => false; "
+    "public bool AnimationEvent(string name) => false; ")
+GAME_STUBS = GAME_STUBS.replace(
     "public sealed class WorldPort { ",
     "public sealed class WorldPort { public bool LoadScene(string scene) => false; "
     "public bool LoadScene(string scene, string entry) => false; "
@@ -154,7 +159,9 @@ def test_game_blocks_read_and_insert() -> None:
         for request_id, template in ((24, "game.copy"), (25, "game.copy-at"),
                                      (26, "motion.walk-input"), (27, "motion.walk"),
                                      (28, "game.load-scene"), (29, "game.restart-scene"),
-                                     (30, "game.load-scene-at"), (31, "game.arrive")):
+                                     (30, "game.load-scene-at"), (31, "game.arrive"),
+                                     (32, "looks.play-animation"), (33, "looks.stop-animation"),
+                                     (34, "control.if-animation"), (35, "control.animation-event")):
             messages.append(_request(request_id, "blocks/plan", root, **identity, payload={
                 **exact, "operation": {"kind": "insert", "parentId": "Coin/OnStart", "templateId": template}}))
         messages.append(_request(40, "shutdown", root))
@@ -209,6 +216,8 @@ def test_game_blocks_read_and_insert() -> None:
         assert palette["game.restart-scene"]["category"] == "Game"
         assert palette["game.load-scene-at"]["category"] == "Game"
         assert palette["game.arrive"]["category"] == "Game"
+        assert palette["looks.play-animation"]["category"] == "Looks"
+        assert palette["control.animation-event"]["container"] is True
         assert palette["variable.shared-change"]["category"] == "Variables"
 
         def candidate(request_id: int) -> str:
@@ -235,6 +244,10 @@ def test_game_blocks_read_and_insert() -> None:
             29: "        World.RestartScene();\n",
             30: "        World.LoadScene(\"House\", \"Front Door\");\n",
             31: "        ArriveAtEntry();\n",
+            32: "        Self.PlayAnimation(\"attack\");\n",
+            33: "        Self.StopAnimation();\n",
+            34: "        if (Self.IsPlayingAnimation(\"attack\"))\n        {\n        }\n",
+            35: "        if (Self.AnimationEvent(\"hit\"))\n        {\n        }\n",
         }
         for request_id, text in expected.items():
             assert ("        Shared.Set(\"score\", 0);\n" + text + "    }\n") in candidate(request_id), request_id

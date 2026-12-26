@@ -261,6 +261,25 @@ TEST(EditorRenderSceneSnapshotTests, SpritesDrawTheirPictureInTheirLayerWithThei
     ASSERT_NE(again, rebuilt.snapshot.entities.end());
     EXPECT_EQ(again->sortLayer, 0);
 
+    // Seen from above, how low a sprite stands decides what it is drawn over:
+    // at 2 meters up it is behind one at 1 meter, whatever their orders.
+    ASSERT_TRUE(scene.SetComponentProperty(*id, "Sprite", "sortByY", "true"));
+    const auto other = scene.CreateEntity("Tree", std::nullopt,
+        R"([{"type":"Transform","position":[0,1,0],"rotation":[0,0,0,1],"scale":[1,1,1]},)"
+        R"({"type":"Sprite","spriteAssetId":"saga.primitive.sprite-square","color":[1,1,1,1],)"
+        R"("flipX":false,"flipY":false,"layer":"Background","order":-5,"sortByY":true}])", "Sprite");
+    ASSERT_TRUE(other);
+    const auto above = builder.Build(scene);
+    const auto drawn = [&](const std::string& entityId)
+    {
+        return std::find_if(above.snapshot.entities.begin(), above.snapshot.entities.end(),
+            [&](const auto& entity) { return entity.sceneEntityId == entityId; });
+    };
+    ASSERT_NE(drawn(*id), above.snapshot.entities.end());
+    ASSERT_NE(drawn(*other), above.snapshot.entities.end());
+    EXPECT_LT(drawn(*id)->sortOrder, drawn(*other)->sortOrder);
+    ASSERT_TRUE(scene.DeleteEntities({*other}));
+
     // A flipbook plays on the sprite; it names a clip it has.
     EXPECT_FALSE(scene.AddComponent(*id,
         R"({"type":"SpriteAnimation","playing":"run","followMotion":true,"faceMovement":true,)"

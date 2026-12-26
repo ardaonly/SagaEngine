@@ -755,7 +755,8 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                 RuntimeSprite sprite;
                 const auto layer = FiniteNumberOr(component, "layer", -1.0);
                 const auto order = FiniteNumberOr(component, "order", std::numeric_limits<double>::quiet_NaN());
-                if (!ExactFields(component, {"color", "flipX", "flipY", "layer", "order", "type"}) ||
+                if (!ExactFields(component, {"color", "flipX", "flipY", "layer", "order", "sortByY", "type"}) ||
+                    (component.contains("sortByY") && !component["sortByY"].is_boolean()) ||
                     !NumberArray(component, "color", sprite.color) ||
                     std::any_of(sprite.color.begin(), sprite.color.end(),
                         [](const double value) { return value < 0.0; }) ||
@@ -772,13 +773,17 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     sprite.flipY = component["flipY"].get<bool>();
                     sprite.layer = static_cast<std::int32_t>(layer);
                     sprite.order = static_cast<std::int32_t>(order);
+                    sprite.sortByY = component.value("sortByY", false);
                     entity.sprite = sprite;
                 }
             }
             else if (type == "SpriteAnimation" && sceneSchema >= 2)
             {
                 RuntimeSpriteAnimation animation;
-                bool valid = ExactFields(component, {"clips", "faceMovement", "followMotion", "playing", "type"}) &&
+                const auto view = !component.contains("view") ? std::string{"Side"}
+                    : component["view"].is_string() ? component["view"].get<std::string>() : std::string{};
+                bool valid = ExactFields(component, {"clips", "faceMovement", "followMotion", "playing", "type", "view"}) &&
+                    (view == "Side" || view == "TopDown") &&
                     component.contains("clips") && component["clips"].is_array() &&
                     !component["clips"].empty() && component["clips"].size() <= 64 &&
                     NonEmptyString(component, "playing") &&
@@ -789,7 +794,7 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                 {
                     RuntimeSpriteClip parsed;
                     const auto fps = FiniteNumberOr(clip, "framesPerSecond", -1.0);
-                    if (!ExactFields(clip, {"frames", "framesPerSecond", "loop", "name"}) || !NonEmptyString(clip, "name") ||
+                    if (!ExactFields(clip, {"events", "frames", "framesPerSecond", "loop", "name"}) || !NonEmptyString(clip, "name") ||
                         !(fps > 0.0 && fps <= 120.0) || !clip.contains("loop") || !clip["loop"].is_boolean() ||
                         !clip.contains("frames") || !clip["frames"].is_array() || clip["frames"].empty() ||
                         clip["frames"].size() > 256)
@@ -808,6 +813,20 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                             {frame["meshAssetId"].get<std::string>(), frame["meshHash"].get<std::string>()},
                             {frame["materialAssetId"].get<std::string>(), frame["materialHash"].get<std::string>()}});
                     }
+                    if (valid && clip.contains("events"))
+                    {
+                        const auto& events = clip["events"];
+                        valid = events.is_array() && events.size() <= 16;
+                        for (const auto& event : valid ? events : Json::array())
+                        {
+                            const auto at = FiniteNumberOr(event, "frame", -1.0);
+                            if (!ExactFields(event, {"frame", "name"}) || !NonEmptyString(event, "name") ||
+                                !(at >= 1.0 && at <= static_cast<double>(parsed.frames.size())) ||
+                                std::floor(at) != at)
+                            { valid = false; break; }
+                            parsed.events.push_back({static_cast<std::size_t>(at), event["name"].get<std::string>()});
+                        }
+                    }
                     if (!valid || !names.insert(parsed.name).second) { valid = false; break; }
                     animation.clips.push_back(std::move(parsed));
                 }
@@ -816,11 +835,12 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     animation.playing = component["playing"].get<std::string>();
                     animation.followMotion = component["followMotion"].get<bool>();
                     animation.faceMovement = component["faceMovement"].get<bool>();
+                    animation.topDown = view == "TopDown";
                     valid = names.contains(animation.playing);
                 }
                 if (!valid)
                     result.diagnostics.push_back(Error("Runtime.Scene.SpriteAnimationInvalid",
-                        "SpriteAnimation needs named clips of 1 to 256 frames at 0 to 120 frames a second, and plays one of them.",
+                        "SpriteAnimation needs named clips of 1 to 256 frames at 0 to 120 frames a second, at most 16 events on their frames each, plays one of them and is seen from the Side or TopDown.",
                         entity.entityId));
                 else entity.spriteAnimation = std::move(animation);
             }
@@ -879,6 +899,16 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                         "SceneFade needs fadeOut and fadeIn from 0 to 5 seconds and color[3], each from 0 to 1.",
                         entity.entityId));
                 else entity.sceneFade = fade;
+            }
+            else if (type == "Gravity2D" && sceneSchema >= 2)
+            {
+                std::array<double, 2> gravity{};
+                if (!ExactFields(component, {"gravity", "type"}) || !NumberArray(component, "gravity", gravity) ||
+                    std::any_of(gravity.begin(), gravity.end(),
+                        [](const double value) { return std::fabs(value) > 1000.0; }))
+                    result.diagnostics.push_back(Error("Runtime.Scene.Gravity2DInvalid",
+                        "Gravity2D needs gravity[2], across and up, each from -1000 to 1000.", entity.entityId));
+                else entity.gravity2D = gravity;
             }
             else if (type == "BehaviorAttachment")
             {

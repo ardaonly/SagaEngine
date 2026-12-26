@@ -256,6 +256,11 @@ TEST(KitLibraryTests, TheLibraryShelvesTheNewPartsAndOffersTemplatesFirst)
     EXPECT_EQ(find("saga/scene-door")->subcategory, "doors");
     EXPECT_TRUE(find("saga/scene-door")->fits2D);
     EXPECT_TRUE(find("saga/scene-door")->fits3D);
+    // A player seen from above walks every way, and nothing falls around it.
+    ASSERT_NE(find("saga/top-down-2d-player"), entries.end());
+    EXPECT_EQ(find("saga/top-down-2d-player")->subcategory, "players");
+    EXPECT_TRUE(find("saga/top-down-2d-player")->fits2D);
+    EXPECT_FALSE(find("saga/top-down-2d-player")->fits3D);
 
     SagaEditor::ToolboxQuery query;
     query.text = "trampoline";

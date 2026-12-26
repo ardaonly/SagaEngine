@@ -343,7 +343,8 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                 if (colorValid)
                     for (const auto& channel : component["color"])
                         colorValid = colorValid && channel.get<double>() >= 0 && channel.get<double>() <= 1;
-                if (!ContainsOnly(component, {"type", "spriteAssetId", "color", "flipX", "flipY", "layer", "order"}) ||
+                if (!ContainsOnly(component, {"type", "spriteAssetId", "color", "flipX", "flipY", "layer", "order", "sortByY"}) ||
+                    (component.contains("sortByY") && !BooleanAt(component, "sortByY")) ||
                     !NonEmptyString(component, "spriteAssetId") || !colorValid ||
                     !BooleanAt(component, "flipX") || !BooleanAt(component, "flipY") ||
                     (layer != "Background" && layer != "Middle" && layer != "Foreground") ||
@@ -398,6 +399,15 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                     return {{"Scene.SceneFadeInvalid", ObjectLabel(entity) +
                         "Scene fade needs a fade out and a fade in from 0 to 5 seconds and a color with each part from 0 to 1."}};
             }
+            // Which way things fall in a 2D scene; nothing falls seen from above.
+            else if (type == "Gravity2D" && schemaVersion >= 2)
+            {
+                if (!ContainsOnly(component, {"type", "gravity"}) || !FiniteArrayAt(component, "gravity", 2) ||
+                    !std::all_of(component["gravity"].begin(), component["gravity"].end(), [](const Json& value)
+                        { return std::fabs(value.get<double>()) <= 1000; }))
+                    return {{"Scene.Gravity2DInvalid", ObjectLabel(entity) +
+                        "2D gravity needs how hard things fall across and up, each from -1000 to 1000."}};
+            }
             // A flipbook of the sprite's pictures.
             else if (type == "SpriteAnimation" && schemaVersion >= 2)
             {
@@ -405,9 +415,13 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                 {
                     return std::vector<DocumentDiagnostic>{{"Scene.SpriteAnimationInvalid", ObjectLabel(entity) +
                         "Animation needs 1 to 64 clips, each with its own name, 1 to 256 pictures, 0 to 120 frames a "
-                        "second and loop, and plays one of them."}};
+                        "second, loop and at most 16 events on its frames, plays one of them, and is seen from the "
+                        "Side or TopDown."}};
                 };
-                if (!ContainsOnly(component, {"type", "clips", "playing", "followMotion", "faceMovement"}) ||
+                const auto view = component.contains("view") && component["view"].is_string()
+                    ? component["view"].get<std::string>() : component.contains("view") ? std::string{} : "Side";
+                if (!ContainsOnly(component, {"type", "clips", "playing", "followMotion", "faceMovement", "view"}) ||
+                    (view != "Side" && view != "TopDown") ||
                     !component.contains("clips") || !component["clips"].is_array() ||
                     component["clips"].empty() || component["clips"].size() > 64 ||
                     !NonEmptyString(component, "playing") ||
@@ -417,13 +431,24 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                 for (const auto& clip : component["clips"])
                 {
                     const auto fps = NumberAt(clip, "framesPerSecond");
-                    if (!clip.is_object() || !ContainsOnly(clip, {"name", "frames", "framesPerSecond", "loop"}) ||
+                    if (!clip.is_object() || !ContainsOnly(clip, {"name", "frames", "framesPerSecond", "loop", "events"}) ||
                         !NonEmptyString(clip, "name") || !names.insert(clip["name"].get<std::string>()).second ||
                         !(fps > 0 && fps <= 120) || !BooleanAt(clip, "loop") ||
                         !clip.contains("frames") || !clip["frames"].is_array() ||
                         clip["frames"].empty() || clip["frames"].size() > 256 ||
                         !std::all_of(clip["frames"].begin(), clip["frames"].end(), [](const Json& frame)
                             { return frame.is_string() && !frame.get_ref<const std::string&>().empty(); }))
+                        return invalid();
+                    // A named moment on a frame, from 1, that scripts wait for.
+                    if (clip.contains("events") &&
+                        (!clip["events"].is_array() || clip["events"].size() > 16 ||
+                         !std::all_of(clip["events"].begin(), clip["events"].end(), [&](const Json& event)
+                         {
+                             const auto at = NumberAt(event, "frame");
+                             return event.is_object() && ContainsOnly(event, {"frame", "name"}) &&
+                                 NonEmptyString(event, "name") && std::floor(at) == at && at >= 1 &&
+                                 at <= static_cast<double>(clip["frames"].size());
+                         })))
                         return invalid();
                 }
                 if (!names.contains(component["playing"].get<std::string>())) return invalid();
@@ -964,7 +989,8 @@ void RaiseSchemaForTiles(Json& next, const Json& components)
 {
     if (next.value("schemaVersion", 1) != 1) return;
     static constexpr std::string_view kSchemaTwoTypes[] = {"Tilemap", "Collider", "RigidBody", "TriggerVolume",
-        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding", "Sprite", "SpriteAnimation", "Camera2D", "Parallax", "SceneFade"};
+        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding", "Sprite", "SpriteAnimation", "Camera2D", "Parallax", "SceneFade",
+        "Gravity2D"};
     for (const auto& component : components)
     {
         if (!component.is_object()) continue;

@@ -263,8 +263,22 @@ struct RuntimeSprite
     std::int32_t order = 0;
     /// RGBA multiplied with the picture; white leaves it as it is.
     std::array<double, 4> color{1.0, 1.0, 1.0, 1.0};
+    /// Seen from above: inside its layer, a sprite lower on the screen is
+    /// drawn over one higher up, so who stands in front changes as they
+    /// walk. The order then only breaks ties.
+    bool sortByY = false;
 
     bool operator==(const RuntimeSprite&) const = default;
+};
+
+/// A moment in a clip that scripts can wait for.
+struct RuntimeSpriteEvent
+{
+    /// The frame it happens on, from 1.
+    std::size_t frame = 1;
+    std::string name;
+
+    bool operator==(const RuntimeSpriteEvent&) const = default;
 };
 
 /// A sprite's flipbook: named clips of pictures shown one after another.
@@ -275,6 +289,9 @@ struct RuntimeSpriteClip
     bool loop = true;
     /// Each frame's picture, as a MeshRenderer would draw it.
     std::vector<RuntimeMeshRenderer> frames;
+    /// Named moments, such as "hit" on the frame a sword lands, that
+    /// scripts can wait for.
+    std::vector<RuntimeSpriteEvent> events;
 
     bool operator==(const RuntimeSpriteClip&) const = default;
 };
@@ -289,6 +306,11 @@ struct RuntimeSpriteAnimation
     bool followMotion = false;
     /// Flips the sprite to face the way it moves across.
     bool faceMovement = false;
+    /// Seen from above, as in a top-down game: following motion picks
+    /// "walk-up", "walk-down" or "walk-side" by the way it walks, and
+    /// "idle-up", "idle-down" or "idle-side" by the way it last faced,
+    /// with "walk", "run" and "idle" for the ones it doesn't have.
+    bool topDown = false;
 
     bool operator==(const RuntimeSpriteAnimation&) const = default;
 };
@@ -456,6 +478,9 @@ struct RuntimeSceneEntity
     std::optional<std::array<double, 2>> parallax;
     /// How the screen fades out of and into this entity's scene.
     std::optional<RuntimeSceneFade> sceneFade;
+    /// Which way and how hard things fall in this entity's 2D scene, in
+    /// meters a second each second; 0, 0 for a world seen from above.
+    std::optional<std::array<double, 2>> gravity2D;
     /// Every behavior attached to the entity, in scene order. One entity holds
     /// each behavior module at most once.
     std::vector<RuntimeScriptBehavior> scriptBehaviors;
@@ -501,6 +526,15 @@ struct RuntimeSceneArtifact
     for (const auto& entity : scene.entities)
         if (entity.sceneFade) return &*entity.sceneFade;
     return nullptr;
+}
+
+/// The pull of a 2D scene: the Gravity2D of its first object that has one,
+/// or straight down at the usual strength.
+[[nodiscard]] inline std::array<double, 2> Gravity2DOf(const RuntimeSceneArtifact& scene) noexcept
+{
+    for (const auto& entity : scene.entities)
+        if (entity.gravity2D) return *entity.gravity2D;
+    return {0.0, -9.81};
 }
 
 struct RuntimePhysicalBinding

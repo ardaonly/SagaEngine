@@ -193,6 +193,8 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         WarnPlay("sound", "Runtime.Sound.Unavailable", *problem + " The game plays without sound.");
     }
     audio.SetWorld(world.get());
+    RuntimeAnimationPort animations;
+    animations.SetWorld(world.get());
     RuntimeControlPort controlPort;
     controlPort.SetScenes(SceneChoices(artifacts),
         smokeInteractions ? RuntimeSceneRule::EvidenceRun
@@ -284,7 +286,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 
     // Behaviors read the session to decide where they run (com.saga.net).
     RuntimeScriptSession scripts(envelope, artifacts, *world, stateStore, inputPort, controlPort,
-        net.Role() == RuntimeNetRole::Offline ? nullptr : &net, &audio);
+        net.Role() == RuntimeNetRole::Offline ? nullptr : &net, &audio, &animations);
     if (auto error = scripts.Start(envelope, artifacts, *world, contracts)) return fail(*error);
     RuntimeZoneInput zone(inputPort);
     if (inputOptions.localZone && !zone.Start(inputOptions.recording))
@@ -411,9 +413,11 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         controlPort.ClearScene();
         if (render) (void)render->SetWorld(nullptr);
         audio.SetWorld(nullptr);
+        animations.SetWorld(nullptr);
         if (auto error = scripts.BeginScene(nullptr)) return fail(*error);
         enterScene(*next);
         audio.SetWorld(world.get());
+        animations.SetWorld(world.get());
         if (auto error = joinWorld()) return fail(*error);
         std::printf("[scene] Now playing %s.\n", artifacts.scene.artifactId.c_str());
         std::fflush(stdout);

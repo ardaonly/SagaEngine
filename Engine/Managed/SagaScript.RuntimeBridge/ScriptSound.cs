@@ -10,6 +10,16 @@ internal enum SoundOperation
     IsPlaying = 3,
 }
 
+/// <summary>What a script asks of a sprite animation; matches ScriptAnimationOperation.</summary>
+internal enum AnimationOperation
+{
+    Play = 0,
+    Stop = 1,
+    IsPlaying = 2,
+    Frame = 3,
+    TakeEvent = 4,
+}
+
 /// <summary>
 /// Sounds from the project's sound banks, named by their events, such as
 /// "door.open". A bank is a .bank.json file listed under audioBanks in the

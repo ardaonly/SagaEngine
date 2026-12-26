@@ -57,7 +57,16 @@ internal static partial class ContentCompiler
             foreach (var tile in tileArray.EnumerateArray())
             {
                 RejectUnknown(tile, subject + "#tile",
-                    ["tileId", "name", "meshAssetId", "materialAssetId", "solid", "oneWay"], diagnostics);
+                    ["tileId", "name", "meshAssetId", "materialAssetId", "solid", "oneWay", "terrain", "edges"], diagnostics);
+                // A terrain only guides the editor's painting: which tile a cell holds is already chosen.
+                var hasTerrain = tile.TryGetProperty("terrain", out var terrainValue);
+                if (hasTerrain && (terrainValue.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(terrainValue.GetString())))
+                    diagnostics.Add(Error("Scene.Component.TilemapInvalid", subject, "A tile's terrain is a name."));
+                if (tile.TryGetProperty("edges", out var edgesValue) &&
+                    (!hasTerrain || edgesValue.ValueKind != JsonValueKind.Number || !edgesValue.TryGetInt32(out var edges) ||
+                     edges is < 0 or > 15))
+                    diagnostics.Add(Error("Scene.Component.TilemapInvalid", subject,
+                        "A terrain tile's edges are a whole number from 0 to 15."));
                 var tileId = String(tile, "tileId", subject, diagnostics);
                 var name = String(tile, "name", subject, diagnostics);
                 var meshId = String(tile, "meshAssetId", subject, diagnostics);

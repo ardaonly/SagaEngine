@@ -359,6 +359,81 @@ public sealed class Platformer2DPlayer : SagaBehavior
 }
 )cs";
 
+constexpr const char* kTopDown2DPlayer = R"cs(using System;
+using SagaEngine.Scripting;
+
+/// <summary>
+/// A player for a 2D game seen from above: W A S D or the arrow keys walk in
+/// eight directions, as fast one way as another, speeding up and stopping
+/// smoothly, and walls stop it as it slides along them. E plays its "attack"
+/// animation when it has one. Coming in by a Scene Door, it starts at the
+/// door it came through, and the camera follows it. Nothing falls: the scene
+/// gets 2D gravity of 0, 0 with it.
+/// </summary>
+public sealed class TopDown2DPlayer : SagaBehavior
+{
+    /// <summary>How fast the player walks.</summary>
+    [SagaSetting("m/s", Min = 1, Max = 30)]
+    public float WalkSpeed = 5;
+
+    /// <summary>How quickly it gets up to speed and stops again.</summary>
+    [SagaSetting("m/s", Min = 1, Max = 200)]
+    public float Acceleration = 40;
+
+    private GameObject? view;
+    private Vector3 viewOffset;
+    private float speedX;
+    private float speedY;
+
+    public override void OnStart()
+    {
+        ArriveAtEntry();
+        view = World.Find("main-camera");
+        if (view.IsValid)
+        {
+            viewOffset = new Vector3(view.Position.X - Self.Position.X, view.Position.Y - Self.Position.Y,
+                view.Position.Z - Self.Position.Z);
+            view.Position = Self.Position + viewOffset;
+        }
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        if (!(deltaTime > 0)) return;
+        var move = Input.Vector("Move");
+        var targetX = move.X;
+        var targetY = move.Y;
+        // Going corner to corner is no faster than going straight.
+        var length = MathF.Sqrt(targetX * targetX + targetY * targetY);
+        if (length > 1)
+        {
+            targetX /= length;
+            targetY /= length;
+        }
+        var step = Acceleration * deltaTime;
+        speedX = Approach(speedX, targetX * WalkSpeed, step);
+        speedY = Approach(speedY, targetY * WalkSpeed, step);
+
+        var moved = Self.Walk(speedX * deltaTime, speedY * deltaTime, 0);
+        if (moved.HitWall)
+        {
+            speedX *= 0.5f;
+            speedY *= 0.5f;
+        }
+        if (Input.IsPressed("Use")) Self.PlayAnimation("attack");
+
+        // A camera with a 2D camera setting of its own follows by that instead.
+        if (view is { IsValid: true })
+        {
+            view.Position = Vector3.Lerp(view.Position, Self.Position + viewOffset, MathF.Min(1, 8 * deltaTime));
+        }
+    }
+
+    private static float Approach(float value, float target, float step) =>
+        MathF.Abs(target - value) <= step ? target : value + MathF.Sign(target - value) * step;
+}
+)cs";
+
 constexpr const char* kSceneDoor = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
@@ -2221,6 +2296,7 @@ constexpr NamedScript kScripts[] = {
     {"FirstPersonPlayer", kFirstPersonPlayer},
     {"SideScrollerPlayer", kSideScrollerPlayer},
     {"Platformer2DPlayer", kPlatformer2DPlayer},
+    {"TopDown2DPlayer", kTopDown2DPlayer},
     {"SceneDoor", kSceneDoor},
     {"BigStar", kBigStar},
     {"ExtraLife", kExtraLife},
@@ -2365,6 +2441,20 @@ Json Fade()
     return {{"type", "SceneFade"}, {"fadeOut", 0.35}, {"fadeIn", 0.35}, {"color", {0, 0, 0}}};
 }
 
+/// A picture seen from above: lower on the screen is in front.
+Json PictureFromAbove(double r, double g, double b)
+{
+    auto look = Picture(r, g, b);
+    look["sortByY"] = true;
+    return look;
+}
+
+/// Nothing falls in the scene: a world seen from above.
+Json NoGravity()
+{
+    return {{"type", "Gravity2D"}, {"gravity", {0, 0}}};
+}
+
 /// Offered only in a 2D scene.
 KitItem OnlyIn2D(KitItem item)
 {
@@ -2419,6 +2509,13 @@ std::vector<KitItem> BuildParts()
         "2d platformer sprite character jump run coyote double jump controls door"},
         Components({Place(0, 1, 0, 0.8, 1.2, 1), Picture(0.25, 0.55, 0.95), Solid("Capsule")}),
         "Platformer2DPlayer", "Player"), {"Jump"})));
+
+    add(OnlyIn2D(Reading(Part({"top-down-2d-player", "Top-Down 2D Player", "players", "Walks every way, seen from above",
+        "A player for a 2D world seen from above: walks in eight directions with W A S D, E plays its attack, "
+        "who is lower on the screen stands in front, and nothing falls.",
+        "2d top down topdown rpg zelda adventure sprite character walk eight directions attack controls door"},
+        Components({Place(0, 0, 0, 0.8, 0.8, 1), PictureFromAbove(0.95, 0.6, 0.25), Solid("Capsule"), NoGravity()}),
+        "TopDown2DPlayer", "Player"), {"Use"})));
 
     add(Reading(ForEveryPlayer(Part({"racer", "Racer", "players", "Every player's own runner",
         "Goes in the Player Template, so each player who joins races their own copy from a player start; "

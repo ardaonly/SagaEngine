@@ -20,6 +20,15 @@ using Json = nlohmann::json;
 using SagaEngine::Math::Transform;
 using SagaEngine::Math::AffineTransform;
 
+/// The draw order of a sprite seen from above, standing at height `y`:
+/// lower on the screen is drawn over higher up, a centimeter at a time, and
+/// its own order only breaks ties. Play draws the same way.
+[[nodiscard]] std::int32_t OrderSeenFromAbove(const double y, const std::int32_t order) noexcept
+{
+    const auto centimeters = std::isfinite(y) ? std::clamp(std::round(-y * 100.0), -3.0e7, 3.0e7) : 0.0;
+    return static_cast<std::int32_t>(centimeters) * 64 + std::clamp(order, -31, 31);
+}
+
 Transform LocalTransform(const SceneEntityReadModel& entity)
 {
     Transform result;
@@ -94,6 +103,7 @@ std::optional<EditorSpriteLook> ReadSprite(const std::string& source)
         const auto layer = properties.value("layer", std::string("Middle"));
         look.layer = layer == "Background" ? 0 : layer == "Foreground" ? 2 : 1;
         look.order = properties.value("order", 0);
+        look.sortByY = properties.value("sortByY", false);
     }
     catch (const Json::exception&) { return std::nullopt; }
     return look;
@@ -272,7 +282,8 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
                 renderEntity.materialArtifactId = look->asset + ".material";
                 renderEntity.color = look->color;
                 renderEntity.sortLayer = look->layer;
-                renderEntity.sortOrder = look->order;
+                renderEntity.sortOrder = look->sortByY
+                    ? OrderSeenFromAbove(worldTransform.position.y, look->order) : look->order;
                 result.snapshot.entities.push_back(std::move(renderEntity));
             }
             else result.diagnostics.push_back("Sprite properties are malformed: " + entity.entityId);

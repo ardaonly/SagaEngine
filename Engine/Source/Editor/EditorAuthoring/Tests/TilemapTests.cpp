@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -235,4 +236,98 @@ TEST(TilemapTests, TheBrushFollowsTheTilemapsPlaceAndKeepsTo2D)
     EXPECT_FALSE(metal.Begin(deep, "", At(0, 0)));
     EXPECT_EQ(metal.Message(), "Tiles are painted in a 2D scene.");
     fs::remove(flat);
+}
+
+TEST(TilemapTests, PaintingATerrainFitsItsEdgesAndCornersAroundIt)
+{
+    auto tilemap = DefaultTilemap();
+    EXPECT_TRUE(AddSagaTerrain(tilemap, "grass"));
+    EXPECT_FALSE(AddSagaTerrain(tilemap, "grass")) << "its tiles are there already";
+    EXPECT_FALSE(AddSagaTerrain(tilemap, "lava"));
+    ASSERT_EQ(tilemap.tiles.size(), DefaultTilemap().tiles.size() + 16U);
+    EXPECT_FALSE(tilemap.FindTile("grass-5")->solid);
+    EXPECT_EQ(tilemap.FindTile("grass-5")->terrain, "grass");
+    EXPECT_EQ(tilemap.FindTile("grass-5")->edges, kTerrainUp | kTerrainDown);
+
+    // One cell alone joins nothing: whichever grass tile is painted, it
+    // takes the one with no joined sides.
+    const std::vector<std::pair<int, int>> one{{0, 0}};
+    EXPECT_TRUE(PaintTilemapCells(tilemap, one, "grass-15"));
+    EXPECT_EQ(tilemap.CellAt(0, 0)->tileId, "grass-0");
+
+    // A row: the ends join one side, the middle both.
+    const std::vector<std::pair<int, int>> row{{1, 0}, {2, 0}};
+    EXPECT_TRUE(PaintTilemapCells(tilemap, row, "grass-0"));
+    EXPECT_EQ(tilemap.CellAt(0, 0)->tileId, "grass-2") << "the first cell changed with its new neighbor";
+    EXPECT_EQ(tilemap.CellAt(1, 0)->tileId, "grass-10");
+    EXPECT_EQ(tilemap.CellAt(2, 0)->tileId, "grass-8");
+
+    // A block under the middle makes it join down too, and corners show.
+    const std::vector<std::pair<int, int>> below{{1, -1}};
+    EXPECT_TRUE(PaintTilemapCells(tilemap, below, "grass-0"));
+    EXPECT_EQ(tilemap.CellAt(1, 0)->tileId, "grass-14");
+    EXPECT_EQ(tilemap.CellAt(1, -1)->tileId, "grass-1");
+
+    // Another kind of tile, or none, is not grass to join.
+    const std::vector<std::pair<int, int>> wall{{2, 0}};
+    EXPECT_TRUE(PaintTilemapCells(tilemap, wall, "wall"));
+    EXPECT_EQ(tilemap.CellAt(1, 0)->tileId, "grass-12");
+    EXPECT_TRUE(PaintTilemapCells(tilemap, below, ""));
+    EXPECT_EQ(tilemap.CellAt(1, 0)->tileId, "grass-8");
+    EXPECT_EQ(tilemap.CellAt(0, 0)->tileId, "grass-2");
+
+    // A tilemap that has only some of a terrain's tiles takes the closest.
+    Tilemap few;
+    few.tiles = {SagaTerrainTiles()[0], SagaTerrainTiles()[15]};
+    const std::vector<std::pair<int, int>> pair{{0, 0}, {1, 0}};
+    EXPECT_TRUE(PaintTilemapCells(few, pair, "grass-0"));
+    EXPECT_EQ(few.CellAt(0, 0)->tileId, "grass-0") << "one side off is closer than three";
+
+    const auto read = ReadTilemap(TilemapJson(tilemap));
+    ASSERT_TRUE(read.has_value());
+    EXPECT_EQ(*read, tilemap) << "the JSON keeps each tile's terrain and edges";
+    EXPECT_EQ(TilemapProblem(R"({"type":"Tilemap","cellSize":1,"tiles":[{"tileId":"a","name":"A",)"
+        R"("meshAssetId":"m","materialAssetId":"t","solid":false,"edges":3}],"cells":[]})"),
+        "A terrain tile's edges are a whole number from 0 to 15.");
+    EXPECT_EQ(TilemapProblem(R"({"type":"Tilemap","cellSize":1,"tiles":[{"tileId":"a","name":"A",)"
+        R"("meshAssetId":"m","materialAssetId":"t","solid":false,"terrain":"grass","edges":16}],"cells":[]})"),
+        "A terrain tile's edges are a whole number from 0 to 15.");
+    EXPECT_TRUE(SagaTileColor("saga.primitive.terrain-water-7.mesh").has_value());
+}
+
+TEST(TilemapTests, TheBrushOffersEachTerrainOnceAndBringsItsTilesInOneStep)
+{
+    const auto path = WriteScene(TilemapJson(DefaultTilemap()));
+    SceneDocument scene(path);
+    ASSERT_TRUE(scene.Load());
+    UndoRedoStack journal;
+    const auto offered = TilemapBrushTiles(scene, "tiles");
+    const auto count = [&offered](std::string_view terrain)
+    {
+        return std::count_if(offered.begin(), offered.end(), [terrain](const auto& tile) { return tile.terrain == terrain; });
+    };
+    EXPECT_EQ(count("grass"), 1);
+    EXPECT_EQ(count("ground"), 1);
+    EXPECT_EQ(count("water"), 1);
+    EXPECT_EQ(offered.size(), DefaultTilemap().tiles.size() + 3U);
+
+    // The tilemap's object is at x 10.
+    TilemapBrush ground("ground-0");
+    ASSERT_TRUE(ground.Begin(scene, "tiles", At(10.0f, 0.0f)));
+    ground.Add(At(11.0f, 0.0f));
+    ASSERT_EQ(ground.Finish(scene, journal), std::optional<std::string>("tiles")) << ground.Message();
+    const auto painted = TilemapIn(scene, "tiles");
+    ASSERT_TRUE(painted.has_value());
+    EXPECT_NE(painted->FindTile("ground-15"), nullptr) << "all sixteen came with the first stroke";
+    EXPECT_EQ(painted->CellAt(0, 0)->tileId, "ground-2");
+    EXPECT_EQ(painted->CellAt(1, 0)->tileId, "ground-8");
+    const auto again = TilemapBrushTiles(scene, "tiles");
+    EXPECT_EQ(std::count_if(again.begin(), again.end(), [](const auto& tile) { return tile.terrain == "ground"; }), 1)
+        << "still one Ground to choose";
+    EXPECT_EQ(again.size(), offered.size());
+
+    journal.Undo();
+    EXPECT_EQ(TilemapIn(scene, "tiles")->FindTile("ground-0"), nullptr) << "one step takes the tiles and cells away";
+    EXPECT_TRUE(TilemapIn(scene, "tiles")->cells.empty());
+    fs::remove(path);
 }
