@@ -16,6 +16,7 @@ PACKAGE_SCHEMA_VERSION = 2
 PRODUCT_APPLICATIONS = (
     {"name": "Saga", "path": "bin/Saga", "role": "product-shell"},
     {"name": "SagaRuntime", "path": "bin/SagaRuntime", "role": "runtime"},
+    {"name": "SagaCheck", "path": "bin/SagaCheck", "role": "game-check"},
 )
 
 PUBLIC_TOOLS = (

@@ -19,6 +19,7 @@ test -f KNOWN_LIMITATIONS.md
 python3 -m json.tool BUILD_INFO.json
 test -x bin/Saga
 test -x bin/SagaRuntime
+test -x bin/SagaCheck
 test -x bin/sagaproject
 test -x bin/sagapack
 test -x bin/sagascript
@@ -96,6 +97,7 @@ def stage_layout(
     binaries = [
         ("Saga product shell", "Saga"),
         ("SagaRuntime executable", "SagaRuntime"),
+        ("SagaCheck executable", "SagaCheck"),
     ]
     for label, name in binaries:
         copy_file(resolved_input(available_inputs, label), output / "bin" / name, staged_inputs, label)
@@ -301,6 +303,7 @@ def staged_layout_missing(output: Path) -> list[str]:
         "README.md",
         "bin/Saga",
         "bin/SagaRuntime",
+        "bin/SagaCheck",
         "bin/sagaproject",
         "bin/sagapack",
         "bin/sagascript",
@@ -340,6 +343,7 @@ def staged_layout_missing(output: Path) -> list[str]:
     executable_rels = {
         "bin/Saga",
         "bin/SagaRuntime",
+        "bin/SagaCheck",
         "bin/sagaproject",
         "bin/sagapack",
         "bin/sagascript",

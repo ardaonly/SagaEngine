@@ -74,7 +74,7 @@ def exact_layout(root: Path) -> None:
 
 def exact_metadata() -> dict[str, object]:
     return {
-        "includedTargets": ["Saga", "SagaRuntime"],
+        "includedTargets": ["Saga", "SagaCheck", "SagaRuntime"],
         "publicTools": ["sagapack", "sagaproject", "sagascript"],
         "includedApplications": included_applications(),
         "includedPublicTools": included_public_tools(),

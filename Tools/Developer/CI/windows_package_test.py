@@ -15,7 +15,7 @@ game       exports the packaged StarterArena sample with the packaged tools,
            then plays the exported game headless.
 play       copies the packaged StarterArena sample to a folder of its own and
            presses Play in it with the packaged Saga (Saga --play-smoke), the
-           way the editor's Play button does. Both folders have a space in
+           way the editor's Play button does, then runs SagaCheck on it. Both folders have a space in
            their names, as "Program Files" and "SagaEngine 0.0.12" do.
 
 Every program runs with a bare environment: only Windows on PATH, and no
@@ -100,6 +100,8 @@ def check_commands(saga: Path, version: str) -> None:
     print(reported)
     run([saga / "bin/SagaRuntime.exe", "--help"], timeout=120)
     print("SagaRuntime starts.")
+    run([saga / "bin/SagaCheck.exe", "--help"], timeout=120)
+    print("SagaCheck starts.")
 
 
 def visible_windows(process_id: int) -> list[int]:
@@ -266,12 +268,25 @@ def test_play(args: argparse.Namespace, work: Path) -> None:
         print(details)
     if result.returncode == 0 and details:
         print(f"Play worked in {saga.name}: the game ran and stopped cleanly.")
+        check_game(saga, project)
         return
     problem = ""
     if details:
         problem = json.loads(details).get("problem", "")
     raise Failure(f"Play did not work in the packaged Saga (code {result.returncode:#x}). "
                   f"{problem or output[-800:] or 'Saga wrote no report.'}")
+
+
+def check_game(saga: Path, project: Path) -> None:
+    """Saga Check on the same copy: the sample plays with nothing left out."""
+    result = subprocess.run(
+        [str(saga / "bin/SagaCheck.exe"), str(project / "StarterArena.sagaproj")],
+        capture_output=True, text=True, errors="replace", timeout=900)
+    output = (result.stdout + result.stderr).strip()
+    print(output)
+    if result.returncode != 0:
+        raise Failure(f"Saga Check found something in the packaged StarterArena "
+                      f"(code {result.returncode}): {output[-800:]}")
 
 
 def annotate(title: str, message: str) -> None:
