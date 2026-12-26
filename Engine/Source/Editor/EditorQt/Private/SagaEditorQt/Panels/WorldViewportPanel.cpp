@@ -305,6 +305,102 @@ public:
 
     bool ShowingGameCamera() const noexcept { return gameCamera; }
 
+    bool CanFrameCamera() const
+    {
+        return !gameCamera && !shuttingDown && observedScene && journal &&
+            !placing && !paint && !previousTool && !transformDrag && !BoxActive() &&
+            (!tiles || !tiles->Drawing());
+    }
+
+    void FillCameraMenu(QMenu* menu)
+    {
+        menu->clear();
+        if (shuttingDown || !observedScene) return;
+        StopFlight();
+        auto* scene = observedScene;
+        const auto target = scene->CameraTarget();
+        using Kind = SceneCameraTarget::Kind;
+        const auto current = [this, scene, revision = layoutRevision]
+        {
+            return !shuttingDown && scene == observedScene && layoutRevision == revision;
+        };
+        std::vector<const SceneEntityReadModel*> cameras;
+        std::unordered_map<std::string, std::size_t> nameCounts;
+        for (const auto& entity : scene->Entities())
+        {
+            if (entity.place != "World") continue;
+            for (const auto& component : entity.components)
+            {
+                if (component.type != "Camera") continue;
+                cameras.push_back(&entity);
+                ++nameCounts[entity.name];
+                break;
+            }
+        }
+        if (target.kind == Kind::NeedsPrimary) menu->addSection(tr("Choose one game camera"));
+        else if (const auto* primary = scene->FindEntity(target.entityId))
+            menu->addSection(tr("Game camera - %1").arg(QString::fromStdString(primary->name)
+                .replace(QStringLiteral("&"), QStringLiteral("&&"))));
+        if (cameras.size() > 1 || target.kind == Kind::NeedsPrimary)
+        {
+            auto* choices = target.kind == Kind::NeedsPrimary ? menu : menu->addMenu(tr("Choose game camera"));
+            for (const auto* entity : cameras)
+            {
+                const auto id = entity->entityId;
+                const bool active = target.entityId == id;
+                auto name = QString::fromStdString(entity->name);
+                if (nameCounts.at(entity->name) > 1)
+                    name += QStringLiteral("  (") + QString::fromStdString(id) + QStringLiteral(")");
+                auto* choice = choices->addAction(name.replace(QStringLiteral("&"), QStringLiteral("&&")));
+                choice->setCheckable(true);
+                choice->setChecked(active);
+                choice->setEnabled(!active && entity->transform.has_value() && CanFrameCamera());
+                QObject::connect(choice, &QAction::triggered, this,
+                    [this, id, current, history = journal]
+                    {
+                        if (!current() || history != journal || !CanFrameCamera()) return;
+                        if (!SceneDocumentTransaction(*observedScene, *journal).SetPrimaryCamera(id))
+                            QToolTip::showText(QCursor::pos(), tr("Could not change the game camera."), this);
+                    });
+            }
+            if (target.kind == Kind::NeedsPrimary) return;
+        }
+
+        const bool create = target.kind == Kind::Empty;
+        auto* apply = menu->addAction(create ? tr("Create game camera from this view")
+                                             : tr("Set game camera to this view"));
+        apply->setObjectName(QStringLiteral("SagaCameraFromView"));
+        apply->setEnabled(CanFrameCamera());
+        QObject::connect(apply, &QAction::triggered, this, [this, current, history = journal]
+        {
+            if (!current() || history != journal || !CanFrameCamera()) return;
+            using Result = CameraFrameResult;
+            const auto result = SceneDocumentTransaction(*observedScene, *journal).SetCameraFromView(camera);
+            QString message;
+            switch (result)
+            {
+                case Result::Created: message = tr("Game camera created. Click Camera to preview."); break;
+                case Result::Updated: message = tr("Game camera updated. Click Camera to preview."); break;
+                case Result::Unchanged: message = tr("The game camera already matches this view."); break;
+                case Result::NeedsPrimary: message = tr("Use the Camera menu to choose one game camera."); break;
+                case Result::InvalidParent: message = tr("Check the scale of the camera's parent objects."); break;
+                case Result::InvalidView: message = tr("Choose a valid view for this scene."); break;
+                case Result::Rejected: message = tr("Could not set the game camera. Check its Transform."); break;
+            }
+            QToolTip::showText(QCursor::pos(), message, this);
+        });
+        if (!create)
+        {
+            auto* select = menu->addAction(tr("Select game camera"));
+            select->setEnabled(selection != nullptr);
+            QObject::connect(select, &QAction::triggered, this, [this, current, id = target.entityId]
+            {
+                if (!current() || !selection || !observedScene->FindEntity(id)) return;
+                selection->SetSelection(SceneSelectionId(observedScene->SceneId(), id));
+            });
+        }
+    }
+
     // The navigation camera belongs to the editor. Never replace it with the
     // authored camera, including while saving bookmarks or closing a project.
     void SetGameCamera(bool on)
@@ -322,7 +418,7 @@ public:
                      host.LoadedSceneId() != observedScene->SceneId())
                 problem = tr("Wait for the scene to finish loading.");
             else if (!host.HasGameCamera())
-                problem = tr("Set one Camera in World as primary to preview the scene.");
+                problem = tr("Use the Camera arrow to create or choose a game camera.");
             if (!problem.isEmpty())
             {
                 QToolTip::showText(QCursor::pos(), problem, this);
@@ -2767,6 +2863,12 @@ struct WorldViewportPanel::Impl
             cameraButton->setFocusPolicy(Qt::NoFocus);
             cameraButton->setCursor(Qt::PointingHandCursor);
             SetButtonKind(cameraButton, "sceneTool");
+            auto* cameraMenu = new QMenu(cameraButton);
+            cameraMenu->setObjectName(QStringLiteral("SagaCameraMenu"));
+            cameraButton->setMenu(cameraMenu);
+            cameraButton->setPopupMode(QToolButton::MenuButtonPopup);
+            QObject::connect(cameraMenu, &QMenu::aboutToShow, surface,
+                [view = surface, cameraMenu] { view->FillCameraMenu(cameraMenu); });
             BindThemedIcon(cameraButton, [button = cameraButton](const QIcon& icon)
             { button->setIcon(icon); }, EditorIcon::Camera, EditorIconSurface::Theme, EditorIconColor::Mono);
             QObject::connect(cameraButton, &QToolButton::clicked, cameraButton, [this](bool on)
@@ -2787,7 +2889,7 @@ struct WorldViewportPanel::Impl
         cameraButton->setText(preview ? QStringLiteral("Back to edit") : QStringLiteral("Camera"));
         cameraButton->setToolTip(preview
             ? QStringLiteral("Return to the editor view (Esc)")
-            : QStringLiteral("Preview the primary camera without starting Play"));
+            : QStringLiteral("Preview the game camera. Use the arrow to set it to this view."));
     }
 
     void BuildFrame()

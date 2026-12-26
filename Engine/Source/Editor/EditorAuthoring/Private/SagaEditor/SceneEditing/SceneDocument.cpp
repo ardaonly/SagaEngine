@@ -589,6 +589,101 @@ SceneDimension SceneDocument::Dimension() const noexcept
         ? SceneDimension::TwoD : SceneDimension::ThreeD;
 }
 
+SceneCameraTarget SceneDocument::CameraTarget() const
+{
+    using Kind = SceneCameraTarget::Kind;
+    SceneCameraTarget target;
+    if (!impl_->root.is_object() || !impl_->root.contains("entities")) return target;
+    for (const auto& entity : impl_->root.at("entities"))
+    {
+        if (entity.contains("place") && entity.at("place") != "World") continue;
+        for (const auto& component : entity.at("components"))
+        {
+            if (component.at("type") != "Camera") continue;
+            if (target.kind == Kind::Empty) target.kind = Kind::NeedsPrimary;
+            if (!component.at("primary").get<bool>()) continue;
+            if (target.kind == Kind::Primary) return {Kind::NeedsPrimary, {}};
+            target = {Kind::Primary, entity.at("entityId").get<std::string>()};
+        }
+    }
+    return target;
+}
+
+bool SceneDocument::SetPrimaryCamera(std::string_view entityId)
+{
+    const auto* selected = FindEntity(entityId);
+    if (!selected || selected->place != "World" || !selected->transform) return false;
+    auto next = impl_->root;
+    bool found = false;
+    for (auto& entity : next.at("entities"))
+    {
+        if (entity.contains("place") && entity.at("place") != "World") continue;
+        const bool primary = entity.at("entityId").get_ref<const std::string&>() == entityId;
+        for (auto& component : entity.at("components"))
+        {
+            if (component.at("type") != "Camera") continue;
+            component["primary"] = primary;
+            if (primary) found = true;
+        }
+    }
+    if (!found || next == impl_->root) return false;
+    return impl_->text.ReplaceText(next.dump(2) + "\n") && RefreshReadModel();
+}
+
+CameraFrameResult SceneDocument::SetCameraFrame(std::string_view id, const SceneCameraFrame& frame)
+{
+    using Result = CameraFrameResult;
+    const auto target = CameraTarget();
+    if (target.kind == SceneCameraTarget::Kind::NeedsPrimary) return Result::NeedsPrimary;
+    if (target.entityId != id || !impl_->root.is_object()) return Result::Rejected;
+
+    const bool ortho = frame.orthographicSize > 0;
+    const double spread = ortho ? frame.orthographicSize : frame.verticalFovDegrees;
+    if (!std::isfinite(frame.orthographicSize) || frame.orthographicSize < 0 ||
+        !std::isfinite(spread) || spread <= 0 || (!ortho && spread >= 180) ||
+        (!ortho && Dimension() == SceneDimension::TwoD)) return Result::InvalidView;
+    for (double value : frame.position)
+        if (!std::isfinite(value)) return Result::InvalidView;
+    double norm = 0;
+    for (double value : frame.rotation) norm += value * value;
+    if (!std::isfinite(norm) || std::abs(norm - 1.0) > 1e-4) return Result::InvalidView;
+
+    const char* projection = ortho ? "Orthographic" : "Perspective";
+    const char* field = ortho ? "orthographicSize" : "verticalFovDegrees";
+    if (id.empty())
+    {
+        if (!std::isfinite(frame.nearClip) || !std::isfinite(frame.farClip) ||
+            frame.nearClip <= 0 || frame.farClip <= frame.nearClip) return Result::InvalidView;
+        const Json pose = {{"type", "Transform"}, {"position", frame.position},
+                           {"rotation", frame.rotation}, {"scale", {1, 1, 1}}};
+        const Json lens = {{"type", "Camera"}, {"primary", true}, {"projection", projection},
+                           {field, spread}, {"nearClip", frame.nearClip}, {"farClip", frame.farClip}};
+        return CreateEntity("Game Camera", std::nullopt, Json::array({pose, lens}).dump(),
+                            "Camera", "World") ? Result::Created : Result::Rejected;
+    }
+
+    auto next = impl_->root;
+    auto* entity = FindEntityJson(next, id);
+    if (!entity) return Result::Rejected;
+    Json* pose = nullptr;
+    Json* lens = nullptr;
+    for (auto& component : entity->at("components"))
+    {
+        if (component.at("type") == "Transform") pose = &component;
+        if (component.at("type") == "Camera") lens = &component;
+    }
+    if (!pose || !lens) return Result::Rejected;
+    (*pose)["position"] = frame.position;
+    (*pose)["rotation"] = frame.rotation;
+    (*lens)["projection"] = projection;
+    lens->erase(ortho ? "verticalFovDegrees" : "orthographicSize");
+    (*lens)[field] = spread;
+    if (next == impl_->root) return Result::Unchanged;
+    // Replace the two components together so observers never see a half-framed shot.
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n") || !RefreshReadModel()) return Result::Rejected;
+    return Result::Updated;
+}
+
 bool SceneDocument::SetDimension(SceneDimension dimension)
 {
     if (!impl_->root.is_object() || dimension == Dimension()) return false;

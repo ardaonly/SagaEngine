@@ -12,6 +12,7 @@
 namespace SagaEditor
 {
 class UndoRedoStack;
+class ViewportCamera;
 
 struct GizmoVertexSource;
 struct GizmoSelectionRoot;
@@ -26,6 +27,9 @@ public:
     [[nodiscard]] bool RenameEntity(std::string entityId, std::string name);
     /// Makes the scene 2D or 3D, cameras included, as one undoable step.
     [[nodiscard]] bool SetDimension(SceneDimension dimension);
+    /// Match the editor view in one undo step, preserving the camera's parent.
+    [[nodiscard]] CameraFrameResult SetCameraFromView(const ViewportCamera& view);
+    [[nodiscard]] bool SetPrimaryCamera(std::string entityId);
     [[nodiscard]] bool SetTransform(std::string entityId, SceneTransformReadModel transform);
     [[nodiscard]] bool SetTransforms(std::span<const SceneTransformEdit> edits);
     /// Use SceneSelectionId for root IDs and current world meshes for each subtree.

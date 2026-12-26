@@ -73,6 +73,30 @@ enum class SceneDimension
     TwoD,
 };
 
+/// Only a primary camera in World can be reframed. An empty World can get one.
+struct SceneCameraTarget
+{
+    enum class Kind { Empty, Primary, NeedsPrimary };
+    Kind kind = Kind::Empty;
+    std::string entityId;
+};
+
+/// Local pose and lens. Clip distances are defaults for a newly created camera.
+struct SceneCameraFrame
+{
+    std::array<double, 3> position{};
+    std::array<double, 4> rotation{0, 0, 0, 1};
+    double verticalFovDegrees = 60;
+    double orthographicSize = 0;
+    double nearClip = 0.05;
+    double farClip = 5000;
+};
+
+enum class CameraFrameResult
+{
+    Created, Updated, Unchanged, NeedsPrimary, InvalidView, InvalidParent, Rejected
+};
+
 class SceneDocument final : public IDocument
 {
 public:
@@ -159,6 +183,11 @@ public:
     /// camera becomes orthographic and faces the X/Y plane from the front;
     /// in 3D it goes back to a perspective view. Objects keep their places.
     [[nodiscard]] bool SetDimension(SceneDimension dimension);
+    [[nodiscard]] SceneCameraTarget CameraTarget() const;
+    /// Choose exactly one primary in World without touching stored objects.
+    [[nodiscard]] bool SetPrimaryCamera(std::string_view entityId);
+    /// Empty id creates the first World camera. A pose and lens are one edit.
+    [[nodiscard]] CameraFrameResult SetCameraFrame(std::string_view id, const SceneCameraFrame& frame);
     [[nodiscard]] DocumentSaveStatus Save() override;
     [[nodiscard]] bool Reload() override;
     [[nodiscard]] DocumentExternalChangeState CheckExternalChange() override;

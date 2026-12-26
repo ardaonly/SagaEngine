@@ -7,6 +7,10 @@
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Gizmos/GizmoPlacement.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
+#include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
+#include "SagaEditor/Viewport/ViewportCamera.h"
+#include "SagaEngine/Math/MathConstants.h"
+#include "SagaEngine/Math/Quat.h"
 
 #include <cmath>
 #include <unordered_map>
@@ -246,6 +250,68 @@ bool SceneDocumentTransaction::SetKind(std::string entityId, std::string kind)
 {
     return PushMutation(journal_, document_, "Change Kind",
         [this, entityId, kind] { return document_.SetKind(entityId, kind); });
+}
+
+bool SceneDocumentTransaction::SetPrimaryCamera(std::string entityId)
+{
+    return PushMutation(journal_, document_, "Choose Game Camera",
+        [this, entityId = std::move(entityId)] { return document_.SetPrimaryCamera(entityId); });
+}
+
+CameraFrameResult SceneDocumentTransaction::SetCameraFromView(const ViewportCamera& view)
+{
+    using Result = CameraFrameResult;
+    using SagaEngine::Math::Quat;
+    const auto target = document_.CameraTarget();
+    if (target.kind == SceneCameraTarget::Kind::NeedsPrimary) return Result::NeedsPrimary;
+    const bool ortho = view.mode == ProjectionMode::Orthographic;
+    if ((!ortho && view.mode != ProjectionMode::Perspective) ||
+        (document_.Dimension() == SceneDimension::TwoD && !ortho) ||
+        !std::isfinite(view.yawRadians) || !std::isfinite(view.pitchRadians) ||
+        !std::isfinite(view.orbitRadius) || view.orbitRadius <= 0 ||
+        (ortho && (!std::isfinite(view.orthoHalfHeight) || view.orthoHalfHeight <= 0)) ||
+        (!ortho && !(view.fovYRadians > 0 && view.fovYRadians < SagaEngine::Math::kPiD)))
+        return Result::InvalidView;
+
+    auto position = view.GetPosition();
+    if (!position.IsFinite()) return Result::InvalidView;
+    auto rotation = Quat::FromEuler(static_cast<float>(view.pitchRadians),
+                                    static_cast<float>(view.yawRadians), 0.0f);
+    const bool create = target.kind == SceneCameraTarget::Kind::Empty;
+    if (!create)
+    {
+        const auto* entity = document_.FindEntity(target.entityId);
+        if (!entity || !entity->transform) return Result::Rejected;
+        if (entity->parentEntityId)
+        {
+            // A scaled hierarchy can shear the position basis. Camera orientation
+            // follows the authored quaternion chain, just like the renderer.
+            const auto parent = SceneEntityWorldTransform(document_, *entity->parentEntityId);
+            const auto inverse = parent.TryInverse();
+            if (!inverse) return Result::InvalidParent;
+            position = inverse->TransformPoint(position);
+            rotation = inverse->rotation * rotation;
+            if (!position.IsFinite()) return Result::InvalidParent;
+        }
+    }
+    if (!std::isfinite(rotation.NormSq())) return Result::InvalidView;
+    rotation = rotation.Normalized();
+    SceneCameraFrame frame;
+    frame.position = {position.x, position.y, position.z};
+    frame.rotation = {rotation.x, rotation.y, rotation.z, rotation.w};
+    frame.nearClip = view.nearPlane;
+    frame.farClip = view.farPlane;
+    if (ortho) frame.orthographicSize = view.orthoHalfHeight;
+    else frame.verticalFovDegrees = view.fovYRadians * (180.0 / SagaEngine::Math::kPiD);
+
+    Result result = Result::Rejected;
+    const auto label = create ? "Create Camera from View" : "Set Camera from View";
+    (void)PushMutation(journal_, document_, label, [&]
+    {
+        result = document_.SetCameraFrame(target.entityId, frame);
+        return result == Result::Created || result == Result::Updated;
+    });
+    return result;
 }
 
 bool SceneDocumentTransaction::SetDimension(SceneDimension dimension)

@@ -5,6 +5,8 @@
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/Scripting/NewBehavior.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
+#include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
+#include "SagaEditor/Viewport/ViewportCamera.h"
 #include "TestSourceRoot.h"
 
 #include <gtest/gtest.h>
@@ -78,6 +80,138 @@ constexpr const char* HierarchyScene = R"({"schemaVersion":2,"sceneId":"main","e
      "targetEntityId":"door","behaviorModuleId":"behavior://door",
      "targetAttachmentId":"door-behavior","namedActionId":"Open"}]},
   {"entityId":"lamp","name":"Lamp","components":[]}]})";
+}
+
+TEST(SceneDocumentTransactionTests, CreateFlatCameraUndoRedoAndReopen)
+{
+    using namespace SagaEditor;
+    const auto path = WriteScene("frame-flat",
+        R"({"schemaVersion":3,"sceneId":"flat","dimension":"2D","entities":[]})");
+    SceneDocument scene(path);
+    ASSERT_TRUE(scene.Load());
+    UndoRedoStack journal;
+    SceneDocumentTransaction edit(scene, journal);
+    ViewportCamera view;
+    EXPECT_EQ(edit.SetCameraFromView(view), CameraFrameResult::InvalidView);
+    EXPECT_FALSE(journal.CanUndo());
+    view.SnapToAxis(AxisSnap::Front);
+    view.pivot = {3, -2, 0};
+    view.orbitRadius = 10.0f;
+    view.orthoHalfHeight = 1.95f;
+    ASSERT_EQ(edit.SetCameraFromView(view), CameraFrameResult::Created);
+    ASSERT_EQ(scene.Entities().size(), 1u);
+    EXPECT_EQ(scene.Entities().front().kind, "Camera");
+    EXPECT_EQ(scene.Entities().front().place, "World");
+    EXPECT_EQ(edit.SetCameraFromView(view), CameraFrameResult::Unchanged);
+    journal.Undo();
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_TRUE(scene.Entities().empty());
+    journal.Redo();
+    ASSERT_EQ(scene.Save(), DocumentSaveStatus::Saved);
+    SceneDocument reopened(path);
+    ASSERT_TRUE(reopened.Load());
+    const auto shot = BuildEditorRenderSceneSnapshot(reopened);
+    ASSERT_TRUE(shot.snapshot.gameCamera);
+    EXPECT_FLOAT_EQ(shot.snapshot.gameCamera->orthographicSize, view.orthoHalfHeight);
+    EXPECT_EQ(shot.snapshot.gameCamera->worldTransform.position, view.GetPosition());
+    std::filesystem::remove(path);
+}
+
+TEST(SceneDocumentTransactionTests, FramingAChildCameraChangesPoseAndLensInOneStep)
+{
+    using namespace SagaEditor;
+    SceneDocument scene(TestSourceRoot() / "Samples/StarterArena/Scenes/StarterArena.sagascene");
+    ASSERT_TRUE(scene.Load());
+    SceneTransformReadModel rig;
+    rig.rotation = EulerDegreesToRotation({12, 37, -6});
+    rig.position = {2, -1, 4};
+    rig.scale = {2, 0.75, 1.25};
+    ASSERT_TRUE(scene.SetTransform("starter-arena", rig));
+    const auto before = BuildEditorRenderSceneSnapshot(scene);
+    ASSERT_TRUE(before.snapshot.gameCamera);
+    UndoRedoStack journal;
+    SceneDocumentTransaction edit(scene, journal);
+    ViewportCamera view;
+    view.pivot = {-3, 4, 5};
+    view.yawRadians = -0.62;
+    view.pitchRadians = 0.21;
+    view.fovYRadians = 0.8f;
+    ASSERT_EQ(edit.SetCameraFromView(view), CameraFrameResult::Updated);
+    const auto after = BuildEditorRenderSceneSnapshot(scene);
+    ASSERT_TRUE(after.snapshot.gameCamera);
+    const auto& shot = *after.snapshot.gameCamera;
+    EXPECT_LT((shot.worldTransform.position - view.GetPosition()).Length(), 0.0001f);
+    EXPECT_LT((shot.worldTransform.rotation.Rotate({0, 0, -1}) - view.GetForward()).Length(), 0.0001f);
+    EXPECT_LT((shot.worldTransform.rotation.Rotate({0, 1, 0}) - view.GetUp()).Length(), 0.0001f);
+    EXPECT_NEAR(shot.verticalFovDegrees, 45.836624f, 0.0001f);
+    EXPECT_FLOAT_EQ(shot.nearClip, before.snapshot.gameCamera->nearClip);
+    EXPECT_FLOAT_EQ(shot.farClip, before.snapshot.gameCamera->farClip);
+    EXPECT_EQ(edit.SetCameraFromView(view), CameraFrameResult::Unchanged);
+    journal.Undo();
+    EXPECT_FALSE(journal.CanUndo());
+    const auto restored = BuildEditorRenderSceneSnapshot(scene);
+    ASSERT_TRUE(restored.snapshot.gameCamera);
+    EXPECT_EQ(restored.snapshot.gameCamera->worldTransform, before.snapshot.gameCamera->worldTransform);
+    EXPECT_EQ(restored.snapshot.gameCamera->verticalFovDegrees, before.snapshot.gameCamera->verticalFovDegrees);
+    journal.Redo();
+    view.SnapToAxis(AxisSnap::Top);
+    view.orthoHalfHeight = 7.5f;
+    ASSERT_EQ(edit.SetCameraFromView(view), CameraFrameResult::Updated);
+    const auto top = BuildEditorRenderSceneSnapshot(scene);
+    ASSERT_TRUE(top.snapshot.gameCamera);
+    EXPECT_FLOAT_EQ(top.snapshot.gameCamera->orthographicSize, 7.5f);
+    EXPECT_EQ(scene.Dimension(), SceneDimension::ThreeD);
+}
+
+TEST(SceneDocumentTransactionTests, ChoosingOneCameraPreservesStoredPrimariesAndCanBeUndone)
+{
+    using namespace SagaEditor;
+    SceneDocument scene(TestSourceRoot() / "Samples/StarterArena/Scenes/StarterArena.sagascene");
+    ASSERT_TRUE(scene.Load());
+    const auto second = scene.DuplicateEntity("main-camera");
+    const auto stored = scene.DuplicateEntity("main-camera");
+    ASSERT_TRUE(second && stored);
+    ASSERT_TRUE(scene.SetPlace(*stored, "ServerStorage"));
+    const auto saved = scene.FindEntity(*stored)->components;
+    UndoRedoStack journal;
+    SceneDocumentTransaction edit(scene, journal);
+    EXPECT_EQ(edit.SetCameraFromView(ViewportCamera{}), CameraFrameResult::NeedsPrimary);
+    EXPECT_FALSE(edit.SetPrimaryCamera(*stored));
+    EXPECT_FALSE(edit.SetPrimaryCamera("ground"));
+    EXPECT_FALSE(journal.CanUndo());
+    ASSERT_TRUE(edit.SetPrimaryCamera(*second));
+    EXPECT_EQ(scene.CameraTarget().entityId, *second);
+    EXPECT_FALSE(edit.SetPrimaryCamera(*second));
+    const auto* copy = scene.FindEntity(*stored);
+    ASSERT_NE(copy, nullptr);
+    ASSERT_EQ(copy->components.size(), saved.size());
+    for (std::size_t i = 0; i < saved.size(); ++i)
+        EXPECT_EQ(copy->components[i].canonicalProperties, saved[i].canonicalProperties);
+    journal.Undo();
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(scene.CameraTarget().kind, SceneCameraTarget::Kind::NeedsPrimary);
+    journal.Redo();
+    EXPECT_EQ(scene.CameraTarget().entityId, *second);
+}
+
+TEST(SceneDocumentTransactionTests, InvalidCameraOrSingularParentDoesNotWriteOrPush)
+{
+    using namespace SagaEditor;
+    SceneDocument scene(TestSourceRoot() / "Samples/StarterArena/Scenes/StarterArena.sagascene");
+    ASSERT_TRUE(scene.Load());
+    SceneTransformReadModel rig;
+    rig.scale = {1, 0, 1};
+    ASSERT_TRUE(scene.SetTransform("starter-arena", rig));
+    const auto revision = scene.Snapshot().inMemoryRevision;
+    UndoRedoStack journal;
+    SceneDocumentTransaction edit(scene, journal);
+    ViewportCamera view;
+    EXPECT_EQ(edit.SetCameraFromView(view), CameraFrameResult::InvalidParent);
+    view.SnapToAxis(AxisSnap::Front);
+    view.orthoHalfHeight = 0;
+    EXPECT_EQ(edit.SetCameraFromView(view), CameraFrameResult::InvalidView);
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(scene.Snapshot().inMemoryRevision, revision);
 }
 
 TEST(SceneDocumentTransactionTests, CreateDeleteAreSingleUndoableSteps)
