@@ -201,6 +201,9 @@ QWidget#CodeBoxSymbols { background: {surface}; border-right: 1px solid {line}; 
 QWidget#PanelStage { background: {surface}; }
 QWidget#PanelStageHeader { background: {surface}; border-bottom: 1px solid {line}; }
 QLabel#PanelStageDetail { color: {muted}; }
+QFrame#PanelStageDivider { background: {line}; border: 0; }
+QLabel#PanelStageEscHint { color: {muted}; border: 1px solid {line}; padding: 1px 6px; font-size: 11px; }
+QPushButton#PanelStageExit { padding: 5px 12px; }
 QWidget#CodeBoxStatusBar { background: {accent}; }
 QWidget#CodeBoxStatusBar QLabel { color: {onAccent}; font-size: 12px; }
 QWidget#PanelResizeGrip { background: transparent; border-top: 1px solid {line}; }

@@ -109,6 +109,10 @@ public:
     /// Takes a script off the selected object in one undo step. The C#
     /// file stays in the project. Empty on success, otherwise why it could not.
     std::string RemoveScriptFromSelected(const CSharpSourceDocument& script);
+    /// Takes a script off every object of every open scene that runs it, one
+    /// undo step per scene, before its file is deleted. `objects` counts them.
+    /// Empty on success, otherwise why it could not.
+    std::string RemoveScriptEverywhere(const CSharpSourceDocument& script, int* objects = nullptr);
     /// The script the object runs first, made and added when it runs none.
     /// Empty on success, otherwise why not; the script is not opened.
     std::string ScriptForObject(const std::string& entityId, CSharpSourceDocument*& script);

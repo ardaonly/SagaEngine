@@ -243,6 +243,7 @@ void EditorDocumentWorkspace::Close()
     manager_.reset();
     projectSource_.reset();
     scenes_.clear(); scripts_.clear(); inputs_.clear(); listing_.clear();
+    deletedScripts_.clear();
     activeScene_ = 0;
     packageRecovery_.clear();
     MarkChanged();
@@ -806,6 +807,49 @@ CSharpSourceDocument* EditorDocumentWorkspace::CreateOrOpenScript(
     });
     MarkChanged();
     return created;
+}
+
+std::string EditorDocumentWorkspace::DeleteScript(const CSharpSourceDocument& script)
+{
+    if (!IsOpen()) return "Open a project first.";
+    const auto found = std::find_if(scripts_.begin(), scripts_.end(),
+        [&](const auto& candidate) { return candidate.get() == &script; });
+    if (found == scripts_.end()) return "That script is not part of this project.";
+    const auto& project = manager_->GetCurrentProject();
+    const auto path = script.Snapshot().canonicalSourcePath;
+    const auto folder = std::filesystem::path(project.rootPath) / ".saga" / "user" / "deleted-scripts";
+    std::error_code error;
+    std::filesystem::create_directories(folder, error);
+    if (error) return "The folder for deleted scripts could not be made.";
+    // A script deleted before under the same name keeps its copy.
+    auto target = folder / path.filename();
+    for (int number = 2; std::filesystem::exists(target, error) && number < 1000; ++number)
+        target = folder / (path.stem().string() + " " + std::to_string(number) + path.extension().string());
+    if (std::filesystem::exists(path, error))
+    {
+        std::filesystem::rename(path, target, error);
+        if (error)
+        {
+            // Another drive or a locked file: copy, then remove.
+            error.clear();
+            std::filesystem::copy_file(path, target, error);
+            if (error) return "The script's file could not be moved.";
+            std::filesystem::remove(path, error);
+            if (error)
+            {
+                std::filesystem::remove(target, error);
+                return "The script's file is in use and could not be deleted.";
+            }
+        }
+    }
+    (void)(*found)->DiscardRecovery();
+    const auto relative = std::filesystem::relative(path, project.rootPath, error).generic_string();
+    listing_.erase(std::remove_if(listing_.begin(), listing_.end(),
+        [&](const auto& entry) { return entry.relativePath.generic_string() == relative; }), listing_.end());
+    deletedScripts_.push_back(std::move(*found));
+    scripts_.erase(found);
+    MarkChanged();
+    return {};
 }
 
 bool EditorDocumentWorkspace::HasDirtyDocuments() const

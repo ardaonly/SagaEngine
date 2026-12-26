@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>New Script</title>
+  <path d="M2 1H10L14 5V15H2Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M4 3H9V6H12V13H4Z" fill="#4A4C51" fill-rule="evenodd"/>
+  <path d="M7 6.5H9V9H11.5V11H9V13.5H7V11H4.5V9H7Z" fill="#E6E6E3" fill-rule="evenodd"/>
+</svg>

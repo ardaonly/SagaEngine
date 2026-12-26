@@ -4,7 +4,9 @@
 ///        strip that makes its zone taller.
 
 #include "SagaEditorQt/Panels/PanelStage.h"
+#include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
+#include <QFrame>
 
 #include <QApplication>
 #include <QDockWidget>
@@ -209,27 +211,53 @@ QWidget* PanelStage::MakeHeader(QWidget* stage, Mode mode)
     auto* header = new QWidget(stage);
     header->setObjectName(QStringLiteral("PanelStageHeader"));
     header->setAttribute(Qt::WA_StyledBackground, true);
-    header->setFixedHeight(38);
+    header->setFixedHeight(44);
     auto* row = new QHBoxLayout(header);
-    row->setContentsMargins(12, 0, 6, 0);
-    row->setSpacing(8);
+    row->setContentsMargins(14, 0, 8, 0);
+    row->setSpacing(6);
+    // The Saga mark, as an app's own window shows its icon.
+    auto* mark = new QLabel(header);
+    mark->setObjectName(QStringLiteral("PanelStageMark"));
+    mark->setPixmap(MakeSagaLogo(IsDarkTheme(), 20, mark->devicePixelRatioF()));
+    row->addWidget(mark);
+    row->addSpacing(4);
     auto* kicker = MakeKickerLabel(name_, header);
     kicker->setObjectName(QStringLiteral("PanelStageName"));
     row->addWidget(kicker);
+    row->addSpacing(6);
     stageDetail_ = new QLabel(header);
     stageDetail_->setObjectName(QStringLiteral("PanelStageDetail"));
     row->addWidget(stageDetail_);
     ShowDetail();
     row->addStretch(1);
+    if (addBarTools)
+    {
+        addBarTools(header, row);
+        auto* gap = new QFrame(header);
+        gap->setObjectName(QStringLiteral("PanelStageDivider"));
+        gap->setFixedSize(1, 20);
+        row->addSpacing(4);
+        row->addWidget(gap);
+        row->addSpacing(4);
+    }
 
     const bool expanded = mode == Mode::Expanded;
-    auto* other = new QToolButton(header);
-    other->setObjectName(QStringLiteral("PanelStageSwitch"));
-    other->setAutoRaise(true);
-    other->setFocusPolicy(Qt::NoFocus);
-    other->setText(expanded ? QStringLiteral("Full screen") : QStringLiteral("Fill the window"));
+    const auto tool = [header, row](const char* objectName, const QString& text, EditorIcon icon)
+    {
+        auto* button = new QToolButton(header);
+        button->setObjectName(QString::fromLatin1(objectName));
+        button->setText(text);
+        button->setAutoRaise(true);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        BindThemedIcon(button, [button](const QIcon& drawn) { button->setIcon(drawn); }, icon,
+                       EditorIconSurface::Theme, EditorIconColor::Mono, 16);
+        row->addWidget(button);
+        return button;
+    };
+    auto* other = tool("PanelStageSwitch", expanded ? QStringLiteral("Full screen") : QStringLiteral("Fill the window"),
+                       expanded ? EditorIcon::FullScreen : EditorIcon::Expand);
     other->setToolTip(expanded ? QStringLiteral("Full screen (F11)") : QStringLiteral("Fill the editor window (Ctrl+F11)"));
-    row->addWidget(other);
     QObject::connect(other, &QToolButton::clicked, this, [this, expanded]
     {
         QTimer::singleShot(0, this, [this, expanded] { Show(expanded ? Mode::FullScreen : Mode::Expanded); });
@@ -237,12 +265,17 @@ QWidget* PanelStage::MakeHeader(QWidget* stage, Mode mode)
 
     auto* hint = new QLabel(QStringLiteral("Esc"), header);
     hint->setObjectName(QStringLiteral("PanelStageEscHint"));
-    SetStyleRole(hint, "muted");
-    row->addWidget(hint);
+    hint->setAlignment(Qt::AlignCenter);
+    hint->setFixedHeight(20);
+    row->addSpacing(6);
+    row->addWidget(hint, 0, Qt::AlignVCenter);
     auto* exit = new QPushButton(expanded ? QStringLiteral("Back to the editor") : QStringLiteral("Exit full screen"), header);
     exit->setObjectName(QStringLiteral("PanelStageExit"));
     exit->setFocusPolicy(Qt::NoFocus);
     exit->setToolTip(QStringLiteral("Put the %1 back under the scene (Esc)").arg(name_));
+    BindThemedIcon(exit, [exit](const QIcon& drawn) { exit->setIcon(drawn); },
+                   expanded ? EditorIcon::Collapse : EditorIcon::ExitFullScreen,
+                   EditorIconSurface::Theme, EditorIconColor::Mono, 16);
     row->addWidget(exit);
     QObject::connect(exit, &QPushButton::clicked, this, [this]
     { QTimer::singleShot(0, this, [this] { Show(Mode::Docked); }); });

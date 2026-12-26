@@ -66,6 +66,8 @@ IconEntry Entry(EditorIcon icon) noexcept
     case EditorIcon::Rotate: return {IconKind::Tool, "rotate"};
     case EditorIcon::Save: return {IconKind::Tool, "save"};
     case EditorIcon::Scale: return {IconKind::Tool, "scale"};
+    case EditorIcon::ScriptDelete: return {IconKind::Tool, "script-delete"};
+    case EditorIcon::ScriptNew: return {IconKind::Tool, "script-new"};
     case EditorIcon::Search: return {IconKind::Tool, "search"};
     case EditorIcon::Select: return {IconKind::Tool, "select"};
     case EditorIcon::Settings: return {IconKind::Tool, "settings"};

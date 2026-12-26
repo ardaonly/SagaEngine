@@ -876,6 +876,14 @@ void EditorShell::RegisterDefaultPanels()
     // The bin beside a listed script takes it off the selected object.
     codeBoxPanel->SetOnRemoveScript([inspectorPanel](CSharpSourceDocument& script)
     { return inspectorPanel->RemoveScriptFromSelected(script); });
+    // Delete Script takes the script off every object that runs it, then
+    // out of the project; the Code Box asks first, over itself.
+    codeBoxPanel->SetOnDeleteScript({}, [this, inspectorPanel](CSharpSourceDocument& script) -> std::string
+    {
+        if (!m_host) return "Open a project first.";
+        if (auto failure = inspectorPanel->RemoveScriptEverywhere(script); !failure.empty()) return failure;
+        return m_host->GetDocumentWorkspace().DeleteScript(script);
+    });
     // An event's blocks let go on an object in Objects are copied to the
     // script it runs first, or to a new one named after it.
     codeBoxPanel->SetOnStackLetGo([this, hierarchyPanel, inspectorPanel, codeBoxPanel](

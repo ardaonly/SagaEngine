@@ -1793,6 +1793,35 @@ struct InspectorPanel::Impl
         return {};
     }
 
+    std::string RemoveScriptEverywhere(const CSharpSourceDocument& script, int* objects)
+    {
+        if (objects) *objects = 0;
+        if (!workspace || !journal) return "Open a project first.";
+        for (const auto& scene : workspace->Scenes())
+        {
+            std::vector<std::pair<std::string, std::string>> attachments;
+            for (const auto& entity : scene->Entities())
+            {
+                bool runs = false;
+                for (const auto& component : entity.components)
+                    if (component.type == "BehaviorAttachment" &&
+                        FindBehaviorScript(ParseComponent(component).value(QStringLiteral("behaviorModuleId"))
+                                               .toString().toStdString()) == &script)
+                    {
+                        attachments.emplace_back(entity.entityId, AttachmentOf(component));
+                        runs = true;
+                    }
+                if (runs && objects) ++*objects;
+            }
+            if (attachments.empty()) continue;
+            SceneDocumentTransaction transaction(*scene, *journal);
+            for (const auto& [entityId, attachment] : attachments)
+                if (!transaction.RemoveComponent(entityId, "BehaviorAttachment", attachment))
+                    return "The script could not be taken off " + entityId + ".";
+        }
+        return {};
+    }
+
     std::string AddNewScript()
     {
         if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty())
@@ -2226,6 +2255,11 @@ std::string InspectorPanel::AddBehavior(std::string_view typedName)
 std::string InspectorPanel::RemoveScriptFromSelected(const CSharpSourceDocument& script)
 {
     return m_impl->RemoveScript(script);
+}
+
+std::string InspectorPanel::RemoveScriptEverywhere(const CSharpSourceDocument& script, int* objects)
+{
+    return m_impl->RemoveScriptEverywhere(script, objects);
 }
 
 std::string InspectorPanel::AddNewScript()

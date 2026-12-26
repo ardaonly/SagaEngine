@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Delete Script</title>
+  <path d="M2 1H10L14 5V15H2Z" fill="#111111" fill-rule="evenodd"/>
+  <path d="M4 3H9V6H12V13H4Z" fill="#D9D9D4" fill-rule="evenodd"/>
+  <path d="M4.5 8L6 6.5L8 8.5L10 6.5L11.5 8L9.5 10L11.5 12L10 13.5L8 11.5L6 13.5L4.5 12L6.5 10Z" fill="#111111" fill-rule="evenodd"/>
+</svg>

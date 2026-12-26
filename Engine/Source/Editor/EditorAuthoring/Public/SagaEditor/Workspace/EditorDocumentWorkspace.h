@@ -117,6 +117,13 @@ public:
     /// folder, or the file cannot be written.
     [[nodiscard]] CSharpSourceDocument* CreateOrOpenScript(
         const std::string& fileName, const std::string& text);
+    /// Takes a C# file out of the project: the file moves to
+    /// .saga/user/deleted-scripts under the project, where it can be fetched
+    /// back by hand, and leaves Scripts(). The document itself stays alive
+    /// until the project closes, so a panel still pointing at it is safe.
+    /// Objects that run it are not changed here. Empty when done, otherwise
+    /// why not.
+    [[nodiscard]] std::string DeleteScript(const CSharpSourceDocument& script);
     [[nodiscard]] const std::vector<ProjectSourceEntry>& SourceListing() const noexcept;
     /// Why the last OpenProject call failed; empty after a successful open.
     [[nodiscard]] const std::vector<DocumentDiagnostic>& LastOpenDiagnostics() const noexcept;
@@ -152,6 +159,8 @@ private:
     std::vector<std::unique_ptr<SceneDocument>> scenes_;
     std::size_t activeScene_ = 0;
     std::vector<std::unique_ptr<CSharpSourceDocument>> scripts_;
+    /// Scripts taken out of the project, kept until it closes.
+    std::vector<std::unique_ptr<CSharpSourceDocument>> deletedScripts_;
     std::vector<std::unique_ptr<InputMapDocument>> inputs_;
     std::vector<ProjectSourceEntry> listing_;
     std::vector<ProjectMutationRecoveryResult> packageRecovery_;

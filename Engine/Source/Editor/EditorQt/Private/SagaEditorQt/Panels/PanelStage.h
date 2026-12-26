@@ -14,6 +14,7 @@
 #include <functional>
 
 class QDockWidget;
+class QHBoxLayout;
 class QLabel;
 class QPushButton;
 class QVBoxLayout;
@@ -49,6 +50,10 @@ public:
 
     /// Called after every change of mode.
     std::function<void(Mode)> onChanged;
+    /// Adds the panel's own buttons to the bar over it while it is away,
+    /// between the file's name and the way out. Called each time the bar
+    /// is made, with the bar and its row.
+    std::function<void(QWidget* bar, QHBoxLayout* row)> addBarTools;
     /// Esc goes to the content first when this says the focused widget has
     /// a use for it (clearing a filter, dropping a selection).
     std::function<bool(QWidget* focus)> keepsEscape;

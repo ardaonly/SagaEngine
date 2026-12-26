@@ -958,6 +958,42 @@ TEST(EditorDocumentWorkspaceTests, CreatesANewScriptOnceAndOpensAnExistingOne)
     fs::remove_all(root);
 }
 
+TEST(EditorDocumentWorkspaceTests, DeletingAScriptMovesItsFileAsideAndKeepsTheDocumentAlive)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    ASSERT_TRUE(workspace.OpenProject(root / "Project.sagaproj"));
+    auto* created = workspace.CreateOrOpenScript("Spinner.cs", "public class Spinner {}\n");
+    ASSERT_NE(created, nullptr);
+    int changes = 0;
+    const auto subscription = workspace.SubscribeChanges([&changes] { ++changes; });
+
+    EXPECT_EQ(workspace.DeleteScript(*created), "");
+    EXPECT_FALSE(fs::exists(root / "Scripts/Spinner.cs"));
+    EXPECT_EQ(Read(root / ".saga/user/deleted-scripts/Spinner.cs"), "public class Spinner {}\n")
+        << "the file can be fetched back by hand";
+    ASSERT_EQ(workspace.Scripts().size(), 1u);
+    EXPECT_NE(workspace.Scripts()[0].get(), created);
+    EXPECT_FALSE(std::any_of(workspace.SourceListing().begin(), workspace.SourceListing().end(),
+        [](const auto& entry) { return entry.relativePath == fs::path("Scripts/Spinner.cs"); }));
+    EXPECT_GE(changes, 1) << "the panels hear of it";
+    // A panel that still points at it reads it safely until the project closes.
+    EXPECT_EQ(created->Snapshot().canonicalSourcePath.filename(), fs::path("Spinner.cs"));
+    EXPECT_FALSE(workspace.DeleteScript(*created).empty()) << "it is no longer the project's";
+
+    // The same name again keeps both copies.
+    auto* again = workspace.CreateOrOpenScript("Spinner.cs", "public class Spinner { int x; }\n");
+    ASSERT_NE(again, nullptr);
+    EXPECT_EQ(workspace.DeleteScript(*again), "");
+    EXPECT_TRUE(fs::exists(root / ".saga/user/deleted-scripts/Spinner 2.cs"));
+    EXPECT_FALSE(workspace.HasDirtyDocuments());
+    workspace.UnsubscribeChanges(subscription);
+    workspace.Close();
+    fs::remove_all(root);
+}
+
 TEST(EditorDocumentWorkspaceTests, AddsASceneToTheProjectAndShowsIt)
 {
     const auto root = FixtureRoot();

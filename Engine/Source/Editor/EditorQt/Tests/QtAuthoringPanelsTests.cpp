@@ -420,11 +420,91 @@ TEST(QtAuthoringPanelsTests, TheCodeBoxFillsTheEditorOrTheScreenAndEscBringsItBa
     ASSERT_NE(editor->window(), &window);
     EXPECT_TRUE(editor->window()->windowState().testFlag(Qt::WindowFullScreen));
     EXPECT_EQ(fullScreen->toolTip(), QStringLiteral("Leave full screen (Esc)"));
-    fullScreen->click();
+    EXPECT_FALSE(fullScreen->isVisibleTo(holder->window()) && fullScreen->isVisible())
+        << "the bar over the Code Box carries the way out, in words";
+    auto* leave = editor->window()->findChild<QPushButton*>(QStringLiteral("PanelStageExit"));
+    ASSERT_NE(leave, nullptr);
+    EXPECT_EQ(leave->text(), QStringLiteral("Exit full screen"));
+    leave->click();
     for (int round = 0; round < 3; ++round) QApplication::processEvents();
+    EXPECT_TRUE(fullScreen->isVisible());
     EXPECT_FALSE(fullScreen->isChecked());
     EXPECT_TRUE(holder->isAncestorOf(editor));
     EXPECT_TRUE(shown.empty()) << "giving the code room is not closing the Code Box";
+    panel.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, TheCodeBoxDeletesAScriptAndPlaysFromFullScreen)
+{
+    (void)Application();
+    Fixture fixture;
+    Write(fixture.root / "Scripts/Spinner.cs", "public class Spinner {}\n");
+    fixture.workspace.Close();
+    ASSERT_TRUE(fixture.workspace.OpenProject(fixture.root / "Project.sagaproj"));
+    ASSERT_EQ(fixture.workspace.Scripts().size(), 2u);
+
+    QMainWindow window;
+    window.resize(1280, 800);
+    window.setCentralWidget(new QLabel(QStringLiteral("Scene")));
+    // The editor's Play, as the header has it.
+    auto* header = window.addToolBar(QStringLiteral("Header"));
+    QAction* editorPlay = header->addAction(QStringLiteral("Play"));
+    qobject_cast<QToolButton*>(header->widgetForAction(editorPlay))->setObjectName(QStringLiteral("SagaPlayButton"));
+    int played = 0;
+    QObject::connect(editorPlay, &QAction::triggered, [&played] { ++played; });
+
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::CodeBoxPanel panel;
+    panel.SetDocumentWorkspace(&fixture.workspace);
+    panel.SetUndoRedoStack(&journal);
+    panel.OnInit();
+    std::vector<std::string> asked;
+    panel.SetOnDeleteScript([&asked](const std::string& question) { asked.push_back(question); return true; },
+                            [&fixture](SagaEditor::CSharpSourceDocument& script)
+                            { return fixture.workspace.DeleteScript(script); });
+    auto* dock = new QDockWidget(QStringLiteral("Code Box"), &window);
+    dock->setWidget(panel.Widget());
+    window.addDockWidget(Qt::BottomDockWidgetArea, dock);
+    window.show();
+    QApplication::processEvents();
+
+    auto* holder = panel.Widget();
+    auto* tabs = holder->findChild<QTabBar*>(QStringLiteral("CodeBoxScriptTabs"));
+    auto* remove = holder->findChild<QAction*>(QStringLiteral("CodeBoxDeleteScriptAction"));
+    ASSERT_TRUE(tabs && remove);
+    EXPECT_TRUE(remove->isVisible());
+    ASSERT_EQ(tabs->count(), 2);
+    tabs->setCurrentIndex(1);
+    QApplication::processEvents();
+    ASSERT_EQ(tabs->tabText(1).left(10), QStringLiteral("Spinner.cs"));
+
+    auto* fullScreen = holder->findChild<QToolButton*>(QStringLiteral("CodeBoxFullScreenButton"));
+    ASSERT_NE(fullScreen, nullptr);
+    fullScreen->click();
+    QApplication::processEvents();
+    QWidget* screen = nullptr;
+    for (QWidget* top : QApplication::topLevelWidgets())
+        if (top->objectName() == QStringLiteral("PanelStage") && top->isVisible()) screen = top;
+    ASSERT_NE(screen, nullptr);
+    auto* play = screen->findChild<QToolButton*>(QStringLiteral("CodeBoxStagePlay"));
+    auto* bin = screen->findChild<QToolButton*>(QStringLiteral("CodeBoxStageDeleteScript"));
+    ASSERT_TRUE(play && bin);
+    EXPECT_EQ(play->defaultAction(), editorPlay) << "the editor's own Play, Stop and shortcut";
+    play->click();
+    EXPECT_EQ(played, 1);
+    EXPECT_FALSE(bin->icon().isNull());
+
+    bin->click();
+    for (int round = 0; round < 3; ++round) QApplication::processEvents();
+    ASSERT_EQ(asked.size(), 1u);
+    EXPECT_NE(asked.front().find("Spinner.cs"), std::string::npos) << "it names the script it deletes";
+    EXPECT_EQ(fixture.workspace.Scripts().size(), 1u);
+    EXPECT_FALSE(fs::exists(fixture.root / "Scripts/Spinner.cs"));
+    EXPECT_TRUE(fs::exists(fixture.root / ".saga/user/deleted-scripts/Spinner.cs"));
+    EXPECT_EQ(tabs->count(), 1);
+    auto* state = screen->findChild<QLabel*>(QStringLiteral("CodeBoxState"));
+    ASSERT_NE(state, nullptr);
+    EXPECT_EQ(state->text(), QStringLiteral("Deleted Spinner.cs"));
     panel.OnShutdown();
 }
 
@@ -973,6 +1053,38 @@ TEST(QtAuthoringPanelsTests, NewScriptGivesTheObjectAnotherCSharpFileEachTime)
         << "the object runs both scripts";
     ASSERT_FALSE(told.empty());
     EXPECT_EQ(told.back().size(), 2u) << "the blocks are told both scripts, to list them";
+    inspector.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, DeletingAScriptTakesItOffEveryObjectThatRunsIt)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    ASSERT_EQ(inspector.AddNewScript(), "");
+    QApplication::processEvents();
+    SagaEditor::CSharpSourceDocument* made = nullptr;
+    for (const auto& script : fixture.workspace.Scripts())
+        if (script->Snapshot().canonicalSourcePath.filename() == "DoorScript.cs") made = script.get();
+    ASSERT_NE(made, nullptr);
+
+    int objects = 0;
+    ASSERT_EQ(inspector.RemoveScriptEverywhere(*made, &objects), "");
+    EXPECT_EQ(objects, 1);
+    const auto* door = fixture.workspace.ActiveScene()->FindEntity("door");
+    ASSERT_NE(door, nullptr);
+    EXPECT_EQ(std::count_if(door->components.begin(), door->components.end(),
+                  [](const auto& component) { return component.type == "BehaviorAttachment"; }), 0)
+        << "nothing runs a script that is about to go";
+    EXPECT_EQ(fixture.workspace.DeleteScript(*made), "");
+    EXPECT_FALSE(fs::exists(fixture.root / "Scripts/DoorScript.cs"));
     inspector.OnShutdown();
 }
 

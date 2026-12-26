@@ -40,6 +40,8 @@ enum class EditorIcon
     Rotate,
     Save,
     Scale,
+    ScriptDelete,
+    ScriptNew,
     Search,
     Select,
     Settings,

@@ -37,6 +37,8 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QMenu>
+#include <QMessageBox>
+#include <QGuiApplication>
 #include <QTabBar>
 #include <QToolButton>
 #include <QDockWidget>
@@ -389,6 +391,13 @@ struct CodeBoxPanel::Impl
     QWidget* statusBar = nullptr;
     QLabel* statusFile = nullptr;
     QLabel* statusPosition = nullptr;
+    /// Delete Script: the question first, then taking it off the objects and
+    /// out of the project; both come from the editor.
+    std::function<bool(const std::string&)> confirmDelete;
+    std::function<std::string(CSharpSourceDocument&)> deleteScript;
+    QAction* deleteAction = nullptr;
+    /// The blocks' "+ New script", also on the bar over the Code Box.
+    std::function<std::string()> newScript;
     QWidget* widget = nullptr;
     QWidget* strip = nullptr;
     /// Blocks first, as in Saga Studio: the blocks with their list always
@@ -1058,6 +1067,23 @@ struct CodeBoxPanel::Impl
         more->addSeparator();
         more->addAction(saveAction);
         more->addAction(restartAction);
+        deleteAction = new QAction(QStringLiteral("Delete Script…"), widget);
+        deleteAction->setObjectName(QStringLiteral("CodeBoxDeleteScriptAction"));
+        deleteAction->setVisible(false);
+        QObject::connect(deleteAction, &QAction::triggered, widget, [this] { DeleteOpenScript(); });
+        more->addSeparator();
+        more->addAction(deleteAction);
+        // A right-click on a script's tab offers to delete that script.
+        scriptTabs->setContextMenuPolicy(Qt::CustomContextMenu);
+        QObject::connect(scriptTabs, &QWidget::customContextMenuRequested, scriptTabs, [this](const QPoint& at)
+        {
+            const int tab = scriptTabs->tabAt(at);
+            if (tab < 0 || !deleteScript) return;
+            scriptTabs->setCurrentIndex(tab);
+            QMenu menu(scriptTabs);
+            menu.addAction(deleteAction);
+            menu.exec(scriptTabs->mapToGlobal(at));
+        });
         // How much room the Code Box takes comes first in the menu.
         if (QAction* first = more->actions().isEmpty() ? nullptr : more->actions().front())
         {
@@ -1329,6 +1355,7 @@ struct CodeBoxPanel::Impl
             return false;
         };
         stage->onChanged = [this](PanelStage::Mode) { ShowRoom(); };
+        stage->addBarTools = [this](QWidget* bar, QHBoxLayout* row) { AddBarTools(bar, row); };
         BuildStatusBar();
 
         const auto roomAction = [this](const char* objectName, const QString& text, const QKeySequence& keys,
@@ -1364,6 +1391,110 @@ struct CodeBoxPanel::Impl
         BindThemedIcon(fullScreenButton, keep(&exitFullScreenIcon), EditorIcon::ExitFullScreen,
                        EditorIconSurface::Theme, EditorIconColor::Mono, 16);
         ShowRoom();
+    }
+
+    /// The bar over the Code Box while it has the room: the game's Play, and
+    /// a new script or deleting this one, so writing and trying the code
+    /// need no trip back to the editor.
+    void AddBarTools(QWidget* bar, QHBoxLayout* row)
+    {
+        auto* play = new QToolButton(bar);
+        play->setObjectName(QStringLiteral("CodeBoxStagePlay"));
+        play->setFocusPolicy(Qt::NoFocus);
+        play->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        SetButtonKind(play, "primary");
+        // The editor's own Play: the same shortcut, the same Stop while the
+        // game runs, greyed out for the same reasons.
+        QAction* editorPlay = nullptr;
+        if (QWidget* editorWindow = holder ? holder->window() : nullptr)
+            if (auto* button = editorWindow->findChild<QToolButton*>(QStringLiteral("SagaPlayButton")))
+                editorPlay = button->defaultAction();
+        if (editorPlay)
+        {
+            play->setDefaultAction(editorPlay);
+            bar->window()->addAction(editorPlay);
+        }
+        else
+        {
+            play->setText(QStringLiteral("Play"));
+            play->setToolTip(QStringLiteral("Play the game"));
+            QObject::connect(play, &QToolButton::clicked, play, [this]
+            { if (dispatcher) (void)dispatcher->Dispatch("saga.command.world.play"); });
+            BindThemedIcon(play, [play](const QIcon& drawn) { play->setIcon(drawn); }, EditorIcon::Play,
+                           EditorIconSurface::Inverse, EditorIconColor::Mono, 16);
+        }
+        row->addWidget(play);
+        row->addSpacing(6);
+        const auto tool = [bar, row](const char* objectName, const QString& text, const QString& tip, EditorIcon icon)
+        {
+            auto* button = new QToolButton(bar);
+            button->setObjectName(QString::fromLatin1(objectName));
+            button->setText(text);
+            button->setToolTip(tip);
+            button->setAutoRaise(true);
+            button->setFocusPolicy(Qt::NoFocus);
+            button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            BindThemedIcon(button, [button](const QIcon& drawn) { button->setIcon(drawn); }, icon,
+                           EditorIconSurface::Theme, EditorIconColor::Mono, 16);
+            row->addWidget(button);
+            return button;
+        };
+        if (newScript)
+        {
+            auto* add = tool("CodeBoxStageNewScript", QStringLiteral("New script"),
+                             QStringLiteral("Give the selected object another script"), EditorIcon::ScriptNew);
+            QObject::connect(add, &QToolButton::clicked, add, [this]
+            {
+                const auto failure = newScript ? newScript() : std::string{};
+                if (!failure.empty()) SetState(QStringLiteral("Not added: ") + QString::fromStdString(failure));
+            });
+        }
+        if (deleteScript)
+        {
+            auto* remove = tool("CodeBoxStageDeleteScript", QStringLiteral("Delete"),
+                                QStringLiteral("Delete this script"), EditorIcon::ScriptDelete);
+            remove->setEnabled(document != nullptr);
+            QObject::connect(remove, &QToolButton::clicked, remove, [this] { DeleteOpenScript(); });
+        }
+    }
+
+    /// Asks, then takes the open script off the objects that run it and out
+    /// of the project. The Code Box moves on to the next script.
+    void DeleteOpenScript()
+    {
+        if (!document || !deleteScript) return;
+        CSharpSourceDocument* target = document;
+        const auto file = QString::fromStdString(target->Snapshot().canonicalSourcePath.filename().string());
+        const std::string question = "Delete " + file.toStdString() +
+            "? The objects that run it stop running it, and the file moves to "
+            ".saga/user/deleted-scripts in the project, where you can fetch it back.";
+        if (confirmDelete ? !confirmDelete(question) : !AskHere(QStringLiteral("Delete Script"), question)) return;
+        const auto failure = deleteScript(*target);
+        RefreshWorkspace();
+        if (!failure.empty()) SetState(QStringLiteral("Not deleted: ") + QString::fromStdString(failure));
+        else SetState(QStringLiteral("Deleted ") + file);
+        ShowDeleteState();
+    }
+
+    /// A yes-or-no question over the Code Box wherever it is, so it never
+    /// opens behind the full-screen window.
+    bool AskHere(const QString& title, const std::string& question)
+    {
+        if (QGuiApplication::platformName() == QStringLiteral("offscreen")) return false;
+        return QMessageBox::question(widget->window(), title, QString::fromStdString(question),
+                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+    }
+
+    void ShowDeleteState()
+    {
+        if (deleteAction)
+        {
+            deleteAction->setVisible(static_cast<bool>(deleteScript));
+            deleteAction->setEnabled(document != nullptr);
+        }
+        if (stage && stage->Stage())
+            if (auto* remove = stage->Stage()->findChild<QToolButton*>(QStringLiteral("CodeBoxStageDeleteScript")))
+                remove->setEnabled(document != nullptr);
     }
 
     /// The status line under the code while the Code Box has the room: the
@@ -1424,6 +1555,7 @@ struct CodeBoxPanel::Impl
                                              : QString(path).replace(QLatin1Char('/'), QStringLiteral("  \u203A  "));
         if (statusFile) statusFile->setText(shown);
         if (stage) stage->SetDetail(path.isEmpty() ? QString() : shown);
+        ShowDeleteState();
     }
 
     /// The room buttons show where the Code Box is and how to bring it back.
@@ -1432,6 +1564,9 @@ struct CodeBoxPanel::Impl
         if (!stage || !expandButton || !fullScreenButton) return;
         const PanelStage::Mode mode = stage->CurrentMode();
         staged = mode != PanelStage::Mode::Docked;
+        // The bar over the Code Box has the same two ways then, with words.
+        expandButton->setVisible(!staged);
+        fullScreenButton->setVisible(!staged);
         if (minimap) minimap->setVisible(staged);
         if (statusBar) statusBar->setVisible(staged);
         ShowSymbolColumn();
@@ -1921,6 +2056,9 @@ struct CodeBoxPanel::Impl
         else if (text == QLatin1String("Analysis failed")) state->setText(QStringLiteral("Problems found"));
         else if (text.contains(QLatin1String("recovery"))) state->setText(text);
         else if (text.startsWith(QLatin1String("Find references"))) state->setText(text);
+        else if (text.startsWith(QLatin1String("Deleted ")) || text.startsWith(QLatin1String("Not deleted")) ||
+                 text.startsWith(QLatin1String("Not added")))
+            state->setText(text);
         else if (text == QLatin1String("Language service unavailable"))
             state->setText(QStringLiteral("Code help is off"));
         else if (text == QLatin1String("Language service starting") ||
@@ -2372,8 +2510,17 @@ std::string CodeBoxPanel::CodePlace() const
 }
 
 void CodeBoxPanel::SetOpenPackages(std::function<void()> open) { impl_->blockCanvas->SetOpenPackages(std::move(open)); }
+void CodeBoxPanel::SetOnDeleteScript(std::function<bool(const std::string& question)> confirm,
+                                     std::function<std::string(CSharpSourceDocument&)> remove)
+{
+    impl_->confirmDelete = std::move(confirm);
+    impl_->deleteScript = std::move(remove);
+    impl_->ShowDeleteState();
+}
+
 void CodeBoxPanel::SetOnNewScript(std::function<std::string()> newScript)
 {
+    impl_->newScript = newScript;
     impl_->blockCanvas->SetNewScriptHandler(std::move(newScript));
 }
 void CodeBoxPanel::SetOnStackLetGo(

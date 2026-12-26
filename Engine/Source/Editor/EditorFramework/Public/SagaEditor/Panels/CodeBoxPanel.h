@@ -94,6 +94,12 @@ public:
     /// What the bin beside a listed script does: takes it off the selected
     /// object. Returns why it could not, or empty. No handler, no bin.
     void SetOnRemoveScript(std::function<std::string(CSharpSourceDocument&)> remove);
+    /// What "Delete Script" does with the open script once the creator said
+    /// yes: takes it off the objects that run it and out of the project.
+    /// Returns why it could not, or empty. No handler, no Delete Script.
+    /// The Code Box asks over itself; `confirm`, when given, asks instead.
+    void SetOnDeleteScript(std::function<bool(const std::string& question)> confirm,
+                           std::function<std::string(CSharpSourceDocument&)> remove);
     /// What letting an event's blocks go outside the canvas does, at that
     /// point of the screen: copies them to the object there. Gets the
     /// event's method (OnUpdate) and the blocks' C#; returns what to tell
