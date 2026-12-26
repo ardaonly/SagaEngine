@@ -33,6 +33,8 @@ public:
     void SetController(PackageWorkflowController* controller) noexcept;
     void SetCommandDispatcher(CommandDispatcher* dispatcher) noexcept;
     void OpenOrRefresh();
+    /// True while a package operation it started still runs.
+    [[nodiscard]] bool Busy() const;
     void EnableSelected();
     void DisableSelected();
     void RetryRefresh();

@@ -141,6 +141,15 @@ private:
     /// A quiet check runs by itself a moment after Save All: it doesn't
     /// open Problems, and Play or Check Game takes over from it.
     void StartGameCheck(bool quiet = false);
+    /// After Play or Check Game saved: true when the packages follow what
+    /// was saved. Otherwise it gets them ready and runs `commandId` again by
+    /// itself once they are, or says why it can't, so Play is never grey or
+    /// silent because of them.
+    bool PackagesReadyFor(const std::string& commandId, const std::string& action);
+    void RunAfterPackages();
+    /// The project file or a script changed while unsaved: the packages
+    /// follow once it is saved.
+    void RefreshPackagesAfterSave();
     void PollGameCheck();
     /// The line under the scene while the Code Box is closed: what the
     /// selected object runs, and a button that opens it as blocks.
@@ -188,6 +197,9 @@ private:
     bool m_playAfterCheck = false;
     bool m_checkFoundSomething = false;
     std::optional<std::chrono::steady_clock::time_point> m_quietCheckDue;
+    std::string m_afterPackagesCommand;
+    int m_afterPackagesTries = 0;
+    bool m_runningAfterPackages = false;
     std::unique_ptr<EditorProjectWorkflowController> m_projectWorkflowController;
     bool m_technicalDetails = false; ///< Customize Editor's Technical details.
     bool m_compositionOwnsToolbar = false; ///< A composition artifact set the toolbar.

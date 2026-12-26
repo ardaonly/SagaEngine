@@ -154,6 +154,18 @@ PackageWorkflowResult PackageWorkflowController::RefreshProject(RefreshRequest r
     if (retry && !committedRefreshManifest_.empty())
         return RetryCommittedRefresh();
 
+    // A refresh reads saved files only. With unsaved edits (a part just
+    // placed from the Kit, say) it would fail and leave Play unavailable for
+    // no reason the creator can see, so it waits for the next save.
+    if (!workspace_.DirtyDocumentIds().empty())
+    {
+        refreshAfterSave_ = true;
+        Finish({PackageWorkflowStatus::NoChanges, "editor.packages.waits-for-save",
+                "The packages follow your changes when you save.", {}});
+        return {PackageWorkflowStatus::NoChanges, "editor.packages.waits-for-save",
+                "The packages follow your changes when you save.", {}};
+    }
+    refreshAfterSave_ = false;
     // Opening a project starts a fresh attempt, even after switching projects.
     committedRefreshManifest_.clear();
     auto [capture, captured] = Capture();

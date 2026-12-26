@@ -242,12 +242,6 @@ bool EditorShell::Init(EditorHost&                    host,
                 return;
             }
             m_quietCheckDue.reset();
-            if (!host.GetProjectReadinessSession().CanPlayOrBuild())
-            {
-                m_window->SetStatusMessage(
-                    "Play can't start until the project's packages are ready. Open View > Packages to see what is missing.");
-                return;
-            }
             if (runtimeExecutable.empty() || !std::filesystem::exists(runtimeExecutable))
             {
                 m_window->SetStatusMessage("Play can't start: the game player (SagaRuntime) is missing from this engine build.");
@@ -261,6 +255,7 @@ bool EditorShell::Init(EditorHost&                    host,
                 m_window->SetStatusMessage("Could not save before Play. Open Problems to see why.");
                 return;
             }
+            if (!PackagesReadyFor("saga.command.world.play", "Play")) return;
             host.GetEditorDiagnosticsService().ClearSource(kPlayDiagnosticSource);
             host.GetEditorDiagnosticsService().ClearSource(kPlayWarningSource);
             const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -347,7 +342,11 @@ bool EditorShell::Init(EditorHost&                    host,
                 "Could not save. Open Problems to see why.");
             // A moment later Saga Check plays what was saved, without a
             // window, so a problem shows before Play is pressed.
-            if (saved) m_quietCheckDue = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            if (saved)
+            {
+                RefreshPackagesAfterSave();
+                m_quietCheckDue = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            }
             SyncWorkflowCommandState();
         }});
     host.GetCommandRegistry().Register({"saga.command.file.export_game", "Export Game", "File",
@@ -466,6 +465,8 @@ bool EditorShell::Init(EditorHost&                    host,
                     m_gameCheck.reset();
                 }
                 m_gameCheckQuiet = m_playAfterCheck = m_checkFoundSomething = false;
+                m_afterPackagesCommand.clear();
+                m_afterPackagesTries = 0;
                 m_quietCheckDue.reset();
                 returnHome();
             }});
@@ -1211,6 +1212,7 @@ void EditorShell::SyncWorkflowCommandState()
     const bool exporting = m_gameExport.valid();
     if (exporting) FinishGameExport();
     if (m_gameCheck) PollGameCheck();
+    if (!m_afterPackagesCommand.empty()) RunAfterPackages();
     const bool playTransition =
         runtimeState == RuntimePlayState::Preparing ||
         runtimeState == RuntimePlayState::Starting ||
@@ -1225,7 +1227,9 @@ void EditorShell::SyncWorkflowCommandState()
         // An edit since the save waits for the next save; Play or an
         // export in the way only delays the check.
         if (!projectOpen || dirty) m_quietCheckDue.reset();
-        else if (!playActive && !m_gameCheck && !m_gameExport.valid() &&
+        else if (!playActive && !m_gameCheck && !m_gameExport.valid() && m_afterPackagesCommand.empty() &&
+                 !m_host->GetPackageWorkflowController().RefreshWaitsForSave() &&
+                 !m_host->GetPackageWorkflowController().Snapshot().active &&
                  m_host->GetProjectReadinessSession().CanPlayOrBuild())
         {
             m_quietCheckDue.reset();
@@ -1243,12 +1247,12 @@ void EditorShell::SyncWorkflowCommandState()
     setEnabled("saga.command.edit.undo", m_host->GetUndoRedoStack().CanUndo());
     setEnabled("saga.command.edit.redo", m_host->GetUndoRedoStack().CanRedo());
     // Play is also the Stop button while the game runs.
+    // Packages that aren't ready don't grey Play out: pressing it gets them
+    // ready and starts the game, or says why it can't.
     setEnabled("saga.command.world.play", projectOpen && (!m_gameCheck || m_gameCheckQuiet) &&
-        (playActive ? runtimeState != RuntimePlayState::Stopping
-                    : m_host->GetProjectReadinessSession().CanPlayOrBuild()));
+        (!playActive || runtimeState != RuntimePlayState::Stopping));
     // A check builds into the same folders as Play, so one waits for the other.
-    setEnabled("saga.command.world.check", projectOpen && !playActive && (!m_gameCheck || m_gameCheckQuiet) &&
-        m_host->GetProjectReadinessSession().CanPlayOrBuild());
+    setEnabled("saga.command.world.check", projectOpen && !playActive && (!m_gameCheck || m_gameCheckQuiet));
     m_window->SetPlayActive(playActive);
     if (const auto* viewport = dynamic_cast<const WorldViewportPanel*>(
             FindPanel("saga.panel.viewport")))
@@ -1446,6 +1450,7 @@ void EditorShell::StartGameCheck(const bool quiet)
         m_window->ShowToast("Could not save before checking. Open Problems to see why.");
         return;
     }
+    if (!quiet && !PackagesReadyFor("saga.command.world.check", "Saga Check")) return;
     // A quiet check keeps the last list until it has a new one.
     if (!quiet) m_host->GetEditorDiagnosticsService().ClearSource(kCheckDiagnosticSource);
     RuntimeProcessLaunchRequest request;
@@ -1472,6 +1477,65 @@ void EditorShell::StartGameCheck(const bool quiet)
                             "This can take a little while.");
     }
     SyncWorkflowCommandState();
+}
+
+void EditorShell::RefreshPackagesAfterSave()
+{
+    if (!m_host || !m_host->GetPackageWorkflowController().RefreshWaitsForSave()) return;
+    if (!m_host->GetDocumentWorkspace().DirtyDocumentIds().empty()) return;
+    if (auto* panel = dynamic_cast<PackagesPanel*>(FindPanel("saga.panel.packages")))
+        if (!panel->Busy()) panel->OpenOrRefresh();
+}
+
+bool EditorShell::PackagesReadyFor(const std::string& commandId, const std::string& action)
+{
+    if (!m_host || !m_window) return false;
+    auto& controller = m_host->GetPackageWorkflowController();
+    auto* panel = dynamic_cast<PackagesPanel*>(FindPanel("saga.panel.packages"));
+    // A press by the creator starts over; one made for them after a refresh counts on.
+    if (!m_runningAfterPackages) m_afterPackagesTries = 0;
+    const bool busy = (panel && panel->Busy()) || controller.Snapshot().active;
+    if (!busy && !controller.RefreshWaitsForSave() && m_host->GetProjectReadinessSession().CanPlayOrBuild())
+    {
+        m_afterPackagesCommand.clear();
+        m_afterPackagesTries = 0;
+        return true;
+    }
+    // Tried twice and still not ready: say what is wrong instead of waiting.
+    if (!panel || (!busy && m_afterPackagesTries >= 2))
+    {
+        const auto reason = controller.Snapshot().message;
+        m_afterPackagesCommand.clear();
+        m_afterPackagesTries = 0;
+        m_window->ShowToast(action + " can't start: the project's packages aren't ready. " +
+            (reason.empty() ? std::string("Open View > Packages to see what is missing.") : reason));
+        m_window->SetPanelVisible("saga.panel.problems", true);
+        return false;
+    }
+    if (!busy)
+    {
+        panel->OpenOrRefresh();
+        ++m_afterPackagesTries;
+    }
+    if (!m_runningAfterPackages && m_afterPackagesCommand != commandId)
+        m_window->ShowToast("Getting the project's packages ready. " + action + " starts by itself when they are.");
+    m_window->SetStatusMessage("Getting the project's packages ready for " + action + "...");
+    m_afterPackagesCommand = commandId;
+    return false;
+}
+
+void EditorShell::RunAfterPackages()
+{
+    if (!m_host || m_afterPackagesCommand.empty()) return;
+    auto* panel = dynamic_cast<PackagesPanel*>(FindPanel("saga.panel.packages"));
+    if ((panel && panel->Busy()) || m_host->GetPackageWorkflowController().Snapshot().active) return;
+    // The packages finished: press the button again for the creator. If the
+    // press stops early for another reason, it isn't pressed again.
+    const auto command = m_afterPackagesCommand;
+    m_afterPackagesCommand.clear();
+    m_runningAfterPackages = true;
+    (void)m_host->GetCommandDispatcher().Dispatch(command);
+    m_runningAfterPackages = false;
 }
 
 void EditorShell::PollGameCheck()

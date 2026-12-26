@@ -425,3 +425,24 @@ TEST_F(PackageWorkflowControllerTests, ALockThatIsWrongForAnotherReasonIsLeftAlo
     EXPECT_EQ(Read(root / "SagaPackage.lock"), "base-lock\n");
     EXPECT_FALSE(readiness.CanPlayOrBuild());
 }
+
+TEST_F(PackageWorkflowControllerTests, ARefreshWithUnsavedEditsWaitsForTheSaveAndLeavesPlayAlone)
+{
+    // A part placed from the Kit asks for a refresh before anything is saved.
+    ASSERT_TRUE(workspace->ProjectSource()->ReplaceText(
+        R"({"dependencies":[{"packageId":"pkg","version":"1","modules":["core"]}]})"));
+    ASSERT_FALSE(workspace->DirtyDocumentIds().empty());
+    const auto waiting = controller->OpenOrRefresh();
+    EXPECT_EQ(waiting.code, "editor.packages.waits-for-save");
+    EXPECT_TRUE(controller->RefreshWaitsForSave());
+    EXPECT_EQ(adapter->refreshCalls, 0);
+    EXPECT_TRUE(diagnostics.GetAll().empty()) << "nothing to fix: it only waits";
+    readiness.SetDirty(true);
+    EXPECT_TRUE(readiness.CanPlayOrBuild()) << "Play saves first, so it stays available";
+
+    ASSERT_TRUE(workspace->ProjectSource()->Reload());
+    readiness.SetDirty(false);
+    (void)controller->OpenOrRefresh();
+    EXPECT_FALSE(controller->RefreshWaitsForSave());
+    EXPECT_EQ(adapter->refreshCalls, 1);
+}

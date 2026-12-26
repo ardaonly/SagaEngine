@@ -111,6 +111,10 @@ public:
     void RequestCancellation() noexcept;
 
     [[nodiscard]] PackageWorkflowControllerSnapshot Snapshot() const;
+    /// A refresh asked for while the project had unsaved edits: it reads
+    /// saved files only, so it waits for the next save instead of marking
+    /// the packages out of date. The editor refreshes after saving.
+    [[nodiscard]] bool RefreshWaitsForSave() const noexcept { return refreshAfterSave_.load(); }
     [[nodiscard]] ChangeSubscription Subscribe(ChangeCallback callback);
     bool Unsubscribe(ChangeSubscription subscription);
 
@@ -147,6 +151,7 @@ private:
     std::unique_ptr<IPackageWorkflowToolAdapter> adapter_;
     PackageWorkflowControllerSnapshot snapshot_;
     std::shared_ptr<std::atomic_bool> cancellation_;
+    std::atomic_bool refreshAfterSave_{false};
     // Only a failed post-commit refresh must bypass the open-time relock path.
     std::filesystem::path committedRefreshManifest_;
     std::vector<PackageUsageLocation> pendingUsageLocations_;

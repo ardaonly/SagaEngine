@@ -1783,6 +1783,8 @@ void PackagesPanel::SetController(PackageWorkflowController* controller) noexcep
 { impl_->AttachController(controller); }
 void PackagesPanel::SetCommandDispatcher(CommandDispatcher* dispatcher) noexcept
 { impl_->dispatcher = dispatcher; }
+bool PackagesPanel::Busy() const
+{ return impl_ && impl_->watcher && impl_->watcher->isRunning(); }
 void PackagesPanel::OpenOrRefresh()
 { impl_->Start([controller = impl_->controller]
     { return controller->OpenOrRefresh(); }); }
