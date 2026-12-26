@@ -343,6 +343,77 @@ TEST(QtAuthoringPanelsTests, TheCodeBoxSaysWhenItOpensAndCloses)
     EXPECT_EQ(shown, (std::vector<bool>{true, false}));
 }
 
+TEST(QtAuthoringPanelsTests, TheCodeBoxFillsTheEditorOrTheScreenAndEscBringsItBack)
+{
+    (void)Application();
+    QMainWindow window;
+    window.resize(1280, 800);
+    window.setCentralWidget(new QLabel(QStringLiteral("Scene")));
+    SagaEditor::CodeBoxPanel panel;
+    panel.OnInit();
+    panel.SetPresentation("code", "low", true);
+    std::vector<bool> shown;
+    panel.SetOnShownChanged([&shown](bool now) { shown.push_back(now); });
+    auto* dock = new QDockWidget(QStringLiteral("Code Box"), &window);
+    dock->setWidget(panel.Widget());
+    window.addDockWidget(Qt::BottomDockWidgetArea, dock);
+    window.show();
+    QApplication::processEvents();
+    shown.clear();
+
+    auto* holder = panel.Widget();
+    auto* editor = holder->findChild<QPlainTextEdit*>(QStringLiteral("CodeBoxCSharpEditor"));
+    auto* expand = holder->findChild<QToolButton*>(QStringLiteral("CodeBoxExpandButton"));
+    auto* fullScreen = holder->findChild<QToolButton*>(QStringLiteral("CodeBoxFullScreenButton"));
+    auto* grip = holder->findChild<QWidget*>(QStringLiteral("CodeBoxResizeGrip"));
+    ASSERT_TRUE(editor && expand && fullScreen && grip);
+    EXPECT_GT(grip->height(), 0) << "the edge over the code can be dragged";
+    EXPECT_FALSE(expand->icon().isNull());
+    EXPECT_FALSE(fullScreen->icon().isNull());
+    EXPECT_EQ(fullScreen->toolTip(), QStringLiteral("Full screen (F11)"));
+    auto* more = holder->findChild<QToolButton*>(QStringLiteral("CodeBoxMoreButton"));
+    ASSERT_TRUE(more && more->menu());
+    EXPECT_EQ(more->menu()->actions().front()->objectName(), QStringLiteral("CodeBoxExpandAction"));
+
+    const auto escape = [](QWidget* focus)
+    {
+        QKeyEvent override(QEvent::ShortcutOverride, Qt::Key_Escape, Qt::NoModifier);
+        override.ignore();
+        QApplication::sendEvent(focus, &override);
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(focus, &press);
+        QKeyEvent release(QEvent::KeyRelease, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(focus, &release);
+        for (int round = 0; round < 3; ++round) QApplication::processEvents();
+    };
+
+    editor->setFocus();
+    expand->click();
+    QApplication::processEvents();
+    EXPECT_TRUE(expand->isChecked());
+    EXPECT_FALSE(holder->isAncestorOf(editor)) << "the code left the zone under the scene";
+    EXPECT_TRUE(editor->isVisible());
+    EXPECT_EQ(editor->window(), &window) << "it covers the editor window";
+    EXPECT_GT(editor->height(), dock->height()) << "with more room than the zone had";
+    EXPECT_EQ(expand->toolTip(), QStringLiteral("Back under the scene (Esc)"));
+    escape(editor);
+    EXPECT_FALSE(expand->isChecked());
+    EXPECT_TRUE(holder->isAncestorOf(editor));
+
+    fullScreen->click();
+    QApplication::processEvents();
+    EXPECT_TRUE(fullScreen->isChecked());
+    ASSERT_NE(editor->window(), &window);
+    EXPECT_TRUE(editor->window()->windowState().testFlag(Qt::WindowFullScreen));
+    EXPECT_EQ(fullScreen->toolTip(), QStringLiteral("Leave full screen (Esc)"));
+    fullScreen->click();
+    for (int round = 0; round < 3; ++round) QApplication::processEvents();
+    EXPECT_FALSE(fullScreen->isChecked());
+    EXPECT_TRUE(holder->isAncestorOf(editor));
+    EXPECT_TRUE(shown.empty()) << "giving the code room is not closing the Code Box";
+    panel.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, ViewportDistinguishesModifiedMissesDragsAndPlainClicks)
 {
     (void)Application();

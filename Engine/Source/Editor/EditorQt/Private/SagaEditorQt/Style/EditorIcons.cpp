@@ -47,9 +47,13 @@ IconEntry Entry(EditorIcon icon) noexcept
     {
     case EditorIcon::Add: return {IconKind::Tool, "add"};
     case EditorIcon::Close: return {IconKind::Tool, "close"};
+    case EditorIcon::Collapse: return {IconKind::Tool, "collapse"};
     case EditorIcon::Delete: return {IconKind::Tool, "delete"};
     case EditorIcon::Duplicate: return {IconKind::Tool, "duplicate"};
+    case EditorIcon::ExitFullScreen: return {IconKind::Tool, "exit-full-screen"};
+    case EditorIcon::Expand: return {IconKind::Tool, "expand"};
     case EditorIcon::Export: return {IconKind::Tool, "export"};
+    case EditorIcon::FullScreen: return {IconKind::Tool, "full-screen"};
     case EditorIcon::Hidden: return {IconKind::Tool, "hidden"};
     case EditorIcon::Import: return {IconKind::Tool, "import"};
     case EditorIcon::Learn: return {IconKind::Tool, "learn"};

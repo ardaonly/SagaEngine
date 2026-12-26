@@ -20,6 +20,7 @@
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
 #include "SagaEditorQt/Panels/BehaviorBlocksCanvas.h"
+#include "SagaEditorQt/Panels/PanelStage.h"
 #include "SagaEditorQt/Panels/ReadOnlyBlocksWidget.h"
 
 #include <algorithm>
@@ -369,6 +370,16 @@ void SaveStackPositions(const std::filesystem::path& path, const std::map<std::s
 
 struct CodeBoxPanel::Impl
 {
+    /// What the dock shows: the resize strip and the Code Box itself, which
+    /// can leave for the whole editor window or the screen for a while.
+    QWidget* holder = nullptr;
+    PanelResizeGrip* grip = nullptr;
+    PanelStage* stage = nullptr;
+    QToolButton* expandButton = nullptr;
+    QToolButton* fullScreenButton = nullptr;
+    QAction* expandAction = nullptr;
+    QAction* fullScreenAction = nullptr;
+    QIcon expandIcon, collapseIcon, fullScreenIcon, exitFullScreenIcon;
     QWidget* widget = nullptr;
     QWidget* strip = nullptr;
     /// Blocks first, as in Saga Studio: the blocks with their list always
@@ -778,6 +789,20 @@ struct CodeBoxPanel::Impl
         levelSwitch = MakeLevelSwitch(strip, QStringLiteral("CodeBoxLevel"), levelButtons);
         toolbar->addWidget(levelSwitch);
         toolbar->addWidget(viewSwitch); toolbar->addWidget(moreButton);
+        // More room for writing: over the whole editor window, or the
+        // whole screen. Esc or the same button brings the Code Box back.
+        const auto roomButton = [this](const char* objectName)
+        {
+            auto* button = new QToolButton(strip);
+            button->setObjectName(QString::fromLatin1(objectName));
+            button->setAutoRaise(true);
+            button->setCheckable(true);
+            button->setFocusPolicy(Qt::NoFocus);
+            return button;
+        };
+        expandButton = roomButton("CodeBoxExpandButton");
+        fullScreenButton = roomButton("CodeBoxFullScreenButton");
+        toolbar->addWidget(expandButton); toolbar->addWidget(fullScreenButton);
         layout->addWidget(strip);
         tabs = new QTabWidget(widget);
         tabs->setAccessibleName(QStringLiteral("Code Box"));
@@ -887,6 +912,7 @@ struct CodeBoxPanel::Impl
             editor->setFocus();
         });
         layout->addWidget(tabs, 1);
+        BuildRoom();
         QObject::connect(tabs, &QTabWidget::currentChanged, widget, [this](int)
         {
             FitTabsToCurrent();
@@ -1020,6 +1046,13 @@ struct CodeBoxPanel::Impl
         more->addSeparator();
         more->addAction(saveAction);
         more->addAction(restartAction);
+        // How much room the Code Box takes comes first in the menu.
+        if (QAction* first = more->actions().isEmpty() ? nullptr : more->actions().front())
+        {
+            more->insertAction(first, expandAction);
+            more->insertAction(first, fullScreenAction);
+            more->insertSeparator(first);
+        }
         moreButton->setMenu(more);
         QObject::connect(viewButtons, &QButtonGroup::buttonClicked, widget, [this](QAbstractButton* button)
         {
@@ -1254,6 +1287,96 @@ struct CodeBoxPanel::Impl
     [[nodiscard]] std::string PresentedView() const
     {
         return presentedBlocksOnly && chosenView == "split" ? std::string("blocks") : chosenView;
+    }
+
+    /// The holder the dock shows, the strip that makes the zone taller, and
+    /// the two ways to give the Code Box the room: over the editor window
+    /// (Ctrl+F11) or full screen (F11).
+    void BuildRoom()
+    {
+        holder = new QWidget();
+        holder->setObjectName(QStringLiteral("CodeBoxHolder"));
+        auto* holderLayout = new QVBoxLayout(holder);
+        holderLayout->setContentsMargins(0, 0, 0, 0);
+        holderLayout->setSpacing(0);
+        grip = new PanelResizeGrip(holder);
+        grip->setObjectName(QStringLiteral("CodeBoxResizeGrip"));
+        grip->setAccessibleName(QStringLiteral("Code Box height"));
+        holderLayout->addWidget(grip);
+        holderLayout->addWidget(widget, 1);
+        stage = new PanelStage(holder, holderLayout, widget, QStringLiteral("Code Box"));
+        grip->onDoubleClick = [this] { stage->Toggle(PanelStage::Mode::Expanded); };
+        // Esc first clears the symbol filter or the chosen block, as it does
+        // in the dock; the next Esc brings the Code Box back.
+        stage->keepsEscape = [this](QWidget* focus)
+        {
+            if (focus == symbolFilter && !symbolFilter->text().isEmpty()) return true;
+            if (blockCanvas && (focus == blockCanvas || blockCanvas->isAncestorOf(focus)) &&
+                !blockCanvas->Selected().empty())
+                return true;
+            return false;
+        };
+        stage->onChanged = [this](PanelStage::Mode) { ShowRoom(); };
+
+        const auto roomAction = [this](const char* objectName, const QString& text, const QKeySequence& keys,
+                                       PanelStage::Mode mode)
+        {
+            auto* action = new QAction(text, widget);
+            action->setObjectName(QString::fromLatin1(objectName));
+            action->setCheckable(true);
+            action->setShortcut(keys);
+            action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+            QObject::connect(action, &QAction::triggered, widget, [this, mode] { stage->Toggle(mode); });
+            widget->addAction(action);
+            return action;
+        };
+        expandAction = roomAction("CodeBoxExpandAction", QStringLiteral("Fill the Editor Window"),
+                                  QKeySequence(Qt::CTRL | Qt::Key_F11), PanelStage::Mode::Expanded);
+        fullScreenAction = roomAction("CodeBoxFullScreenAction", QStringLiteral("Full Screen"),
+                                      QKeySequence(Qt::Key_F11), PanelStage::Mode::FullScreen);
+        QObject::connect(expandButton, &QToolButton::clicked, widget,
+                         [this] { stage->Toggle(PanelStage::Mode::Expanded); });
+        QObject::connect(fullScreenButton, &QToolButton::clicked, widget,
+                         [this] { stage->Toggle(PanelStage::Mode::FullScreen); });
+        const auto keep = [this](QIcon* slot)
+        {
+            return [this, slot](const QIcon& icon) { *slot = icon; ShowRoom(); };
+        };
+        BindThemedIcon(expandButton, keep(&expandIcon), EditorIcon::Expand,
+                       EditorIconSurface::Theme, EditorIconColor::Mono, 16);
+        BindThemedIcon(expandButton, keep(&collapseIcon), EditorIcon::Collapse,
+                       EditorIconSurface::Theme, EditorIconColor::Mono, 16);
+        BindThemedIcon(fullScreenButton, keep(&fullScreenIcon), EditorIcon::FullScreen,
+                       EditorIconSurface::Theme, EditorIconColor::Mono, 16);
+        BindThemedIcon(fullScreenButton, keep(&exitFullScreenIcon), EditorIcon::ExitFullScreen,
+                       EditorIconSurface::Theme, EditorIconColor::Mono, 16);
+        ShowRoom();
+    }
+
+    /// The room buttons show where the Code Box is and how to bring it back.
+    void ShowRoom()
+    {
+        if (!stage || !expandButton || !fullScreenButton) return;
+        const PanelStage::Mode mode = stage->CurrentMode();
+        const bool expanded = mode == PanelStage::Mode::Expanded;
+        const bool fullScreen = mode == PanelStage::Mode::FullScreen;
+        expandButton->setChecked(expanded);
+        expandButton->setIcon(expanded ? collapseIcon : expandIcon);
+        if (expandButton->icon().isNull()) expandButton->setText(expanded ? QStringLiteral("Back") : QStringLiteral("Expand"));
+        const QString expandTip = expanded ? QStringLiteral("Back under the scene (Esc)")
+                                           : QStringLiteral("Fill the editor window (Ctrl+F11)");
+        expandButton->setToolTip(expandTip);
+        expandButton->setAccessibleName(expandTip);
+        fullScreenButton->setChecked(fullScreen);
+        fullScreenButton->setIcon(fullScreen ? exitFullScreenIcon : fullScreenIcon);
+        if (fullScreenButton->icon().isNull())
+            fullScreenButton->setText(fullScreen ? QStringLiteral("Exit") : QStringLiteral("Full"));
+        const QString fullTip = fullScreen ? QStringLiteral("Leave full screen (Esc)")
+                                           : QStringLiteral("Full screen (F11)");
+        fullScreenButton->setToolTip(fullTip);
+        fullScreenButton->setAccessibleName(fullTip);
+        if (expandAction) expandAction->setChecked(expanded);
+        if (fullScreenAction) fullScreenAction->setChecked(fullScreen);
     }
 
     void Present(const std::string& view, const std::string& blockDepth,
@@ -2033,7 +2156,10 @@ struct CodeBoxPanel::Impl
     ~Impl()
     {
         StopAndWait();
+        // The Code Box first, wherever it is, then the holder the dock shows.
+        QPointer<QWidget> kept = holder;
         if (QPointer<QWidget> screen = widget) delete screen.data();
+        if (kept) delete kept.data();
     }
 
     void StopAndWait()
@@ -2053,7 +2179,7 @@ CodeBoxPanel::~CodeBoxPanel()
 { impl_->StopAndWait(); impl_->DetachLanguageSession(); impl_->DetachProjectionSession(); impl_->DetachWorkspace(); }
 PanelId CodeBoxPanel::GetPanelId() const { return "saga.panel.code_box"; }
 std::string CodeBoxPanel::GetTitle() const { return "Code Box"; }
-QWidget* CodeBoxPanel::Widget() const noexcept { return impl_->widget; }
+QWidget* CodeBoxPanel::Widget() const noexcept { return impl_->holder; }
 void CodeBoxPanel::OnInit() { impl_->RefreshWorkspace(); }
 void CodeBoxPanel::OnShutdown()
 { impl_->StopAndWait(); impl_->DetachLanguageSession(); impl_->DetachProjectionSession(); impl_->DetachWorkspace(); }
@@ -2133,8 +2259,10 @@ void CodeBoxPanel::SetOnShownChanged(std::function<void(bool)> changed)
     private:
         std::function<void(bool)> changed_;
     };
-    if (!impl_->widget || !changed) return;
-    impl_->widget->installEventFilter(new Watcher(impl_->widget, std::move(changed)));
+    // The holder stays in the dock while the Code Box itself is away, so
+    // filling the screen is not closing the panel.
+    if (!impl_->holder || !changed) return;
+    impl_->holder->installEventFilter(new Watcher(impl_->holder, std::move(changed)));
 }
 
 void CodeBoxPanel::ChooseView(const std::string& view)

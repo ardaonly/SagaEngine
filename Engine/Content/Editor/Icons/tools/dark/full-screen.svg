@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Full Screen</title>
+  <path d="M1 1H6V3H3V6H1Z M10 1H15V6H13V3H10Z M1 10H3V13H6V15H1Z M13 10H15V15H10V13H13Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M5 5H11V11H5Z" fill="#4A4C51" fill-rule="evenodd"/>
+  <path d="M7 7H9V9H7Z" fill="#E6E6E3" fill-rule="evenodd"/>
+</svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Exit Full Screen</title>
+  <path d="M4 1H6V6H1V4H4Z M10 1H12V4H15V6H10Z M1 10H6V15H4V12H1Z M10 10H15V12H12V15H10Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M7 7H9V9H7Z" fill="#4A4C51" fill-rule="evenodd"/>
+</svg>

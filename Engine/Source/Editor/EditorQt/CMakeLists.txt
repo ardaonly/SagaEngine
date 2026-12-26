@@ -57,6 +57,8 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/ProductionDashboardPanel.cpp
         Private/SagaEditorQt/Panels/ShortcutPreferencesPanel.cpp
         Private/SagaEditorQt/Panels/CodeBoxPanel.cpp
+        Private/SagaEditorQt/Panels/PanelStage.cpp
+        Private/SagaEditorQt/Panels/PanelStage.h
         Private/SagaEditorQt/Panels/WorldViewportPanel.cpp
         Private/SagaEditorQt/Panels/SelectionLayoutMenu.h
         Private/SagaEditorQt/QtSettingsStore.cpp
@@ -87,6 +89,7 @@ saga_register_module_tests(EditorQt
         Tests/EditorIconsTests.cpp
         Tests/EditorProjectInspectionTests.cpp
         Tests/PackageBrowserTests.cpp
+        Tests/PanelStageTests.cpp
         Tests/QtAuthoringPanelsTests.cpp
         Tests/PathPlacementPanelTests.cpp
         Tests/ReplayTimelinePanelTests.cpp

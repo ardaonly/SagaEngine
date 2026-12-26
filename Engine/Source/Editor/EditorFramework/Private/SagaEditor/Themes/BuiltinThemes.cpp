@@ -198,6 +198,9 @@ QToolButton[kind="primaryArrow"]:disabled { background: {line}; }
 QToolButton[kind="primaryArrow"]::menu-indicator { image: none; width: 0; }
 QFrame[role="kitDivider"] { background: {line}; border: 0; }
 QWidget#CodeBoxSymbols { background: {surface}; border-right: 1px solid {line}; }
+QWidget#PanelStage { background: {surface}; }
+QWidget#PanelResizeGrip { background: transparent; border-top: 1px solid {line}; }
+QWidget#PanelResizeGrip:hover { background: {line}; }
 QWidget#SagaProjectPanel { background: {surface}; }
 QLabel#SagaHomeProjectsTitle { font-size: 30px; font-weight: 600; }
 QLabel#SagaHomeNewProjectTitle { font-size: 22px; font-weight: 600; }

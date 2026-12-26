@@ -21,9 +21,13 @@ enum class EditorIcon
     // Tools: one color, for toolbars, menus and command buttons.
     Add,
     Close,
+    Collapse,
     Delete,
     Duplicate,
+    ExitFullScreen,
+    Expand,
     Export,
+    FullScreen,
     Hidden,
     Import,
     Learn,
