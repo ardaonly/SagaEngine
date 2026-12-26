@@ -224,7 +224,7 @@ TEST_F(DrawingTest, ClosestCornerWinsEvenWhenAnEarlierPointIsInReach)
     DrawingDialog dialog(nullptr, "flag", {}, false, save);
     auto* surface = Show(dialog);
     ASSERT_NE(surface, nullptr);
-    auto* snap = dialog.findChild<QCheckBox*>();
+    auto* snap = dialog.findChild<QCheckBox*>("DrawingSnap");
     ASSERT_NE(snap, nullptr);
     snap->setChecked(false);
     Point(surface, -1, 1);

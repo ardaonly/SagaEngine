@@ -124,8 +124,9 @@ bool MatchesModel(const std::string& id, const std::string& bytes)
            model.contains("kind") && model["kind"] == "static-model" &&
            model.contains("geometry") && model["geometry"].is_object() &&
            model.contains("schemaVersion") && (model["schemaVersion"] == 1 ||
-               (model["schemaVersion"] == 2 && model["geometry"].contains("profile") &&
-                model["geometry"]["profile"].is_object()));
+               (model["schemaVersion"] == 2 && model["geometry"].size() == 1 &&
+                ((model["geometry"].contains("profile") && model["geometry"]["profile"].is_object()) ||
+                 (model["geometry"].contains("quadMesh") && model["geometry"]["quadMesh"].is_object()))));
 }
 
 std::string CheckPartModels(const Json& item, const auto& checkSource)

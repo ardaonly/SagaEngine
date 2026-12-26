@@ -506,7 +506,7 @@ std::unique_ptr<PictureMesh> PictureMeshes::ProjectModel(const fs::path& file, c
             return FromModelData(model.at("geometry"), model.contains("material") ? model.at("material") : empty);
         }
         if (model.at("schemaVersion") != 2 || model.at("kind") != "static-model" || model.at("assetId") != id ||
-            !model.at("geometry").contains("profile")) return nullptr;
+            (!model.at("geometry").contains("profile") && !model.at("geometry").contains("quadMesh"))) return nullptr;
         if (!profiles_)
         {
             profiles_ = std::make_unique<Profiles>();

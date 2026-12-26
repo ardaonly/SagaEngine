@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "DrawingDialog.h"
 #include "DrawingPreview.h"
+#include "FaceModel.h"
 
 #include <QCheckBox>
 #include <QColorDialog>
@@ -22,6 +23,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QShortcut>
+#include <QStackedLayout>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -618,8 +620,9 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     auto* body = new QVBoxLayout(this);
     body->setContentsMargins(16,16,16,16);
     body->setSpacing(12);
-    const auto initial = ReadShape(source);
     const auto model = QJsonDocument::fromJson(QByteArray::fromStdString(source)).object();
+    const bool solid = model["geometry"].toObject().contains("quadMesh");
+    const auto initial = solid ? std::optional<Shape>(Shape{}) : ReadShape(source);
     auto* surface = initial ? new Surface(*initial, this) : nullptr;
     if (!surface || !surface->loadTexture(model))
     {
@@ -643,14 +646,25 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     field->setMaxLength(48);
     field->setReadOnly(!source.empty() && !copy);
     top->addWidget(field, 1);
+    auto* switchTool = Button("Model in 3D", "DrawingModel3D", this);
+    switchTool->setVisible(source.empty());
+    top->addWidget(switchTool);
     auto* undo = Button("Undo", "DrawingUndo", this);
     auto* redo = Button("Redo", "DrawingRedo", this);
     top->addWidget(undo);
     top->addWidget(redo);
     body->addLayout(top);
-    auto* row = new QHBoxLayout;
+    auto* pages = new QStackedLayout;
+    body->addLayout(pages, 1);
+    auto* drawingPage = new QWidget(this);
+    pages->addWidget(drawingPage);
+    auto* faces = (solid || source.empty()) ? new FaceModel(this, source) : nullptr;
+    if (faces) pages->addWidget(faces);
+    if (solid) pages->setCurrentWidget(faces);
+    const auto modeling = [pages, faces] { return faces && pages->currentWidget() == faces; };
+    auto* row = new QHBoxLayout(drawingPage);
+    row->setContentsMargins(0,0,0,0);
     row->setSpacing(16);
-    body->addLayout(row, 1);
     auto* drawing = new QVBoxLayout;
     row->addLayout(drawing, 1);
     auto* edit = new QHBoxLayout;
@@ -659,6 +673,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     auto* close = Button("Close shape", "DrawingClose", this);
     auto* remove = Button("Delete point", "DrawingDelete", this);
     auto* snap = new QCheckBox("Snap to 0.1 units", this);
+    snap->setObjectName("DrawingSnap");
     snap->setChecked(true);
     edit->addWidget(count);
     edit->addStretch();
@@ -768,7 +783,28 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     body->addLayout(bottom);
     surface->changed = [=, this, shown = std::vector<Corner>{}]() mutable
     {
+        static const QRegularExpression validName("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$");
+        const bool named = validName.match(field->text()).hasMatch();
+        const auto nameHint = "Use a name with letters A-Z, digits, dashes or underscores.";
+        if (modeling())
+        {
+            dirty_ = faces->Dirty() || field->text() != QString::fromStdString(name);
+            undo->setEnabled(!faces->Busy() && faces->CanUndo());
+            redo->setEnabled(!faces->Busy() && faces->CanRedo());
+            switchTool->setText("Draw in 2D");
+            switchTool->setEnabled(!faces->Busy() && !faces->Dirty());
+            switchTool->setToolTip("Undo model changes before starting a flat drawing.");
+            commit->setText(copy ? "Save copy" : "Save model");
+            commit->setEnabled(named && faces->Supported() && !faces->Busy());
+            status->setText(!named ? nameHint : copy ? "Saving a copy keeps the original unchanged."
+                            : "Select a face and drag to shape it. Escape cancels a drag.");
+            return;
+        }
         const auto& shape = surface->shape;
+        switchTool->setText("Model in 3D");
+        switchTool->setEnabled(!surface->dragging() && shape == *initial);
+        switchTool->setToolTip("Start with a box on an empty canvas. Undo drawing changes first.");
+        commit->setText(copy ? "Save copy" : "Save drawing");
         const auto total = int(shape.points.size());
         dirty_ = shape != *initial || field->text() != QString::fromStdString(name);
         count->setText(QString("%1 points").arg(total));
@@ -808,15 +844,25 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
             preview->SetOutline(Source(unit, "drawing.preview", source));
         }
         preview->SetAppearance(shape.thickness, shape.fill);
-        static const QRegularExpression validName("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$");
-        const QString issue = validName.match(field->text()).hasMatch()
-            ? surface->issue.message : "Use a name with letters A-Z, digits, dashes or underscores.";
+        const QString issue = named ? surface->issue.message : nameHint;
         commit->setEnabled(issue.isEmpty() && !surface->dragging());
         status->setText(!issue.isEmpty() ? issue : copy ? "Saving a copy keeps the original unchanged."
                            : "Saved drawings appear in Kit under In this project.");
     };
-    cancelGesture_ = [surface, slider]
+    if (faces)
     {
+        faces->changed = [surface] { surface->changed(); };
+        connect(switchTool, &QPushButton::clicked, this, [=]
+        {
+            pages->setCurrentWidget(modeling() ? drawingPage : faces);
+            surface->changed();
+            if (modeling()) faces->setFocus();
+            else surface->setFocus();
+        });
+    }
+    cancelGesture_ = [surface, slider, modeling, faces]
+    {
+        if (modeling()) return faces->CancelGesture();
         if (!surface->dragging()) return false;
         const QSignalBlocker block(slider);
         slider->setSliderDown(false);
@@ -830,16 +876,16 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     connect(slider, &QSlider::valueChanged, this, [surface](int v) { surface->setThickness(v / 100.0); });
     connect(slider, &QSlider::sliderReleased, this, [surface] { surface->finishDrag(false); });
     connect(snap, &QCheckBox::toggled, this, [surface](bool on) { surface->snap = on; surface->setFocus(); });
-    connect(undo, &QPushButton::clicked, this, [surface] { surface->step(true); });
-    connect(redo, &QPushButton::clicked, this, [surface] { surface->step(false); });
+    connect(undo, &QPushButton::clicked, this, [=] { if (modeling()) faces->Step(true); else surface->step(true); });
+    connect(redo, &QPushButton::clicked, this, [=] { if (modeling()) faces->Step(false); else surface->step(false); });
     connect(close, &QPushButton::clicked, this, [surface] { surface->closeShape(); });
     connect(remove, &QPushButton::clicked, this, [surface] { surface->removePoint(); });
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(commit, &QPushButton::clicked, this, [=, this]
     {
-        depth->interpretText();
+        if (!modeling()) depth->interpretText();
         const auto id = "drawing." + field->text().toStdString();
-        const auto error = save(id, Source(surface->shape, id, source));
+        const auto error = save(id, modeling() ? faces->Source(id) : Source(surface->shape, id, source));
         if (!error.empty()) { status->setText(QString::fromStdString(error)); return; }
         accept();
     });
@@ -847,7 +893,8 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     new QShortcut(QKeySequence::Redo, this, [redo] { redo->click(); });
     new QShortcut(QKeySequence::Save, this, [commit] { commit->click(); });
     surface->changed();
-    surface->setFocus();
+    if (modeling()) faces->setFocus();
+    else surface->setFocus();
 }
 
 void DrawingDialog::reject()

@@ -475,7 +475,8 @@ bool IsProfileModel(const std::string& id, const std::string& source, bool* stud
     return model.contains("schemaVersion") && model.at("schemaVersion") == 2 &&
            model.contains("kind") && model.at("kind") == "static-model" &&
            model.contains("assetId") && model.at("assetId") == id &&
-           geometry.contains("profile") && geometry.at("profile").is_object();
+           geometry.size() == 1 && ((geometry.contains("profile") && geometry.at("profile").is_object()) ||
+                                    (geometry.contains("quadMesh") && geometry.at("quadMesh").is_object()));
 }
 } // namespace
 

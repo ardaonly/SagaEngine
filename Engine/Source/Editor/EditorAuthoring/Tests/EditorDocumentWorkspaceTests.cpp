@@ -431,6 +431,38 @@ TEST_F(ProjectDrawingTest, MyKitRejectsMissingOrMismatchedModelSources)
     EXPECT_FALSE(fs::exists(root / "Imported"));
 }
 
+TEST_F(ProjectDrawingTest, AFaceModelKeepsItsEditableGeometryThroughMyKit)
+{
+    const auto geometry = R"({"quadMesh":{
+        "vertices":[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]],
+        "faces":[[4,5,6,7],[1,0,3,2],[5,1,2,6],[0,4,7,3],[7,6,2,3],[0,1,5,4]]}})";
+    auto box = source;
+    const auto begin = box.find(R"({"profile")");
+    box.replace(begin, box.find("]}}", begin) + 3 - begin, geometry);
+    ASSERT_TRUE(workspace.SaveDrawing(id, source, box).empty());
+    SagaEditor::UndoRedoStack journal;
+    const auto placed = SagaEditor::PlaceKitDrawing(workspace, journal, id);
+    ASSERT_TRUE(placed.entityId) << placed.failure;
+    const auto kit = root / "Kit";
+    ASSERT_TRUE(SagaEditor::SaveToBackpack(workspace, *placed.entityId, "Box", kit).empty());
+    const auto saved = SagaEditor::LoadBackpack(kit);
+    ASSERT_EQ(saved.size(), 1u);
+    ASSERT_EQ(saved[0].models.size(), 1u);
+    EXPECT_EQ(saved[0].models[0].assetJson, box);
+    const auto shared = root / "Box.sagapart";
+    ASSERT_TRUE(SagaEditor::ExportSavedPart(saved[0], shared).empty());
+    ASSERT_TRUE(SagaEditor::ImportPartFile(shared, root / "OtherKit").empty());
+    auto imported = SagaEditor::LoadBackpack(root / "OtherKit");
+    ASSERT_EQ(imported.size(), 1u);
+    ASSERT_EQ(imported[0].models.size(), 1u);
+    EXPECT_EQ(imported[0].models[0].assetJson, box);
+    const auto opened = workspace.OpenDrawing(id);
+    ASSERT_TRUE(opened);
+    EXPECT_TRUE(opened->copyOnly);
+    journal.Undo();
+    EXPECT_TRUE(workspace.SaveDrawing(id, box, source).empty());
+}
+
 TEST_F(ProjectDrawingTest, MyKitTransfersAnEditableSignAndKeepsItsEarlierVersion)
 {
     const auto kit = root / "FirstKit";

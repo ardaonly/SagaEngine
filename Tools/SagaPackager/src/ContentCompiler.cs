@@ -216,9 +216,11 @@ internal static partial class ContentCompiler
         JsonObject meshPayload;
         if (version == 2)
         {
-            var profileMesh = CompileProfile(geometry, path, diagnostics);
-            if (profileMesh is null) return;
-            meshPayload = profileMesh;
+            var compiled = geometry.TryGetProperty("quadMesh", out _)
+                ? CompileQuadMesh(geometry, path, diagnostics)
+                : CompileProfile(geometry, path, diagnostics);
+            if (compiled is null) return;
+            meshPayload = compiled;
         }
         else if (model)
         {
