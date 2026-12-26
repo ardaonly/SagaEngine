@@ -141,6 +141,10 @@ struct KitPlacementAt
                                         const KitItem& item, std::optional<std::string> parent,
                                         std::optional<KitPlacementAt> at = std::nullopt);
 
+/// Places an existing project drawing on a new object. Undo affects only that object.
+[[nodiscard]] KitPlacement PlaceKitDrawing(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                           const std::string& id, std::optional<KitPlacementAt> at = std::nullopt);
+
 /// Gives an object of the open scene what the part brings: its behaviors
 /// (its C# files first) when it has any, otherwise the look of its shape.
 /// The object keeps its place, size and everything else; each behavior or

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/Kit/KitItems.h"
 
 #include <gtest/gtest.h>
 
@@ -91,6 +93,117 @@ TEST(EditorDocumentWorkspaceTests, OpensCanonicalDocumentsAndClassifiesTrackedLo
               SagaEditor::ProjectSourceClassification::GeneratedStateTrackedException);
     fs::remove_all(root);
 }
+
+namespace
+{
+struct ProjectDrawingTest : testing::Test
+{
+    const fs::path root = FixtureRoot();
+    const fs::path file = root / "Content/Models/drawing.star/model.asset.json";
+    const std::string id = "drawing.star";
+    const std::string source = R"({
+        "schemaVersion":2,"kind":"static-model","assetId":"drawing.star",
+        "geometry":{"profile":{"layerId":"shape","pivot":[0,0],"closed":true,
+            "points":[{"id":"p1","position":[-1,0]},{"id":"p2","position":[1,0]},{"id":"p3","position":[0,1]}]}},
+        "material":{"baseColor":[1,0,0,1],"shaderDependency":"renderer.solid"},
+        "provenance":{"license":"LicenseRef-Project","author":"Project author","origin":"Saga Studio drawing"}
+    })";
+    std::shared_ptr<FakeProjectClient> client = std::make_shared<FakeProjectClient>();
+    SagaEditor::EditorDocumentWorkspace workspace{client};
+
+    void SetUp() override
+    {
+        client->result = ProjectResult(root);
+        Write(root / "Project.sagaproj", R"({"scenes":[{"id":"main","kind":"scene","path":"Scenes/Main.sagascene"}]})");
+        ASSERT_TRUE(workspace.OpenProject(root));
+        const auto problem = workspace.SaveDrawing(id, {}, source);
+        ASSERT_TRUE(problem.empty()) << problem;
+    }
+
+    void TearDown() override { fs::remove_all(root); }
+};
+
+TEST_F(ProjectDrawingTest, ReopenAndEditPreservesRegistrationAndRejectsStaleWrites)
+{
+    const auto manifest = Read(root / "Project.sagaproj");
+    client->result.project.sources.push_back({"asset", id, "static-model", "Content/Models/drawing.star/model.asset.json", file});
+    SagaEditor::EditorDocumentWorkspace reopened(client);
+    ASSERT_TRUE(reopened.OpenProject(root));
+    const auto loaded = reopened.OpenDrawing(id);
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ(loaded->source, source);
+    EXPECT_FALSE(loaded->copyOnly);
+    EXPECT_FALSE(reopened.OpenDrawing("drawing.../outside"));
+    EXPECT_FALSE(reopened.SaveDrawing(id, {}, source).empty());
+    EXPECT_FALSE(reopened.SaveDrawing("drawing.other", {}, source).empty());
+    auto green = source;
+    green.replace(green.find("[1,0,0,1]"), 9, "[0,1,0,1]");
+    EXPECT_TRUE(reopened.SaveDrawing(id, source, green).empty());
+    EXPECT_EQ(Read(file), green);
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+    Write(file, source + "\n");
+    EXPECT_FALSE(reopened.SaveDrawing(id, green, source).empty());
+    EXPECT_EQ(Read(file), source + "\n");
+    Write(file, "broken");
+    EXPECT_FALSE(reopened.OpenDrawing(id));
+    EXPECT_FALSE(reopened.SaveDrawing(id, source, green).empty());
+    EXPECT_EQ(Read(file), "broken");
+}
+
+TEST_F(ProjectDrawingTest, ExternalProfileBecomesAnEditableLocalCopyAndKeepsAttribution)
+{
+    auto original = source;
+    original.replace(original.find(id), id.size(), "arrow.solid");
+    original.replace(original.find("Saga Studio drawing"), 19, "Sign example");
+    ASSERT_TRUE(workspace.RegisterStaticModel("arrow.solid", original).empty());
+    const auto imported = workspace.OpenDrawing("arrow.solid");
+    ASSERT_TRUE(imported);
+    EXPECT_TRUE(imported->copyOnly);
+    EXPECT_FALSE(workspace.SaveDrawing("arrow.solid", original, original).empty());
+    auto copy = original;
+    copy.replace(copy.find("arrow.solid"), 11, "drawing.my-arrow");
+    ASSERT_TRUE(workspace.SaveDrawing("drawing.my-arrow", {}, copy).empty());
+    const auto saved = workspace.OpenDrawing("drawing.my-arrow");
+    ASSERT_TRUE(saved);
+    EXPECT_FALSE(saved->copyOnly);
+    EXPECT_NE(saved->source.find("Sign example"), std::string::npos);
+    EXPECT_NE(saved->source.find("LicenseRef-Project"), std::string::npos);
+    EXPECT_NE(saved->source.find("Project author"), std::string::npos);
+    EXPECT_TRUE(workspace.SaveDrawing("drawing.my-arrow", saved->source, saved->source + "\n").empty());
+    EXPECT_EQ(Read(root / "Content/Models/arrow.solid/model.asset.json"), original);
+}
+
+TEST_F(ProjectDrawingTest, PlacementIsOneUndoStepAndUsedSourceRequiresACopy)
+{
+    SagaEditor::UndoRedoStack journal;
+    EXPECT_FALSE(SagaEditor::PlaceKitDrawing(workspace, journal, "drawing.missing").entityId);
+    const auto placed = SagaEditor::PlaceKitDrawing(workspace, journal, id,
+        SagaEditor::KitPlacementAt{{1, 2, 0}, 0.0f, true});
+    ASSERT_TRUE(placed.entityId) << placed.failure;
+    const auto* object = workspace.ActiveScene()->FindEntity(*placed.entityId);
+    ASSERT_NE(object, nullptr);
+    ASSERT_EQ(object->components.size(), 2u);
+    EXPECT_NE(object->components[1].canonicalProperties.find("drawing.star.mesh"), std::string::npos);
+    EXPECT_NE(object->components[1].canonicalProperties.find("drawing.star.material"), std::string::npos);
+    auto loaded = workspace.OpenDrawing(id);
+    ASSERT_TRUE(loaded);
+    EXPECT_TRUE(loaded->copyOnly);
+    EXPECT_FALSE(workspace.SaveDrawing(id, source, source + "\n").empty());
+    auto copy = source;
+    copy.replace(copy.find(id), id.size(), "drawing.copy");
+    EXPECT_TRUE(workspace.SaveDrawing("drawing.copy", {}, copy).empty());
+    EXPECT_EQ(Read(file), source);
+    journal.Undo();
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(workspace.ActiveScene()->FindEntity(*placed.entityId), nullptr);
+    loaded = workspace.OpenDrawing(id);
+    ASSERT_TRUE(loaded);
+    EXPECT_FALSE(loaded->copyOnly);
+    EXPECT_TRUE(workspace.OpenDrawing("drawing.copy"));
+    journal.Redo();
+    EXPECT_NE(workspace.ActiveScene()->FindEntity(*placed.entityId), nullptr);
+}
+} // namespace
 
 TEST(EditorDocumentWorkspaceTests, ModelRegistrationProtectsProjectSourcesAndRejectsCollisions)
 {

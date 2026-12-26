@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "SagaEditorQt/Panels/DrawingDialog.h"
+#include "SagaEditor/Project/SagaProjectKitClient.h"
+#include <gtest/gtest.h>
+
+#include <QApplication>
+#include <QDoubleSpinBox>
+#include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMouseEvent>
+#include <QPushButton>
+#include <QSlider>
+#include <QThread>
+#include <QToolButton>
+
+namespace
+{
+using SagaEditor::DrawingDialog;
+
+void EnsureDrawingApplication()
+{
+    if (QCoreApplication::instance()) return;
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    static int argc = 1;
+    static char name[] = "SagaDrawingTests";
+    static char* argv[] = {name, nullptr};
+    static QApplication app(argc, argv);
+}
+
+struct DrawingTest : testing::Test
+{
+    void SetUp() override { EnsureDrawingApplication(); }
+    std::string saved, id, error;
+    DrawingDialog::Save save = [this](const std::string& key, const std::string& bytes)
+    {
+        if (error.empty()) { saved = bytes; id = key; }
+        return error;
+    };
+
+    QWidget* Show(DrawingDialog& dialog)
+    {
+        dialog.show();
+        QApplication::processEvents();
+        return dialog.findChild<QWidget*>("SagaDrawingSurface");
+    }
+
+    void Mouse(QWidget* surface, QEvent::Type type, double x, double y)
+    {
+        const auto scale = std::min(surface->width(), surface->height()) / 4.0;
+        const QPointF at(surface->width() / 2.0 + x * scale, surface->height() / 2.0 - y * scale);
+        QMouseEvent event(type, at, surface->mapToGlobal(at),
+            type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+            type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    }
+
+    void Point(QWidget* surface, double x, double y)
+    {
+        Mouse(surface, QEvent::MouseButtonPress, x, y);
+        Mouse(surface, QEvent::MouseButtonRelease, x, y);
+    }
+
+    QJsonObject Model() const { return QJsonDocument::fromJson(QByteArray::fromStdString(saved)).object(); }
+    QJsonArray Points() const
+    {
+        return Model()["geometry"].toObject()["profile"].toObject()["points"].toArray();
+    }
+};
+
+TEST_F(DrawingTest, ClosedShapeSavesColorAndReopensWithStablePointIds)
+{
+    DrawingDialog dialog(nullptr, "shield", {}, false, save);
+    auto* surface = Show(dialog);
+    ASSERT_NE(surface, nullptr);
+    auto* commit = dialog.findChild<QPushButton*>("DrawingSave");
+    EXPECT_FALSE(commit->isEnabled());
+    Point(surface, -1, 1);
+    Point(surface, 1, 1);
+    Point(surface, 0, -1);
+    EXPECT_FALSE(commit->isEnabled());
+    Point(surface, -1, 1);
+    dialog.findChild<QToolButton*>("DrawingFill1")->click();
+    ASSERT_TRUE(commit->isEnabled());
+    commit->click();
+    EXPECT_EQ(dialog.result(), QDialog::Accepted);
+    EXPECT_EQ(id, "drawing.shield");
+    EXPECT_EQ(Model()["assetId"].toString(), "drawing.shield");
+    EXPECT_NEAR(Model()["material"].toObject()["baseColor"].toArray()[1].toDouble(), 133.0/255, 0.0001);
+    const auto before = Points();
+    ASSERT_EQ(before.size(), 3);
+
+    DrawingDialog edit(nullptr, "shield", saved, false, save);
+    auto* canvas = Show(edit);
+    ASSERT_NE(canvas, nullptr);
+    EXPECT_TRUE(edit.findChild<QLineEdit*>("DrawingName")->isReadOnly());
+    Mouse(canvas, QEvent::MouseButtonPress, 0, -1);
+    Mouse(canvas, QEvent::MouseMove, 0.3, -1);
+    Mouse(canvas, QEvent::MouseMove, 0.5, -1);
+    Mouse(canvas, QEvent::MouseButtonRelease, 0.5, -1);
+    edit.findChild<QPushButton*>("DrawingUndo")->click();
+    EXPECT_FALSE(edit.findChild<QPushButton*>("DrawingUndo")->isEnabled());
+    edit.findChild<QPushButton*>("DrawingRedo")->click();
+    edit.findChild<QPushButton*>("DrawingSave")->click();
+    EXPECT_EQ(Points()[2].toObject()["id"], before[2].toObject()["id"]);
+    EXPECT_EQ(Points()[2].toObject()["position"].toArray()[0].toDouble(), 0.5);
+}
+
+TEST_F(DrawingTest, CrossingCanBeRepairedAndFailedSaveKeepsTheDraft)
+{
+    DrawingDialog dialog(nullptr, "shield", {}, false, save);
+    auto* surface = Show(dialog);
+    ASSERT_NE(surface, nullptr);
+    Point(surface, -1, 1);
+    Point(surface, 1, -1);
+    Point(surface, 1, 1);
+    Point(surface, -1, -1);
+    dialog.findChild<QPushButton*>("DrawingClose")->click();
+    auto* commit = dialog.findChild<QPushButton*>("DrawingSave");
+    EXPECT_FALSE(commit->isEnabled());
+    EXPECT_TRUE(dialog.findChild<QLabel*>("DrawingStatus")->text().contains("cross"));
+    Point(surface, 1, 1);
+    dialog.findChild<QPushButton*>("DrawingDelete")->click();
+    ASSERT_TRUE(commit->isEnabled());
+    error = "A drawing with this name already exists.";
+    commit->click();
+    EXPECT_TRUE(saved.empty());
+    EXPECT_TRUE(dialog.isVisible());
+    EXPECT_EQ(dialog.findChild<QLabel*>("DrawingStatus")->text().toStdString(), error);
+    error.clear();
+    auto* name = dialog.findChild<QLineEdit*>("DrawingName");
+    name->setText("../other");
+    EXPECT_FALSE(commit->isEnabled());
+    name->setText("shield-2");
+    commit->click();
+    EXPECT_EQ(id, "drawing.shield-2");
+    EXPECT_EQ(Points().size(), 3);
+}
+
+TEST_F(DrawingTest, CopyGetsANewAssetIdAndAnInsertedPoint)
+{
+    DrawingDialog dialog(nullptr, "flag", {}, false, save);
+    auto* surface = Show(dialog);
+    ASSERT_NE(surface, nullptr);
+    Point(surface, -1, 1);
+    Point(surface, 1, 1);
+    Point(surface, 0, -1);
+    dialog.findChild<QPushButton*>("DrawingClose")->click();
+    dialog.findChild<QPushButton*>("DrawingSave")->click();
+    const auto before = Points();
+    ASSERT_EQ(before.size(), 3);
+    DrawingDialog copy(nullptr, "flag-copy", saved, true, save);
+    auto* canvas = Show(copy);
+    ASSERT_NE(canvas, nullptr);
+    Point(canvas, 0, 1);
+    copy.findChild<QPushButton*>("DrawingSave")->click();
+    EXPECT_EQ(id, "drawing.flag-copy");
+    EXPECT_EQ(Model()["assetId"].toString(), "drawing.flag-copy");
+    ASSERT_EQ(Points().size(), 4);
+    EXPECT_EQ(Points()[2], before[1]);
+    EXPECT_NE(Points()[1].toObject()["id"], before[1].toObject()["id"]);
+}
+
+TEST_F(DrawingTest, ThicknessDragIsOneEditAndFlatRestoresTheOriginalProfile)
+{
+    DrawingDialog dialog(nullptr, "arrow", {}, false, save);
+    auto* surface = Show(dialog);
+    ASSERT_NE(surface, nullptr);
+    auto* handle = dialog.findChild<QSlider*>("DrawingThicknessHandle");
+    auto* number = dialog.findChild<QDoubleSpinBox*>("DrawingThickness");
+    auto* commit = dialog.findChild<QPushButton*>("DrawingSave");
+    EXPECT_FALSE(handle->isEnabled());
+    Point(surface, -1, 1);
+    Point(surface, 1, 1);
+    Point(surface, 0, -1);
+    Point(surface, -1, 1);
+    ASSERT_TRUE(handle->isEnabled());
+    handle->setSliderDown(true);
+    handle->setValue(22);
+    handle->setValue(40);
+    EXPECT_FALSE(commit->isEnabled());
+    handle->setSliderDown(false);
+    EXPECT_DOUBLE_EQ(number->value(), 0.4);
+    dialog.findChild<QPushButton*>("DrawingUndo")->click();
+    EXPECT_EQ(number->value(), 0);
+    dialog.findChild<QPushButton*>("DrawingRedo")->click();
+    EXPECT_EQ(handle->value(), 40);
+    handle->setSliderDown(true);
+    handle->setValue(87);
+    dialog.reject();
+    EXPECT_TRUE(dialog.isVisible());
+    EXPECT_FALSE(handle->isSliderDown());
+    EXPECT_DOUBLE_EQ(number->value(), 0.4);
+    commit->click();
+    ASSERT_DOUBLE_EQ(Model()["geometry"].toObject()["profile"].toObject()["thickness"].toDouble(), 0.4);
+    const auto before = Points();
+
+    DrawingDialog edit(nullptr, "arrow", saved, false, save);
+    ASSERT_NE(Show(edit), nullptr);
+    EXPECT_EQ(edit.findChild<QSlider*>("DrawingThicknessHandle")->value(), 40);
+    edit.findChild<QPushButton*>("DrawingFlat")->click();
+    edit.findChild<QPushButton*>("DrawingSave")->click();
+    EXPECT_FALSE(Model()["geometry"].toObject()["profile"].toObject().contains("thickness"));
+    EXPECT_EQ(Points(), before);
+}
+
+TEST_F(DrawingTest, CompiledPreviewTracksDepthWithoutRecompilingAndDropsInvalidOutlines)
+{
+    using namespace SagaEditor;
+    const ManagedToolRuntime tools(ResolveEditorToolchain().managedRuntime);
+    if (!tools.Inspect(ManagedToolId::Packager).diagnostics.empty())
+        GTEST_SKIP() << "SagaPackager is not staged for this editor build.";
+
+    DrawingDialog dialog(nullptr, "preview", {}, false, save);
+    auto* surface = Show(dialog);
+    auto* view = dialog.findChild<QWidget*>("DrawingPreview");
+    ASSERT_TRUE(surface && view);
+    Point(surface, -1, 1);
+    Point(surface, 1, 1);
+    Point(surface, 0, -1);
+    Point(surface, -1, 1);
+    QElapsedTimer wait;
+    wait.start();
+    while (view->cursor().shape() != Qt::OpenHandCursor && wait.elapsed() < 16000)
+    {
+        QApplication::processEvents();
+        QThread::msleep(5);
+    }
+    ASSERT_EQ(view->cursor().shape(), Qt::OpenHandCursor);
+    const auto flat = view->grab().toImage();
+    auto* handle = dialog.findChild<QSlider*>("DrawingThicknessHandle");
+    handle->setValue(22);
+    const auto thin = view->grab().toImage();
+    EXPECT_NE(flat, thin);
+    handle->setValue(70);
+    EXPECT_NE(thin, view->grab().toImage());
+    EXPECT_EQ(view->cursor().shape(), Qt::OpenHandCursor);
+    dialog.findChild<QPushButton*>("DrawingFlat")->click();
+    EXPECT_EQ(flat, view->grab().toImage());
+    Point(surface, 0, -1);
+    dialog.findChild<QPushButton*>("DrawingDelete")->click();
+    EXPECT_EQ(view->cursor().shape(), Qt::ArrowCursor);
+    EXPECT_NE(flat, view->grab().toImage());
+    EXPECT_TRUE(saved.empty());
+}
+
+TEST_F(DrawingTest, MovingPointInTexturedCopyKeepsDepthPivotUvAndMaterial)
+{
+    const std::string source = R"({
+        "schemaVersion":2, "kind":"static-model", "assetId":"arrow.solid",
+        "geometry":{"profile":{"layerId":"face","closed":true,"pivot":[3,4],"thickness":0.22,
+            "uvRect":[0,0,0.5,1],"bodyUv":[0.875,0.5],
+            "points":[{"id":"left","position":[2,5]},{"id":"right","position":[4,5]},
+                      {"id":"tip","position":[3,3]}]}},
+        "material":{"baseColor":[1,0.123456,1,1],"roughness":0.25,"shaderDependency":"renderer.solid",
+                    "albedo":{"width":2,"height":1,"rgba8":"/wAA/wAA//8="}},
+        "provenance":{"license":"LicenseRef-Project","origin":"Sign example","author":"Artist"}
+    })";
+    const auto before = QJsonDocument::fromJson(QByteArray::fromStdString(source)).object();
+    DrawingDialog dialog(nullptr, "local-arrow", source, true, save);
+    auto* surface = Show(dialog);
+    ASSERT_NE(surface, nullptr);
+    auto pixel = surface->grab().toImage().pixelColor(surface->rect().center());
+    EXPECT_GT(pixel.red(), 240);
+    EXPECT_LT(pixel.blue(), 10);
+    Mouse(surface, QEvent::MouseButtonPress, 0, -1);
+    Mouse(surface, QEvent::MouseMove, 0.5, -1);
+    Mouse(surface, QEvent::MouseButtonRelease, 0.5, -1);
+    dialog.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_EQ(id, "drawing.local-arrow");
+    ASSERT_EQ(Points().size(), 3);
+    EXPECT_EQ(Points()[2].toObject()["id"], "tip");
+    EXPECT_DOUBLE_EQ(Points()[2].toObject()["position"].toArray()[0].toDouble(), 3.5);
+    const auto original = before["geometry"].toObject()["profile"].toObject();
+    const auto profile = Model()["geometry"].toObject()["profile"].toObject();
+    for (const auto key : {"layerId", "thickness", "pivot", "uvRect", "bodyUv"})
+        EXPECT_EQ(profile[key], original[key]) << key;
+    EXPECT_EQ(Model()["material"], before["material"]);
+    EXPECT_EQ(Model()["provenance"], before["provenance"]);
+    for (const auto bad : {"-1", "0.000001", "16385", "null"})
+    {
+        auto invalid = source;
+        invalid.replace(invalid.find("0.22"), 4, bad);
+        DrawingDialog broken(nullptr, "bad", invalid, true, save);
+        EXPECT_EQ(Show(broken), nullptr) << bad;
+    }
+}
+
+TEST_F(DrawingTest, UnsupportedSourcesAreNeverFlattened)
+{
+    DrawingDialog dialog(nullptr, "foreign", R"({"geometry":{"vertices":[]}})", false, save);
+    EXPECT_EQ(Show(dialog), nullptr);
+    EXPECT_EQ(dialog.findChild<QPushButton*>("DrawingSave"), nullptr);
+    dialog.findChild<QPushButton*>("DrawingBack")->click();
+    EXPECT_EQ(dialog.result(), QDialog::Rejected);
+    EXPECT_TRUE(saved.empty());
+}
+} // namespace

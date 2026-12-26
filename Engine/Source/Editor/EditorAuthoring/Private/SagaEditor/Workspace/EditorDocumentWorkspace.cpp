@@ -452,6 +452,121 @@ InputMapDocument* EditorDocumentWorkspace::EnsureInputMap(std::string* problem)
     return created;
 }
 
+namespace
+{
+bool IsDrawingId(const std::string& id)
+{
+    return id.starts_with("drawing.") && id.size() > 8 && id.size() <= 56 &&
+        id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_", 8) ==
+            std::string::npos;
+}
+
+bool IsProfileModel(const std::string& id, const std::string& source, bool* studio = nullptr)
+{
+    const auto model = Json::parse(source, nullptr, false);
+    if (!model.is_object() || !model.contains("geometry") || !model.contains("provenance")) return false;
+    const auto& geometry = model.at("geometry");
+    const auto& provenance = model.at("provenance");
+    if (!provenance.contains("origin") || !provenance.at("origin").is_string() ||
+        provenance.at("origin").get_ref<const std::string&>().empty()) return false;
+    const auto& origin = provenance.at("origin").get_ref<const std::string&>();
+    if (studio) *studio = IsDrawingId(id) &&
+        (origin == "Saga Studio drawing" || origin.starts_with("Saga Studio drawing from "));
+    return model.contains("schemaVersion") && model.at("schemaVersion") == 2 &&
+           model.contains("kind") && model.at("kind") == "static-model" &&
+           model.contains("assetId") && model.at("assetId") == id &&
+           geometry.contains("profile") && geometry.at("profile").is_object();
+}
+} // namespace
+
+std::optional<EditorDocumentWorkspace::Drawing>
+EditorDocumentWorkspace::OpenDrawing(const std::string& id) const
+{
+    namespace fs = std::filesystem;
+    if (!Project() || !projectSource_ || id.empty() || id.front() == '.' || id.back() == '.' ||
+        id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") !=
+            std::string::npos) return {};
+    const auto relative = fs::path("Content") / "Models" / id / "model.asset.json";
+    const auto manifest = Json::parse(projectSource_->Text(), nullptr, false);
+    const Json reference = {{"id", id}, {"kind", "static-model"}, {"path", relative.generic_string()}};
+    if (!manifest.is_object() || !manifest.contains("assets") || !manifest.at("assets").is_array() ||
+        std::count(manifest.at("assets").begin(), manifest.at("assets").end(), reference) != 1) return {};
+
+    std::error_code error;
+    auto path = fs::canonical(Project()->rootPath, error);
+    if (error) return {};
+    for (const auto& component : relative)
+    {
+        path /= component;
+        if (fs::is_symlink(path, error) || error || fs::canonical(path, error) != path || error) return {};
+    }
+    if (!fs::is_regular_file(path, error) || error || fs::file_size(path, error) > 1024 * 1024 || error) return {};
+    Drawing drawing;
+    drawing.source = ReadDocumentBytes(path, error);
+    bool studio = false;
+    if (error || !IsProfileModel(id, drawing.source, &studio)) return {};
+    if (!studio)
+    {
+        drawing.copyOnly = true;
+        return drawing;
+    }
+
+    // Count either half of the appearance, including saved references
+    // removed in memory but still in the scene on disk.
+    const auto uses = [&](const std::string& text)
+    {
+        return text.find("\"" + id + ".mesh\"") != std::string::npos ||
+               text.find("\"" + id + ".material\"") != std::string::npos;
+    };
+    for (const auto& scene : scenes_)
+    {
+        if (scene->CheckExternalChange() != DocumentExternalChangeState::Unchanged)
+            drawing.copyOnly = true;
+        for (const auto& entity : scene->Entities())
+            for (const auto& component : entity.components)
+                if (component.type == "MeshRenderer" && uses(component.canonicalProperties))
+                    drawing.copyOnly = true;
+        if (scene->Snapshot().dirty &&
+            (uses(ReadDocumentBytes(scene->Snapshot().canonicalSourcePath, error)) || error))
+            drawing.copyOnly = true;
+    }
+    return drawing;
+}
+
+std::string EditorDocumentWorkspace::SaveDrawing(const std::string& id, const std::string& previous,
+                                                 const std::string& source)
+{
+    if (!Project() || !projectSource_ || projectSource_->Snapshot().dirty ||
+        projectSource_->CheckExternalChange() != DocumentExternalChangeState::Unchanged)
+        return "Save or reload the project before saving this drawing.";
+    bool studio = false;
+    if (!IsDrawingId(id) || source.size() > 1024 * 1024 || !IsProfileModel(id, source, &studio))
+        return "This drawing is not a project model.";
+    if (previous.empty())
+    {
+        if (OpenDrawing(id)) return "A drawing with this name already exists. Choose another name.";
+        if (studio) return RegisterStaticModel(id, source);
+        // Mark the local derivative, keeping the original author, license and origin.
+        auto copy = Json::parse(source);
+        auto& origin = copy["provenance"]["origin"];
+        origin = "Saga Studio drawing from " + origin.get<std::string>();
+        const auto bytes = copy.dump(2) + "\n";
+        if (bytes.size() > 1024 * 1024) return "The copied drawing is too large.";
+        return RegisterStaticModel(id, bytes);
+    }
+    const auto current = OpenDrawing(id);
+    if (!current || current->source != previous)
+        return "The drawing changed outside this window. Reopen it to see the new version.";
+    if (current->copyOnly) return "Reopen this drawing to make a separate copy.";
+    if (previous == source) return {};
+    const auto file = std::filesystem::path(Project()->rootPath) / "Content" / "Models" / id / "model.asset.json";
+    std::error_code error;
+    if (!AtomicWriteDocument(file, source, id + "-" + HashDocumentBytes(source), error))
+        return "Couldn't save the drawing. The previous file is unchanged.";
+    MarkChanged();
+    return {};
+}
+
 std::string EditorDocumentWorkspace::UnregisterStaticModel(const std::string& id)
 {
     namespace fs = std::filesystem;

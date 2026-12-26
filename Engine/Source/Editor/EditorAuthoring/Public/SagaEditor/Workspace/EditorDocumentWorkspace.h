@@ -11,6 +11,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -75,6 +76,17 @@ public:
     /// Register a self-contained static model once, before placing instances.
     /// Returns an empty string on success. Never replace existing content.
     [[nodiscard]] std::string RegisterStaticModel(const std::string& id, const std::string& bytes);
+    struct Drawing
+    {
+        std::string source;
+        bool copyOnly = false;
+    };
+    /// Only a drawing owned by this project can be edited. A drawing on
+    /// an object can be opened as a copy without changing the object.
+    [[nodiscard]] std::optional<Drawing> OpenDrawing(const std::string& id) const;
+    /// Empty previous source means a new model. Never overwrite another edit.
+    [[nodiscard]] std::string SaveDrawing(const std::string& id, const std::string& previous,
+                                          const std::string& source);
     /// Takes a model that RegisterStaticModel kept out of the project again:
     /// its entry in the project file and its Content/Models/<id> folder.
     /// Refused while any scene still shows it. Empty on success.

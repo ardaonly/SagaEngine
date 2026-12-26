@@ -497,6 +497,21 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
     return placement;
 }
 
+KitPlacement PlaceKitDrawing(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                             const std::string& id, std::optional<KitPlacementAt> at)
+{
+    if (!id.starts_with("drawing.") || !workspace.OpenDrawing(id))
+        return {{}, {}, "This drawing is no longer available in the project."};
+    const auto components = Json::array({
+        {{"type", "Transform"}, {"position", {0, 0, 0}}, {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}},
+        {{"type", "MeshRenderer"}, {"meshAssetId", id + ".mesh"}, {"materialAssetId", id + ".material"}}
+    });
+    KitItem part;
+    part.displayName = id.substr(8);
+    part.objects.push_back({part.displayName, components.dump(), std::nullopt, "Part", "World"});
+    return PlaceKitItem(workspace, journal, part, std::nullopt, at);
+}
+
 KitPlacement GiveKitItemTo(EditorDocumentWorkspace& workspace, UndoRedoStack& journal, const KitItem& item,
                            const std::string& entityId)
 {

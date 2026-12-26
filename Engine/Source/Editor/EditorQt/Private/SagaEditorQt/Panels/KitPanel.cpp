@@ -19,6 +19,7 @@
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
 #include "KitCardDelegate.h"
+#include "DrawingDialog.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -45,6 +46,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QApplication>
 #include <QDrag>
 #include <QMimeData>
@@ -410,6 +412,7 @@ struct KitPanel::Impl
     KitCardDelegate* cardDelegate = nullptr;
     QLabel* notice = nullptr;
     QToolButton* save = nullptr;
+    QToolButton* drawing = nullptr;
     QToolButton* importPart = nullptr;
     std::string lastChosenPart; ///< The last part chosen in the Library or My Kit.
     /// Lives exactly as long as this Impl, so calls queued for it and its
@@ -587,6 +590,14 @@ struct KitPanel::Impl
         }
         sorting->setMenu(sorts);
         top->addWidget(sorting);
+        drawing = new QToolButton(widget);
+        drawing->setObjectName("SagaKitNewDrawing");
+        drawing->setText("New drawing");
+        drawing->setToolTip("Draw a shape and keep it in this project");
+        drawing->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        BindThemedIcon(drawing, [this](const QIcon& icon) { drawing->setIcon(icon); }, EditorIcon::Add,
+                       EditorIconSurface::Theme, EditorIconColor::Mono);
+        top->addWidget(drawing);
         save = new QToolButton(widget);
         save->setObjectName("SagaKitSave");
         save->setText("Save selected to My Kit");
@@ -675,7 +686,8 @@ struct KitPanel::Impl
                 cards->doItemsLayout();
                 body->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
                 parts->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-                for (QWidget* item : std::initializer_list<QWidget*>{category, filter, sorting, save, importPart, search, packages})
+                for (QWidget* item : std::initializer_list<QWidget*>{category, filter, sorting, drawing,
+                                                                     save, importPart, search, packages})
                 {
                     top->removeWidget(item);
                     findRow->removeWidget(item);
@@ -688,7 +700,7 @@ struct KitPanel::Impl
                 column = tall;
                 divider->setVisible(!tall);
                 caption->setVisible(!tall);
-                for (QToolButton* button : {save, importPart, packages})
+                for (QToolButton* button : {drawing, save, importPart, packages})
                     button->setToolButtonStyle(tall ? Qt::ToolButtonIconOnly
                                                     : Qt::ToolButtonTextBesideIcon);
             }));
@@ -744,6 +756,7 @@ struct KitPanel::Impl
         });
         QObject::connect(placeModel, &QToolButton::clicked, [this] { UseModel(); });
         QObject::connect(save, &QToolButton::clicked, [this] { SaveSelected(); });
+        QObject::connect(drawing, &QToolButton::clicked, widget, [this] { EditDrawing({}); });
         QObject::connect(packages, &QToolButton::clicked, [this]
         { if (runCommand) runCommand("saga.command.view.packages"); });
         BindThemedIcon(cards, [this](const QIcon&) { Populate(); }, EditorIcon::Part);
@@ -1653,6 +1666,8 @@ struct KitPanel::Impl
         // Saving belongs to My Kit, where the saved parts show.
         save->setVisible(Current() == kMineTab);
         save->setEnabled(canSave);
+        drawing->setVisible(Current() == kLibraryTab || Current() == kProjectTab);
+        drawing->setEnabled(workspace && workspace->IsOpen());
         importPart->setVisible(Current() == kMineTab);
     }
 
@@ -1664,12 +1679,89 @@ struct KitPanel::Impl
 
     // ─── Actions ─────────────────────────────────────────────────────────────
 
+    void EditDrawing(const std::string& id)
+    {
+        if (!workspace || !workspace->IsOpen()) return;
+        StopPointing();
+        const auto opened = id.empty() ? std::nullopt : workspace->OpenDrawing(id);
+        if (!id.empty() && !opened)
+        {
+            ShowNotice("This project drawing could not be opened. Check its source file.");
+            return;
+        }
+        const bool copy = opened && opened->copyOnly;
+        std::string name = opened ? (id.starts_with("drawing.") ? id.substr(8) : id) : "shape";
+        std::replace(name.begin(), name.end(), '.', '-');
+        if (copy) name = name.substr(0, 36) + "-copy";
+        if (!opened || copy)
+        {
+            const auto& listing = workspace->SourceListing();
+            const auto base = name;
+            for (int n = 2; std::any_of(listing.begin(), listing.end(), [&](const auto& entry)
+                 { return entry.id == "drawing." + name; }); ++n)
+                name = base + "-" + std::to_string(n);
+        }
+        const auto original = workspace;
+        const auto generation = workspace->Generation();
+        std::string saved;
+        DrawingDialog dialog(widget, name, opened ? opened->source : std::string{}, copy,
+            [&](const std::string& next, const std::string& bytes) -> std::string
+            {
+                if (workspace != original || workspace->Generation() != generation)
+                    return "The project changed. Reopen the drawing before saving.";
+                if (copy)
+                {
+                    const auto now = workspace->OpenDrawing(id);
+                    if (!now || now->source != opened->source)
+                        return "The original changed. Reopen it before making a copy.";
+                }
+                const auto problem = workspace->SaveDrawing(next, opened && !copy ? opened->source : std::string{}, bytes);
+                if (problem.empty()) saved = next;
+                return problem;
+            });
+        if (dialog.exec() != QDialog::Accepted || saved.empty()) return;
+        if (runCommand) runCommand("saga.command.package.refresh");
+        pictureMeshes.reset();
+        partPictures.clear();
+        previewedId.clear();
+        Show(kProjectTab);
+        search->clear();
+        Populate();
+        for (int row = 0; row < cards->count(); ++row)
+            if (cards->item(row)->data(kKeyRole).toString() == Q("model/" + saved))
+                cards->setCurrentRow(row);
+        ShowNotice("Saved " + saved.substr(8) + ". Double-click to edit or right-click to add it to the scene.");
+    }
+
+    void AddDrawing(const std::string& id)
+    {
+        if (!workspace || !journal || !workspace->ActiveScene())
+        {
+            ShowNotice("Open a scene and check that the drawing is still in this project.");
+            return;
+        }
+        StopPointing();
+        std::optional<KitPlacementAt> at;
+        if (viewCentre)
+            if (const auto centre = viewCentre())
+                at = KitPlacementAt{*centre, 0.0f, SceneIsTwoDimensional().value_or(false)};
+        const auto placed = PlaceKitDrawing(*workspace, *journal, id, at);
+        if (!placed.entityId) { ShowNotice(placed.failure); return; }
+        if (selection && workspace->ActiveScene())
+            selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
+        ShowNotice(placed.note);
+    }
+
     void Use(const std::string& key)
     {
         if (key.empty()) return; // a shelf's heading
         if (key.rfind("tile/", 0) == 0) { ChooseTile(key); return; }
         if (key.rfind("use/", 0) == 0) { SelectCopies(key.substr(4)); return; }
-        if (key.rfind("model/", 0) == 0) return;
+        if (key.rfind("model/", 0) == 0)
+        {
+            if (key.starts_with("model/drawing.")) EditDrawing(key.substr(6));
+            return;
+        }
         StopPointing();
         if (key.rfind("asset/", 0) == 0) CopyAsset(key.substr(6), SagaAssetParts::All);
         else Place(key);
@@ -2167,11 +2259,13 @@ struct KitPanel::Impl
         for (const auto* model : models)
         {
             const auto* item = assets ? assets->Find(model->id) : nullptr;
-            const std::string title = item ? item->title : model->id;
+            const bool isDrawing = model->id.starts_with("drawing.");
+            const std::string title = isDrawing ? model->id.substr(8) : item ? item->title : model->id;
             const std::string tagline = model->objects == 0 ? std::string("Not used")
                 : "On " + std::to_string(model->objects) + (model->objects == 1 ? " object" : " objects");
             QString tip = "<b>" + Q(title).toHtmlEscaped() + "</b><br>" + Q(tagline).toHtmlEscaped();
-            if (model->objects == 0) tip += "<br><i>Right-click to take it out of the project.</i>";
+            if (isDrawing) tip += "<br><i>Double-click to edit. Right-click to add to the scene.</i>";
+            else if (model->objects == 0) tip += "<br><i>Right-click to take it out of the project.</i>";
             AddCard(ProjectModelIcon(model->id), title, "model/" + model->id, tip, tagline,
                     model->objects == 0 ? QStringLiteral("UNUSED") : QString());
         }
@@ -2247,13 +2341,46 @@ struct KitPanel::Impl
         if (key.rfind("model/", 0) == 0)
         {
             const auto id = key.substr(6);
+            if (id.starts_with("drawing."))
+            {
+                menu.addAction("Edit drawing...", [this, id] { EditDrawing(id); })
+                    ->setObjectName("SagaKitEditDrawing");
+                menu.addAction("Add to scene", [this, id] { AddDrawing(id); })
+                    ->setObjectName("SagaKitAddDrawing");
+            }
+            else if (workspace && workspace->OpenDrawing(id))
+            {
+                menu.addAction("Design a copy...", [this, id] { EditDrawing(id); })
+                    ->setObjectName("SagaKitCopyProfile");
+            }
             const auto uses = ProjectUses();
             for (const auto& model : uses.models)
                 if (model.id == id && model.objects == 0)
                 {
-                    auto* remove = menu.addAction("Take out of the project", [this, id]
+                    const bool isDrawing = id.starts_with("drawing.");
+                    auto* remove = menu.addAction(isDrawing ? "Delete drawing..." : "Take out of the project", [this, id, isDrawing]
                     {
                         if (!workspace) return;
+                        if (isDrawing)
+                        {
+                            const auto original = workspace;
+                            const auto before = original->OpenDrawing(id);
+                            if (!before || before->copyOnly)
+                            {
+                                ShowNotice("This drawing is in use or its source is unavailable.");
+                                return;
+                            }
+                            if (QMessageBox::question(widget, "Delete drawing?",
+                                "Permanently delete " + Q(id.substr(8)) + " and its source file?",
+                                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes ||
+                                workspace != original) return;
+                            const auto now = workspace->OpenDrawing(id);
+                            if (!now || now->copyOnly || before->source != now->source)
+                            {
+                                ShowNotice("The drawing changed. Nothing was deleted.");
+                                return;
+                            }
+                        }
                         if (auto problem = workspace->UnregisterStaticModel(id); !problem.empty())
                         {
                             ShowNotice(problem);
