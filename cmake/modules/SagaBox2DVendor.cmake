@@ -18,6 +18,13 @@ function(saga_setup_box2d_vendor)
         message(FATAL_ERROR "Box2D needs the C language: call enable_language(C) before saga_setup_box2d_vendor().")
     endif()
     file(GLOB _saga_box2d_sources CONFIGURE_DEPENDS "${_saga_box2d_root}/src/*.c")
+    # MSVC's C before Visual Studio 2022 17.9 has no __typeof__, which one
+    # upstream macro needs; that file is built through a copy of the macro
+    # that swaps bytes instead.
+    if(MSVC AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_VERSION VERSION_LESS 19.39)
+        list(REMOVE_ITEM _saga_box2d_sources "${_saga_box2d_root}/src/dynamic_tree.c")
+        list(APPEND _saga_box2d_sources "${SAGA_ROOT}/cmake/vendor/box2d_dynamic_tree_msvc.c")
+    endif()
 
     add_library(VendorBox2D STATIC ${_saga_box2d_sources})
     set_target_properties(VendorBox2D PROPERTIES
