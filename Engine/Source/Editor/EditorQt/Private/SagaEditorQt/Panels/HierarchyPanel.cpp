@@ -947,12 +947,20 @@ struct HierarchyPanel::Impl
         }
         int row = 0;
         int active = -1;
-        for (const auto& scene : workspace->Scenes())
+        // A game that goes between 2D and 3D scenes says which each one is;
+        // otherwise only a 2D scene is marked.
+        const auto& scenes = workspace->Scenes();
+        const bool mixed = std::any_of(scenes.begin(), scenes.end(),
+                               [](const auto& scene) { return scene->Dimension() == SceneDimension::TwoD; }) &&
+            std::any_of(scenes.begin(), scenes.end(),
+                [](const auto& scene) { return scene->Dimension() == SceneDimension::ThreeD; });
+        for (const auto& scene : scenes)
         {
             auto label = QString::fromStdString(
                 scene->Snapshot().canonicalSourcePath.stem().string());
             QStringList notes;
             if (scene->Dimension() == SceneDimension::TwoD) notes << QStringLiteral("2D");
+            else if (mixed) notes << QStringLiteral("3D");
             // Only worth saying once there is a choice.
             if (workspace->Scenes().size() > 1 && scene.get() == workspace->StartScene())
                 notes << QStringLiteral("start");

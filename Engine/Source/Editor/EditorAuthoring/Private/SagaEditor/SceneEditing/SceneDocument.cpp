@@ -385,6 +385,19 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                         { return value.get<double>() >= 0 && value.get<double>() <= 2; }))
                     return {{"Scene.ParallaxInvalid", ObjectLabel(entity) + "Parallax needs how much it moves across and up, each from 0 to 2."}};
             }
+            // How the screen fades out of the scene and into the next.
+            else if (type == "SceneFade" && schemaVersion >= 2)
+            {
+                const auto fadeOut = NumberAt(component, "fadeOut");
+                const auto fadeIn = NumberAt(component, "fadeIn");
+                if (!ContainsOnly(component, {"type", "fadeOut", "fadeIn", "color"}) ||
+                    !(fadeOut >= 0 && fadeOut <= 5) || !(fadeIn >= 0 && fadeIn <= 5) ||
+                    !FiniteArrayAt(component, "color", 3) ||
+                    !std::all_of(component["color"].begin(), component["color"].end(), [](const Json& value)
+                        { return value.get<double>() >= 0 && value.get<double>() <= 1; }))
+                    return {{"Scene.SceneFadeInvalid", ObjectLabel(entity) +
+                        "Scene fade needs a fade out and a fade in from 0 to 5 seconds and a color with each part from 0 to 1."}};
+            }
             // A flipbook of the sprite's pictures.
             else if (type == "SpriteAnimation" && schemaVersion >= 2)
             {
@@ -951,7 +964,7 @@ void RaiseSchemaForTiles(Json& next, const Json& components)
 {
     if (next.value("schemaVersion", 1) != 1) return;
     static constexpr std::string_view kSchemaTwoTypes[] = {"Tilemap", "Collider", "RigidBody", "TriggerVolume",
-        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding", "Sprite", "SpriteAnimation", "Camera2D", "Parallax"};
+        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding", "Sprite", "SpriteAnimation", "Camera2D", "Parallax", "SceneFade"};
     for (const auto& component : components)
     {
         if (!component.is_object()) continue;

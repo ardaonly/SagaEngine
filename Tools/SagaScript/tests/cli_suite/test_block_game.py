@@ -27,6 +27,7 @@ GAME_STUBS = BLOCK_STUBS.replace(
     "protected Entity Copy(string target) => new(); "
     "protected Entity CopyAt(string target, float x, float y, float z) => new(); "
     "protected void Walk(float x, float z, float jumpHeight = 0f) { } "
+    "protected bool ArriveAtEntry() => false; "
     "protected void WalkWithInput(float metersPerSecond = 5f, float jumpHeight = 1.2f, "
     "string moveAction = \"Move\", string jumpAction = \"Jump\") { } "
     "public virtual void OnStart() { }",
@@ -38,6 +39,7 @@ GAME_STUBS = BLOCK_STUBS.replace(
 GAME_STUBS = GAME_STUBS.replace(
     "public sealed class WorldPort { ",
     "public sealed class WorldPort { public bool LoadScene(string scene) => false; "
+    "public bool LoadScene(string scene, string entry) => false; "
     "public bool RestartScene() => false; ")
 
 GAME_SOURCE = (
@@ -151,7 +153,8 @@ def test_game_blocks_read_and_insert() -> None:
             **exact, "operation": {"kind": "setSlot", "blockId": "Coin/OnUpdate/1", "slot": 0, "value": "Goal"}}))
         for request_id, template in ((24, "game.copy"), (25, "game.copy-at"),
                                      (26, "motion.walk-input"), (27, "motion.walk"),
-                                     (28, "game.load-scene"), (29, "game.restart-scene")):
+                                     (28, "game.load-scene"), (29, "game.restart-scene"),
+                                     (30, "game.load-scene-at"), (31, "game.arrive")):
             messages.append(_request(request_id, "blocks/plan", root, **identity, payload={
                 **exact, "operation": {"kind": "insert", "parentId": "Coin/OnStart", "templateId": template}}))
         messages.append(_request(40, "shutdown", root))
@@ -204,6 +207,8 @@ def test_game_blocks_read_and_insert() -> None:
         assert palette["game.broadcast"]["category"] == "Game"
         assert palette["game.load-scene"]["category"] == "Game"
         assert palette["game.restart-scene"]["category"] == "Game"
+        assert palette["game.load-scene-at"]["category"] == "Game"
+        assert palette["game.arrive"]["category"] == "Game"
         assert palette["variable.shared-change"]["category"] == "Variables"
 
         def candidate(request_id: int) -> str:
@@ -228,6 +233,8 @@ def test_game_blocks_read_and_insert() -> None:
             27: "        Walk(0, -2);\n",
             28: "        World.LoadScene(\"Level2\");\n",
             29: "        World.RestartScene();\n",
+            30: "        World.LoadScene(\"House\", \"Front Door\");\n",
+            31: "        ArriveAtEntry();\n",
         }
         for request_id, text in expected.items():
             assert ("        Shared.Set(\"score\", 0);\n" + text + "    }\n") in candidate(request_id), request_id

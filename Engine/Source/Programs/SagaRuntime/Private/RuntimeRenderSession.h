@@ -70,6 +70,14 @@ public:
     [[nodiscard]] std::uint32_t Height() const noexcept;
     [[nodiscard]] float PixelRatio() const noexcept;
     [[nodiscard]] bool RequestResize(std::uint32_t width, std::uint32_t height);
+    /// Leaving a scene: the screen is `progress` of the way to the fade's
+    /// color, from 0 to 1. The color stays on it until ArriveInScene.
+    void LeaveScene(const SagaRuntime::Play::RuntimeSceneFade& fade, float progress) noexcept;
+    /// Arriving in a scene, after SetWorld: the color clears off the screen
+    /// over the scene's fade-in, or the last scene's when this one has no
+    /// fade. A scene with a fade arrives from its color even when the last
+    /// one left at once.
+    void ArriveInScene(const SagaRuntime::Play::RuntimeSceneFade* fade) noexcept;
     [[nodiscard]] bool RenderFrame(RuntimeUiSession* ui,
         const RuntimeEvidenceCaptureRequest* evidence = nullptr);
     [[nodiscard]] bool HasMeaningfulPixels() const noexcept;

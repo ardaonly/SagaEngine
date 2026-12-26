@@ -30,6 +30,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <thread>
@@ -92,6 +93,83 @@ struct RuntimeRenderSession::Impl
     std::optional<ClickCamera> clickCamera;
     /// Where the last poll's first left click went down, in window points.
     std::optional<std::array<float, 2>> click;
+
+    /// The color over the screen as the game goes from one scene to the
+    /// next: how much of it covers the picture, and since when it clears.
+    struct ScreenFade
+    {
+        float amount = 0.0f;
+        std::array<float, 3> color{0.0f, 0.0f, 0.0f};
+        /// The seconds the leaving scene gave its arrival.
+        float leavingFadeIn = 0.0f;
+        std::optional<std::chrono::steady_clock::time_point> clearingSince;
+        float clearingSeconds = 0.0f;
+    };
+    ScreenFade fade;
+    /// A square over the whole view, drawn in the fade's color.
+    std::optional<SagaEngine::Render::World::MeshId> fadeMesh;
+    std::optional<SagaEngine::Render::World::MaterialId> fadeMaterial;
+
+    /// How much of the fade covers the screen now.
+    float FadeAmount(const std::chrono::steady_clock::time_point now)
+    {
+        if (!fade.clearingSince) return fade.amount;
+        const auto passed = std::chrono::duration<float>(now - *fade.clearingSince).count();
+        const auto left = 1.0f - passed / fade.clearingSeconds;
+        if (left > 0.0f) return std::min(left, 1.0f);
+        fade.clearingSince.reset();
+        fade.amount = 0.0f;
+        return 0.0f;
+    }
+
+    /// Uploads the fade's square once: a flat, unlit, see-through square
+    /// from -1 to 1, drawn from both sides and never written to depth.
+    bool MakeFadeSquare()
+    {
+        if (fadeMesh && fadeMaterial) return true;
+        SagaEngine::Render::MeshAsset square;
+        square.meshId = 0x5A6AFADEull;
+        square.debugName = "saga.screen-fade";
+        square.castsShadows = false;
+        auto& lod = square.lods[0];
+        constexpr float corners[4][2] = {{-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f}};
+        for (const auto& corner : corners)
+        {
+            SagaEngine::Render::MeshVertex vertex{};
+            vertex.position = {corner[0], corner[1], 0.0f};
+            vertex.normal = {0.0f, 0.0f, 1.0f};
+            vertex.tangent = {1.0f, 0.0f, 0.0f};
+            vertex.uv0 = {(corner[0] + 1.0f) * 0.5f, (1.0f - corner[1]) * 0.5f};
+            lod.vertices.push_back(vertex);
+        }
+        lod.indices = {0, 1, 2, 0, 2, 3};
+        lod.vertexCountHint = 4;
+        lod.indexCountHint = 6;
+        lod.approxGpuBytes = 4 * sizeof(SagaEngine::Render::MeshVertex) + 6 * sizeof(std::uint32_t);
+        lod.submeshes = {{0u, 6u, 0u, "saga.screen-fade"}};
+        square.lodCount = 1;
+        square.rootBounds.halfExtents = {1.0f, 1.0f, 0.01f};
+        const auto mesh = backend->CreateMesh(square);
+        if (mesh == SagaEngine::Render::World::MeshId::kInvalid) return false;
+
+        SagaEngine::Render::MaterialRuntime paint;
+        paint.materialId = 0x5A6AFADEull;
+        paint.shaderHandle = static_cast<SagaEngine::Render::ShaderTemplateHandle>(1);
+        paint.shadingModel = SagaEngine::Render::OpaqueShadingModel::Unlit;
+        paint.renderQueue = SagaEngine::Render::MaterialRenderQueue::Transparent;
+        paint.cullMode = SagaEngine::Render::MaterialCullMode::None;
+        paint.writesDepth = false;
+        paint.receivesShadows = false;
+        paint.castsShadows = false;
+        paint.receivesDecals = false;
+        paint.baseColor = {1.0f, 1.0f, 1.0f, 1.0f};
+        paint.vectors[0] = paint.baseColor;
+        const auto material = backend->CreateMaterial(paint);
+        if (material == SagaEngine::Render::World::MaterialId::kInvalid) return false;
+        fadeMesh = mesh;
+        fadeMaterial = material;
+        return true;
+    }
 
     void NoteClick(const Input::RawInputFrame& frame)
     {
@@ -281,6 +359,38 @@ bool RuntimeRenderSession::Initialize()
         session->cursorLocked = false;
     });
     return impl_->UploadResources();
+}
+
+void RuntimeRenderSession::LeaveScene(
+    const SagaRuntime::Play::RuntimeSceneFade& fade, const float progress) noexcept
+{
+    auto& screen = impl_->fade;
+    screen.clearingSince.reset();
+    screen.amount = std::clamp(progress, 0.0f, 1.0f);
+    for (std::size_t channel = 0; channel < 3; ++channel)
+        screen.color[channel] = static_cast<float>(fade.color[channel]);
+    screen.leavingFadeIn = static_cast<float>(fade.fadeIn);
+}
+
+void RuntimeRenderSession::ArriveInScene(const SagaRuntime::Play::RuntimeSceneFade* fade) noexcept
+{
+    auto& screen = impl_->fade;
+    if (fade)
+    {
+        for (std::size_t channel = 0; channel < 3; ++channel)
+            screen.color[channel] = static_cast<float>(fade->color[channel]);
+        screen.amount = 1.0f;
+    }
+    const float seconds = fade ? static_cast<float>(fade->fadeIn) : screen.leavingFadeIn;
+    screen.leavingFadeIn = 0.0f;
+    if (screen.amount <= 0.0f || seconds <= 0.0f)
+    {
+        screen.amount = 0.0f;
+        screen.clearingSince.reset();
+        return;
+    }
+    screen.clearingSince = std::chrono::steady_clock::now();
+    screen.clearingSeconds = seconds;
 }
 
 bool RuntimeRenderSession::SetWorld(RuntimeWorld* world)
@@ -628,6 +738,30 @@ bool RuntimeRenderSession::RenderFrame(
             static_cast<float>(cameraEntity->nearClip), static_cast<float>(cameraEntity->farClip));
     camera.RecomputeViewProj();
     camera.RecomputeFrustum();
+    // Between scenes a color covers the view: a square just past the near
+    // plane, a little larger than what the camera sees, over every other draw.
+    if (const float covered = impl_->FadeAmount(now); covered > 0.0f)
+    {
+        if (!impl_->MakeFadeSquare()) return impl_->Fail("Runtime.Render.FadeUploadFailed");
+        const float nearClip = static_cast<float>(cameraEntity->nearClip);
+        const float distance = std::max(nearClip * 2.0f, nearClip + 0.01f);
+        const float halfHeight = 1.2f * (cameraEntity->orthographicSize > 0.0
+            ? static_cast<float>(halfHeight2D)
+            : distance * std::tan(static_cast<float>(cameraEntity->verticalFovDegrees) * pi / 360.0f));
+        SagaEngine::Math::Transform cover;
+        cover.position = camera.position + forward * distance;
+        cover.rotation = transform.rotation;
+        cover.scale = {halfHeight * aspect, halfHeight, 1.0f};
+        SagaEngine::Render::Scene::DrawItem item;
+        item.entity = static_cast<SagaEngine::Render::World::RenderEntityId>(nextEntity++);
+        item.mesh = *impl_->fadeMesh;
+        item.material = *impl_->fadeMaterial;
+        item.model = SagaEngine::Math::Mat4::FromAffine(cover);
+        for (std::size_t channel = 0; channel < 3; ++channel) item.tint[channel] = impl_->fade.color[channel];
+        item.tint[3] = covered;
+        item.sortLayer = std::numeric_limits<std::int32_t>::max();
+        view.drawItems.push_back(item);
+    }
     {
         Impl::ClickCamera aim;
         aim.position = {camera.position.x, camera.position.y, camera.position.z};

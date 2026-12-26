@@ -329,4 +329,21 @@ internal static partial class ContentCompiler
         diagnostics.Add(Error("Scene.Component.ParallaxInvalid", entityId, "Parallax requires factor[2], each 0..2."));
         return false;
     }
+
+    /// <summary>How the screen fades out of the scene and into the next.</summary>
+    private static bool CheckSceneFade(JsonElement component, string entityId,
+        List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
+    {
+        RejectUnknown(component, entityId + "#SceneFade", ["type", "fadeOut", "fadeIn", "color"], diagnostics);
+        static bool Seconds(JsonElement value, string name) =>
+            value.TryGetProperty(name, out var seconds) && seconds.ValueKind == JsonValueKind.Number &&
+            seconds.TryGetDouble(out var number) && number is >= 0 and <= 5;
+        var color = component.TryGetProperty("color", out var colorValue) && colorValue.ValueKind == JsonValueKind.Array &&
+            colorValue.GetArrayLength() == 3 && colorValue.EnumerateArray().All(item =>
+                item.ValueKind == JsonValueKind.Number && item.TryGetDouble(out var channel) && channel is >= 0 and <= 1);
+        if (Seconds(component, "fadeOut") && Seconds(component, "fadeIn") && color) return true;
+        diagnostics.Add(Error("Scene.Component.SceneFadeInvalid", entityId,
+            "SceneFade requires fadeOut and fadeIn from 0 to 5 seconds and color[3], each 0..1."));
+        return false;
+    }
 }

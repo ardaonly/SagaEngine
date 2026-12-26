@@ -832,6 +832,15 @@ internal static class ProjectWorker
                             entityCapabilities.Add("Gameplay.World.LoadScene");
                             continue;
                         }
+                        // The player is put where the object named by the entry stands.
+                        if (target.Name == "ArriveAtEntry" &&
+                            target.ContainingType.ToDisplayString() is
+                                "SagaEngine.Scripting.ScriptWorld" or "SagaEngine.Scripting.SagaScript")
+                        {
+                            entityCapabilities.Add("Gameplay.World.FindEntity");
+                            entityCapabilities.Add("World.Transform.ReadWrite");
+                            continue;
+                        }
                         if (target.ContainingType.ToDisplayString() ==
                                 "SagaEngine.Scripting.ScriptWorld" &&
                             target.Name == "Raycast")

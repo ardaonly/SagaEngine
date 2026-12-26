@@ -6,6 +6,7 @@
 #include "RuntimeAudioSession.h"
 #include "RuntimeEvidenceSession.h"
 #include "RuntimeLaunchSession.h"
+#include "RuntimeNetSession.h"
 #include "RuntimePhysicsSession.h"
 #include "RuntimePlayEvidence.h"
 #include "RuntimePlayWarnings.h"
@@ -133,6 +134,8 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         return RuntimePlayError{diagnostics.back().code, diagnostics.back().message,
             "RendererFailure", false};
     }
+    // The last scene's color clears off this one.
+    if (!opening) render.ArriveInScene(SagaRuntime::Play::SceneFadeOf(artifacts.scene));
     // UI borrows the renderer's overlay. Reverse local destruction order releases
     // the UI context first on every return, including failed startup and dispatch.
     RuntimeUiSession ui;
@@ -233,7 +236,33 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
             audio->Update(std::chrono::duration<float>(now - lastSoundUpdate).count());
             lastSoundUpdate = now;
         }
-        if (!controlPort.Requested() && SceneChangeWaiting()) { ++proof.frames; break; }
+        if (!controlPort.Requested() && SceneChangeWaiting())
+        {
+            ++proof.frames;
+            // A game on one computer that asked for the next scene itself
+            // fades to the scene's color first, and holds still meanwhile. A
+            // multiplayer game moves at once, as the server tells it to.
+            const auto* fade = SagaRuntime::Play::SceneFadeOf(artifacts.scene);
+            if (!fade || fade->fadeOut <= 0.0 || net.Role() != RuntimeNetRole::Offline ||
+                net.PendingScene() || smokeInteractions)
+                break;
+            const auto leaving = std::chrono::steady_clock::now();
+            for (;;)
+            {
+                const auto passed = std::chrono::duration<double>(std::chrono::steady_clock::now() - leaving).count();
+                const auto progress = static_cast<float>(std::min(passed / fade->fadeOut, 1.0));
+                render.LeaveScene(*fade, progress);
+                // Keys pressed meanwhile are not for the next scene.
+                (void)render.PollLogicalActions(inputPort, {}, artifacts.ui ? &ui : nullptr);
+                if (render.ShouldClose()) break;
+                if (!render.RenderFrame(artifacts.ui ? &ui : nullptr))
+                    return RuntimePlayError{"Runtime.Render.FrameFailed",
+                        "Runtime renderer failed a frame.", "RendererFailure"};
+                if (progress >= 1.0f) break;
+            }
+            inputPort.Clear();
+            break;
+        }
         std::optional<RuntimeEvidenceCaptureRequest> captureRequest;
         if (smokeInteractions)
         {

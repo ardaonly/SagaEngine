@@ -227,7 +227,7 @@ const char* ForBlock(std::string_view id, std::string_view way)
     if (is({"game.copy", "game.copy-at"})) return kCopy;
     if (is({"game.spawn"})) return kNew;
     if (is({"math.random", "math.if-chance"})) return kDice;
-    if (is({"game.load-scene", "game.restart-scene"})) return kScene;
+    if (is({"game.load-scene", "game.load-scene-at", "game.arrive", "game.restart-scene"})) return kScene;
     if (starts("looks.light-")) return kLight;
     if (starts("variable.shared-") || is({"control.if-shared"})) return kNumber;
     if (starts("replay.")) return kReplay;

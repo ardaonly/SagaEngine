@@ -865,6 +865,21 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                         "Parallax needs factor[2], each from 0 to 2.", entity.entityId));
                 else entity.parallax = factor;
             }
+            else if (type == "SceneFade" && sceneSchema >= 2)
+            {
+                RuntimeSceneFade fade;
+                fade.fadeOut = FiniteNumberOr(component, "fadeOut", -1.0);
+                fade.fadeIn = FiniteNumberOr(component, "fadeIn", -1.0);
+                if (!ExactFields(component, {"color", "fadeIn", "fadeOut", "type"}) ||
+                    fade.fadeOut < 0.0 || fade.fadeOut > 5.0 || fade.fadeIn < 0.0 || fade.fadeIn > 5.0 ||
+                    !NumberArray(component, "color", fade.color) ||
+                    std::any_of(fade.color.begin(), fade.color.end(),
+                        [](const double value) { return value < 0.0 || value > 1.0; }))
+                    result.diagnostics.push_back(Error("Runtime.Scene.SceneFadeInvalid",
+                        "SceneFade needs fadeOut and fadeIn from 0 to 5 seconds and color[3], each from 0 to 1.",
+                        entity.entityId));
+                else entity.sceneFade = fade;
+            }
             else if (type == "BehaviorAttachment")
             {
                 if (!ExactFields(component, {"attachmentId", "behaviorModuleId", "enabled",

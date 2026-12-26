@@ -1121,6 +1121,25 @@ TEST(RuntimeSceneArtifactLoaderTests, ReadsSpritesAndTwoDimensionalColliderShape
     auto badFactor = camera;
     badFactor["entities"][0]["components"][6]["factor"] = {-1, 1};
     EXPECT_TRUE(HasDiagnostic(load(badFactor), "Runtime.Scene.ParallaxInvalid"));
+
+    // How the screen fades out of the scene and into the next.
+    auto faded = payload;
+    faded["entities"][0]["components"].push_back({{"type", "SceneFade"}, {"fadeOut", 0.4},
+        {"fadeIn", 0.6}, {"color", {0, 0, 0.2}}});
+    const auto fading = load(faded);
+    ASSERT_TRUE(fading.Succeeded()) << fading.diagnostics.front().code;
+    const auto* fade = SceneFadeOf(*fading.value);
+    ASSERT_NE(fade, nullptr);
+    EXPECT_DOUBLE_EQ(fade->fadeOut, 0.4);
+    EXPECT_DOUBLE_EQ(fade->fadeIn, 0.6);
+    EXPECT_DOUBLE_EQ(fade->color[2], 0.2);
+    EXPECT_EQ(SceneFadeOf(*load(payload).value), nullptr);
+    auto slowFade = faded;
+    slowFade["entities"][0]["components"][5]["fadeOut"] = 9;
+    EXPECT_TRUE(HasDiagnostic(load(slowFade), "Runtime.Scene.SceneFadeInvalid"));
+    auto noColor = faded;
+    noColor["entities"][0]["components"][5].erase("color");
+    EXPECT_TRUE(HasDiagnostic(load(noColor), "Runtime.Scene.SceneFadeInvalid"));
     std::error_code ignored;
     std::filesystem::remove_all(root, ignored);
 }

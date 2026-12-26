@@ -768,6 +768,10 @@ internal static partial class ContentCompiler
                         if (CheckParallax(component, entityId, diagnostics))
                             components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
+                    case "SceneFade" when sceneSchema >= 2:
+                        if (CheckSceneFade(component, entityId, diagnostics))
+                            components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
+                        break;
                     case "SpriteAnimation" when sceneSchema >= 2:
                         if (!componentArray.EnumerateArray().Any(other =>
                                 other.ValueKind == JsonValueKind.Object &&

@@ -495,3 +495,25 @@ TEST(SceneDocumentTests, TwoDimensionalCollidersTakeOutlinesAndTurnBackIntoBoxes
     (void)document.DiscardRecovery();
     std::filesystem::remove(path);
 }
+
+TEST(SceneDocumentTests, SceneFadeTakesSecondsAndAColor)
+{
+    const auto path = std::filesystem::temp_directory_path() / ("saga_scene_fade_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sagascene");
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << R"({"schemaVersion":2,"sceneId":"level.scene","dimension":"2D","entities":[)"
+                R"({"entityId":"door","name":"Door","components":[{"type":"Transform",)"
+                R"("position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},{"type":"SceneFade",)"
+                R"("fadeOut":0.35,"fadeIn":0.35,"color":[0,0,0]}]}]})";
+    }
+    SagaEditor::SceneDocument document(path);
+    ASSERT_TRUE(document.Load());
+    // From no fade to five seconds, and a color with each part from 0 to 1.
+    EXPECT_TRUE(document.SetComponentProperty("door", "SceneFade", "fadeOut", "1"));
+    EXPECT_TRUE(document.SetComponentProperty("door", "SceneFade", "fadeIn", "0"));
+    EXPECT_FALSE(document.SetComponentProperty("door", "SceneFade", "fadeOut", "9"));
+    EXPECT_FALSE(document.SetComponentProperty("door", "SceneFade", "color", "[2,0,0]"));
+    EXPECT_TRUE(document.SetComponentProperty("door", "SceneFade", "color", "[1,1,1]"));
+    std::filesystem::remove(path);
+}

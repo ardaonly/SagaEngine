@@ -4592,11 +4592,13 @@ TEST(QtAuthoringPanelsTests, ScenePickerShowsEverySceneAndSwitchesTheOpenOne)
     ASSERT_NE(created.scene, nullptr) << created.problem;
     ASSERT_EQ(picker->count(), 2);
     EXPECT_EQ(picker->currentIndex(), 1);
+    // A game with both kinds of scene says which each one is.
     EXPECT_EQ(picker->itemText(1), QStringLiteral("Level2  (2D)"));
-    EXPECT_EQ(picker->itemText(0), QStringLiteral("Scene  (start)"));
+    EXPECT_EQ(picker->itemText(0), QStringLiteral("Scene  (3D, start)"));
     ASSERT_TRUE(actions[3]->isEnabled());
     actions[3]->trigger();
     EXPECT_EQ(picker->itemText(0), QStringLiteral("Level2  (2D, start)"));
+    EXPECT_EQ(picker->itemText(1), QStringLiteral("Scene  (3D)"));
     EXPECT_EQ(picker->currentIndex(), 0);
     EXPECT_FALSE(actions[3]->isEnabled());
     EXPECT_FALSE(tree->findItems(QStringLiteral("MainCamera"), Qt::MatchRecursive).isEmpty());

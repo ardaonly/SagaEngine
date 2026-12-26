@@ -247,6 +247,15 @@ TEST(KitLibraryTests, TheLibraryShelvesTheNewPartsAndOffersTemplatesFirst)
     EXPECT_EQ(find("saga/template-obby")->category, "templates");
     EXPECT_FALSE(find("saga/template-obby")->fits2D);
     EXPECT_TRUE(find("saga/template-platformer-2d")->fits2D);
+    // A 2D player for sprites, and a door that leads to another scene, 2D or 3D.
+    ASSERT_NE(find("saga/platformer-2d-player"), entries.end());
+    EXPECT_EQ(find("saga/platformer-2d-player")->subcategory, "players");
+    EXPECT_TRUE(find("saga/platformer-2d-player")->fits2D);
+    EXPECT_FALSE(find("saga/platformer-2d-player")->fits3D);
+    ASSERT_NE(find("saga/scene-door"), entries.end());
+    EXPECT_EQ(find("saga/scene-door")->subcategory, "doors");
+    EXPECT_TRUE(find("saga/scene-door")->fits2D);
+    EXPECT_TRUE(find("saga/scene-door")->fits3D);
 
     SagaEditor::ToolboxQuery query;
     query.text = "trampoline";

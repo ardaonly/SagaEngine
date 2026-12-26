@@ -1737,6 +1737,11 @@ def test_sprites_draw_a_picture_and_2d_colliders_take_points() -> None:
             {"components": [transform, {"type": "Parallax", "factor": [0.2, 0.5]}]})
         assert "Scene.Component.ParallaxInvalid" in codes(
             {"components": [transform, {"type": "Parallax", "factor": [3, 0.5]}]})
+        # The screen fades out of the scene and into the next.
+        fade = {"type": "SceneFade", "fadeOut": 0.4, "fadeIn": 0.4, "color": [0, 0, 0]}
+        assert "Scene.Component.SceneFadeInvalid" not in codes({"components": [transform, fade]})
+        assert "Scene.Component.SceneFadeInvalid" in codes({"components": [transform, {**fade, "fadeIn": 8}]})
+        assert "Scene.Component.SceneFadeInvalid" in codes({"components": [transform, {**fade, "color": [2, 0, 0]}]})
 
         collider = {"type": "Collider", "shape": "Polygon", "size": [1, 1, 1], "center": [0, 0, 0],
                     "friction": 0.5, "restitution": 0, "isTrigger": False, "layer": 0,

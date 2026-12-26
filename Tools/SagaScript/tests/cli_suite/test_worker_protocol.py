@@ -474,6 +474,14 @@ public sealed class Retry : SagaBehavior
 {
     public override void OnClick() => World.RestartScene();
 }
+public sealed class Doorway : SagaBehavior
+{
+    public override void OnStart() => World.LoadScene("Cave", "Cave Door");
+}
+public sealed class Arrival : SagaBehavior
+{
+    public override void OnStart() => World.ArriveAtEntry(Self);
+}
 public sealed class Runner : SagaBehavior
 {
     public override void OnUpdate(float dt) => WalkWithInput(6, jumpAction: "Hop");
@@ -539,6 +547,12 @@ public sealed class Walker : SagaBehavior
         assert behaviors["StarterArena.Finish"]["entityIds"] == []
         assert behaviors["StarterArena.Retry"]["capabilities"] == [
             "Gameplay.Input.Read", "Gameplay.State.ReadWrite", "Gameplay.World.LoadScene"]
+        # A door names the next scene and where in it the player arrives.
+        assert behaviors["StarterArena.Doorway"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "Gameplay.World.LoadScene"]
+        assert behaviors["StarterArena.Doorway"]["entityIds"] == []
+        assert behaviors["StarterArena.Arrival"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Transform.ReadWrite"]
         # Walking goes through physics; with input it also reads a move vector
         # and a jump press, by default or by the names given.
         runner = behaviors["StarterArena.Runner"]

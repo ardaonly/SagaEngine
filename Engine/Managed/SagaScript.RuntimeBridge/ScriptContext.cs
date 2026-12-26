@@ -248,6 +248,35 @@ public sealed class ScriptStatePort
     private NativeScriptHost? Host { get; }
 }
 
+/// <summary>
+/// Where the game entered the scene that runs now. It lives while the game
+/// runs, across scene changes, as shared values do.
+/// </summary>
+internal static class SceneEntries
+{
+    private static string current = "";
+    private static readonly object Sync = new();
+
+    public static string Current
+    {
+        get { lock (Sync) return current; }
+        set { lock (Sync) current = value; }
+    }
+
+    /// <summary>"Cave Door" gives "cave-door": the scene id the editor gives an object of that name.</summary>
+    public static string IdFromName(string name)
+    {
+        var id = new System.Text.StringBuilder();
+        foreach (var character in name)
+        {
+            if (char.IsAsciiLetterOrDigit(character)) id.Append(char.ToLowerInvariant(character));
+            else if (id.Length > 0 && id[^1] != '-') id.Append('-');
+        }
+        while (id.Length > 0 && id[^1] == '-') id.Length--;
+        return id.ToString();
+    }
+}
+
 public sealed class ScriptWorld
 {
     internal ScriptWorld(NativeScriptHost? host)
@@ -312,7 +341,47 @@ public sealed class ScriptWorld
     /// can do this, and every player moves along. False, with a line in the
     /// log, when there is no such scene; the game keeps running.
     /// </summary>
-    public bool LoadScene(string scene) => Host is not null && Host.LoadScene(scene);
+    public bool LoadScene(string scene) => LoadScene(scene, "");
+
+    /// <summary>
+    /// Like LoadScene, and the next scene learns where it was entered from:
+    /// <paramref name="entry"/> is the name or the scene id of an object
+    /// there, such as a door, and a player that calls ArriveAtEntry starts
+    /// at it. A side-view level's door can lead into a 3D house this way,
+    /// and the house's door back out to the same place in the level.
+    /// </summary>
+    public bool LoadScene(string scene, string entry)
+    {
+        var previous = SceneEntries.Current;
+        SceneEntries.Current = entry ?? "";
+        if (Host is not null && Host.LoadScene(scene)) return true;
+        SceneEntries.Current = previous;
+        return false;
+    }
+
+    /// <summary>
+    /// The entry the last scene change named, such as "Cave Door", or empty
+    /// when the game started here or the scene was loaded without one. It
+    /// stays the same when the scene starts again.
+    /// </summary>
+    public string SceneEntry => SceneEntries.Current;
+
+    /// <summary>
+    /// Puts <paramref name="who"/>, usually the player, where the object
+    /// named by SceneEntry stands. False, and nothing moves, when the scene
+    /// was entered without one or has no such object; the player then keeps
+    /// the place the scene gave it.
+    /// </summary>
+    public bool ArriveAtEntry(GameObject who)
+    {
+        var entry = SceneEntries.Current;
+        if (string.IsNullOrEmpty(entry) || !who.IsValid) return false;
+        var at = Find(entry);
+        if (!at.IsValid) at = Find(SceneEntries.IdFromName(entry));
+        if (!at.IsValid) return false;
+        who.Position = at.Position;
+        return true;
+    }
 
     /// <summary>
     /// Starts the scene that is running again, once this frame's update is

@@ -104,6 +104,14 @@ const std::vector<SceneComponentPreset>& BuiltinComponentPresets()
         {"MeshRenderer", "Shape", kCube},
         {"Camera", "Camera", kCamera},
         {"DirectionalLight", "Light", kLight},
+        // A 2D scene's camera follows the player, eases and keeps pixel art sharp.
+        {"Camera2D", "2D camera",
+         R"({"type":"Camera2D","followEntityId":"player","smoothing":0.15,"offset":[0,1],"deadZone":[1,0.5],)"
+         R"("pixelsPerUnit":0})"},
+        // A far layer moves less with the camera.
+        {"Parallax", "Parallax", R"({"type":"Parallax","factor":[0.5,0.5]})"},
+        // The screen darkens as the game leaves the scene and clears as it arrives.
+        {"SceneFade", "Scene fade", R"({"type":"SceneFade","fadeOut":0.35,"fadeIn":0.35,"color":[0,0,0]})"},
     };
     return presets;
 }
@@ -144,6 +152,7 @@ std::string ComponentDisplayName(std::string_view type)
         {"Tilemap", "Tiles"},
         {"SpriteAnimation", "Animation"},
         {"Camera2D", "2D camera"},
+        {"SceneFade", "Scene fade"},
     };
     for (const auto& [engineName, shownName] : names)
         if (engineName == type) return std::string(shownName);
@@ -168,6 +177,8 @@ std::string ComponentFieldDisplayName(std::string_view type, std::string_view ke
         {"deadZone", "Free area"},
         {"pixelsPerUnit", "Pixels per meter"},
         {"factor", "Moves with camera"},
+        {"fadeOut", "Fade out"},
+        {"fadeIn", "Fade in"},
         {"materialAssetId", "Material"},
         {"primary", "Main camera"},
         {"verticalFovDegrees", "Field of view"},

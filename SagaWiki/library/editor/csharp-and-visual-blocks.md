@@ -339,6 +339,8 @@ with one block:
 | --- | --- | --- |
 | go to scene "Level2" | `World.LoadScene("Level2");` | Switches the game to that scene of the project. |
 | start this scene again | `World.RestartScene();` | Starts the scene that is running from the beginning, as after a game over. |
+| go to scene "House" and arrive at "Front Door" | `World.LoadScene("House", "Front Door");` | Switches scenes and tells the next one which door the game came in by. |
+| start at the door I came in by | `ArriveAtEntry();` | Moves this object to the object the last scene named, such as the house's front door. |
 
 The name is the scene file's name without its ending, or the scene id
 (`level-2.scene`). The switch happens when the frame's update is done, so the
@@ -347,6 +349,21 @@ every behavior, the old scene's objects go away, and the new scene starts from
 the beginning. Naming the scene that is running starts it again, and "start
 this scene again" does that without naming it, so the same behavior works in
 every level.
+
+A door between scenes names where the game arrives: `World.LoadScene("House",
+"Front Door")` goes into the house, and the player's "start at the door I came
+in by" puts it where the object called Front Door stands. The entry is a name
+or a scene id; `World.SceneEntry` reads it, and it is empty when the game
+started in the scene or came without one. This is how a side-view level and a
+3D room lead into each other: the room's door goes back with
+`World.LoadScene("Level1", "House Door")` and the player comes out at the
+level's house door. Restarting the scene keeps the entry.
+
+A scene can fade: a Scene fade on any of its objects turns the screen to a
+color over its fade out as the game leaves the scene, and clears it over the
+fade in as the game arrives. The game holds still while the screen darkens.
+When the next scene has no fade of its own, the last scene's fade in is used.
+A multiplayer game changes scenes at once, as the server tells it to.
 
 Shared values stay, so a score goes along from level to level. Everything
 that belongs to an object, such as its place and its behaviors' fields and

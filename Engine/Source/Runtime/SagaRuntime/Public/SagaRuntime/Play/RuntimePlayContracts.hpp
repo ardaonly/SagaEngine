@@ -317,6 +317,21 @@ struct RuntimeCamera2D
     bool operator==(const RuntimeCamera2D&) const = default;
 };
 
+/// How the screen fades when the game leaves a scene and when it arrives
+/// in one: it turns to a color, the next scene is put in place, and the
+/// color clears off it.
+struct RuntimeSceneFade
+{
+    /// Seconds the screen takes to turn to the color as the game leaves.
+    double fadeOut = 0.0;
+    /// Seconds the color takes to clear off as the game arrives.
+    double fadeIn = 0.0;
+    /// The color in between, red, green and blue from 0 to 1.
+    std::array<double, 3> color{0.0, 0.0, 0.0};
+
+    bool operator==(const RuntimeSceneFade&) const = default;
+};
+
 struct RuntimeScriptBehavior
 {
     std::string attachmentId;
@@ -439,6 +454,8 @@ struct RuntimeSceneEntity
     /// How much the object moves with the camera, across and up: 1 is as
     /// the world does, 0 stays with the view, as a far sky does.
     std::optional<std::array<double, 2>> parallax;
+    /// How the screen fades out of and into this entity's scene.
+    std::optional<RuntimeSceneFade> sceneFade;
     /// Every behavior attached to the entity, in scene order. One entity holds
     /// each behavior module at most once.
     std::vector<RuntimeScriptBehavior> scriptBehaviors;
@@ -476,6 +493,15 @@ struct RuntimeSceneArtifact
     std::string sourceHash;
     std::vector<RuntimeSceneEntity> entities;
 };
+
+/// The scene's fade: the SceneFade of its first object that has one, or
+/// none when the scene changes at once.
+[[nodiscard]] inline const RuntimeSceneFade* SceneFadeOf(const RuntimeSceneArtifact& scene) noexcept
+{
+    for (const auto& entity : scene.entities)
+        if (entity.sceneFade) return &*entity.sceneFade;
+    return nullptr;
+}
 
 struct RuntimePhysicalBinding
 {

@@ -40,6 +40,8 @@ A project can hold several scenes, each 2D or 3D on its own. The scene picker ab
 
 Play starts in the scene that is open. An exported game starts in the start scene: the first scene the project file lists. **+ Scene > Set as Start Scene** moves the open scene to the top of that list, and the picker marks it "(start)". Adding a scene changes the project file but not its packages, so the package lock is written again by itself.
 
+When a project has both 2D and 3D scenes, the picker marks each one "(2D)" or "(3D)", and a game can go between them: a door in a side-view level leads into a 3D house and back, and a Scene fade darkens the screen in between.
+
 A running game can go from one scene to another: a behavior calls `World.LoadScene("Level2")`, or uses the "go to scene" block. Play and an exported game both carry every scene of the project, so any of them can be loaded by its file name without the ending or by its id (`level-2.scene`). See [Going to another scene](csharp-and-visual-blocks.md#going-to-another-scene) for what stays and what starts over.
 
 ## Imports and generated data

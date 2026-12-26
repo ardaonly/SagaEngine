@@ -188,6 +188,13 @@ internal static partial class BehaviorBlocks
         new("game.load-scene", Game, "go to scene {name}", "World.LoadScene", BlockTemplateShape.Call,
             "World.LoadScene({0});", [Text("name", "Level2")])
             { Description = "Shared values stay. In multiplayer the server decides and everyone moves together." },
+        // A door between scenes, 2D or 3D: the next scene learns which door it was.
+        new("game.load-scene-at", Game, "go to scene {name} and arrive at {entry}", "World.LoadScene", BlockTemplateShape.Call,
+            "World.LoadScene({0}, {1});", [Text("name", "House"), Text("entry", "Front Door")])
+            { Description = "There, a player that starts at the door it came in by starts at the object with this name." },
+        new("game.arrive", Game, "start at the door I came in by", "ArriveAtEntry", BlockTemplateShape.Call,
+            "ArriveAtEntry();", [])
+            { Description = "Moves this object to the entry the last scene named. Nothing moves when there was none." },
         new("game.restart-scene", Game, "start this scene again", "World.RestartScene", BlockTemplateShape.Call,
             "World.RestartScene();", [])
             { Description = "Everything goes back to how the scene starts. Shared values, such as a best score, stay." },

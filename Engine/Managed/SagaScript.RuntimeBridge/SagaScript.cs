@@ -126,6 +126,13 @@ public abstract class SagaScript : IQueryTerm
     protected void Broadcast(string message) => Session.Messages.Send(message);
 
     /// <summary>
+    /// Puts this object where the scene was entered: at the object a door in
+    /// the last scene named with World.LoadScene(scene, entry). False, and it
+    /// stays where it is, when the scene was entered without one.
+    /// </summary>
+    protected bool ArriveAtEntry() => World.ArriveAtEntry(Self);
+
+    /// <summary>
     /// True when <paramref name="message"/> was sent since this behavior last
     /// looked: each message is received once by each behavior, during OnUpdate.
     /// </summary>
