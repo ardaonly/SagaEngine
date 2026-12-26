@@ -114,6 +114,8 @@ saga_init_versioning()
 saga_setup_thirdparty()
 saga_setup_diligent_vendor()
 saga_setup_meshoptimizer_vendor()
+# Box2D is written in C; the rest of the engine is C++.
+enable_language(C)
 saga_setup_box2d_vendor()
 saga_register_source_modules()
 

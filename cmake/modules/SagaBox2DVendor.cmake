@@ -12,8 +12,11 @@ function(saga_setup_box2d_vendor)
             "The Box2D submodule is missing. Initialize it with:\n"
             "  git submodule update --init Vendor/box2d")
     endif()
-    # The engine is C++; Box2D is C17.
-    enable_language(C)
+    # The engine is C++; Box2D is C17. The C language is enabled by the
+    # top-level CMakeLists.txt, since a function cannot enable it.
+    if(NOT CMAKE_C_COMPILER_LOADED)
+        message(FATAL_ERROR "Box2D needs the C language: call enable_language(C) before saga_setup_box2d_vendor().")
+    endif()
     file(GLOB _saga_box2d_sources CONFIGURE_DEPENDS "${_saga_box2d_root}/src/*.c")
 
     add_library(VendorBox2D STATIC ${_saga_box2d_sources})
