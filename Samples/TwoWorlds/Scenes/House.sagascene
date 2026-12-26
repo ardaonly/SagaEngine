@@ -1,0 +1,610 @@
+{
+  "dimension": "3D",
+  "entities": [
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            6,
+            0
+          ],
+          "rotation": [
+            -0.382683,
+            0.353553,
+            0.146447,
+            0.840896
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "castsShadows": true,
+          "color": [
+            1,
+            0.94,
+            0.84
+          ],
+          "intensity": 1.2,
+          "type": "DirectionalLight"
+        }
+      ],
+      "entityId": "sun",
+      "kind": "Light",
+      "name": "Sun",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            6,
+            9
+          ],
+          "rotation": [
+            -0.258819,
+            0,
+            0,
+            0.965926
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "farClip": 200,
+          "nearClip": 0.1,
+          "primary": true,
+          "projection": "Perspective",
+          "type": "Camera",
+          "verticalFovDegrees": 60
+        }
+      ],
+      "entityId": "main-camera",
+      "kind": "Camera",
+      "name": "MainCamera",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "fadeIn": 0.4,
+          "fadeOut": 0.4,
+          "type": "SceneFade"
+        }
+      ],
+      "entityId": "scene-fade",
+      "kind": "Group",
+      "name": "Scene Fade",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            -0.1,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            10,
+            0.2,
+            10
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "saga.primitive.cube.material",
+          "meshAssetId": "saga.primitive.cube.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "floor",
+      "kind": "Part",
+      "name": "Floor",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            1,
+            -5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            10,
+            2,
+            0.3
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "saga.primitive.cube.material",
+          "meshAssetId": "saga.primitive.cube.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "back-wall",
+      "kind": "Part",
+      "name": "Back Wall",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -5,
+            1,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.3,
+            2,
+            10
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "saga.primitive.cube.material",
+          "meshAssetId": "saga.primitive.cube.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "left-wall",
+      "kind": "Part",
+      "name": "Left Wall",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            5,
+            1,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.3,
+            2,
+            10
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "saga.primitive.cube.material",
+          "meshAssetId": "saga.primitive.cube.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "right-wall",
+      "kind": "Part",
+      "name": "Right Wall",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -3,
+            1,
+            5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            4,
+            2,
+            0.3
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "saga.primitive.cube.material",
+          "meshAssetId": "saga.primitive.cube.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "front-wall-left",
+      "kind": "Part",
+      "name": "Front Wall",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            3,
+            1,
+            5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            4,
+            2,
+            0.3
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "saga.primitive.cube.material",
+          "meshAssetId": "saga.primitive.cube.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "front-wall-right",
+      "kind": "Part",
+      "name": "Front Wall 2",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            2,
+            0.4,
+            -2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2,
+            0.8,
+            1.2
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "saga.primitive.cube.material",
+          "meshAssetId": "saga.primitive.cube.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "table",
+      "kind": "Part",
+      "name": "Table",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            2,
+            1.1,
+            -2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.4,
+            0.4,
+            0.1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "saga.primitive.cube.material",
+          "meshAssetId": "saga.primitive.cube.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "attachmentId": "attachment://two-worlds/coin-house/coin",
+          "behaviorModuleId": "behavior://project/two-worlds.coin",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Key": "house-1"
+          },
+          "requiredCapabilities": [],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "coin-house",
+      "kind": "Part",
+      "name": "Coin",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            1,
+            5.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.6,
+            2,
+            0.2
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "saga.primitive.cube.material",
+          "meshAssetId": "saga.primitive.cube.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "attachmentId": "attachment://two-worlds/front-door/scene-door",
+          "behaviorModuleId": "behavior://project/two-worlds.scene-door",
+          "enabled": true,
+          "instanceConfiguration": {
+            "ArriveAt": "House Door",
+            "EnterDistance": 0.9,
+            "ToScene": "Meadow"
+          },
+          "requiredCapabilities": [],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "front-door",
+      "kind": "Part",
+      "name": "Front Door",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0.9,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.8,
+            1.8,
+            0.8
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "saga.primitive.cube.material",
+          "meshAssetId": "saga.primitive.cube.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Capsule",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://two-worlds/player/room-walker",
+          "behaviorModuleId": "behavior://project/two-worlds.room-walker",
+          "enabled": true,
+          "instanceConfiguration": {},
+          "requiredCapabilities": [],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "player",
+      "kind": "Character",
+      "name": "Player",
+      "place": "World"
+    }
+  ],
+  "sceneId": "two-worlds.house",
+  "schemaVersion": 3
+}

@@ -1,0 +1,85 @@
+{
+  "assets": [],
+  "dependencies": [
+    {
+      "modules": [
+        "gameplay.highlevel"
+      ],
+      "packageId": "com.saga.gameplay.foundation",
+      "version": "0.0.11"
+    }
+  ],
+  "displayName": "Two Worlds",
+  "engineCompatibility": {
+    "channel": "stable",
+    "minimumVersion": "0.0.11",
+    "targetVersion": "0.0.11"
+  },
+  "inputMaps": [
+    {
+      "id": "two-worlds.input",
+      "kind": "input-map",
+      "path": "Input/Input.saga.json"
+    }
+  ],
+  "launchProfiles": [],
+  "packageProfiles": [],
+  "paths": {
+    "diagnostics": "Build/Diagnostics",
+    "generatedReports": "Build/Reports",
+    "generatedState": "Build",
+    "personalState": ".saga/user",
+    "sharedWorkspaceState": ".saga/shared",
+    "sourceTruth": "."
+  },
+  "projectId": "5d2e8a41-7c39-4f06-b1d4-93a6e0c7f258",
+  "scenes": [
+    {
+      "id": "two-worlds.meadow",
+      "kind": "scene",
+      "path": "Scenes/Meadow.sagascene"
+    },
+    {
+      "id": "two-worlds.house",
+      "kind": "scene",
+      "path": "Scenes/House.sagascene"
+    }
+  ],
+  "schemaVersion": 0,
+  "scriptFolders": [
+    {
+      "id": "two-worlds.scripts",
+      "kind": "csharp",
+      "path": "Scripts"
+    }
+  ],
+  "statePolicies": [
+    {
+      "classification": "SourceTruth",
+      "path": ".",
+      "tracked": true
+    },
+    {
+      "classification": "GeneratedState",
+      "path": "Build",
+      "tracked": false
+    },
+    {
+      "classification": "GeneratedState",
+      "exception": "Sole tracked generated-build exception; verifies the exact offline package graph.",
+      "path": "SagaPackage.lock",
+      "tracked": true
+    },
+    {
+      "classification": "PersonalState",
+      "path": ".saga/user",
+      "tracked": false
+    },
+    {
+      "classification": "SharedWorkspaceState",
+      "path": ".saga/shared",
+      "tracked": false
+    }
+  ],
+  "uiDocuments": []
+}

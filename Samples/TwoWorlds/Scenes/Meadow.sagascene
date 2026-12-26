@@ -1,0 +1,758 @@
+{
+  "dimension": "2D",
+  "entities": [
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0,
+            5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "castsShadows": false,
+          "color": [
+            1,
+            1,
+            1
+          ],
+          "intensity": 1,
+          "type": "DirectionalLight"
+        }
+      ],
+      "entityId": "sun",
+      "kind": "Light",
+      "name": "Sun",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            2,
+            10
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "farClip": 100,
+          "nearClip": 0.1,
+          "orthographicSize": 5,
+          "primary": true,
+          "projection": "Orthographic",
+          "type": "Camera"
+        },
+        {
+          "bounds": {
+            "max": [
+              36,
+              14
+            ],
+            "min": [
+              -8,
+              -4
+            ]
+          },
+          "deadZone": [
+            1.5,
+            1
+          ],
+          "followEntityId": "player",
+          "offset": [
+            0,
+            1
+          ],
+          "pixelsPerUnit": 0,
+          "smoothing": 0.15,
+          "type": "Camera2D"
+        }
+      ],
+      "entityId": "main-camera",
+      "kind": "Camera",
+      "name": "MainCamera",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "fadeIn": 0.4,
+          "fadeOut": 0.4,
+          "type": "SceneFade"
+        }
+      ],
+      "entityId": "scene-fade",
+      "kind": "Group",
+      "name": "Scene Fade",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            2,
+            -2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            40,
+            24,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            0.55,
+            0.78,
+            0.96,
+            1
+          ],
+          "flipX": false,
+          "flipY": false,
+          "layer": "Background",
+          "order": 0,
+          "spriteAssetId": "saga.primitive.sprite-square",
+          "type": "Sprite"
+        },
+        {
+          "factor": [
+            0,
+            0
+          ],
+          "type": "Parallax"
+        }
+      ],
+      "entityId": "sky",
+      "kind": "Sprite",
+      "name": "Sky",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            8,
+            -1,
+            -1
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            50,
+            5,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            0.42,
+            0.62,
+            0.45,
+            1
+          ],
+          "flipX": false,
+          "flipY": false,
+          "layer": "Background",
+          "order": 1,
+          "spriteAssetId": "saga.primitive.sprite-square",
+          "type": "Sprite"
+        },
+        {
+          "factor": [
+            0.4,
+            0.7
+          ],
+          "type": "Parallax"
+        }
+      ],
+      "entityId": "far-hills",
+      "kind": "Sprite",
+      "name": "Far Hills",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            14,
+            -1,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            48,
+            2,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            0.45,
+            0.33,
+            0.22,
+            1
+          ],
+          "flipX": false,
+          "flipY": false,
+          "layer": "Middle",
+          "order": 0,
+          "spriteAssetId": "saga.primitive.sprite-square",
+          "type": "Sprite"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "ground",
+      "kind": "Sprite",
+      "name": "Ground",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            14,
+            0.05,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            48,
+            0.1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            0.32,
+            0.7,
+            0.3,
+            1
+          ],
+          "flipX": false,
+          "flipY": false,
+          "layer": "Middle",
+          "order": 1,
+          "spriteAssetId": "saga.primitive.sprite-square",
+          "type": "Sprite"
+        }
+      ],
+      "entityId": "grass",
+      "kind": "Sprite",
+      "name": "Grass",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6,
+            2,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            3,
+            0.4,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            0.45,
+            0.33,
+            0.22,
+            1
+          ],
+          "flipX": false,
+          "flipY": false,
+          "layer": "Middle",
+          "order": 0,
+          "spriteAssetId": "saga.primitive.sprite-square",
+          "type": "Sprite"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "ledge",
+      "kind": "Sprite",
+      "name": "Ledge",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            11,
+            3.6,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            3,
+            0.4,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            0.45,
+            0.33,
+            0.22,
+            1
+          ],
+          "flipX": false,
+          "flipY": false,
+          "layer": "Middle",
+          "order": 0,
+          "spriteAssetId": "saga.primitive.sprite-square",
+          "type": "Sprite"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "high-ledge",
+      "kind": "Sprite",
+      "name": "High Ledge",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6,
+            3,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.5,
+            0.5,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            1,
+            0.85,
+            0.2,
+            1
+          ],
+          "flipX": false,
+          "flipY": false,
+          "layer": "Middle",
+          "order": 3,
+          "spriteAssetId": "saga.primitive.sprite-circle",
+          "type": "Sprite"
+        },
+        {
+          "attachmentId": "attachment://two-worlds/coin-1/coin",
+          "behaviorModuleId": "behavior://project/two-worlds.coin",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Key": "meadow-1"
+          },
+          "requiredCapabilities": [],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "coin-1",
+      "kind": "Sprite",
+      "name": "Coin",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            11,
+            4.6,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.5,
+            0.5,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            1,
+            0.85,
+            0.2,
+            1
+          ],
+          "flipX": false,
+          "flipY": false,
+          "layer": "Middle",
+          "order": 3,
+          "spriteAssetId": "saga.primitive.sprite-circle",
+          "type": "Sprite"
+        },
+        {
+          "attachmentId": "attachment://two-worlds/coin-2/coin",
+          "behaviorModuleId": "behavior://project/two-worlds.coin",
+          "enabled": true,
+          "instanceConfiguration": {
+            "Key": "meadow-2"
+          },
+          "requiredCapabilities": [],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "coin-2",
+      "kind": "Sprite",
+      "name": "Coin 2",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            26,
+            1.75,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            6,
+            3.5,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            0.86,
+            0.55,
+            0.35,
+            1
+          ],
+          "flipX": false,
+          "flipY": false,
+          "layer": "Middle",
+          "order": 0,
+          "spriteAssetId": "saga.primitive.sprite-square",
+          "type": "Sprite"
+        }
+      ],
+      "entityId": "house",
+      "kind": "Sprite",
+      "name": "House",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            26,
+            4,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            7,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            0.6,
+            0.22,
+            0.18,
+            1
+          ],
+          "flipX": false,
+          "flipY": false,
+          "layer": "Middle",
+          "order": 1,
+          "spriteAssetId": "saga.primitive.sprite-square",
+          "type": "Sprite"
+        }
+      ],
+      "entityId": "roof",
+      "kind": "Sprite",
+      "name": "Roof",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            26,
+            0.8,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1.6,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            0.36,
+            0.22,
+            0.12,
+            1
+          ],
+          "flipX": false,
+          "flipY": false,
+          "layer": "Middle",
+          "order": 2,
+          "spriteAssetId": "saga.primitive.sprite-square",
+          "type": "Sprite"
+        },
+        {
+          "attachmentId": "attachment://two-worlds/house-door/scene-door",
+          "behaviorModuleId": "behavior://project/two-worlds.scene-door",
+          "enabled": true,
+          "instanceConfiguration": {
+            "ArriveAt": "Front Door",
+            "EnterDistance": 0.8,
+            "ToScene": "House"
+          },
+          "requiredCapabilities": [],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "house-door",
+      "kind": "Sprite",
+      "name": "House Door",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            1,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.8,
+            1.2,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "color": [
+            0.25,
+            0.55,
+            0.95,
+            1
+          ],
+          "flipX": false,
+          "flipY": false,
+          "layer": "Middle",
+          "order": 4,
+          "spriteAssetId": "saga.primitive.sprite-square",
+          "type": "Sprite"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Capsule",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://two-worlds/player/meadow-runner",
+          "behaviorModuleId": "behavior://project/two-worlds.meadow-runner",
+          "enabled": true,
+          "instanceConfiguration": {},
+          "requiredCapabilities": [],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "player",
+      "kind": "Character",
+      "name": "Player",
+      "place": "World"
+    }
+  ],
+  "sceneId": "two-worlds.meadow",
+  "schemaVersion": 3
+}
