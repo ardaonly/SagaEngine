@@ -1094,7 +1094,11 @@ void EditorShell::SyncStatusBar(RuntimePlayState runtimeState, const SceneDocume
             m_window->SetStatusState(UIStatusState::Problem, "Run failed");
             break;
         default:
-            m_window->SetStatusState(UIStatusState::Ready, "Ready");
+            // A check asked for by hand shows it is working, so it never
+            // looks as if nothing happened.
+            if (m_gameCheck && !m_gameCheckQuiet)
+                m_window->SetStatusState(UIStatusState::Working, "Checking the game");
+            else m_window->SetStatusState(UIStatusState::Ready, "Ready");
             break;
     }
 
@@ -1414,7 +1418,8 @@ void EditorShell::StartGameCheck(const bool quiet)
         if (!quiet && m_gameCheckQuiet)
         {
             m_gameCheckQuiet = false;
-            m_window->SetStatusMessage("Checking your game: building it and playing it without a window...");
+            m_window->ShowToast("Saga Check is building your game and playing it for a moment. "
+                                "This can take a little while.");
         }
         return;
     }
@@ -1425,20 +1430,20 @@ void EditorShell::StartGameCheck(const bool quiet)
         return;
     if (!workspace.IsOpen())
     {
-        m_window->SetStatusMessage("Open a project before checking a game.");
+        m_window->ShowToast("Open a project before checking a game.");
         return;
     }
     if (m_runtimeProcessController && m_runtimeProcessController->CurrentPlayState() != RuntimePlayState::Idle &&
         m_runtimeProcessController->CurrentPlayState() != RuntimePlayState::Completed &&
         m_runtimeProcessController->CurrentPlayState() != RuntimePlayState::Failed)
     {
-        m_window->SetStatusMessage("Stop the game first, then check it.");
+        m_window->ShowToast("Stop the game first, then check it.");
         return;
     }
     // The check plays what is on screen, like Play: unsaved edits are saved first.
     if (!workspace.DirtyDocumentIds().empty() && !workspace.SaveAll())
     {
-        m_window->SetStatusMessage("Could not save before checking. Open Problems to see why.");
+        m_window->ShowToast("Could not save before checking. Open Problems to see why.");
         return;
     }
     // A quiet check keeps the last list until it has a new one.
@@ -1457,10 +1462,15 @@ void EditorShell::StartGameCheck(const bool quiet)
     if (!m_gameCheck->Start(workspace, request))
     {
         m_gameCheck.reset();
-        if (!quiet) m_window->SetStatusMessage("Saga Check could not start the game.");
+        if (!quiet) m_window->ShowToast("Saga Check could not start the game.");
         return;
     }
-    if (!quiet) m_window->SetStatusMessage("Checking your game: building it and playing it without a window...");
+    if (!quiet)
+    {
+        m_window->SetStatusMessage("Checking your game: building it and playing it without a window...");
+        m_window->ShowToast("Saga Check is building your game and playing it for a moment. "
+                            "This can take a little while.");
+    }
     SyncWorkflowCommandState();
 }
 
@@ -1499,12 +1509,18 @@ void EditorShell::PollGameCheck()
     m_host->GetEditorDiagnosticsService().ReplaceSource(kCheckDiagnosticSource, std::move(report.problems));
     if (clean)
     {
-        if (!quiet) m_window->SetStatusMessage("Saga Check: your game plays with nothing left out.");
+        if (!quiet)
+        {
+            m_window->SetStatusMessage("Saga Check: your game plays with nothing left out.");
+            m_window->ShowToast("Saga Check: your game plays with nothing left out.");
+        }
         else if (foundBefore) m_window->SetStatusMessage("Saga Check: what it found before is fixed.");
         return;
     }
-    m_window->SetStatusMessage("Saga Check found " + std::to_string(count) +
-        (count == 1 ? " thing" : " things") + " to look at. See Problems.");
+    const auto found = "Saga Check found " + std::to_string(count) +
+        (count == 1 ? " thing" : " things") + " to look at. See Problems.";
+    m_window->SetStatusMessage(found);
+    if (!quiet) m_window->ShowToast(found);
     // After a save the list fills in without taking the keyboard away.
     m_window->SetPanelVisible("saga.panel.problems", true);
     if (!quiet) m_window->FocusPanel("saga.panel.problems");
