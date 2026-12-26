@@ -233,8 +233,16 @@ bool EditorShell::Init(EditorHost&                    host,
                 return;
             }
             if (state == RuntimePlayState::Stopping) return;
-            // A check that started by itself after a save gives way to Play.
-            if (m_gameCheck && m_gameCheckQuiet)
+            // Play is greyed out only without a project. Everything else that
+            // stands in its way is cleared here or said in a note, never left
+            // as a grey button with no reason.
+            if (!host.GetDocumentWorkspace().IsOpen())
+            {
+                m_window->ShowToast("Open or create a project to play it.");
+                return;
+            }
+            // A running check gives way to Play.
+            if (m_gameCheck)
             {
                 m_playAfterCheck = true;
                 m_gameCheck->Stop();
@@ -244,7 +252,7 @@ bool EditorShell::Init(EditorHost&                    host,
             m_quietCheckDue.reset();
             if (runtimeExecutable.empty() || !std::filesystem::exists(runtimeExecutable))
             {
-                m_window->SetStatusMessage("Play can't start: the game player (SagaRuntime) is missing from this engine build.");
+                m_window->ShowToast("Play can't start: the game player (SagaRuntime) is missing from this engine build. Build Saga again.");
                 return;
             }
             // Play runs what is on screen: like saving on run in other
@@ -252,7 +260,8 @@ bool EditorShell::Init(EditorHost&                    host,
             auto& workspace = host.GetDocumentWorkspace();
             if (!workspace.DirtyDocumentIds().empty() && !workspace.SaveAll())
             {
-                m_window->SetStatusMessage("Could not save before Play. Open Problems to see why.");
+                m_window->ShowToast("Could not save before Play. Open Problems to see why.");
+                m_window->SetPanelVisible("saga.panel.problems", true);
                 return;
             }
             if (!PackagesReadyFor("saga.command.world.play", "Play")) return;
@@ -272,6 +281,7 @@ bool EditorShell::Init(EditorHost&                    host,
             }
             const bool started = m_runtimeProcessController->Start(
                 host.GetDocumentWorkspace(), std::move(request));
+            if (!started) m_window->ShowToast("Play could not start. Open Problems to see why.");
             m_window->SetStatusMessage(!started ? "Play is already running." :
                 m_playWithPlayers
                     ? "Compiling the game, then starting a server and 2 player windows..."
@@ -1249,10 +1259,9 @@ void EditorShell::SyncWorkflowCommandState()
     // Play is also the Stop button while the game runs.
     // Packages that aren't ready don't grey Play out: pressing it gets them
     // ready and starts the game, or says why it can't.
-    setEnabled("saga.command.world.play", projectOpen && (!m_gameCheck || m_gameCheckQuiet) &&
-        (!playActive || runtimeState != RuntimePlayState::Stopping));
+    setEnabled("saga.command.world.play", projectOpen && runtimeState != RuntimePlayState::Stopping);
     // A check builds into the same folders as Play, so one waits for the other.
-    setEnabled("saga.command.world.check", projectOpen && !playActive && (!m_gameCheck || m_gameCheckQuiet));
+    setEnabled("saga.command.world.check", projectOpen && runtimeState != RuntimePlayState::Stopping);
     m_window->SetPlayActive(playActive);
     if (const auto* viewport = dynamic_cast<const WorldViewportPanel*>(
             FindPanel("saga.panel.viewport")))
@@ -1425,6 +1434,7 @@ void EditorShell::StartGameCheck(const bool quiet)
             m_window->ShowToast("Saga Check is building your game and playing it for a moment. "
                                 "This can take a little while.");
         }
+        else if (!quiet) m_window->ShowToast("Saga Check is already checking your game.");
         return;
     }
     if (!quiet) m_quietCheckDue.reset();

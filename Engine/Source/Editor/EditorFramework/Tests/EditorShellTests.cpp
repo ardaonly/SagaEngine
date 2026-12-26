@@ -850,7 +850,7 @@ TEST(EditorCommandStateShellTest, PlayMenuChoosesSinglePlayerOrServerWithTwoPlay
             for (const MenuItemDescriptor& item : menu.items)
                 if (!item.separator) playMenu.push_back(item.commandId);
     EXPECT_EQ(playMenu, (std::vector<std::string>{"saga.command.world.play",
-        "saga.command.world.play_single", "saga.command.world.play_server",
+        "saga.command.world.check", "saga.command.world.play_single", "saga.command.world.play_server",
         "saga.command.world.range_all", "saga.command.world.range_50",
         "saga.command.world.range_150"}));
 
