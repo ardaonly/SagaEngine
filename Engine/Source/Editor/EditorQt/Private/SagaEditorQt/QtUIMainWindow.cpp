@@ -327,6 +327,7 @@ struct QtUIMainWindow::Impl
     QIcon playIcon;
     QIcon stopIcon;
     bool playActive = false;
+    QString playUnavailable;
     /// The header's parts: the project button, the Saved state, the arrow
     /// beside Play, and the point where the commands start.
     QPointer<QToolButton> projectButton;
@@ -468,7 +469,8 @@ struct QtUIMainWindow::Impl
         if (!playAction) return;
         playAction->setText(playActive ? QStringLiteral("Stop") : QStringLiteral("Play"));
         playAction->setIcon(playActive ? stopIcon : playIcon);
-        playAction->setToolTip(playActive ? QStringLiteral("Stop the game") : QStringLiteral("Play the game"));
+        playAction->setToolTip(playActive ? QStringLiteral("Stop the game")
+                               : playUnavailable.isEmpty() ? QStringLiteral("Play the game") : playUnavailable);
     }
 
     /// "Saved" while nothing waits to be saved; "Save" when something does.
@@ -1125,6 +1127,14 @@ void QtUIMainWindow::SetStatusControls(const std::vector<std::string>& keys, con
         layout->addWidget(text);
     }
     impl.statusControls->setVisible(!keys.empty());
+}
+
+void QtUIMainWindow::SetPlayUnavailableReason(const std::string& reason)
+{
+    const QString text = QString::fromStdString(reason);
+    if (m_impl->playUnavailable == text) return;
+    m_impl->playUnavailable = text;
+    m_impl->ShowPlayState();
 }
 
 void QtUIMainWindow::SetPlayActive(bool active)

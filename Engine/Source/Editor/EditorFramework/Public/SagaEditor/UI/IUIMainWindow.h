@@ -90,6 +90,8 @@ public:
     virtual void SetCommandChecked(const std::string&, bool) {}
     /// The one Play button turns into Stop while the game runs.
     virtual void SetPlayActive(bool) {}
+    /// Why Play is greyed out, shown on the button; empty while it can be pressed.
+    virtual void SetPlayUnavailableReason(const std::string& /*reason*/) {}
     /// Opens a folder in the system file browser (an exported game, say).
     virtual bool RevealFolder(const std::filesystem::path&) { return false; }
     /// Asks the creator a yes or no question. Without a screen the answer is no.

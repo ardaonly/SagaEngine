@@ -50,6 +50,7 @@ public:
     void SetCommandEnabled(const std::string& commandId, bool enabled) override;
     void SetCommandChecked(const std::string& commandId, bool checked) override;
     void SetPlayActive(bool active) override;
+    void SetPlayUnavailableReason(const std::string& reason) override;
     bool RevealFolder(const std::filesystem::path& folder) override;
     bool AskYesNo(const std::string& title, const std::string& question) override;
     std::optional<std::string> AskText(const std::string& title, const std::string& question,

@@ -29,6 +29,7 @@
 #include "SagaEditor/Standalone/NativeAotCompiler.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
 #include "SagaEditor/Shell/ShellCommands.h"
+#include "SagaEditor/Shell/PlayAvailability.h"
 #include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Panels/IPanel.h"
 #include "SagaEditor/Documents/SourceDocuments.h"
@@ -1259,9 +1260,12 @@ void EditorShell::SyncWorkflowCommandState()
     // Play is also the Stop button while the game runs.
     // Packages that aren't ready don't grey Play out: pressing it gets them
     // ready and starts the game, or says why it can't.
-    setEnabled("saga.command.world.play", projectOpen && runtimeState != RuntimePlayState::Stopping);
-    // A check builds into the same folders as Play, so one waits for the other.
-    setEnabled("saga.command.world.check", projectOpen && runtimeState != RuntimePlayState::Stopping);
+    // The one rule for a grey Play lives in PlayAvailabilityFor; the button
+    // shows its reason.
+    const auto availability = PlayAvailabilityFor(projectOpen, runtimeState);
+    setEnabled("saga.command.world.play", availability.enabled);
+    setEnabled("saga.command.world.check", availability.enabled);
+    m_window->SetPlayUnavailableReason(availability.reason);
     m_window->SetPlayActive(playActive);
     if (const auto* viewport = dynamic_cast<const WorldViewportPanel*>(
             FindPanel("saga.panel.viewport")))

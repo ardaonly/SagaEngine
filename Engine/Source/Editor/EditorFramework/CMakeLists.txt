@@ -94,6 +94,7 @@ saga_add_editor_module(EditorFramework
         Public/SagaEditor/Project/EditorProjectWorkflowController.h
         Public/SagaEditor/Shell/EditorWorkspaceSession.h
         Public/SagaEditor/Shell/EditorShell.h
+        Public/SagaEditor/Shell/PlayAvailability.h
         Public/SagaEditor/Shell/ShellCommands.h
         Public/SagaEditor/Shell/ShellLayout.h
         Public/SagaEditor/Themes/BuiltinThemes.h
@@ -120,5 +121,6 @@ saga_register_module_tests(EditorFramework
         Tests/EditorProjectWorkflowControllerTests.cpp
         Tests/PackagesPanelViewModelTests.cpp
         Tests/EditorShellTests.cpp
+        Tests/PlayAvailabilityTests.cpp
         Tests/WorkspaceCustomizationTests.cpp
 )
