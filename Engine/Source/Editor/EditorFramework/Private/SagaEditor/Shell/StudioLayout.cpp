@@ -62,13 +62,15 @@ StudioLayout MakeSagaStudioLayout()
     // The Kit is always open on the left; the objects and their properties
     // are stacked on the right; the code, its problems and the project's
     // files sit under the scene. Console and GPU Timings join the bottom
-    // zone once technical details are on.
+    // zone once technical details are on. Both sides are as wide, the
+    // properties get about three fifths of the right column and the code
+    // about two fifths of the middle, so the scene stays the largest part.
     studio.docks.groups = {
         {"left", {kKit}, 300},
         {"right", {kHierarchy}, 300},
-        {"right_below", {kInspector}, 520},
+        {"right_below", {kInspector}, 560},
         {"bottom", {kCodeBox, kProblems, kAssets, kLocalSession, kConsole,
-                    kGpuTimings, kReplay}, 320}};
+                    kGpuTimings, kReplay}, 380}};
     studio.docks.ownWindowPanels = {kPackages, kPerformance};
     return studio;
 }

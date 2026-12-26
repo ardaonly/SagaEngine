@@ -2332,15 +2332,17 @@ TEST(QtAuthoringPanelsTests, OpeningBlocksGivesAShortDockedCodeBoxRoom)
     window.show();
     QApplication::processEvents();
     // The panel's own minimum keeps it from going very short; it is still
-    // shorter than the room blocks want.
+    // shorter than the room blocks want: two fifths of the window.
+    const int room = window.height() * 2 / 5;
     const int before = dock->height();
-    ASSERT_LT(before, 480);
+    ASSERT_LT(before, room);
 
     auto* tabs = panel.Widget()->findChild<QTabWidget*>();
     ASSERT_NE(tabs, nullptr);
     tabs->setCurrentIndex(1);
     QApplication::processEvents();
-    EXPECT_GE(dock->height(), 480) << "was " << before;
+    EXPECT_GE(dock->height(), room) << "was " << before;
+    EXPECT_LE(dock->height(), room + 16) << "the scene keeps the rest";
 
     // A size the creator chose by floating the box is left alone.
     tabs->setCurrentIndex(0);

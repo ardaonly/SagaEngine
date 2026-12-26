@@ -1303,7 +1303,9 @@ struct CodeBoxPanel::Impl
         const bool vertical = area == Qt::BottomDockWidgetArea || area == Qt::TopDockWidgetArea;
         const int have = vertical ? dock->height() : dock->width();
         const int whole = vertical ? window->height() : window->width();
-        const int want = std::min(vertical ? 480 : 760, whole * 3 / 5);
+        // The scene keeps most of the room: under it the Code Box takes up
+        // to two fifths of the window, beside it up to two fifths too.
+        const int want = std::min(vertical ? 480 : 760, whole * 2 / 5);
         if (have >= want) return;
         window->resizeDocks({dock}, {want}, vertical ? Qt::Vertical : Qt::Horizontal);
     }

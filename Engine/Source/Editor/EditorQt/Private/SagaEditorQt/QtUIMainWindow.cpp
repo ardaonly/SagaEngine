@@ -27,6 +27,7 @@
 #include <QMenu>
 #include <QAction>
 #include <QStatusBar>
+#include <QStatusTipEvent>
 #include <QToolBar>
 #include <QTimer>
 #include <QKeySequence>
@@ -158,12 +159,41 @@ private:
     std::function<void()> onChange_;
 };
 
+/// Keeps the status row in view when the pointer rests on a widget with a
+/// status tip: the tip goes into the row's message instead of covering the
+/// whole bar, and the message comes back when the pointer leaves.
+class StatusTipWatcher final : public QObject
+{
+public:
+    StatusTipWatcher(QObject* parent, std::function<void(const QString&)> show)
+        : QObject(parent), show_(std::move(show))
+    {
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::StatusTip)
+        {
+            show_(static_cast<QStatusTipEvent*>(event)->tip());
+            return true;
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    std::function<void(const QString&)> show_;
+};
+
 Qt::DockWidgetArea StudioDockArea(const std::string& area)
 {
     if (area == "left") return Qt::LeftDockWidgetArea;
     if (area == "right" || area == "right_below") return Qt::RightDockWidgetArea;
     return Qt::BottomDockWidgetArea;
 }
+
+/// The height of a panel's first row: the title bars here, the Kit's
+/// sections and the bar over the scene, so one line runs across the editor.
+constexpr int kPanelHeaderHeight = 38;
 
 /// Panel title bar in the Swiss style: an upper-case kicker and a close
 /// button. Mouse presses fall through to the dock, so dragging and
@@ -218,11 +248,11 @@ public:
 
     [[nodiscard]] QSize sizeHint() const override
     {
-        return collapsed_ ? QSize(0, 0) : QWidget::sizeHint();
+        return collapsed_ ? QSize(0, 0) : QSize(QWidget::sizeHint().width(), kPanelHeaderHeight);
     }
     [[nodiscard]] QSize minimumSizeHint() const override
     {
-        return collapsed_ ? QSize(0, 0) : QWidget::minimumSizeHint();
+        return collapsed_ ? QSize(0, 0) : QSize(QWidget::minimumSizeHint().width(), kPanelHeaderHeight);
     }
 
 private:
@@ -313,6 +343,8 @@ struct QtUIMainWindow::Impl
     QLabel* statusContext = nullptr;
     QFrame* statusContextDivider = nullptr;
     QLabel* statusMessage = nullptr;
+    /// The message the editor set, shown again once a hovered tip goes.
+    QString statusText;
     QLabel* statusHint = nullptr;
     /// While the game runs: the keys that play it, in key boxes, and their words.
     QWidget* statusControls = nullptr;
@@ -376,6 +408,18 @@ struct QtUIMainWindow::Impl
         statusContextDivider->hide();
         statusContext->hide();
         ShowStatusState(UIStatusState::Ready, "Ready");
+        window->installEventFilter(new StatusTipWatcher(statusRow, [this](const QString& tip)
+        { ShowStatusText(tip.isEmpty() ? statusText : tip); }));
+    }
+
+    /// One line in the row's message: a long list of keys gives way to the
+    /// state and the hint beside it, and stays whole in the tooltip.
+    void ShowStatusText(QString text)
+    {
+        text.replace(QStringLiteral(" | "), QStringLiteral("  \u00B7  "));
+        const int room = std::max(statusMessage->width(), 120);
+        statusMessage->setText(statusMessage->fontMetrics().elidedText(text, Qt::ElideRight, room));
+        statusMessage->setToolTip(text);
     }
 
     void ShowStatusState(UIStatusState state, const std::string& label)
@@ -1021,9 +1065,8 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
 void QtUIMainWindow::SetStatusMessage(const std::string& message)
 {
     m_impl->EnsureStatusRow();
-    const QString text = QString::fromStdString(message);
-    m_impl->statusMessage->setText(text);
-    m_impl->statusMessage->setToolTip(text);
+    m_impl->statusText = QString::fromStdString(message);
+    m_impl->ShowStatusText(m_impl->statusText);
 }
 
 void QtUIMainWindow::SetStatusState(UIStatusState state, const std::string& label)
