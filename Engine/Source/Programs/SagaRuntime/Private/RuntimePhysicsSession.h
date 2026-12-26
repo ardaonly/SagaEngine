@@ -148,6 +148,8 @@ private:
         bool frozen = false;
     };
 
+    /// Makes the physics world, planar for a 2D scene.
+    void Create();
     void Sync(double fixedDelta);
     void WriteBack();
     /// Records which colliders touch, as the bodies stand now.

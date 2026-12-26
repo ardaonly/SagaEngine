@@ -387,3 +387,38 @@ TEST(RuntimePhysicsSessionTests, OverlapSphereAndForceAtAPoint)
     ASSERT_TRUE(spin.has_value());
     EXPECT_GT(std::abs(spin->z), 0.1F);
 }
+
+TEST(RuntimePhysicsSessionTests, TwoDimensionalScenesKeepBodiesOnTheirPlane)
+{
+    Play::RuntimeSceneArtifact scene;
+    scene.twoDimensional = true;
+    scene.entities = {Floor(), Crate("crate", 3.0)};
+    RuntimeWorld world(scene);
+    RuntimePhysicsSession physics(world);
+    physics.Tick(kStep);
+    // A push into depth and a tumble are taken back on the next step.
+    ASSERT_TRUE(physics.SetVelocity("crate", {1.0F, 0.0F, 4.0F}));
+    ASSERT_TRUE(physics.SetAngularVelocity("crate", {3.0F, 2.0F, 1.0F}));
+    Simulate(physics, 2.0);
+    const auto position = world.Script().GetPosition(world.Handle("crate"));
+    ASSERT_TRUE(position.Succeeded());
+    EXPECT_NEAR(position.position.z, 0.0F, 1.0e-5F);
+    EXPECT_GT(position.position.x, 0.1F);
+    const auto rotation = world.Script().GetRotation(world.Handle("crate"));
+    ASSERT_TRUE(rotation.Succeeded());
+    EXPECT_NEAR(rotation.rotation.x, 0.0F, 1.0e-6F);
+    EXPECT_NEAR(rotation.rotation.y, 0.0F, 1.0e-6F);
+
+    // A character walks left, right, up and down, never into depth.
+    Play::RuntimeSceneEntity walker;
+    walker.entityId = "walker";
+    walker.transform.position = {-3.0, 1.0, 0.0};
+    scene.entities.push_back(walker);
+    RuntimeWorld flat(scene);
+    RuntimePhysicsSession walking(flat);
+    walking.Tick(kStep);
+    const auto moved = walking.MoveCharacter(flat.Handle("walker"), {-3.0F, 1.0F, 0.0F}, {0.5F, 0.0F, 2.0F});
+    ASSERT_TRUE(moved.has_value());
+    EXPECT_NEAR(moved->position.x, -2.5F, 1.0e-3F);
+    EXPECT_FLOAT_EQ(moved->position.z, 0.0F);
+}

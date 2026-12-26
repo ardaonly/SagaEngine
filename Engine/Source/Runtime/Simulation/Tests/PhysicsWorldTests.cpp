@@ -646,3 +646,44 @@ TEST(PhysicsWorldTests, TerrainTagWithoutCookedDataIsNotAPrimitive)
     std::vector<Penetration> overlaps;
     EXPECT_EQ(world.Penetrations(desc.shape,{},Quat::Identity(),overlaps),0u);
 }
+
+TEST(PhysicsWorldPlanar, BodiesStayOnTheirDepthAndTurnOnlyAroundZ)
+{
+    PhysicsWorldConfig config;
+    config.planar = true;
+    PhysicsWorld world(config);
+    AddGround(world);
+    // A crate dropped off-centre onto another, pushed into depth and spun
+    // about every axis: in 3D it would slide off along Z and tumble.
+    (void)world.AddBody(Crate({0.0f, 0.5f, 0.0f}));
+    auto falling = Crate({0.4f, 2.0f, 0.25f});
+    falling.velocity = {0.0f, 0.0f, 3.0f};
+    falling.angularVelocity = {2.0f, 1.0f, 0.5f};
+    const auto id = world.AddBody(falling);
+    world.ApplyImpulse(id, {0.0f, 0.0f, 2.0f});
+    StepFor(world, 240);
+
+    const auto* body = world.GetBody(id);
+    ASSERT_NE(body, nullptr);
+    EXPECT_NEAR(body->position.z, 0.25f, 1.0e-5f);
+    EXPECT_FLOAT_EQ(body->velocity.z, 0.0f);
+    EXPECT_FLOAT_EQ(body->rotation.x, 0.0f);
+    EXPECT_FLOAT_EQ(body->rotation.y, 0.0f);
+    EXPECT_NEAR(body->rotation.z * body->rotation.z + body->rotation.w * body->rotation.w, 1.0f, 1.0e-4f);
+    EXPECT_GT(body->position.y, 0.2f); // It landed on something, not through it.
+}
+
+TEST(PhysicsWorldPlanar, ThreeDimensionalWorldsKeepEveryAxis)
+{
+    PhysicsWorld world;
+    auto spinning = Crate({0.0f, 5.0f, 0.0f});
+    spinning.velocity = {0.0f, 0.0f, 3.0f};
+    spinning.angularVelocity = {2.0f, 0.0f, 0.0f};
+    spinning.gravityScale = 0.0f;
+    const auto id = world.AddBody(spinning);
+    StepFor(world, 30);
+    const auto* body = world.GetBody(id);
+    ASSERT_NE(body, nullptr);
+    EXPECT_GT(body->position.z, 1.0f);
+    EXPECT_GT(std::abs(body->rotation.x), 0.1f);
+}

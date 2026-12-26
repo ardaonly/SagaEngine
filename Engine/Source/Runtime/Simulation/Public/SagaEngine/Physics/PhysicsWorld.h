@@ -45,6 +45,9 @@ struct PhysicsWorldConfig
     float sleepLinearSpeed  = 0.08f;           ///< m/s below which a body may sleep.
     float sleepAngularSpeed = 0.08f;           ///< rad/s below which a body may sleep.
     float timeToSleep       = 0.5f;            ///< Seconds still before sleeping.
+    /// A 2D world: dynamic bodies move only on the X/Y plane, keeping the
+    /// depth (Z) they have, and turn only around the Z axis.
+    bool  planar            = false;
 };
 
 class PhysicsWorld
@@ -219,6 +222,8 @@ private:
     void SolveContacts(float dt);
     void IntegratePositions(float dt);
     void UpdateSleep(float dt);
+    /// Planar worlds: drops motion along Z and every turn but the one around Z.
+    void KeepOnPlane() noexcept;
     void WakeSlot(std::uint32_t slot) noexcept;
     void WakeOverlapping(std::uint32_t slot);
     void ComputeInertia(std::uint32_t slot) noexcept;

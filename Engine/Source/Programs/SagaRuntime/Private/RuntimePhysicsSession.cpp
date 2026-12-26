@@ -61,10 +61,18 @@ Physics::PhysicsWorld& RuntimePhysicsSession::Physics()
 {
     if (!physics_)
     {
-        physics_.emplace();
+        Create();
         Sync(1.0 / 60.0);
     }
     return *physics_;
+}
+
+void RuntimePhysicsSession::Create()
+{
+    // A 2D scene keeps its bodies on the X/Y plane it is drawn on.
+    Physics::PhysicsWorldConfig config;
+    config.planar = world_.TwoDimensional();
+    physics_.emplace(config);
 }
 
 RuntimePhysicsSession::RuntimePhysicsSession(RuntimeWorld& world) : world_(world)
@@ -95,7 +103,7 @@ std::size_t RuntimePhysicsSession::BodyCount() const noexcept
 void RuntimePhysicsSession::Tick(const double fixedDelta)
 {
     if (!(fixedDelta > 0.0)) return;
-    if (!physics_) physics_.emplace();
+    if (!physics_) Create();
     Sync(fixedDelta);
     physics_->Step(static_cast<float>(fixedDelta));
     WriteBack();
@@ -158,9 +166,11 @@ std::optional<Scripting::ISagaScriptPhysicsPort::CharacterMove> RuntimePhysicsSe
         settings.maxStepHeight = std::min(0.30F, shape.params.x);
     if (const auto rider = riders_.find(*index); rider != riders_.end())
         settings.support = rider->second;
+    // In 2D a character walks and jumps on the X/Y plane, never into depth.
+    const float depth = world_.TwoDimensional() ? 0.0F : displacement.z;
     const auto result = SagaEngine::Gameplay::MoveCharacter(physics, shape,
         Vec3{position.x, position.y, position.z},
-        Vec3{displacement.x, displacement.y, displacement.z}, settings);
+        Vec3{displacement.x, displacement.y, depth}, settings);
     if (result.support.body == BodyId::kInvalid) riders_.erase(*index);
     else riders_[*index] = result.support;
     CharacterMove move;

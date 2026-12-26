@@ -386,7 +386,11 @@ void PhysicsWorld::Step(float dt)
     Broadphase();
     Narrowphase();
     SolveContacts(dt);
+    // Contacts may push along Z or tilt a body; a 2D world takes that back
+    // before anything moves.
+    if (m_config.planar) KeepOnPlane();
     IntegratePositions(dt);
+    if (m_config.planar) KeepOnPlane();
     UpdateSleep(dt);
 
     for (std::uint32_t i = 0; i < m_bodies.size(); ++i)
@@ -421,6 +425,15 @@ void PhysicsWorld::IntegrateVelocities(float dt)
                     axes[0][static_cast<std::size_t>(r)] * d[0] * axes[0][static_cast<std::size_t>(c)] +
                     axes[1][static_cast<std::size_t>(r)] * d[1] * axes[1][static_cast<std::size_t>(c)] +
                     axes[2][static_cast<std::size_t>(r)] * d[2] * axes[2][static_cast<std::size_t>(c)];
+
+        if (m_config.planar)
+        {
+            // Turning only around Z: the solver sees just that part of
+            // the inertia, so contacts cannot tilt the body out of the plane.
+            const float zz = inertia[8];
+            inertia.fill(0.0f);
+            inertia[8] = zz;
+        }
 
         b.velocity += (gravity * b.gravityScale + b.force * b.invMass) * dt;
         b.velocity *= std::max(0.0f, 1.0f - b.linearDamping * dt);
@@ -850,6 +863,23 @@ void PhysicsWorld::IntegratePositions(float dt)
         const float h = 0.5f * dt;
         b.rotation = Math::Quat{b.rotation.x + dq.x * h, b.rotation.y + dq.y * h,
                                 b.rotation.z + dq.z * h, b.rotation.w + dq.w * h}.Normalized();
+    }
+}
+
+void PhysicsWorld::KeepOnPlane() noexcept
+{
+    for (RigidBody& b : m_bodies)
+    {
+        if (!b.active || b.type != BodyType::Dynamic)
+            continue;
+        b.velocity.z = 0.0f;
+        b.angularVelocity.x = 0.0f;
+        b.angularVelocity.y = 0.0f;
+        // Only the turn around Z stays.
+        const float length = std::sqrt(b.rotation.z * b.rotation.z + b.rotation.w * b.rotation.w);
+        b.rotation = length > 1.0e-6f
+            ? Math::Quat{0.0f, 0.0f, b.rotation.z / length, b.rotation.w / length}
+            : Math::Quat::Identity();
     }
 }
 
