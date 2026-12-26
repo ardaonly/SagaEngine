@@ -24,6 +24,16 @@ the view. For precise placement, drag the file onto a surface or the
 ground in the viewport. The marker follows the current snapping settings.
 An invalid file or a scene change while loading cancels the import.
 
+You can also choose or drop a local `.zip` or `.rar`. A single eligible
+model goes straight into the scene. For several models, search by file
+or folder name, select one and click **Import**. Saga reads it in memory.
+Other files, including external textures and materials, stay in the archive.
+Saga uses the system archive reader (`archiveint.dll` on Windows,
+`libarchive.so.13` on Linux). If it is unavailable, extract the model
+before importing it. Encrypted archives are unsupported.
+Limits are 128 MiB per archive, 512 MiB in declared
+contents, 4096 entries, 512 eligible models and 32 MiB per model.
+
 To place another copy, open **Kit → In this project** and double-click
 the model under **Models kept in this project**. The card takes its name
 from the first named instance, or shows the format and a short ID when

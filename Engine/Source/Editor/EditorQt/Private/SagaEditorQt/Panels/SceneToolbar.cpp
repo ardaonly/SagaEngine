@@ -201,7 +201,7 @@ SceneToolbar::SceneToolbar(QWidget* parent) : QFrame(parent)
     row->addWidget(snap_);
 
     importModel_ = MakeButton(this, "SagaSceneImportModel", tr("Import 3D"),
-        tr("Choose a GLB or OBJ to place in the centre of the view. You can also drop a file on the scene."));
+        tr("Choose a GLB, OBJ, ZIP or RAR to place a model in the centre of the view. You can also drop a file on the scene."));
     Icon(importModel_, EditorIcon::Import);
     QObject::connect(importModel_, &QToolButton::clicked, this, [this]
     { if (onImportModel) onImportModel(); });

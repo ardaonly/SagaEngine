@@ -2,7 +2,8 @@
 
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 #include "SagaEditor/Panels/KitPanel.h"
-#include "ModelPng.h"
+#include "ModelArchive.h"
+#include "ModelPicker.h"
 #include "SelectionLayoutMenu.h"
 #include "ObjectPaintTool.h"
 #include "ViewportBoxSelection.h"
@@ -44,6 +45,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QTextEdit>
@@ -563,7 +565,7 @@ public:
     static bool IsLocalModelFile(const QString& file)
     {
         return (file.endsWith(QStringLiteral(".glb"), Qt::CaseInsensitive) ||
-                file.endsWith(QStringLiteral(".obj"), Qt::CaseInsensitive)) &&
+                file.endsWith(QStringLiteral(".obj"), Qt::CaseInsensitive) || IsModelArchive(file)) &&
                !QDir::fromNativeSeparators(file).startsWith(QStringLiteral("//")) && QFileInfo(file).isAbsolute();
     }
 
@@ -587,7 +589,8 @@ public:
         dialog->setObjectName(QStringLiteral("SagaModelFileDialog"));
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setFileMode(QFileDialog::ExistingFile);
-        dialog->setNameFilters({tr("3D models (*.glb *.obj *.GLB *.OBJ)"), tr("GLB models (*.glb *.GLB)"),
+        dialog->setNameFilters({tr("Models and archives (*.glb *.obj *.zip *.rar *.GLB *.OBJ *.ZIP *.RAR)"),
+                                tr("Model archives (*.zip *.rar *.ZIP *.RAR)"), tr("GLB models (*.glb *.GLB)"),
                                 tr("OBJ geometry only (*.obj *.OBJ)")});
         dialog->setSupportedSchemes({QStringLiteral("file")});
         QObject::connect(dialog, &QFileDialog::fileSelected, this,
@@ -602,7 +605,7 @@ public:
             }
             if (!IsLocalModelFile(file))
             {
-                QToolTip::showText(mapToGlobal(centre), tr("Choose one local GLB or OBJ file."), this);
+                QToolTip::showText(mapToGlobal(centre), tr("Choose one local GLB, OBJ, ZIP or RAR file."), this);
                 return;
             }
             const auto point = PlacementPoint(centre);
@@ -616,7 +619,8 @@ public:
         dialog->open();
     }
 
-    void ImportModel(const QString& file, const QPointF& position, const SagaEngine::Math::Vec3& point)
+    void ImportModel(const QString& file, const QPointF& position, const SagaEngine::Math::Vec3& point,
+                     std::shared_ptr<const ModelArchive> archive = {}, int index = -1)
     {
         const KitPlacementAt at{{point.x, point.y, point.z}, 0.0f, false};
         const auto revision = workspace->RevisionFence();
@@ -624,34 +628,61 @@ public:
         const auto target = observedScene;
         const auto history = journal;
         const auto cursor = mapToGlobal(position.toPoint());
-        QToolTip::showText(cursor, tr("Importing 3D model..."), this);
+        QToolTip::showText(cursor, !archive && IsModelArchive(file) ? tr("Reading model archive...") :
+                                                                     tr("Importing 3D model..."), this);
 
-        struct Result
-        {
-            std::optional<KitItem> part;
-            std::string problem;
-        };
         importingModel = true;
         NotifyViewChanged();
-        auto* job = new QFutureWatcher<Result>(this);
-        job->setObjectName(QStringLiteral("SagaModelImport"));
-        QObject::connect(job, &QFutureWatcher<Result>::finished, this,
-            [this, job, revision, expected, target, history, at, cursor]
+        // The document may change during the scan, the choice, or decompression.
+        const auto finish = [this, revision, expected, target, history, cursor]
         {
-            job->deleteLater();
             importingModel = false;
-            if (shuttingDown) return;
+            if (shuttingDown) return false;
             NotifyViewChanged();
             if (!CanImportModel() || observedScene != target || journal != history ||
                 workspace->RevisionFence() != revision || workspace->Generation() != expected)
             {
                 QToolTip::showText(cursor, tr("The scene changed. Import the model again."), this);
+                return false;
+            }
+            return true;
+        };
+        auto* job = new QFutureWatcher<ModelImportResult>(this);
+        job->setObjectName(QStringLiteral("SagaModelImport"));
+        QObject::connect(job, &QFutureWatcher<ModelImportResult>::finished, this,
+            [this, job, finish, file, position, point, target, at, cursor]
+        {
+            job->deleteLater();
+            if (!finish()) return;
+            auto result = job->future().takeResult();
+            if (result.choices)
+            {
+                QToolTip::hideText();
+                importingModel = true;
+                NotifyViewChanged();
+                auto* picker = new ModelPicker(*result.choices, this);
+                QObject::connect(picker, &QDialog::finished, this,
+                    [this, picker, finish, file, position, point, choices = result.choices](int status)
+                {
+                    if (!finish() || status != QDialog::Accepted || picker->SelectedIndex() < 0) return;
+                    ImportModel(file, position, point, choices, picker->SelectedIndex());
+                });
+                picker->open();
                 return;
             }
-            auto result = job->future().takeResult();
             if (!result.part)
             {
-                QToolTip::showText(cursor, tr("Model import failed. %1").arg(QString::fromStdString(result.problem)), this);
+                const auto problem = QString::fromStdString(result.problem);
+                if (IsModelArchive(file))
+                {
+                    QToolTip::hideText();
+                    auto* message = new QMessageBox(QMessageBox::Warning, tr("Model import failed"),
+                                                    problem, QMessageBox::Ok, this);
+                    message->setAttribute(Qt::WA_DeleteOnClose);
+                    message->setTextFormat(Qt::PlainText);
+                    message->open();
+                }
+                else QToolTip::showText(cursor, tr("Model import failed. %1").arg(problem), this);
                 return;
             }
             const auto placed = PlaceKitItem(*workspace, *journal, *result.part, std::nullopt, at);
@@ -670,12 +701,9 @@ public:
             if (runCommand) runCommand("saga.command.package.refresh");
         });
         // Never capture the scene, project, widgets or the drag event on the worker.
-        job->setFuture(QtConcurrent::run([path = QFileInfo(file).filesystemFilePath()]
+        job->setFuture(QtConcurrent::run([file, archive = std::move(archive), index]
         {
-            Result result;
-            try { result.part = ImportLocalModelPart(path, DecodeModelPng, result.problem); }
-            catch (const std::exception&) { result.problem = "Could not read this model."; }
-            return result;
+            return archive ? ReadArchivedModel(*archive, index) : PrepareModelImport(file);
         }));
     }
 

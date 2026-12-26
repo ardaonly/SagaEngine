@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditorQt/Panels/ModelArchive.h"
+#include "ModelArchiveFixtures.h"
 
 #include <gtest/gtest.h>
 #include <QFile>
@@ -33,10 +34,7 @@ TEST(ModelArchiveTests, CompressedZipAndRarUseTheSameSourceAsLooseFiles)
     const auto local = root.filePath("Renamed.obj");
     const QByteArray triangle("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
     Save(zip, Boat());
-    // RAR5, Models/Plane.obj with the same triangle after 80 comment lines.
-    Save(rar, QByteArray::fromBase64(
-        "UmFyIRoHAQDz4YLrCwEFBwAGAQGAgIAAESlgZCACArwABIAOIKT/JVOAAwAQTW9kZWxzL1BsYW5lLm9iasOgOSRF"
-        "QvhQM52ivA0C/FSqxcnIPCjfrwK0wx6G6G17kGU20EeRYy0EndBU5TJn8juA7x2v343qoqAiwB13VlEDBQQA"));
+    Save(rar, SagaEditor::TestArchives::Plane());
     for (const auto& file : {zip, rar})
     {
         const auto result = SagaEditor::PrepareModelImport(file);
@@ -71,7 +69,9 @@ TEST(ModelArchiveTests, BrokenUnsafeUnsupportedOrOversizedArchivesNeverProducePa
     const auto path = dir.filePath("Boat.zip");
     auto damaged = Boat();
     damaged[47] = static_cast<char>(damaged.at(47) ^ 4);
-    for (const auto& bytes : {Boat().left(48), damaged, QByteArray("broken"), QByteArray{},
+    auto duplicate = SagaEditor::TestArchives::TwoBoats();
+    duplicate.replace("B/Boat.OBJ", "a/Boat.OBJ");
+    for (const auto& bytes : {Boat().left(48), damaged, duplicate, QByteArray("broken"), QByteArray{},
                               Boat().replace("Models/", "../bad/"), Boat().replace("Models/", "/local/"),
                               Boat().replace("Boat.obj", "Boat.fbx"), Boat().replace("Boat.obj", "Boat.zip")})
     {
