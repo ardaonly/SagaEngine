@@ -180,7 +180,15 @@ internal static partial class ContentCompiler
         }
         var value = source.RootElement;
         RejectUnknown(value, path, ["schemaVersion", "assetId", "kind", "geometry", "material", "provenance"], diagnostics);
-        RequireSchemaOne(value, path, diagnostics);
+        if (value.ValueKind != JsonValueKind.Object) return;
+        var expectsModel = reference.Kind == "static-model";
+        if (!value.TryGetProperty("schemaVersion", out var schema) || schema.ValueKind != JsonValueKind.Number ||
+            !schema.TryGetInt32(out var version) || version < 1 || version > (expectsModel ? 2 : 1))
+        {
+            diagnostics.Add(Error("Content.Schema.VersionUnsupported", path,
+                expectsModel ? "Static model schemaVersion must be 1 or 2." : "schemaVersion must be 1."));
+            return;
+        }
         var assetId = String(value, "assetId", path, diagnostics);
         if (assetId != reference.Id)
         {
@@ -194,7 +202,7 @@ internal static partial class ContentCompiler
         }
         var kind = String(value, "kind", path, diagnostics);
         var model = kind == "static-model";
-        if ((!model && kind != "primitive") || model != (reference.Kind == "static-model"))
+        if ((!model && kind != "primitive") || model != expectsModel)
         {
             diagnostics.Add(Error("Asset.Source.KindUnsupported", path,
                 "Use a primitive or a matching static-model asset reference."));
@@ -205,9 +213,14 @@ internal static partial class ContentCompiler
             diagnostics.Add(Error("Asset.Source.GeometryMissing", path, "Asset geometry must be an object."));
             return;
         }
-        var shape = "";
-        IReadOnlyList<double> dimensions = [];
-        if (model)
+        JsonObject meshPayload;
+        if (version == 2)
+        {
+            var profileMesh = CompileProfile(geometry, path, diagnostics);
+            if (profileMesh is null) return;
+            meshPayload = profileMesh;
+        }
+        else if (model)
         {
             RejectUnknown(geometry, path + "#geometry", ["verticesF32", "indicesU32"], diagnostics);
             if (!ValidModelGeometry(geometry))
@@ -216,12 +229,18 @@ internal static partial class ContentCompiler
                     "Expected finite position/normal/UV vertices and complete indexed triangles."));
                 return;
             }
+            meshPayload = new JsonObject
+            {
+                ["primitive"] = "triangles",
+                ["verticesF32"] = geometry.GetProperty("verticesF32").GetString(),
+                ["indicesU32"] = geometry.GetProperty("indicesU32").GetString(),
+            };
         }
         else
         {
             RejectUnknown(geometry, path + "#geometry", ["shape", "dimensions"], diagnostics);
-            shape = String(geometry, "shape", path, diagnostics);
-            dimensions = NumberArray(geometry, "dimensions", path, diagnostics);
+            var shape = String(geometry, "shape", path, diagnostics);
+            var dimensions = NumberArray(geometry, "dimensions", path, diagnostics);
             if ((shape == "box" && dimensions.Count != 3) || (shape == "plane" && dimensions.Count != 2) ||
                 (shape is not ("box" or "plane")))
             {
@@ -232,7 +251,9 @@ internal static partial class ContentCompiler
             if (dimensions.Any(number => number <= 0))
             {
                 diagnostics.Add(Error("Asset.Source.DimensionInvalid", path, "Primitive dimensions must be positive."));
+                return;
             }
+            meshPayload = BuildMeshPayload(shape, dimensions);
         }
 
         if (!value.TryGetProperty("material", out var material) || material.ValueKind != JsonValueKind.Object)
@@ -286,14 +307,6 @@ internal static partial class ContentCompiler
         }
 
         var sourceHash = CanonicalJson.HashFile(path);
-        var meshPayload = model
-            ? new JsonObject
-            {
-                ["primitive"] = "triangles",
-                ["verticesF32"] = geometry.GetProperty("verticesF32").GetString(),
-                ["indicesU32"] = geometry.GetProperty("indicesU32").GetString(),
-            }
-            : BuildMeshPayload(shape, dimensions);
         var meshId = assetId + ".mesh";
         var mesh = Artifact(meshId, "renderer.mesh", sourceHash, meshPayload, new JsonObject
         {
