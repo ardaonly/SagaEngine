@@ -34,7 +34,8 @@ class RuntimeUiSession
 public:
     [[nodiscard]] static std::optional<RuntimePlayError> ValidateBindings(
         const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
-        const RuntimeStateStore::TypedWritePolicy& stateWrites);
+        const RuntimeStateStore::TypedWritePolicy& stateWrites,
+        std::vector<std::string>* warnings = nullptr);
     [[nodiscard]] static std::optional<RuntimePlayError> ResolveBinding(
         const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
         const SagaRuntime::Play::RuntimeInputMapArtifact& input,

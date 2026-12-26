@@ -20,6 +20,8 @@ struct RuntimeScriptContracts
     RuntimeScriptInputPort::ContextPolicy inputContexts;
     std::map<std::pair<std::string, std::string>, std::string> methods;
     std::map<std::string, SagaShared::Behavior::BehaviorModuleDescriptor> behaviorModules;
+    /// Problems the game starts with anyway, one line each for its log.
+    std::vector<std::string> warnings;
 
     [[nodiscard]] std::optional<RuntimePlayError> Read(
         const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
@@ -29,6 +31,7 @@ struct RuntimeScriptContracts
         SagaEngine::Scripting::BehaviorBackendCatalog& backendCatalog);
 
 private:
+    void Warn(std::string message);
     [[nodiscard]] std::optional<RuntimePlayError> ReadStatePolicy();
     [[nodiscard]] std::optional<RuntimePlayError> ReadInputPolicy(
         const SagaRuntime::Play::RuntimeInputMapArtifact& input);

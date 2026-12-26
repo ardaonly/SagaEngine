@@ -383,6 +383,8 @@ public:
     /// behaviors of copies made since the last update (OnCreate, OnStart),
     /// then updates the behaviors active at the start of this batch.
     [[nodiscard]] bool Update(double fixedDelta);
+    /// Writes what behaviors got wrong in an update that went on anyway.
+    void ReportScriptErrors(const SagaEngine::Scripting::ScriptHostOperationResult& result);
     [[nodiscard]] std::size_t InstanceCount() const;
     [[nodiscard]] std::optional<RuntimePlayError> Stop();
 
@@ -400,6 +402,8 @@ private:
 
     SagaEngine::Scripting::CSharpScriptHost host;
     SagaEngine::Scripting::ScriptLifecycleService lifecycle;
+    /// What behaviors got wrong, each said once in the log.
+    std::set<std::string> reportedErrors_;
     std::map<std::pair<std::string, std::string>, SagaEngine::Scripting::ScriptInstanceHandle> instances;
     std::vector<SagaEngine::Scripting::ScriptInstanceHandle> updateOrder;
     std::vector<SagaEngine::Scripting::ScriptInstanceHandle> activeUpdates_;

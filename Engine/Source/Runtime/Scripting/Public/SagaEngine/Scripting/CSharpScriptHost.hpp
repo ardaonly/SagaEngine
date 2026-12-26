@@ -34,6 +34,11 @@ struct CSharpScriptHostOptions
     ISagaScriptRuntimePort* runtimePort = nullptr; ///< Optional generic runtime requests.
     ISagaScriptNetPort* netPort = nullptr;       ///< Optional multiplayer session.
     ISagaScriptSoundPort* soundPort = nullptr;   ///< Optional sound engine; silent without one.
+    /// A running game sets this: a behavior that throws, or asks for
+    /// something it may not have, is reported in the result's diagnostics
+    /// and the other behaviors of the batch still update. Without it the
+    /// batch stops at the first such behavior and the update fails.
+    bool keepUpdatingAfterScriptErrors = false;
 };
 
 /// Explicit native request for one public instance int Method(int, int) call.

@@ -323,8 +323,23 @@ void RuntimeUiSession::Shutdown() noexcept
 
 std::optional<RuntimePlayError> RuntimeUiSession::ValidateBindings(
     const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
-    const RuntimeStateStore::TypedWritePolicy& stateWrites)
+    const RuntimeStateStore::TypedWritePolicy& stateWrites,
+    std::vector<std::string>* warnings)
 {
+    // A text, bar or screen that no behavior writes stays empty or hidden; a
+    // renamed key or a removed script is an everyday edit, so the game plays on.
+    const auto warn = [warnings](std::string line)
+    {
+        if (warnings && std::find(warnings->begin(), warnings->end(), line) == warnings->end())
+            warnings->push_back(std::move(line));
+    };
+    const auto writes = [&stateWrites](const std::string& behavior, const std::string& key,
+                                       const std::string& type)
+    {
+        const auto allowed = stateWrites.find(behavior);
+        return allowed != stateWrites.end() && allowed->second.contains(key) &&
+               allowed->second.at(key) == type;
+    };
     if (ui.schemaVersion == 1 && ui.prompts.size() != 1)
         return RuntimePlayError{"Runtime.UI.PromptBindingInvalid",
             "Exactly one verified runtime prompt is required.",
@@ -343,36 +358,19 @@ std::optional<RuntimePlayError> RuntimeUiSession::ValidateBindings(
     else
     {
         for (const auto& binding : ui.textBindings)
-        {
-            const auto allowed = stateWrites.find(binding.behaviorId);
-            if (allowed == stateWrites.end() ||
-                !allowed->second.contains(binding.stateKey) ||
-                allowed->second.at(binding.stateKey) != binding.valueType)
-                return RuntimePlayError{"Runtime.UI.StateContractMismatch",
-                    "Typed UI text state is absent from the behavior contract.",
-                    "UiBootstrapFailure"};
-        }
+            if (!writes(binding.behaviorId, binding.stateKey, binding.valueType))
+                warn("The interface shows \"" + binding.stateKey + "\" in \"" + binding.elementId +
+                     "\", but no behavior writes it as " + binding.valueType + ". That text stays empty.");
         for (const auto& binding : ui.progressBindings)
-        {
-            const auto allowed = stateWrites.find(binding.behaviorId);
-            if (allowed == stateWrites.end() ||
-                !allowed->second.contains(binding.stateKey) ||
-                allowed->second.at(binding.stateKey) != "Double")
-                return RuntimePlayError{"Runtime.UI.StateContractMismatch",
-                    "UI progress requires a Double state write.", "UiBootstrapFailure"};
-        }
+            if (!writes(binding.behaviorId, binding.stateKey, "Double"))
+                warn("The interface fills \"" + binding.elementId + "\" from \"" + binding.stateKey +
+                     "\", but no behavior writes it as a number. That bar stays empty.");
         for (const auto& document : ui.documents)
-        {
-            const auto allowed =
-                stateWrites.find(document.visibilityBehaviorId);
-            if (allowed == stateWrites.end() ||
-                !allowed->second.contains(document.visibilityStateKey) ||
-                allowed->second.at(document.visibilityStateKey) !=
-                    document.visibilityValueType)
-                return RuntimePlayError{"Runtime.UI.StateContractMismatch",
-                    "Typed UI visibility state is absent from the behavior contract.",
-                    "UiBootstrapFailure"};
-        }
+            if (!writes(document.visibilityBehaviorId, document.visibilityStateKey,
+                        document.visibilityValueType))
+                warn("The screen \"" + document.documentId + "\" shows when \"" +
+                     document.visibilityStateKey + "\" has a value, but no behavior writes it as " +
+                     document.visibilityValueType + ". That screen stays hidden.");
     }
     return std::nullopt;
 }

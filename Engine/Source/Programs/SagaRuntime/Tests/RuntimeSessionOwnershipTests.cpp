@@ -799,7 +799,30 @@ TEST(RuntimeScriptSessionTests, NativeGenerationReachesManifestVerificationWitho
     EXPECT_EQ(scripts.InstanceCount(), 0U);
 }
 
-TEST(RuntimeScriptSessionTests, RejectsUndeclaredInputBeforeStartingHost)
+TEST(RuntimeScriptSessionTests, AnActionTheControlsLackReadsAsNothingAndTheGameStarts)
+{
+    using namespace SagaRuntimeApp;
+    ScopedFiles files;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    RuntimePlayArtifacts artifacts;
+    WriteScriptInputLaunch(files, envelope, artifacts,
+        R"({"schemaVersion":3,"behaviors":[{"behaviorId":"game","declaringType":"MyGame.PlayerControls",)"
+        R"("stateAccesses":[],"inputAccesses":[{"key":"Missing","operation":"Pressed","valueType":"Bool"},)"
+        R"({"key":"Move","operation":"GetVector","valueType":"Vector2"}]}]})");
+    RuntimeScriptContracts contracts;
+    ASSERT_FALSE(contracts.Read(envelope, artifacts)) << "a project without those controls still plays";
+    ASSERT_EQ(contracts.warnings.size(), 2U);
+    EXPECT_NE(contracts.warnings.front().find("PlayerControls reads the input action \"Missing\""),
+        std::string::npos) << contracts.warnings.front();
+    RuntimeScriptInputPort port(std::move(contracts.inputReads));
+    ASSERT_TRUE(port.Configure(artifacts.input));
+    SagaEngine::Scripting::ScriptStateContext caller{};
+    caller.behaviorId = "game";
+    EXPECT_FALSE(port.Query(caller, "Missing", SagaEngine::Scripting::ScriptLogicalInputState::Pressed).value);
+    EXPECT_FALSE(port.GetVector(caller, "Move").succeeded) << "nothing was granted, so it reads as zero";
+}
+
+TEST(RuntimeScriptSessionTests, AMalformedInputPolicyStillStopsTheGame)
 {
     using namespace SagaRuntimeApp;
     ScopedFiles files;
@@ -807,7 +830,7 @@ TEST(RuntimeScriptSessionTests, RejectsUndeclaredInputBeforeStartingHost)
     RuntimePlayArtifacts artifacts;
     WriteScriptInputLaunch(files, envelope, artifacts,
         R"({"schemaVersion":3,"behaviors":[{"behaviorId":"game","stateAccesses":[],)"
-        R"("inputAccesses":[{"key":"Missing","operation":"Pressed","valueType":"Bool"}]}]})");
+        R"("inputAccesses":[{"key":"Jump","operation":"Teleport","valueType":"Bool"}]}]})");
     RuntimeScriptContracts contracts;
     const auto error = contracts.Read(envelope, artifacts);
     ASSERT_TRUE(error);
@@ -880,7 +903,12 @@ TEST(RuntimeScriptSessionTests, TypedSamplesSurviveTicksWithoutBecomingButtonPre
     artifacts.input.actions.push_back({"Throttle", "Throttle", "Gameplay",
         {{"Gamepad", "RightTrigger", "RightTrigger", "Gamepad RightTrigger", "", 0.f}}, "", true, "Axis1D"});
     RuntimeScriptContracts mismatch;
-    ASSERT_TRUE(mismatch.Read(envelope, artifacts));
+    ASSERT_FALSE(mismatch.Read(envelope, artifacts));
+    ASSERT_EQ(mismatch.warnings.size(), 1U);
+    EXPECT_NE(mismatch.warnings.front().find("as Axis2D, but the controls file makes it Axis1D"),
+        std::string::npos) << mismatch.warnings.front();
+    EXPECT_FALSE(mismatch.inputReads["game"].contains("Move"));
+    EXPECT_TRUE(mismatch.inputReads["game"].contains("Throttle"));
     artifacts.input.actions.front().valueType = "Axis2D";
     RuntimeScriptContracts contracts;
     ASSERT_FALSE(contracts.Read(envelope, artifacts));
@@ -919,9 +947,9 @@ TEST(RuntimeScriptSessionTests, ContextPolicyIsScopedToBehaviorNameAndOperation)
         R"("inputAccesses":[{"key":"Menu","operation":"PushContext","valueType":"Bool"},)"
         R"({"key":"Menu","operation":"IsContextActive","valueType":"Bool"}]}]})");
     RuntimeScriptContracts missing;
-    const auto error = missing.Read(envelope, artifacts);
-    ASSERT_TRUE(error);
-    EXPECT_EQ(error->code, "Runtime.Script.InputContractInvalid");
+    ASSERT_FALSE(missing.Read(envelope, artifacts));
+    EXPECT_EQ(missing.warnings.size(), 1U) << "the missing context is named once";
+    EXPECT_TRUE(missing.inputContexts["game"].empty());
 
     artifacts.input.contexts.push_back({"Menu", 100, false, true});
     artifacts.input.contexts.push_back({"Other", 90, false, false});

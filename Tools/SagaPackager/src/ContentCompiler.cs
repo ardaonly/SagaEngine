@@ -552,14 +552,22 @@ internal static partial class ContentCompiler
                         if (!entityBehaviorModules.Add(behaviorModuleId))
                             diagnostics.Add(Error("Scene.BehaviorAttachment.DuplicateModule", entityId + "#" + behaviorModuleId,
                                 "An entity may hold each behavior module only once."));
+                        var requiredCapabilities = StringArray(component, "requiredCapabilities", entityId, diagnostics);
                         if (!semantic.TryGetValue(behaviorModuleId, out var behavior) ||
                             behavior.BehaviorModuleId.Length == 0)
                             diagnostics.Add(Error("Scene.Script.SemanticEvidenceMismatch", behaviorModuleId,
                                 "Behavior module must match canonical verified SagaScript semantic evidence."));
-                        var requiredCapabilities = StringArray(component, "requiredCapabilities", entityId, diagnostics);
-                        if (behavior is not null && requiredCapabilities.Any(item => !behavior.Capabilities.Contains(item)))
-                            diagnostics.Add(Error("Scene.Script.CapabilityMissing", behaviorModuleId,
-                                "Required capability is absent from the verified SagaScript manifest."));
+                        // The script decides what it needs. A capability the scene still
+                        // lists after the script stopped using it is dropped, not an error.
+                        List<string> staleCapabilities = behavior is null ? []
+                            : requiredCapabilities.Where(item => !behavior.Capabilities.Contains(item)).ToList();
+                        if (staleCapabilities.Count != 0)
+                        {
+                            diagnostics.Add(Warning("Scene.Script.CapabilityUnused", behaviorModuleId,
+                                $"'{name}' lists {string.Join(", ", staleCapabilities)} for '{behaviorModuleId}', " +
+                                "which its script no longer uses. They were left out."));
+                            requiredCapabilities = requiredCapabilities.Except(staleCapabilities).ToList();
+                        }
                         if (!component.TryGetProperty("instanceConfiguration", out var configuration) || configuration.ValueKind != JsonValueKind.Object)
                             diagnostics.Add(Error("Scene.Script.ConfigurationInvalid", behaviorModuleId,
                                 "instanceConfiguration must be an object."));
@@ -1442,6 +1450,14 @@ internal static partial class ContentCompiler
         .ThenBy(item => item.Code, StringComparer.Ordinal)
         .ThenBy(item => item.Path, StringComparer.Ordinal)
         .ThenBy(item => item.Message, StringComparer.Ordinal).ToList();
+
+    private static SagaProjectKit.Core.ProjectDiagnostic Warning(string code, string path, string message) => new()
+    {
+        Severity = "Warning",
+        Code = code,
+        Path = path.Replace('\\', '/'),
+        Message = message,
+    };
 
     private static SagaProjectKit.Core.ProjectDiagnostic Error(string code, string path, string message) => new()
     {

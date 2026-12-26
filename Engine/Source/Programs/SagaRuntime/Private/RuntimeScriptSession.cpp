@@ -587,9 +587,25 @@ bool RuntimeNamedActionTarget::InvokeNamedAction(std::string_view behaviorModule
 {
     const auto instance = instances_.find({std::string(entityId), std::string(behaviorModuleId)});
     const auto method = methods_.find({std::string(behaviorModuleId), std::string(namedActionId)});
-    if (instance == instances_.end() || method == methods_.end()) return false;
-    return host_.InvokeNamedAction(
-        {instance->second, method->second, std::string(namedActionId)}).Succeeded();
+    if (method == methods_.end()) return false;
+    // The object was removed during play, so its key or trigger has no one to call.
+    if (instance == instances_.end()) return true;
+    const auto invoked = host_.InvokeNamedAction(
+        {instance->second, method->second, std::string(namedActionId)});
+    if (invoked.Succeeded()) return true;
+    // The method itself went wrong: say so and keep playing.
+    std::string line = std::string(behaviorModuleId) + " " + std::string(namedActionId) + " failed.";
+    if (!invoked.diagnostics.empty())
+    {
+        const auto& diagnostic = invoked.diagnostics.front();
+        line += " " + diagnostic.diagnostic.message;
+        if (const auto error = diagnostic.metadata.find("bridgeError");
+            error != diagnostic.metadata.end() && !error->second.empty())
+            line += " (" + error->second + ")";
+    }
+    std::fprintf(stdout, "[script error] %s\n", line.c_str());
+    std::fflush(stdout);
+    return true;
 }
 
 namespace
@@ -614,6 +630,9 @@ Scripting::CSharpScriptHostOptions MakeHostOptions(
     hostOptions.runtimePort = &controlPort;
     hostOptions.netPort = netPort;
     hostOptions.soundPort = soundPort;
+    // A behavior that throws or misuses an object is reported, and the game
+    // goes on, so one mistake doesn't end a whole play session.
+    hostOptions.keepUpdatingAfterScriptErrors = true;
     // What behaviors say (Log.Info and the Say block) goes to standard output,
     // which Play keeps as SagaRuntime.log. A game that says something every
     // frame is cut off after a while so the log stays readable.
@@ -833,11 +852,17 @@ std::optional<RuntimePlayError> RuntimeScriptSession::StartBehavior(const std::s
                 "Script behavior instance could not be created.", created),
             "ScriptLifecycleFailure"};
     const auto started = lifecycle.StartInstance(created.instance);
+    // A behavior whose OnStart throws is reported and still updates, as a
+    // mistake in OnUpdate is: the rest of the game should not pay for it.
     if (!started.Succeeded())
-        return RuntimePlayError{"Runtime.Script.InstanceStartFailed",
-            DescribeHostFailure(
-                "Script behavior instance failed to start.", started),
-            "ScriptLifecycleFailure"};
+    {
+        const auto line = DescribeHostFailure(behavior.behaviorModuleId + " OnStart failed.", started);
+        if (reportedErrors_.insert(line).second)
+        {
+            std::fprintf(stdout, "[script error] %s\n", line.c_str());
+            std::fflush(stdout);
+        }
+    }
     instances.emplace(key, created.instance);
     instanceEntity_.emplace(created.instance.value, index);
     if (playing_) updateOrder.push_back(created.instance);
@@ -885,9 +910,41 @@ bool RuntimeScriptSession::Update(double fixedDelta)
         for (const auto instance : updateOrder)
             if (world_->IsActive(instanceEntity_.at(instance.value)))
                 activeUpdates_.push_back(instance);
-        return lifecycle.UpdateInstances(activeUpdates_, fixedDelta).Succeeded();
+        const auto updated = lifecycle.UpdateInstances(activeUpdates_, fixedDelta);
+        ReportScriptErrors(updated);
+        return updated.Succeeded();
     }
-    return lifecycle.UpdateInstances(updateOrder, fixedDelta).Succeeded();
+    const auto updated = lifecycle.UpdateInstances(updateOrder, fixedDelta);
+    ReportScriptErrors(updated);
+    return updated.Succeeded();
+}
+
+void RuntimeScriptSession::ReportScriptErrors(const Scripting::ScriptHostOperationResult& result)
+{
+    // A failed update ends the game and is reported by whoever ends it.
+    if (!result.Succeeded()) return;
+    for (const auto& diagnostic : result.diagnostics)
+    {
+        const auto meta = [&](const char* key)
+        {
+            const auto found = diagnostic.metadata.find(key);
+            return found == diagnostic.metadata.end() ? std::string{} : found->second;
+        };
+        auto who = meta("classId");
+        if (who.empty()) who = diagnostic.scriptId;
+        who = who.substr(who.find_last_of('.') == std::string::npos ? 0 : who.find_last_of('.') + 1);
+        auto line = who + " " + (meta("lifecycleMethod").empty() ? "OnUpdate" : meta("lifecycleMethod")) +
+            ": " + diagnostic.diagnostic.message;
+        if (const auto error = meta("bridgeError"); !error.empty()) line += " (" + error + ")";
+        if (const auto operation = meta("operation"); !operation.empty()) line += " [" + operation + "]";
+        if (const auto capability = meta("capability"); !capability.empty()) line += " [needs " + capability + "]";
+        // Each mistake is said once; a behavior that repeats it every frame
+        // would otherwise bury the rest of the log.
+        constexpr std::size_t MaximumKinds = 200;
+        if (reportedErrors_.size() >= MaximumKinds || !reportedErrors_.insert(line).second) continue;
+        std::fprintf(stdout, "[script error] %s\n", line.c_str());
+        std::fflush(stdout);
+    }
 }
 
 std::size_t RuntimeScriptSession::InstanceCount() const

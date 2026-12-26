@@ -167,6 +167,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     if (verifying) return VerifyInput(artifacts.input, inputOptions);
     RuntimeScriptContracts contracts;
     if (auto error = contracts.Read(envelope, artifacts)) return fail(*error);
+    for (const auto& warning : contracts.warnings) std::fprintf(stdout, "[input] %s\n", warning.c_str());
 
     // Offline, the player template is the one player's character at once.
     const bool singlePlayer = netOptions.role == RuntimeNetRole::Offline;
@@ -311,8 +312,9 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                 if (auto error = RuntimeUiSession::ResolveBinding(
                         *artifacts.ui, artifacts.input, *world, stateStore, binding))
                 {
-                    if (artifacts.scenes.size() < 2) return fail(*error);
-                    // The interface belongs to objects of another scene.
+                    // The interface belongs to objects this scene lacks, often
+                    // because they were removed or belong to another scene. The
+                    // game plays on without it rather than not starting at all.
                     artifacts.ui.reset();
                     binding = {};
                     std::printf("[scene] %s plays without the project's interface: %s\n",

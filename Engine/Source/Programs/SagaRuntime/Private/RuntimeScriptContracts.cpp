@@ -6,6 +6,9 @@
 #include "RuntimeLaunchSession.h"
 #include "RuntimeUiSession.h"
 
+#include <algorithm>
+#include <cstdio>
+
 namespace SagaRuntimeApp
 {
 using Json = nlohmann::json;
@@ -102,6 +105,23 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::ReadStatePolicy()
     return std::nullopt;
 }
 
+namespace
+{
+/// The behavior's class name for a person, its id when it has none.
+std::string BehaviorName(const Json& behavior)
+{
+    const auto type = behavior.value("declaringType", std::string{});
+    if (!type.empty()) return type.substr(type.find_last_of('.') + 1);
+    return behavior.value("behaviorId", std::string{"A behavior"});
+}
+} // namespace
+
+void RuntimeScriptContracts::Warn(std::string message)
+{
+    if (std::find(warnings.begin(), warnings.end(), message) == warnings.end())
+        warnings.push_back(std::move(message));
+}
+
 std::optional<RuntimePlayError> RuntimeScriptContracts::ReadInputPolicy(
     const Play::RuntimeInputMapArtifact& input)
 {
@@ -131,25 +151,52 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::ReadInputPolicy(
                 if (operation == "PushContext" || operation == "PopContext" ||
                     operation == "IsContextActive")
                 {
-                    if (access.size() != 3 || access.value("valueType", std::string{}) != "Bool" ||
-                        !authoredContexts.contains(actionId))
+                    if (access.size() != 3 || access.value("valueType", std::string{}) != "Bool")
                         return RuntimePlayError{"Runtime.Script.InputContractInvalid",
-                            "Input context is absent from the verified map.", "ScriptLoadFailure"};
+                            "Behavior input-context policy is malformed.", "ScriptLoadFailure"};
+                    // A context the controls file lacks is granted nothing: the
+                    // behavior's push and pop do nothing, and the game still starts.
+                    if (!authoredContexts.contains(actionId))
+                    {
+                        Warn(BehaviorName(behavior) + " uses the input context \"" + actionId +
+                             "\", which the project's controls file does not have. It does nothing.");
+                        continue;
+                    }
                     using Operation = RuntimeScriptInputPort::Operation;
                     inputContexts[behaviorId][actionId].insert(operation == "PushContext"
                         ? Operation::Push : operation == "PopContext" ? Operation::Pop : Operation::IsActive);
                     continue;
                 }
-                const auto found = authoredInputActions.find(actionId);
                 const auto valueType = access.value("valueType", std::string{});
-                const bool valid = found != authoredInputActions.end() &&
-                    ((operation == "GetVector" && valueType == "Vector2" && found->second == "Axis2D") ||
-                     (operation == "GetValue" && valueType == "Double" && found->second != "Axis2D") ||
-                     ((operation == "Pressed" || operation == "Held" || operation == "Released") &&
-                       valueType == "Bool" && found->second == "Button"));
-                if (!access.is_object() || access.size() != 3 || actionId.empty() || !valid)
+                const bool vector = operation == "GetVector" && valueType == "Vector2";
+                const bool value = operation == "GetValue" && valueType == "Double";
+                const bool button = (operation == "Pressed" || operation == "Held" ||
+                                     operation == "Released") && valueType == "Bool";
+                if (!access.is_object() || access.size() != 3 || actionId.empty() ||
+                    !(vector || value || button))
                     return RuntimePlayError{"Runtime.Script.InputContractInvalid",
-                        "Input action or value type disagrees with the compiled input map.", "ScriptLoadFailure"};
+                        "Behavior logical-input policy contains an unsupported entry.", "ScriptLoadFailure"};
+                // A read the controls file can't answer is granted nothing, so it
+                // reads as not pressed and zero. A missing or renamed action is an
+                // everyday edit, not a reason to stop the whole game.
+                const auto found = authoredInputActions.find(actionId);
+                if (found == authoredInputActions.end())
+                {
+                    Warn(BehaviorName(behavior) + " reads the input action \"" + actionId +
+                         "\", which the project's controls file does not have. It reads as " +
+                         (vector || value ? "zero." : "not pressed."));
+                    continue;
+                }
+                const bool fits = vector ? found->second == "Axis2D"
+                    : value ? found->second != "Axis2D" : found->second == "Button";
+                if (!fits)
+                {
+                    const char* wanted = vector ? "Axis2D" : value ? "Button or Axis1D" : "Button";
+                    Warn(BehaviorName(behavior) + " reads the input action \"" + actionId + "\" as " +
+                         wanted + ", but the controls file makes it " + found->second + ". It reads as " +
+                         (vector || value ? "zero." : "not pressed."));
+                    continue;
+                }
                 actions.insert(actionId);
             }
         }
@@ -326,8 +373,12 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::Validate(
     // Scenes the game can switch to are checked now, not in the middle of it.
     for (const auto& scene : artifacts.scenes)
         if (auto error = validateEntities(scene.artifact.entities)) return error;
-    if (artifacts.ui) return RuntimeUiSession::ValidateBindings(*artifacts.ui, stateWrites);
-    return std::nullopt;
+    if (!artifacts.ui) return std::nullopt;
+    std::vector<std::string> interfaceWarnings;
+    auto error = RuntimeUiSession::ValidateBindings(*artifacts.ui, stateWrites, &interfaceWarnings);
+    for (const auto& line : interfaceWarnings) std::fprintf(stdout, "[ui] %s\n", line.c_str());
+    if (!interfaceWarnings.empty()) std::fflush(stdout);
+    return error;
 }
 
 } // namespace SagaRuntimeApp

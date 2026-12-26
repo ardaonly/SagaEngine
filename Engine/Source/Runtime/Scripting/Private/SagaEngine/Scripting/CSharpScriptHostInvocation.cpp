@@ -151,6 +151,23 @@ namespace SagaEngine::Scripting
         result.diagnostics.push_back(std::move(pending));
     }
     failed.pendingDiagnostics.clear();
+    if (!options.keepUpdatingAfterScriptErrors)
+        return result;
+    // One behavior's mistake stays its own: the rest of the batch updates,
+    // and the caller reports what went wrong without ending the game.
+    for (auto& diagnostic : result.diagnostics)
+    {
+        diagnostic.metadata.try_emplace("classId", failed.classId);
+        diagnostic.metadata.try_emplace("lifecycleMethod", std::string(ToString(ScriptLifecycleMethod::OnUpdate)));
+    }
+    const auto next = static_cast<std::size_t>(failedIndex) + 1;
+    if (next < handles.size())
+    {
+        auto rest = UpdateInstances(handles.subspan(next), deltaTimeSeconds);
+        for (auto& diagnostic : rest.diagnostics)
+            result.diagnostics.push_back(std::move(diagnostic));
+    }
+    result.succeeded = true;
     return result;
 }
 
