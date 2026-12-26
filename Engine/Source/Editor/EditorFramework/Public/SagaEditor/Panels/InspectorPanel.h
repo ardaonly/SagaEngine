@@ -105,6 +105,9 @@ public:
     /// from the object's ("Player Script", then "Player Script 2"...), so
     /// each script of an object is a new C# file. Empty on success.
     std::string AddNewScript();
+    /// Takes a script off the selected object in one undo step. The C#
+    /// file stays in the project. Empty on success, otherwise why it could not.
+    std::string RemoveScriptFromSelected(const CSharpSourceDocument& script);
     /// Told the scripts the selected object runs, in its order, whenever
     /// the selection or the object changes; empty when nothing is selected.
     void SetObjectScriptsHandler(std::function<void(std::vector<CSharpSourceDocument*>)> handler);

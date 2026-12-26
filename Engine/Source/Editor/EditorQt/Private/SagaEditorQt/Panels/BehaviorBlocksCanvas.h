@@ -133,8 +133,10 @@ public:
     void SetNewScriptHandler(std::function<std::string()> handler);
     /// The scripts of the selected object, shown above the blocks: picking
     /// one opens it. The open one is marked; with none, nothing is shown.
+    /// With `remove`, each has a bin that takes it off the object; it
+    /// returns why it could not, or empty.
     void SetObjectScripts(std::vector<std::string> names, int current,
-        std::function<void(std::size_t)> open);
+        std::function<void(std::size_t)> open, std::function<std::string(std::size_t)> remove = {});
     /// Whether a chosen measure in the side list opens its value panel.
     void SetValuePanelEnabled(bool enabled);
     /// A 2D scene: the angle dial is drawn as on the screen, not from above.
@@ -224,6 +226,7 @@ private:
     std::vector<std::string> objectScripts_;
     int currentObjectScript_ = -1;
     std::function<void(std::size_t)> openObjectScript_;
+    std::function<std::string(std::size_t)> removeObjectScript_;
     void BuildObjectScripts();
     QWidget* paletteColumn_ = nullptr;
     QWidget* categoryList_ = nullptr;

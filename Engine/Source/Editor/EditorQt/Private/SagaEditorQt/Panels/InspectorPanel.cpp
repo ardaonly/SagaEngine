@@ -1712,6 +1712,28 @@ struct InspectorPanel::Impl
     /// A new script for the selected object, named after it: the first of
     /// "Player Script", "Player Script 2", ... whose file is not in the
     /// project yet, so it is always a new C# file.
+    std::string RemoveScript(const CSharpSourceDocument& script)
+    {
+        if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty())
+            return "Select an object in an open scene first.";
+        const auto* entity = workspace->ActiveScene()->FindEntity(selectedEntityId);
+        if (!entity) return "Select an object in an open scene first.";
+        std::vector<std::string> attachments;
+        for (const auto& component : entity->components)
+            if (component.type == "BehaviorAttachment" &&
+                FindBehaviorScript(ParseComponent(component).value(QStringLiteral("behaviorModuleId"))
+                                       .toString().toStdString()) == &script)
+                attachments.push_back(AttachmentOf(component));
+        if (attachments.empty()) return "This object does not run that script.";
+        // One undo step takes the script off the object; its C# file stays in
+        // the project, so it can be added to this or another object again.
+        SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
+        for (const auto& attachment : attachments)
+            if (!transaction.RemoveComponent(selectedEntityId, "BehaviorAttachment", attachment))
+                return "The script could not be taken off this object.";
+        return {};
+    }
+
     std::string AddNewScript()
     {
         if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty())
@@ -2129,6 +2151,11 @@ void InspectorPanel::SetShowRangeHandler(std::function<void(const std::string&, 
 std::string InspectorPanel::AddBehavior(std::string_view typedName)
 {
     return m_impl->AddBehavior(typedName);
+}
+
+std::string InspectorPanel::RemoveScriptFromSelected(const CSharpSourceDocument& script)
+{
+    return m_impl->RemoveScript(script);
 }
 
 std::string InspectorPanel::AddNewScript()

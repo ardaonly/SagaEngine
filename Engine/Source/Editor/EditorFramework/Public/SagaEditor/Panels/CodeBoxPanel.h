@@ -91,7 +91,10 @@ public:
     /// The scripts the selected object runs, listed above its blocks so
     /// a click opens another one. Empty hides the list.
     void SetObjectScripts(std::vector<CSharpSourceDocument*> scripts);
-    /// Whether a chosen turn, distance or time in Quick's blocks opens its panel.
+    /// What the bin beside a listed script does: takes it off the selected
+    /// object. Returns why it could not, or empty. No handler, no bin.
+    void SetOnRemoveScript(std::function<std::string(CSharpSourceDocument&)> remove);
+    /// Whether a chosen turn, distance or time in the blocks opens its panel.
     void SetBlockValuePanel(bool shown);
     /// The open scene is 2D: a turn is drawn as on the screen, not from above.
     void SetSceneTwoDimensional(bool twoDimensional);

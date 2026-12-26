@@ -1380,3 +1380,23 @@ TEST(BehaviorBlocksCanvasTests, BlocksWithNoEventWaitOnTheCanvasAndABlockLetGoTh
     EXPECT_EQ(applied.back().blockId, "Door/OnUpdate/0");
     EXPECT_EQ(applied.back().parentId, "Door/@loose/+") << "an event's block let go there leaves its event";
 }
+
+TEST(BehaviorBlocksCanvasTests, ABinBesideAListedScriptTakesItOffTheObject)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    std::vector<std::size_t> removed;
+    canvas.SetObjectScripts({"Door", "DoorSound"}, 0, [](std::size_t) {},
+        [&removed](std::size_t index) { removed.push_back(index); return std::string{}; });
+    auto* bin = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.object-script.1.remove"));
+    ASSERT_NE(bin, nullptr) << "each listed script has a bin";
+    bin->click();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(removed.size(), 1u);
+    EXPECT_EQ(removed.front(), 1u);
+
+    canvas.SetObjectScripts({"Door", "DoorSound"}, 0, [](std::size_t) {});
+    EXPECT_EQ(Find<QToolButton>(canvas, QStringLiteral("saga.blocks.object-script.1.remove")), nullptr)
+        << "with nothing to take a script off, there is no bin";
+}

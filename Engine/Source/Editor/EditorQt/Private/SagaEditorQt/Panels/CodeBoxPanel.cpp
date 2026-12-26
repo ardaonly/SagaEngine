@@ -459,6 +459,7 @@ struct CodeBoxPanel::Impl
     CSharpSourceDocument* document = nullptr;
     /// The selected object's scripts, listed above its blocks.
     std::vector<CSharpSourceDocument*> objectScripts;
+    std::function<std::string(CSharpSourceDocument&)> removeScript;
 
     void ShowObjectScripts()
     {
@@ -490,6 +491,10 @@ struct CodeBoxPanel::Impl
                     ShowObjectScripts();
                     return;
                 }
+        }, !removeScript ? std::function<std::string(std::size_t)>{} : [this](std::size_t index) -> std::string
+        {
+            if (index >= objectScripts.size() || !removeScript) return {};
+            return removeScript(*objectScripts[index]);
         });
     }
     CSharpSourceDocument::ChangeSubscription documentSubscription =
@@ -1967,6 +1972,12 @@ void CodeBoxPanel::SetOnNewScript(std::function<std::string()> newScript)
 {
     impl_->blockCanvas->SetNewScriptHandler(std::move(newScript));
 }
+void CodeBoxPanel::SetOnRemoveScript(std::function<std::string(CSharpSourceDocument&)> remove)
+{
+    impl_->removeScript = std::move(remove);
+    impl_->ShowObjectScripts();
+}
+
 void CodeBoxPanel::SetObjectScripts(std::vector<CSharpSourceDocument*> scripts)
 {
     impl_->objectScripts = std::move(scripts);

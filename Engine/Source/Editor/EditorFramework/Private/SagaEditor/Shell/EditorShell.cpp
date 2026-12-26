@@ -822,6 +822,9 @@ void EditorShell::RegisterDefaultPanels()
         });
     // The blocks' "+ New script" gives the selected object another C# file.
     codeBoxPanel->SetOnNewScript([inspectorPanel] { return inspectorPanel->AddNewScript(); });
+    // The bin beside a listed script takes it off the selected object.
+    codeBoxPanel->SetOnRemoveScript([inspectorPanel](CSharpSourceDocument& script)
+    { return inspectorPanel->RemoveScriptFromSelected(script); });
     // The selected object's scripts are listed above its blocks.
     inspectorPanel->SetObjectScriptsHandler([this, codeBoxPanel](std::vector<CSharpSourceDocument*> scripts)
     {

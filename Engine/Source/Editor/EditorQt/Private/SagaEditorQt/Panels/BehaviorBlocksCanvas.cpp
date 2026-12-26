@@ -3215,9 +3215,11 @@ void BehaviorBlocksCanvas::SetCodePlacement(BlockCodePlacement placement)
 }
 
 void BehaviorBlocksCanvas::SetObjectScripts(std::vector<std::string> names, int current,
-    std::function<void(std::size_t)> open)
+    std::function<void(std::size_t)> open, std::function<std::string(std::size_t)> remove)
 {
-    if (names == objectScripts_ && current == currentObjectScript_)
+    const bool binsChange = static_cast<bool>(remove) != static_cast<bool>(removeObjectScript_);
+    removeObjectScript_ = std::move(remove);
+    if (names == objectScripts_ && current == currentObjectScript_ && !binsChange)
     {
         openObjectScript_ = std::move(open);
         return;
@@ -3260,6 +3262,27 @@ void BehaviorBlocksCanvas::BuildObjectScripts()
             QTimer::singleShot(0, this, [this, index] { if (openObjectScript_) openObjectScript_(index); });
         });
         layout->addWidget(chip);
+        if (!removeObjectScript_) continue;
+        // The bin takes the script off this object, in one undo step; its C# file stays.
+        auto* bin = new QToolButton(row);
+        bin->setObjectName(QString::fromStdString("saga.blocks.object-script." + std::to_string(index) + ".remove"));
+        bin->setIcon(MakeEditorIcon(EditorIcon::Delete, EditorIconSurface::Theme, EditorIconColor::Mono, 14));
+        bin->setText(QStringLiteral("\u00D7"));
+        bin->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        bin->setAutoRaise(true);
+        bin->setAccessibleName(QStringLiteral("Take %1 off this object").arg(ReadableName(objectScripts_[index])));
+        bin->setToolTip(QStringLiteral("Take this script off the object. Its C# file stays in Scripts, and Undo brings it back."));
+        QObject::connect(bin, &QToolButton::clicked, this, [this, index]
+        {
+            QTimer::singleShot(0, this, [this, index]
+            {
+                if (!removeObjectScript_) return;
+                if (const auto failure = removeObjectScript_(index); !failure.empty())
+                    SetStatus(QString::fromStdString(failure));
+            });
+        });
+        layout->addWidget(bin);
+        layout->addSpacing(4);
     }
     layout->addStretch(1);
     eventsLayout_->addWidget(row);
