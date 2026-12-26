@@ -117,6 +117,11 @@ struct SagaModelImage
 };
 using SagaModelDecoder = std::optional<SagaModelImage> (*)(const std::vector<std::uint8_t>&);
 
+/// Prepare one local static GLB without changing the project or the source file.
+/// The host can do this off-thread, then place the part in a 3D scene with PlaceKitItem.
+[[nodiscard]] std::optional<KitItem> ImportGlbPart(const std::filesystem::path& file, SagaModelDecoder decodePng,
+                                                  std::string& problem);
+
 /// Register the source once and add an undoable instance to a 3D scene.
 /// Undo removes the instance, keeping the source for other scenes and redo.
 /// With `at`, the model stands there, turned; otherwise at the origin.

@@ -31,6 +31,7 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/SceneToolbar.cpp
         Private/SagaEditorQt/Panels/InspectorPanel.cpp
         Private/SagaEditorQt/Panels/KitPanel.cpp
+        Private/SagaEditorQt/Panels/ModelPng.h
         Private/SagaEditorQt/Panels/DrawingDialog.cpp
         Private/SagaEditorQt/Panels/DrawingDialog.h
         Private/SagaEditorQt/Panels/DrawingPreview.cpp
@@ -72,6 +73,7 @@ saga_register_module_tests(EditorQt
     SOURCES
         Tests/BehaviorBlocksCanvasTests.cpp
         Tests/DrawingDialogTests.cpp
+        Tests/GlbDropTests.cpp
         Tests/EditorIconsTests.cpp
         Tests/EditorProjectInspectionTests.cpp
         Tests/PackageBrowserTests.cpp

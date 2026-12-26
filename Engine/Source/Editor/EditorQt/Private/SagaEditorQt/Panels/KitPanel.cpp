@@ -9,6 +9,7 @@
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Kit/PartPicture.h"
 #include "SagaEditor/Kit/SagaAssets.h"
+#include "ModelPng.h"
 #include "SagaEditor/Kit/Toolbox.h"
 #include "SagaEditor/Kit/KitUses.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
@@ -27,7 +28,6 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QButtonGroup>
-#include <QBuffer>
 #include <QByteArray>
 #include <QComboBox>
 #include <QDialog>
@@ -36,7 +36,6 @@
 #include <QFormLayout>
 #include <QImage>
 #include <QPainter>
-#include <QImageReader>
 #include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -111,30 +110,6 @@ QIcon TileCard(const TilemapTile& tile)
 }
 
 constexpr int kKeyRole = Qt::UserRole + 1;
-
-std::optional<SagaModelImage> DecodeModelPng(const std::vector<std::uint8_t>& png)
-{
-    QByteArray data = QByteArray::fromRawData(reinterpret_cast<const char*>(png.data()),
-                                              static_cast<qsizetype>(png.size()));
-    QBuffer buffer(&data);
-    if (!buffer.open(QIODevice::ReadOnly)) return std::nullopt;
-    QImageReader reader(&buffer, "png");
-    reader.setAutoDetectImageFormat(false);
-    const auto size = reader.size();
-    if (size.isEmpty() || size.width() > 2048 || size.height() > 2048) return std::nullopt;
-    const auto image = reader.read().convertToFormat(QImage::Format_RGBA8888);
-    if (image.isNull() || image.size() != size) return std::nullopt;
-    SagaModelImage result;
-    result.width = static_cast<std::uint32_t>(image.width());
-    result.height = static_cast<std::uint32_t>(image.height());
-    result.rgba8.reserve(result.width * result.height * 4U);
-    for (int y = 0; y < image.height(); ++y)
-    {
-        const auto* row = image.constScanLine(y);
-        result.rgba8.insert(result.rgba8.end(), row, row + image.width() * 4);
-    }
-    return result;
-}
 
 EditorIcon IconForPart(const KitItem& item)
 {

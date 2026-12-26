@@ -92,6 +92,62 @@ TEST(SagaAssetsTests, ImportsTheShippedPearlMeshWithItsSurfaceAndRejectsTruncati
     EXPECT_FALSE(problem.empty());
 }
 
+TEST(SagaAssetsTests, DroppedGlbUsesTheBytesAndNeverTheLocalPathAsItsIdentity)
+{
+    const auto root = TempFolder("glb");
+    const auto file = root / "Sign.glb";
+    const auto files = ShippedAssets() / "Saga/Models";
+    fs::copy_file(files / "mix.medal.glb", file);
+    const auto decode = [](const std::vector<std::uint8_t>&) -> std::optional<SagaEditor::SagaModelImage>
+    {
+        return SagaEditor::SagaModelImage{1, 1, {255, 255, 255, 255}};
+    };
+    std::string problem;
+    auto first = SagaEditor::ImportGlbPart(file, decode, problem);
+    ASSERT_TRUE(first) << problem;
+    ASSERT_EQ(first->models.size(), 1u);
+    EXPECT_FALSE(first->fits2D);
+    EXPECT_EQ(first->displayName, "Sign");
+    const auto& model = first->models.front();
+    const auto source = nlohmann::json::parse(model.assetJson);
+    EXPECT_EQ(source["assetId"], model.id);
+    EXPECT_EQ(source["kind"], "static-model");
+    EXPECT_TRUE(source["geometry"].contains("indicesU32"));
+    EXPECT_TRUE(source["material"].contains("albedo"));
+    EXPECT_EQ(model.assetJson.find(root.filename().string()), std::string::npos);
+    EXPECT_EQ(model.assetJson.find("Sign.glb"), std::string::npos);
+    const auto renamed = root / "Other.GLB";
+    fs::rename(file, renamed);
+    auto other = SagaEditor::ImportGlbPart(renamed, decode, problem);
+    ASSERT_TRUE(other) << problem;
+    EXPECT_EQ(other->models.front().assetJson, model.assetJson);
+    fs::copy_file(files / "mix.gift.glb", file);
+    auto changed = SagaEditor::ImportGlbPart(file, decode, problem);
+    ASSERT_TRUE(changed) << problem;
+    EXPECT_NE(changed->models.front().id, model.id);
+    EXPECT_FALSE(SagaEditor::ImportGlbPart(file, nullptr, problem));
+    EXPECT_FALSE(problem.empty());
+    fs::remove_all(root);
+}
+
+TEST(SagaAssetsTests, DroppedGlbRejectsMissingEmptyOversizedAndMalformedFiles)
+{
+    const auto root = TempFolder("bad-glb");
+    const auto file = root / "Bad.glb";
+    std::string problem;
+    EXPECT_FALSE(SagaEditor::ImportGlbPart(file, nullptr, problem));
+    std::ofstream(file, std::ios::binary).close();
+    EXPECT_FALSE(SagaEditor::ImportGlbPart(file, nullptr, problem));
+    fs::resize_file(file, 32U * 1024U * 1024U + 1U);
+    EXPECT_FALSE(SagaEditor::ImportGlbPart(file, nullptr, problem));
+    EXPECT_NE(problem.find("32 MiB"), std::string::npos);
+    std::ofstream(file, std::ios::binary) << "broken";
+    EXPECT_FALSE(SagaEditor::ImportGlbPart(file, nullptr, problem));
+    EXPECT_FALSE(problem.empty());
+    EXPECT_EQ(fs::file_size(file), 6u);
+    fs::remove_all(root);
+}
+
 TEST(SagaAssetsTests, TheCatalogThatShipsListsEveryAssetInEnglishWithItsFiles)
 {
     std::string problem;

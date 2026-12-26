@@ -16,6 +16,27 @@ where they came from, into the game project.
 
 Every file's SHA-256 is recorded in `catalog.json`.
 
+## Drop a local GLB into a 3D scene
+
+Drag one self-contained `.glb` file from the file manager onto the 3D
+viewport. The placement marker follows the pointer over a visible surface
+or the ground, using the current snapping settings. Drop to place and
+select a new object. Wait for import to finish before dropping another
+file. An invalid file or a scene change while loading cancels the import.
+
+The original stays where it was. The project keeps a converted source at
+`Content/Models/glb.<digest>/model.asset.json`. Identical files share this
+source. Dropping changed bytes creates a new model and leaves earlier
+objects alone. Undo removes the placed object and keeps its source for
+Redo. No link to the original file is needed. The source records a digest,
+with unknown credit and unspecified license. Keep the original license
+and author information with the project.
+
+Use GLB 2.0 up to 32 MiB with one static node, one triangle primitive,
+baked transforms, normals and an opaque material. A base color texture
+must use UV0 and an embedded PNG up to 2048 x 2048. Skins, animations,
+morph targets and additional material maps are unsupported.
+
 ## Place a 3D model
 
 Open a 3D scene, choose **Kit → Library**, pick **Characters** (or search
