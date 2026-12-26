@@ -18,7 +18,7 @@ The current sample-owned operational instructions remain beside their source:
 | Sample | Current role | Command authority |
 | --- | --- | --- |
 | `Samples/StarterArena` | Project/scene/C# source fixture with SagaProjectKit validation and developer-compatible SagaScript evidence. No runtime or playable workflow is currently claimed. | `Samples/StarterArena/README.md` |
-| `Samples/MultiplayerSandbox` | Deterministic project, scripting, package, validation, and headless-integration fixture. It is not a finished playable multiplayer sample. | `Samples/MultiplayerSandbox/README.md` |
+| `Samples/MultiplayerSandbox` | A small playable yard for two or more players in plain C#, with a Player Template and a shared key and door. Its `Source/Headless` check builds as `MultiplayerSandboxHeadless`; the older source-truth layout the project reports read lives in `Samples/Fixtures/SourceTruthSandbox`. | `Samples/MultiplayerSandbox/README.md` |
 
 SagaWiki explains what those results can mean; the sample README owns volatile command lines and fixture-specific limitations. Duplicating every current switch here would create two operational sources of truth.
 

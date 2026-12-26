@@ -1,16 +1,9 @@
 # Scripts
 
-SagaScript/SagaWeaver fixtures for MultiplayerSandbox source-truth evidence.
+The C# behaviors of the Multiplayer Sandbox:
 
-These files are source-trust fixtures:
-
-- `DoorLogic.High.cs` demonstrates `Gameplay + High` metadata.
-- `DoorState.Low.cs` demonstrates `Gameplay + Low` metadata.
-- `AdvancedUnsupported.cs` demonstrates unsupported C# projected as opaque,
-  read-only source-linked nodes.
-
-The C# files remain canonical source. SagaScript analysis, projection, source
-maps, runtime binding metadata, and patch evaluations must not rewrite them.
-
-This folder does not provide finished gameplay, editor node UI, live code
-reload, debug tooling, runtime-backed C# blocks, or a hardened script sandbox.
+- `Explorer.cs`: the character in the Player Template. Every player who joins
+  walks their own copy with W A S D and jumps with Space.
+- `SandboxKey.cs`: the key. The first explorer to touch it takes it for
+  everyone through the game number `sandbox.key`.
+- `SandboxDoor.cs`: the door. It opens for every player once the key is found.

@@ -14,8 +14,12 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[5]
 PROJECT = REPO_ROOT / "Tools" / "SagaProjectKit" / "SagaProjectKit.csproj"
 CLI_ASSEMBLY = PROJECT.parent / "bin" / "Release" / "net10.0" / "sagaproject.dll"
-SAMPLE_PROJECT = REPO_ROOT / "Samples" / "MultiplayerSandbox" / "MultiplayerSandbox.sagaproj"
-SAMPLE_SLICE = REPO_ROOT / "Samples" / "MultiplayerSandbox" / ".saga" / "slices" / "designer-local.slice.json"
+# The source-truth reports read the older project layout, so they keep their
+# own copy of it here; Samples/MultiplayerSandbox is a playable project now.
+SAMPLE_ROOT = REPO_ROOT / "Samples" / "Fixtures" / "SourceTruthSandbox"
+SAMPLE_PROJECT = SAMPLE_ROOT / "MultiplayerSandbox.sagaproj"
+SAMPLE_SLICE = SAMPLE_ROOT / ".saga" / "slices" / "designer-local.slice.json"
+PLAYABLE_SAMPLE_PROJECT = REPO_ROOT / "Samples" / "MultiplayerSandbox" / "MultiplayerSandbox.sagaproj"
 # Windows runs the batch wrapper; elsewhere the bash one.
 SAGAPACK = REPO_ROOT / "Tools" / "SagaPackager" / ("sagapack.cmd" if os.name == "nt" else "sagapack")
 BUILD_DIR = Path(os.environ.get("SAGA_BUILD_DIR") or (

@@ -1,0 +1,27 @@
+{
+  "assetId": "multiplayer-sandbox.goal",
+  "geometry": {
+    "dimensions": [
+      2,
+      0.1,
+      2
+    ],
+    "shape": "box"
+  },
+  "kind": "primitive",
+  "material": {
+    "baseColor": [
+      0.3,
+      0.85,
+      0.4,
+      1
+    ],
+    "shaderDependency": "renderer.solid"
+  },
+  "provenance": {
+    "author": "SagaEngine contributors",
+    "license": "MIT",
+    "origin": "SagaEngine MultiplayerSandbox sample"
+  },
+  "schemaVersion": 1
+}

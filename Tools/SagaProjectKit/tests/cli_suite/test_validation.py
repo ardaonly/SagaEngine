@@ -302,9 +302,9 @@ def test_multiplayer_sandbox_validate_resolve_doctor_pass() -> None:
         resolve_out = Path(tmp) / "resolve.json"
         doctor_out = Path(tmp) / "doctor.json"
 
-        validate = run_cli("validate", "--project", str(SAMPLE_PROJECT), "--out", str(validate_out))
-        resolve = run_cli("resolve", "--project", str(SAMPLE_PROJECT), "--out", str(resolve_out))
-        doctor = run_cli("doctor", "--project", str(SAMPLE_PROJECT), "--out", str(doctor_out))
+        validate = run_cli("validate", "--project", str(PLAYABLE_SAMPLE_PROJECT), "--out", str(validate_out))
+        resolve = run_cli("resolve", "--project", str(PLAYABLE_SAMPLE_PROJECT), "--out", str(resolve_out))
+        doctor = run_cli("doctor", "--project", str(PLAYABLE_SAMPLE_PROJECT), "--out", str(doctor_out))
 
         assert validate.returncode == 0, validate.stderr + validate.stdout
         assert resolve.returncode == 0, resolve.stderr + resolve.stdout

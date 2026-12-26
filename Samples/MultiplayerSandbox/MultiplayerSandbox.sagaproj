@@ -1,46 +1,67 @@
 {
-  "schemaVersion": 0,
-  "projectId": "multiplayer-sandbox",
+  "assets": [
+    { "id": "multiplayer-sandbox.divider", "kind": "primitive", "path": "Assets/divider.asset.json" },
+    { "id": "multiplayer-sandbox.door", "kind": "primitive", "path": "Assets/door.asset.json" },
+    { "id": "multiplayer-sandbox.explorer", "kind": "primitive", "path": "Assets/explorer.asset.json" },
+    { "id": "multiplayer-sandbox.goal", "kind": "primitive", "path": "Assets/goal.asset.json" },
+    { "id": "multiplayer-sandbox.ground", "kind": "primitive", "path": "Assets/ground.asset.json" },
+    { "id": "multiplayer-sandbox.key", "kind": "primitive", "path": "Assets/key.asset.json" },
+    { "id": "multiplayer-sandbox.wall-x", "kind": "primitive", "path": "Assets/wall-x.asset.json" },
+    { "id": "multiplayer-sandbox.wall-z", "kind": "primitive", "path": "Assets/wall-z.asset.json" }
+  ],
+  "dependencies": [
+    {
+      "modules": ["gameplay.highlevel"],
+      "packageId": "com.saga.gameplay.foundation",
+      "version": "0.0.11"
+    },
+    {
+      "modules": ["net.highlevel"],
+      "packageId": "com.saga.net",
+      "version": "0.0.11"
+    }
+  ],
   "displayName": "MultiplayerSandbox",
   "engineCompatibility": {
-    "minimumVersion": "0.0.9",
-    "targetVersion": "0.1-project-readiness",
-    "channel": "project-readiness"
+    "channel": "stable",
+    "minimumVersion": "0.0.11",
+    "targetVersion": "0.0.11"
   },
-  "paths": {
-    "diagnostics": "Diagnostics",
-    "generatedReports": "Build/Reports"
-  },
-  "scenes": [
-    {
-      "id": "source-truth-foundation",
-      "path": "Scenes/source_truth_foundation.scene.json",
-      "kind": "scene"
-    }
-  ],
-  "assets": [
-    {
-      "id": "multiplayer-sandbox.assets",
-      "path": "Assets",
-      "kind": "directory"
-    }
-  ],
-  "scriptFolders": [
-    {
-      "id": "multiplayer-sandbox.scripts",
-      "path": "Scripts"
-    }
+  "inputMaps": [
+    { "id": "multiplayer-sandbox.input", "kind": "input-map", "path": "Input/Input.saga.json" }
   ],
   "launchProfiles": [
-    {
-      "id": "local-server-headless",
-      "path": "launch_profiles.json"
-    }
+    { "id": "local-server-headless", "path": "launch_profiles.json" }
   ],
   "packageProfiles": [
+    { "id": "project-readiness-server-headless", "path": "package_profiles.json" }
+  ],
+  "paths": {
+    "diagnostics": "Diagnostics",
+    "generatedReports": "Build/Reports",
+    "generatedState": "Build",
+    "personalState": ".saga/user",
+    "sharedWorkspaceState": ".saga/shared",
+    "sourceTruth": "."
+  },
+  "projectId": "multiplayer-sandbox",
+  "scenes": [
+    { "id": "multiplayer-sandbox.scene", "kind": "scene", "path": "Scenes/Sandbox.sagascene" }
+  ],
+  "schemaVersion": 0,
+  "scriptFolders": [
+    { "id": "multiplayer-sandbox.scripts", "kind": "csharp", "path": "Scripts" }
+  ],
+  "statePolicies": [
+    { "classification": "SourceTruth", "path": ".", "tracked": true },
+    { "classification": "GeneratedState", "path": "Build", "tracked": false },
     {
-      "id": "project-readiness-server-headless",
-      "path": "package_profiles.json"
-    }
+      "classification": "GeneratedState",
+      "exception": "Sole tracked generated-build exception; verifies the exact offline package graph.",
+      "path": "SagaPackage.lock",
+      "tracked": true
+    },
+    { "classification": "PersonalState", "path": ".saga/user", "tracked": false },
+    { "classification": "SharedWorkspaceState", "path": ".saga/shared", "tracked": false }
   ]
 }

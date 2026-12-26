@@ -1,0 +1,26 @@
+{
+  "assetId": "multiplayer-sandbox.ground",
+  "geometry": {
+    "dimensions": [
+      24,
+      24
+    ],
+    "shape": "plane"
+  },
+  "kind": "primitive",
+  "material": {
+    "baseColor": [
+      0.16,
+      0.2,
+      0.17,
+      1
+    ],
+    "shaderDependency": "renderer.solid"
+  },
+  "provenance": {
+    "author": "SagaEngine contributors",
+    "license": "MIT",
+    "origin": "SagaEngine MultiplayerSandbox sample"
+  },
+  "schemaVersion": 1
+}

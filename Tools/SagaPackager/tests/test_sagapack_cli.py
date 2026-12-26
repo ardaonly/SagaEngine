@@ -25,7 +25,9 @@ from profile_suite import check_profiles
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PROJECT = REPO_ROOT / "Tools" / "SagaPackager" / "SagaPackager.csproj"
 CLI_ASSEMBLY = PROJECT.parent / "bin" / "Release" / "net10.0" / "sagapack.dll"
-SAMPLE_ROOT = REPO_ROOT / "Samples" / "MultiplayerSandbox"
+# The packaging reports read the older project layout, kept as a test fixture;
+# Samples/MultiplayerSandbox is a playable project now.
+SAMPLE_ROOT = REPO_ROOT / "Samples" / "Fixtures" / "SourceTruthSandbox"
 STARTER_ROOT = REPO_ROOT / "Samples" / "StarterArena"
 ARENA_ROOT = REPO_ROOT / "Samples" / "ArenaRush"
 BUILD_DIR = Path(os.environ.get("SAGA_BUILD_DIR") or (

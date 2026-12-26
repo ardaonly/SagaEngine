@@ -1,0 +1,704 @@
+{
+  "dimension": "3D",
+  "entities": [
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "multiplayer-sandbox.ground.material",
+          "meshAssetId": "multiplayer-sandbox.ground.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            -0.2,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            24,
+            0.4,
+            24
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "ground",
+      "kind": "Part",
+      "name": "Ground",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            1,
+            12
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "multiplayer-sandbox.wall-x.material",
+          "meshAssetId": "multiplayer-sandbox.wall-x.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            24,
+            2,
+            0.5
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-north",
+      "kind": "Part",
+      "name": "North Wall",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            1,
+            -12
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "multiplayer-sandbox.wall-x.material",
+          "meshAssetId": "multiplayer-sandbox.wall-x.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            24,
+            2,
+            0.5
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-south",
+      "kind": "Part",
+      "name": "South Wall",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            12,
+            1,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "multiplayer-sandbox.wall-z.material",
+          "meshAssetId": "multiplayer-sandbox.wall-z.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            0.5,
+            2,
+            24
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-east",
+      "kind": "Part",
+      "name": "East Wall",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -12,
+            1,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "multiplayer-sandbox.wall-z.material",
+          "meshAssetId": "multiplayer-sandbox.wall-z.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            0.5,
+            2,
+            24
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-west",
+      "kind": "Part",
+      "name": "West Wall",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -7,
+            1,
+            -4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "multiplayer-sandbox.divider.material",
+          "meshAssetId": "multiplayer-sandbox.divider.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            10,
+            2,
+            0.5
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "divider-left",
+      "kind": "Part",
+      "name": "Divider Left",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            7,
+            1,
+            -4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "multiplayer-sandbox.divider.material",
+          "meshAssetId": "multiplayer-sandbox.divider.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            10,
+            2,
+            0.5
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "divider-right",
+      "kind": "Part",
+      "name": "Divider Right",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            1.25,
+            -4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "multiplayer-sandbox.door.material",
+          "meshAssetId": "multiplayer-sandbox.door.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            4,
+            2.5,
+            0.4
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://multiplayer-sandbox/door",
+          "behaviorModuleId": "behavior://project/multiplayer-sandbox.sandbox-door",
+          "enabled": true,
+          "instanceConfiguration": {},
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.State.ReadWrite",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "door",
+      "kind": "Part",
+      "name": "Door",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            8,
+            1,
+            8
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "multiplayer-sandbox.key.material",
+          "meshAssetId": "multiplayer-sandbox.key.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": true,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1.2,
+            1.6,
+            1.2
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://multiplayer-sandbox/key",
+          "behaviorModuleId": "behavior://project/multiplayer-sandbox.sandbox-key",
+          "enabled": true,
+          "instanceConfiguration": {},
+          "requiredCapabilities": [
+            "Gameplay.State.ReadWrite",
+            "World.Appearance.ReadWrite",
+            "World.Physics.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "key",
+      "kind": "Part",
+      "name": "Key",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0.05,
+            -9
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "multiplayer-sandbox.goal.material",
+          "meshAssetId": "multiplayer-sandbox.goal.mesh",
+          "type": "MeshRenderer"
+        }
+      ],
+      "entityId": "goal",
+      "kind": "Part",
+      "name": "Far Side",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -2,
+            0.9,
+            8
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        }
+      ],
+      "entityId": "player-start-1",
+      "kind": "PlayerStart",
+      "name": "Player Start 1",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            2,
+            0.9,
+            8
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        }
+      ],
+      "entityId": "player-start-2",
+      "kind": "PlayerStart",
+      "name": "Player Start 2",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0.9,
+            8
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "multiplayer-sandbox.explorer.material",
+          "meshAssetId": "multiplayer-sandbox.explorer.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Capsule",
+          "size": [
+            0.7,
+            1.6,
+            0.7
+          ],
+          "type": "Collider"
+        },
+        {
+          "attachmentId": "attachment://multiplayer-sandbox/explorer",
+          "behaviorModuleId": "behavior://project/multiplayer-sandbox.explorer",
+          "enabled": true,
+          "instanceConfiguration": {},
+          "requiredCapabilities": [
+            "Gameplay.Configuration.Read",
+            "Gameplay.Input.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Physics.ReadWrite",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "explorer",
+      "kind": "Character",
+      "name": "Explorer",
+      "place": "PlayerTemplate"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            9,
+            17
+          ],
+          "rotation": [
+            -0.258819,
+            0,
+            0,
+            0.965926
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "farClip": 200,
+          "nearClip": 0.1,
+          "primary": true,
+          "projection": "Perspective",
+          "type": "Camera",
+          "verticalFovDegrees": 60
+        }
+      ],
+      "entityId": "main-camera",
+      "kind": "Camera",
+      "name": "Main Camera",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -0.382683,
+            0.353553,
+            0.146447,
+            0.840896
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "castsShadows": true,
+          "color": [
+            1,
+            0.96,
+            0.88
+          ],
+          "intensity": 1.4,
+          "type": "DirectionalLight"
+        }
+      ],
+      "entityId": "sun",
+      "kind": "Light",
+      "name": "Sun",
+      "place": "World"
+    }
+  ],
+  "sceneId": "multiplayer-sandbox.scene",
+  "schemaVersion": 3
+}

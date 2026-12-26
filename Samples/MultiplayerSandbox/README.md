@@ -2,22 +2,26 @@
 
 MultiplayerSandbox is licensed under the MIT License; see `../LICENSE`.
 
-MultiplayerSandbox is a deterministic project, scripting, package, validation,
-and headless-integration fixture. It is not a finished or playable multiplayer
-sample.
+A small yard for two or more players, written in plain C#. Open it in the
+editor and press Play, or pick Play > Server + 2 Players to try it with two
+windows.
 
-Validate its canonical project manifest with:
+- Every player gets their own Explorer from the Player Template, at one of the
+  two player starts. W A S D or the arrow keys walk, Space jumps, and the
+  camera follows your own explorer.
+- A gold key waits in a corner of the yard. The first explorer to touch it
+  takes it for everyone: the game number `sandbox.key` changes on every
+  player's machine, the key disappears and the door in the middle wall slides
+  up.
+- Past the door is the far side of the yard, marked in green.
 
-```sh
-Tools/SagaProjectKit/sagaproject validate \
-  --project Samples/MultiplayerSandbox/MultiplayerSandbox.sagaproj \
-  --out /tmp/multiplayer_sandbox_validation.json
-```
+## Files
 
-The sample-owned headless source lives under `Source/Headless`. Build and test
-registration belongs to the repository CMake test graph. Generated reports are
-bounded evidence and must not be treated as project source truth.
-
-Current code does not establish a complete client/server gameplay loop,
-production replication, persistent state, networking scale, security, or
-deployment readiness.
+- `Scenes/Sandbox.sagascene`: the yard, its walls, the door, the key, two
+  player starts and the Explorer in the Player Template.
+- `Scripts/Explorer.cs`, `Scripts/SandboxKey.cs`, `Scripts/SandboxDoor.cs`:
+  the behaviors.
+- `Input/Input.saga.json`: the Move and Jump controls.
+- `Source/Headless`: the small headless check that the repository tests build
+  as `MultiplayerSandboxHeadless`. It reads this project's id and is not part
+  of the game.

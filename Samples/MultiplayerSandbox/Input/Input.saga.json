@@ -1,0 +1,98 @@
+{
+  "contexts": [
+    {
+      "contextId": "Global",
+      "enabled": true,
+      "exclusive": false,
+      "priority": 200
+    }
+  ],
+  "actions": [
+    {
+      "actionId": "Move",
+      "valueType": "Axis2D",
+      "displayName": "Move",
+      "runtimeRole": "Gameplay",
+      "bindings": [
+        {
+          "control": "W",
+          "device": "Keyboard",
+          "displayName": "Keyboard W",
+          "direction": "PositiveY"
+        },
+        {
+          "control": "S",
+          "device": "Keyboard",
+          "displayName": "Keyboard S",
+          "direction": "NegativeY"
+        },
+        {
+          "control": "A",
+          "device": "Keyboard",
+          "displayName": "Keyboard A",
+          "direction": "NegativeX"
+        },
+        {
+          "control": "D",
+          "device": "Keyboard",
+          "displayName": "Keyboard D",
+          "direction": "PositiveX"
+        },
+        {
+          "control": "Up",
+          "device": "Keyboard",
+          "displayName": "Keyboard Up",
+          "direction": "PositiveY"
+        },
+        {
+          "control": "Down",
+          "device": "Keyboard",
+          "displayName": "Keyboard Down",
+          "direction": "NegativeY"
+        },
+        {
+          "control": "Left",
+          "device": "Keyboard",
+          "displayName": "Keyboard Left",
+          "direction": "NegativeX"
+        },
+        {
+          "control": "Right",
+          "device": "Keyboard",
+          "displayName": "Keyboard Right",
+          "direction": "PositiveX"
+        },
+        {
+          "control": "LeftStick",
+          "device": "Gamepad",
+          "displayName": "Gamepad LeftStick",
+          "processor": {
+            "deadZone": 0.16,
+            "exponent": 1.25,
+            "saturation": 0.96
+          }
+        }
+      ]
+    },
+    {
+      "actionId": "Jump",
+      "context": "Global",
+      "displayName": "Jump",
+      "runtimeRole": "Gameplay",
+      "bindings": [
+        {
+          "control": "Space",
+          "device": "Keyboard",
+          "displayName": "Keyboard Space"
+        },
+        {
+          "control": "South",
+          "device": "Gamepad",
+          "displayName": "Gamepad South"
+        }
+      ]
+    }
+  ],
+  "inputMapId": "multiplayer-sandbox.input",
+  "schemaVersion": 1
+}

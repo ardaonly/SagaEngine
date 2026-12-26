@@ -169,7 +169,7 @@ Published versions can be found on the
 | [Coin Rush Arena](Samples/CoinRushArena/) | Multiplayer gameplay, player ownership and synchronized scores. |
 | [Retro Raid](Samples/RetroRaid/) | A first-person shooter in plain C#: mouse look, ray shots, monsters, keys, doors and sound, plus a pink second episode made only with new settings and colors. |
 | [Arena Rush](Samples/ArenaRush/) | Gameplay systems, packages and authoring workflows. |
-| [Multiplayer Sandbox](Samples/MultiplayerSandbox/) | Headless multiplayer integration and testing. |
+| [Multiplayer Sandbox](Samples/MultiplayerSandbox/) | A yard for two or more players: find the key and the door opens for everyone. |
 
 ## Under the hood
 

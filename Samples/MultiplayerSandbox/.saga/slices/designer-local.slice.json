@@ -18,14 +18,14 @@
     },
     {
       "kind": "ScriptFile",
-      "id": "door-logic",
-      "path": "Scripts/DoorLogic.High.cs",
+      "id": "sandbox-door",
+      "path": "Scripts/SandboxDoor.cs",
       "visibility": "FullSource"
     },
     {
       "kind": "ScriptFile",
-      "id": "advanced-unsupported",
-      "path": "Scripts/AdvancedUnsupported.cs",
+      "id": "explorer",
+      "path": "Scripts/Explorer.cs",
       "visibility": "SummaryOnly"
     },
     {
@@ -58,8 +58,8 @@
   "visibilityRules": [
     {
       "kind": "ScriptFile",
-      "id": "advanced-unsupported",
-      "path": "Scripts/AdvancedUnsupported.cs",
+      "id": "explorer",
+      "path": "Scripts/Explorer.cs",
       "visibility": "SummaryOnly"
     }
   ],

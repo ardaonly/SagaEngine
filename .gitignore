@@ -96,4 +96,5 @@ imgui.ini
 
 # MultiplayerSandbox generated evidence
 Samples/MultiplayerSandbox/Generated/
+Samples/Fixtures/SourceTruthSandbox/Generated/
 /forge.lock
