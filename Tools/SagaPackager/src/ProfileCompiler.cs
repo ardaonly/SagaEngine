@@ -28,10 +28,23 @@ internal static partial class ContentCompiler
         RejectUnknown(geometry, path + "#geometry", ["profile"], diagnostics);
         if (!geometry.TryGetProperty("profile", out var profile) || profile.ValueKind != JsonValueKind.Object)
             return Fail("Invalid", "Expected a single editable profile.");
-        RejectUnknown(profile, path + "#geometry.profile", ["layerId", "pivot", "closed", "points", "uvRect"], diagnostics);
+        RejectUnknown(profile, path + "#geometry.profile",
+            ["layerId", "pivot", "closed", "points", "uvRect", "thickness", "bodyUv"], diagnostics);
         if (diagnostics.Count != before) return null;
         if (ProfileId(profile, "layerId") is null || !ProfileXY(profile, "pivot", out var px, out var py))
             return Fail("Invalid", "Supply a layer ID and a finite XY pivot within +/-16384 scene units.");
+        double thickness = 0;
+        if (profile.TryGetProperty("thickness", out var depth) && !ProfileThickness(depth, out thickness))
+            return Fail("Thickness", "Use 0 for a flat drawing or 0.00001 to 16384 scene units for a solid.");
+
+        // An atlas can reserve a swatch for the sides and back, separate from the artwork.
+        (double U, double V)? bodyUv = null;
+        if (profile.TryGetProperty("bodyUv", out _))
+        {
+            if (!ProfileXY(profile, "bodyUv", out var u, out var v) || u is < 0 or > 1 || v is < 0 or > 1)
+                return Fail("Invalid", "Supply bodyUv as a texture sample [u, v] within [0, 1].");
+            bodyUv = (u, v);
+        }
         // Use the whole image unless the front shares an atlas with other faces.
         var uv = new UvRect(0, 0, 1, 1);
         if (profile.TryGetProperty("uvRect", out var rect))
@@ -99,12 +112,23 @@ internal static partial class ContentCompiler
             Array.Reverse(ordered, 1, n - 1);
         var indices = TriangulateProfile(ordered);
         return indices is null ? Fail("Degenerate", "Cannot form non-zero-area triangles.") :
-            ProfileMesh(ordered, indices, uv);
+            ProfileMesh(ordered, indices, uv, thickness, bodyUv);
     }
 
     private static string? ProfileId(JsonElement value, string key) =>
         value.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.String &&
         item.GetString() is { Length: > 0 and <= 128 } id && !string.IsNullOrWhiteSpace(id) ? id : null;
+
+    private static bool ProfileThickness(JsonElement value, out double thickness)
+    {
+        thickness = 0;
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out thickness)) return false;
+        if (thickness != 0) return thickness is >= MinProfileEdge and <= 16384;
+        // Only an explicit zero may remove the entire body, never numeric underflow.
+        var token = value.GetRawText().AsSpan();
+        int exponent = token.IndexOfAny('e', 'E');
+        return !(exponent < 0 ? token : token[..exponent]).ContainsAnyInRange('1', '9');
+    }
 
     private static bool ProfileXY(JsonElement value, string key, out double x, out double y)
     {
@@ -124,7 +148,7 @@ internal static partial class ContentCompiler
 
     // Clip only strictly convex ears. A point on the candidate diagonal
     // also blocks it: dropping a boundary vertex would leave a T-junction.
-    private static int[]? TriangulateProfile(ProfilePoint[] vertices)
+    private static List<int>? TriangulateProfile(ProfilePoint[] vertices)
     {
         var remaining = Enumerable.Range(0, vertices.Length).ToList();
         var triangles = new List<int>((vertices.Length - 2) * 3);
@@ -145,29 +169,73 @@ internal static partial class ContentCompiler
             }
             if (remaining.Count == count) return null;
         }
-        return triangles.ToArray();
+        return triangles;
     }
 
-    private static JsonObject ProfileMesh(ProfilePoint[] vertices, int[] indices, UvRect uv)
+    private static JsonObject ProfileMesh(ProfilePoint[] vertices, List<int> indices, UvRect uv,
+        double thickness, (double U, double V)? bodyUv)
     {
+        int n = vertices.Length;
         double left = vertices.Min(v => v.X), top = vertices.Max(v => v.Y);
         double width = vertices.Max(v => v.X) - left, height = top - vertices.Min(v => v.Y);
-        var data = new byte[vertices.Length * 8 * sizeof(float)];
+        // A solid has two caps and four private vertices per edge for hard normals.
+        var data = new byte[(thickness > 0 ? 6 * n : n) * 8 * sizeof(float)];
         int offset = 0;
         void Write(double value)
         {
             BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(offset), (float)value);
             offset += sizeof(float);
         }
-        foreach (var v in vertices)
+        (double U, double V) FaceUv(ProfilePoint v) =>
+            (uv.Left + (v.X - left) / width * (uv.Right - uv.Left),
+             uv.Top + (top - v.Y) / height * (uv.Bottom - uv.Top));
+        void Vertex(ProfilePoint p, double z, double nx, double ny, double nz, (double U, double V) tex)
         {
-            Write(v.X); Write(v.Y); Write(0);
-            Write(0); Write(0); Write(1);
-            Write(uv.Left + (v.X - left) / width * (uv.Right - uv.Left));
-            Write(uv.Top + (top - v.Y) / height * (uv.Bottom - uv.Top));
+            Write(p.X); Write(p.Y); Write(z);
+            Write(nx); Write(ny); Write(nz);
+            Write(tex.U); Write(tex.V);
         }
-        var elements = new byte[indices.Length * sizeof(uint)];
-        for (int i = 0; i < indices.Length; ++i)
+        foreach (var v in vertices)
+            Vertex(v, 0, 0, 0, 1, FaceUv(v));
+
+        if (thickness > 0)
+        {
+            // Front stays at z=0. Reuse its triangulation with reversed winding at the back.
+            foreach (var v in vertices)
+                Vertex(v, -thickness, 0, 0, -1, bodyUv ?? FaceUv(v));
+            int frontCount = indices.Count;
+            indices.EnsureCapacity(2 * frontCount + 6 * n);
+            for (int i = 0; i < frontCount; i += 3)
+                indices.AddRange([n + indices[i], n + indices[i + 2], n + indices[i + 1]]);
+
+            // Unroll the wall once around the ordered contour, starting at the same
+            // corner even if the author changed the start point or drawing direction.
+            var lengths = new double[n];
+            for (int i = 0; i < n; ++i)
+            {
+                var a = vertices[i];
+                var b = vertices[(i + 1) % n];
+                lengths[i] = double.Hypot(b.X - a.X, b.Y - a.Y);
+            }
+            double perimeter = lengths.Sum(), distance = 0, u = uv.Left;
+            for (int i = 0; i < n; ++i)
+            {
+                var a = vertices[i];
+                var b = vertices[(i + 1) % n];
+                double nx = (b.Y - a.Y) / lengths[i], ny = (a.X - b.X) / lengths[i];
+                distance += lengths[i];
+                double nextU = uv.Left + distance / perimeter * (uv.Right - uv.Left);
+                Vertex(a, 0, nx, ny, 0, bodyUv ?? (u, uv.Top));
+                Vertex(a, -thickness, nx, ny, 0, bodyUv ?? (u, uv.Bottom));
+                Vertex(b, -thickness, nx, ny, 0, bodyUv ?? (nextU, uv.Bottom));
+                Vertex(b, 0, nx, ny, 0, bodyUv ?? (nextU, uv.Top));
+                u = nextU;
+                int k = 2 * n + 4 * i;
+                indices.AddRange([k, k + 1, k + 2, k, k + 2, k + 3]);
+            }
+        }
+        var elements = new byte[indices.Count * sizeof(uint)];
+        for (int i = 0; i < indices.Count; ++i)
             BinaryPrimitives.WriteUInt32LittleEndian(elements.AsSpan(i * sizeof(uint)), (uint)indices[i]);
         return new JsonObject
         {

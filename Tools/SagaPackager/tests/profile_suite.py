@@ -3,6 +3,7 @@
 
 import base64
 import copy
+import math
 import shutil
 import struct
 import tempfile
@@ -39,6 +40,51 @@ def check_surface(mesh, outline, rect=(0, 0, 1, 1)):
             else:
                 boundary.add(edge)
     assert boundary == set(zip(outline, outline[1:] + outline[:1]))
+
+
+def check_solid(mesh, flat, depth, rect=(0, 0, 1, 1), body_uv=None):
+    raw = base64.b64decode(mesh["verticesF32"])
+    indices = base64.b64decode(mesh["indicesU32"])
+    # The front stays byte-identical, including pivot, winding and atlas coordinates.
+    assert raw.startswith(base64.b64decode(flat["verticesF32"]))
+    assert indices.startswith(base64.b64decode(flat["indicesU32"]))
+    vertices = list(struct.iter_unpack("<8f", raw))
+    triangles = list(struct.iter_unpack("<3I", indices))
+    n = len(base64.b64decode(flat["verticesF32"])) // 32
+    assert len(vertices) == 6 * n and len(triangles) == 4 * n - 4
+    back_z = struct.unpack("<f", struct.pack("<f", -depth))[0]
+    for front, back in zip(vertices[:n], vertices[n:2*n]):
+        assert back == (*front[:2], back_z, 0, 0, -1, *(body_uv or front[6:]))
+
+    left, top, right, bottom = rect
+    lengths = [math.dist(vertices[i][:2], vertices[(i+1) % n][:2]) for i in range(n)]
+    perimeter = sum(lengths)
+    distance = 0
+    for i, length in enumerate(lengths):
+        a, b = vertices[i], vertices[(i+1) % n]
+        start = 2*n + 4*i
+        wall = vertices[start:start+4]
+        assert [v[:3] for v in wall] == [a[:3], (*a[:2], back_z), (*b[:2], back_z), b[:3]]
+        outward = ((b[1]-a[1])/length, (a[0]-b[0])/length, 0)
+        for v in wall:
+            assert math.dist(v[3:6], outward) < 1e-6
+            u = left + (distance if v[:2] == a[:2] else distance + length) / perimeter * (right-left)
+            assert math.dist(v[6:], body_uv or (u, top if v[2] == 0 else bottom)) < 1e-6
+        distance += length
+
+    # Weld by position for this check: normals split the shared seams in the buffer.
+    edges = set()
+    for tri in triangles:
+        a, b, c = (vertices[k] for k in tri)
+        ab = [b[k] - a[k] for k in range(3)]
+        ac = [c[k] - a[k] for k in range(3)]
+        cross = [ab[j]*ac[k] - ab[k]*ac[j] for j, k in ((1, 2), (2, 0), (0, 1))]
+        assert a[3:6] == b[3:6] == c[3:6]
+        assert sum(x*y for x, y in zip(cross, a[3:6])) > 0
+        for edge in ((a[:3], b[:3]), (b[:3], c[:3]), (c[:3], a[:3])):
+            assert edge not in edges
+            edges.add(edge)
+    assert all((b, a) in edges for a, b in edges)
 
 
 def check_profiles(run_cli, load, write_json, repo_root: Path) -> None:
@@ -85,23 +131,46 @@ def check_profiles(run_cli, load, write_json, repo_root: Path) -> None:
         atlas = compile_model({**source, "geometry": {"profile": {**profile, "uvRect": rect}}})
         check_surface(atlas["sign.mesh"], outline, rect)
         assert atlas["sign.material"] == first["sign.material"]
+
+        def cook(**changes):
+            return compile_model({**source, "geometry": {"profile": {**profile, **changes}}})
+
+        body = (0.875, 0.5)
+        solid = cook(thickness=0.22, uvRect=rect, bodyUv=body)
+        check_solid(solid["sign.mesh"], atlas["sign.mesh"], 0.22, rect, body)
+        assert solid["sign.material"] == first["sign.material"]
+        assert cook(thickness=0, uvRect=rect, bodyUv=body) == atlas
+        deeper = cook(thickness=0.4, uvRect=rect)
+        check_solid(deeper["sign.mesh"], atlas["sign.mesh"], 0.4, rect)
+        assert cook(thickness=0) == first
         # Retain collinear boundary points, even at the point limit.
         edge = [i / 16 - 2 for i in range(64)]
         box = ([(x, -2) for x in edge] + [(2, y) for y in edge] +
                [(-x, 2) for x in edge] + [(-2, -y) for y in edge])
-        for contour in (box, [(-2, -2), (2, -2), (2, 2)]):
-            shape = {**profile, "pivot": [0, 0], "points": points(contour)}
-            check_surface(compile_model({**source, "geometry": {"profile": shape}})["sign.mesh"], contour)
+        for contour, depth in ((box, 16384), ([(-2, -2), (2, -2), (2, 2)], 0.00001)):
+            shape = {"pivot": [0, 0], "points": points(contour)}
+            flat = cook(**shape)["sign.mesh"]
+            check_surface(flat, contour)
+            check_solid(cook(**shape, thickness=depth)["sign.mesh"], flat, depth)
         edited = copy.deepcopy(source)
         edited["geometry"]["profile"]["points"][3]["position"][0] += 1
         assert {k for k, v in compile_model(edited).items() if v != first[k]} == {"sign.mesh"}
         reversed_points = list(reversed(profile["points"]))
         rotated = reversed_points[2:] + reversed_points[:2]
-        assert compile_model({**source, "geometry": {"profile": {**profile, "points": rotated}}}) == first
+        assert cook(points=rotated) == first
+        assert cook(points=rotated, thickness=0.4, uvRect=rect) == deeper
         compile_model(source)
         assert current.read_bytes() == stable
 
         for change, code in (
+            ({"thickness": -1}, "ProfileThickness"),
+            ({"thickness": 0.000001}, "ProfileThickness"),
+            ({"thickness": 16385}, "ProfileThickness"),
+            ({"thickness": "0.22"}, "ProfileThickness"),
+            ({"thickness": False}, "ProfileThickness"),
+            ({"thickness": None}, "ProfileThickness"),
+            ({"bodyUv": [0, 2]}, "ProfileInvalid"),
+            ({"bodyUv": [0]}, "ProfileInvalid"),
             ({"closed": False}, "ProfileOpen"),
             ({"pivot": [0]}, "ProfileInvalid"),
             ({"uvRect": [0, 0, 1, 1.1]}, "ProfileInvalid"),
