@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/SceneEditing/SceneDocument.h"
+#include "SagaEditor/SceneEditing/SceneObjectKinds.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 #include "SagaEditor/SceneEditing/Tilemap.h"
 
@@ -113,7 +114,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
         ? root.value("schemaVersion", -1)
         : -1;
     if (!root.is_object() || !ContainsOnly(root, {"schemaVersion", "sceneId", "dimension", "entities"}) ||
-        (schemaVersion != 1 && schemaVersion != 2) ||
+        (schemaVersion != 1 && schemaVersion != 2 && schemaVersion != 3) ||
         !root.contains("sceneId") || !root["sceneId"].is_string() ||
         root["sceneId"].get<std::string>().empty() ||
         !root.contains("entities") || !root["entities"].is_array())
@@ -122,6 +123,11 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
         (!root["dimension"].is_string() ||
          (root["dimension"] != "2D" && root["dimension"] != "3D")))
         return {{"Scene.DimensionInvalid", "The scene says it is neither 2D nor 3D."}};
+    // From schema 3 every object says what it is and where it lives.
+    const bool kinds = schemaVersion >= 3;
+    if (kinds && !root.contains("dimension"))
+        return {{"Scene.DimensionInvalid", "The scene does not say whether it is 2D or 3D."}};
+    std::unordered_map<std::string, std::string> places;
 
     std::set<std::string> ids;
     std::set<std::string> attachmentIds;
@@ -130,13 +136,32 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
     for (const auto& entity : root["entities"])
     {
         if (!entity.is_object() ||
-            !ContainsOnly(entity, {"entityId", "name", "parentEntityId", "components"}) ||
+            !(kinds ? ContainsOnly(entity, {"entityId", "name", "kind", "place", "parentEntityId", "components"})
+                    : ContainsOnly(entity, {"entityId", "name", "parentEntityId", "components"})) ||
             !NonEmptyString(entity, "entityId") || !NonEmptyString(entity, "name") ||
             !entity.contains("components") || !entity["components"].is_array())
             return {{"Scene.EntityInvalid", "An object in the scene file is missing its id, name or components."}};
         const auto id = entity["entityId"].get<std::string>();
         if (id.empty() || !ids.insert(id).second)
             return {{"Scene.EntityIdDuplicate", ObjectLabel(entity) + "another object in the scene has the same id."}};
+        if (kinds)
+        {
+            if (!NonEmptyString(entity, "kind") || !IsSceneObjectKind(entity["kind"].get<std::string>()))
+                return {{"Scene.KindInvalid", ObjectLabel(entity) + "it does not say what kind of object it is."}};
+            if (!NonEmptyString(entity, "place") || !IsScenePlace(entity["place"].get<std::string>()))
+                return {{"Scene.PlaceInvalid", ObjectLabel(entity) + "it does not say where it lives."}};
+            places[id] = entity["place"].get<std::string>();
+            const auto has = [&entity](std::string_view type)
+            {
+                for (const auto& component : entity["components"])
+                    if (component.is_object() && component.value("type", std::string{}) == type) return true;
+                return false;
+            };
+            const auto kind = entity["kind"].get<std::string>();
+            if (const auto missing = MissingForKind(kind, has))
+                return {{"Scene.KindIncomplete", ObjectLabel(entity) + "a " +
+                    std::string(SceneObjectKindLabel(kind)) + " needs " + *missing + "."}};
+        }
         if (entity.contains("parentEntityId"))
         {
             if (!entity["parentEntityId"].is_string())
@@ -248,7 +273,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                     !NonEmptyString(component, "namedActionId"))
                     return {{"Scene.ScriptActionBindingInvalid", ObjectLabel(entity) + "Input action needs an input, a behavior and an action to run."}};
             }
-            else if (type == "TriggerParticipant" && schemaVersion == 2)
+            else if (type == "TriggerParticipant" && schemaVersion >= 2)
             {
                 if (!ContainsOnly(component, {"type", "bounds", "category"}) ||
                     !PositiveFiniteArray(component.value("bounds", Json{}), 3) ||
@@ -256,7 +281,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                     return {{"Scene.TriggerParticipantInvalid",
                         ObjectLabel(entity) + "Trigger body needs a size above zero and a category."}};
             }
-            else if (type == "TriggerVolume" && schemaVersion == 2)
+            else if (type == "TriggerVolume" && schemaVersion >= 2)
             {
                 if (!ContainsOnly(component,
                         {"type", "bounds", "enabled", "acceptedCategory"}) ||
@@ -269,7 +294,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
             }
             // The physics and local light rules match what the packager and the
             // runtime accept, so a scene that plays also opens here.
-            else if (type == "RigidBody" && schemaVersion == 2)
+            else if (type == "RigidBody" && schemaVersion >= 2)
             {
                 if (!ContainsOnly(component, {"type", "bodyType", "mass", "linearDamping",
                         "angularDamping", "gravityScale", "fixedRotation"}) ||
@@ -282,7 +307,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                     return {{"Scene.RigidBodyInvalid",
                         ObjectLabel(entity) + "Physics body needs a body type, a mass above zero and damping that is not below zero."}};
             }
-            else if (type == "Collider" && schemaVersion == 2)
+            else if (type == "Collider" && schemaVersion >= 2)
             {
                 const auto restitution = NumberAt(component, "restitution");
                 const auto layer = NumberAt(component, "layer");
@@ -299,12 +324,12 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                         ObjectLabel(entity) + "Collider needs a box, sphere or capsule shape, a size above zero, bounce between 0 and 1 and a layer from 0 to 31."}};
             }
             // A grid of tiles; the packager turns its cells into objects.
-            else if (type == "Tilemap" && schemaVersion == 2)
+            else if (type == "Tilemap" && schemaVersion >= 2)
             {
                 if (const auto problem = TilemapProblem(component.dump()); !problem.empty())
                     return {{"Scene.TilemapInvalid", ObjectLabel(entity) + problem}};
             }
-            else if ((type == "PointLight" || type == "SpotLight") && schemaVersion == 2)
+            else if ((type == "PointLight" || type == "SpotLight") && schemaVersion >= 2)
             {
                 const bool spot = type == "SpotLight";
                 const auto inner = spot ? NumberAt(component, "innerConeDegrees") : 0.0;
@@ -323,7 +348,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                     return {{"Scene.LocalLightDuplicate",
                         ObjectLabel(entity) + "an object holds one point or spot light."}};
             }
-            else if (type == "ScriptEventBinding" && schemaVersion == 2)
+            else if (type == "ScriptEventBinding" && schemaVersion >= 2)
             {
                 const bool legacy = component.contains("behaviorTypeId");
                 if ((legacy && !ContainsOnly(component, {"type", "eventType",
@@ -360,6 +385,9 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
     for (const auto& [id, parent] : parents)
         if (!ids.contains(parent))
             return {{"Scene.ParentMissing", "An object's parent is not in the scene."}};
+    for (const auto& [id, parent] : parents)
+        if (kinds && places.at(id) != places.at(parent))
+            return {{"Scene.PlaceMismatch", "An object lives somewhere else than its parent."}};
     for (const auto& [source, target] : eventReferences)
         if (!ids.contains(source) || !ids.contains(target))
             return {{"Scene.ScriptEventBindingReferenceMissing",
@@ -569,6 +597,7 @@ bool SceneDocument::SetDimension(SceneDimension dimension)
     // A 3D scene stays without the field, so files made before 2D existed
     // read the same.
     if (twoD) next["dimension"] = "2D";
+    else if (next.value("schemaVersion", 1) >= 3) next["dimension"] = "3D";
     else next.erase("dimension");
     for (auto& entity : next["entities"])
     {
@@ -606,6 +635,11 @@ bool SceneDocument::SetDimension(SceneDimension dimension)
     if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
     return RefreshReadModel();
 }
+bool SceneDocument::HasPlaces() const noexcept
+{
+    return impl_->root.is_object() && impl_->root.value("schemaVersion", 1) >= 3;
+}
+
 const std::vector<SceneEntityReadModel>& SceneDocument::Entities() const noexcept { return impl_->entities; }
 
 const SceneEntityReadModel* SceneDocument::FindEntity(std::string_view entityId) const noexcept
@@ -637,6 +671,15 @@ bool SceneDocument::PublishReadModel(std::size_t unchangedPrefix)
         entity.name = source["name"].get<std::string>();
         if (source.contains("parentEntityId"))
             entity.parentEntityId = source["parentEntityId"].get<std::string>();
+        const auto has = [&source](std::string_view type)
+        {
+            for (const auto& component : source["components"])
+                if (component.value("type", std::string{}) == type) return true;
+            return false;
+        };
+        entity.kind = source.contains("kind") ? source["kind"].get<std::string>()
+            : std::string(InferSceneObjectKind(has, entity.name));
+        entity.place = source.contains("place") ? source["place"].get<std::string>() : "World";
         for (const auto& component : source["components"])
         {
             const auto type = component["type"].get<std::string>();
@@ -722,6 +765,32 @@ void RaiseSchemaForTiles(Json& next, const Json& components)
     }
 }
 
+/// Gives a new object of a schema 3 scene its kind and place: the kind
+/// asked for, or the one its components make it, and its parent's place, or
+/// the one asked for at the top level. Older scenes take neither.
+bool GiveKindAndPlace(const Json& scene, Json& entity, std::string_view kind, std::string_view place)
+{
+    if (scene.value("schemaVersion", 1) < 3) return true;
+    const auto has = [&entity](std::string_view type)
+    {
+        for (const auto& component : entity["components"])
+            if (component.is_object() && component.value("type", std::string{}) == type) return true;
+        return false;
+    };
+    if (!kind.empty() && !IsSceneObjectKind(kind)) return false;
+    entity["kind"] = kind.empty()
+        ? std::string(InferSceneObjectKind(has, entity.value("name", std::string{})))
+        : std::string(kind);
+    std::string where = place.empty() ? "World" : std::string(place);
+    if (entity.contains("parentEntityId"))
+        for (const auto& other : scene["entities"])
+            if (other.value("entityId", std::string{}) == entity["parentEntityId"].get<std::string>())
+                where = other.value("place", std::string{"World"});
+    if (!IsScenePlace(where)) return false;
+    entity["place"] = where;
+    return true;
+}
+
 template<class Edit>
 bool ApplyTransformBatch(Json& next, std::span<const Edit> edits)
 {
@@ -794,7 +863,7 @@ bool SceneDocument::SetTransforms(std::span<const SceneTransformEdit> edits)
 
 std::optional<std::string> SceneDocument::CreateEntity(
     std::string name, std::optional<std::string> parentEntityId,
-    std::string_view componentsJson)
+    std::string_view componentsJson, std::string_view kind, std::string_view place)
 {
     if (name.empty() || impl_->root.is_null()) return std::nullopt;
     Json components;
@@ -826,6 +895,7 @@ std::optional<std::string> SceneDocument::CreateEntity(
                    {"components", std::move(components)}};
     if (parentEntityId) entity["parentEntityId"] = *parentEntityId;
     RaiseSchemaForTiles(next, entity["components"]);
+    if (!GiveKindAndPlace(next, entity, kind, place)) return std::nullopt;
     next["entities"].push_back(std::move(entity));
     if (!impl_->text.ReplaceText(next.dump(2) + "\n") || !RefreshReadModel())
         return std::nullopt;
@@ -864,6 +934,8 @@ std::optional<std::string> SceneDocument::CreateEntityTree(
             parent = ids[item["parent"].get<std::size_t>()];
         }
         const auto name = item["name"].get<std::string>();
+        const auto kind = item.contains("kind") && item["kind"].is_string()
+            ? item["kind"].get<std::string>() : std::string{};
         const auto id = UniqueValue(SlugFromName(name), takenIds);
         takenIds.insert(id);
         auto components = std::move(item["components"]);
@@ -884,6 +956,14 @@ std::optional<std::string> SceneDocument::CreateEntityTree(
         item["name"] = name;
         item["components"] = std::move(components);
         if (parent) item["parentEntityId"] = *parent;
+        if (impl_->root.value("schemaVersion", 1) >= 3)
+        {
+            // The scene with the earlier items of the tree, so a child finds
+            // the place of a parent made in the same step.
+            Json scene = {{"schemaVersion", 3}, {"entities", impl_->root.at("entities")}};
+            for (std::size_t earlier = 0; earlier < index; ++earlier) scene["entities"].push_back(tree[earlier]);
+            if (!GiveKindAndPlace(scene, item, kind, {})) return std::nullopt;
+        }
         ids.push_back(id);
     }
 
@@ -1001,7 +1081,77 @@ bool SceneDocument::SetParent(std::string_view entityId,
     if (!entity) return false;
     if (parentEntityId) (*entity)["parentEntityId"] = *parentEntityId;
     else entity->erase("parentEntityId");
+    // Under a new parent the object and its children live where it lives.
+    if (parentEntityId && next.value("schemaVersion", 1) >= 3)
+    {
+        const auto* parent = FindEntityJson(next, *parentEntityId);
+        const auto place = parent ? parent->value("place", std::string{"World"}) : std::string{"World"};
+        const auto moved = Subtree(next, {std::string(entityId)});
+        for (auto& item : next["entities"])
+            if (moved.contains(item.value("entityId", std::string{}))) item["place"] = place;
+    }
     // A move under one of its own children is a cycle; the validator refuses it.
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
+    return RefreshReadModel();
+}
+
+namespace
+{
+/// An older scene moves up to schema 3 the first time an object changes
+/// kind or place: every object keeps the kind its components make it and
+/// lives in the world, and the scene says what it is (3D unless 2D).
+void RaiseToPlaces(Json& next, const std::vector<SceneEntityReadModel>& entities)
+{
+    if (next.value("schemaVersion", 1) >= 3) return;
+    next["schemaVersion"] = 3;
+    next["dimension"] = next.value("dimension", std::string{"3D"});
+    for (auto& item : next["entities"])
+    {
+        const auto id = item.value("entityId", std::string{});
+        for (const auto& entity : entities)
+            if (entity.entityId == id) item["kind"] = entity.kind;
+        item["place"] = "World";
+    }
+}
+} // namespace
+
+bool SceneDocument::SetPlace(std::string_view entityId, std::string_view place)
+{
+    if (!IsScenePlace(place) || impl_->root.is_null()) return false;
+    const auto* current = FindEntity(entityId);
+    if (!current || current->place == place) return false;
+    auto next = impl_->root;
+    RaiseToPlaces(next, Entities());
+    // It leaves its parent, who lives elsewhere; its children come along.
+    if (auto* entity = FindEntityJson(next, entityId)) entity->erase("parentEntityId");
+    const auto moved = Subtree(next, {std::string(entityId)});
+    for (auto& item : next["entities"])
+        if (moved.contains(item.value("entityId", std::string{}))) item["place"] = std::string(place);
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
+    return RefreshReadModel();
+}
+
+bool SceneDocument::SetKind(std::string_view entityId, std::string_view kind)
+{
+    if (!IsSceneObjectKind(kind) || impl_->root.is_null()) return false;
+    const auto* current = FindEntity(entityId);
+    if (!current || current->kind == kind) return false;
+    auto next = impl_->root;
+    RaiseToPlaces(next, Entities());
+    auto* entity = FindEntityJson(next, entityId);
+    if (!entity) return false;
+    (*entity)["kind"] = std::string(kind);
+    // The new kind brings what it needs; what the object had stays.
+    auto& components = (*entity)["components"];
+    const auto has = [&components](std::string_view type)
+    {
+        for (const auto& component : components)
+            if (component.value("type", std::string{}) == type) return true;
+        return false;
+    };
+    for (const auto& type : ComponentsForKind(kind))
+        if (!has(type.type))
+            components.push_back(Json::parse(type.json));
     if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
     return RefreshReadModel();
 }

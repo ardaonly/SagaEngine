@@ -57,6 +57,12 @@ struct SceneEntityReadModel
     std::string name;
     std::optional<SceneTransformReadModel> transform;
     std::vector<SceneComponentReadModel> components;
+    /// What the object is (SceneObjectKinds.h). Scenes older than schema 3
+    /// do not say; theirs is read from the components.
+    std::string kind;
+    /// Where it lives: World, ServerStorage or PlayerTemplate. Always World
+    /// before schema 3.
+    std::string place = "World";
 };
 
 /// How a scene is made and shown. A 2D scene lays its objects out on the
@@ -81,6 +87,9 @@ public:
     [[nodiscard]] const std::string& SceneId() const noexcept;
     /// 3D unless the scene file says "dimension": "2D".
     [[nodiscard]] SceneDimension Dimension() const noexcept;
+    /// True from scene schema 3: objects say what they are and live in a
+    /// place (the world, server storage or the player template).
+    [[nodiscard]] bool HasPlaces() const noexcept;
     [[nodiscard]] const std::vector<SceneEntityReadModel>& Entities() const noexcept;
     [[nodiscard]] const SceneEntityReadModel* FindEntity(std::string_view entityId) const noexcept;
 
@@ -94,14 +103,19 @@ public:
     /// Adds an entity. componentsJson is a JSON array of components. Returns
     /// the new entity id, made unique from the name. "{entity}" in a
     /// behavior's attachmentId becomes that id.
+    /// In a schema 3 scene the object gets `kind`, or the kind its
+    /// components make it, and lives where its parent lives, or in `place`
+    /// at the top level (World when empty).
     [[nodiscard]] std::optional<std::string> CreateEntity(
         std::string name, std::optional<std::string> parentEntityId,
-        std::string_view componentsJson);
+        std::string_view componentsJson, std::string_view kind = {},
+        std::string_view place = {});
     /// Adds several objects in one change, such as a ready-made part with
     /// children. `treeJson` is an array of {"name", "components", "parent"},
     /// where "parent" is the place of an earlier item, or absent for one
-    /// under `parentEntityId`. "{entity}" in an attachmentId becomes that
-    /// object's new id. Returns the first object's id.
+    /// under `parentEntityId`. An item may say its "kind"; one that does
+    /// not gets the kind its components make it. "{entity}" in an
+    /// attachmentId becomes that object's new id. Returns the first object's id.
     [[nodiscard]] std::optional<std::string> CreateEntityTree(
         std::optional<std::string> parentEntityId, std::string_view treeJson);
     /// Removes the entities and everything parented under them. Fails, and
@@ -114,6 +128,13 @@ public:
     /// transform values are kept.
     [[nodiscard]] bool SetParent(std::string_view entityId,
                                  std::optional<std::string> parentEntityId);
+    /// Moves an object, with its children, to another place: the world,
+    /// server storage or the player template. An object under a parent
+    /// leaves the parent. An older scene moves up to schema 3 for it.
+    [[nodiscard]] bool SetPlace(std::string_view entityId, std::string_view place);
+    /// Makes the object another kind, adding the components the kind needs.
+    /// Its other components stay. An older scene moves up to schema 3 for it.
+    [[nodiscard]] bool SetKind(std::string_view entityId, std::string_view kind);
     /// Adds a component, given as a JSON object with its type. An entity holds
     /// one component of each type, except behaviors: it may hold several, each
     /// running a different script.

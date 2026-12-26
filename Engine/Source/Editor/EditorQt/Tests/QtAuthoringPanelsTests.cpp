@@ -1799,7 +1799,7 @@ TEST(QtAuthoringPanelsTests, HierarchyCardsShowEveryObjectAndFollowTheSelection)
     hierarchy.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, SagaStudioGroupsTheSceneObjectsByWhatTheyAre)
+TEST(QtAuthoringPanelsTests, SagaStudioGroupsTheSceneObjectsByWhereTheyLive)
 {
     (void)Application();
     Fixture fixture;
@@ -1824,25 +1824,35 @@ TEST(QtAuthoringPanelsTests, SagaStudioGroupsTheSceneObjectsByWhatTheyAre)
     EXPECT_FALSE(hierarchy.KindGroups()) << "one tree is the default";
     EXPECT_EQ(tree->topLevelItemCount(), 4);
 
+    // The three places show, empty ones too, so an object can go in.
     hierarchy.SetKindGroups(true);
     ASSERT_EQ(tree->topLevelItemCount(), 3);
     const auto group = [&](int index) { return tree->topLevelItem(index); };
     EXPECT_EQ(group(0)->text(0), QStringLiteral("WORLD"));
-    EXPECT_EQ(group(1)->text(0), QStringLiteral("LIGHT & CAMERA"));
-    EXPECT_EQ(group(2)->text(0), QStringLiteral("PLAYERS"));
-    ASSERT_EQ(group(0)->childCount(), 1);
+    EXPECT_EQ(group(1)->text(0), QStringLiteral("SERVER STORAGE"));
+    EXPECT_EQ(group(2)->text(0), QStringLiteral("PLAYER TEMPLATE"));
+    ASSERT_EQ(group(0)->childCount(), 4) << "an older scene has everything in the world";
     EXPECT_EQ(group(0)->child(0)->text(0), QStringLiteral("Root"));
     EXPECT_EQ(group(0)->child(0)->childCount(), 1) << "Door stays inside Root";
-    ASSERT_EQ(group(1)->childCount(), 2);
-    EXPECT_EQ(group(1)->child(0)->text(0), QStringLiteral("MainCamera"));
-    EXPECT_EQ(group(1)->child(1)->text(0), QStringLiteral("Sun"));
-    ASSERT_EQ(group(2)->childCount(), 1);
-    EXPECT_EQ(group(2)->child(0)->text(0), QStringLiteral("Player"));
+    EXPECT_EQ(group(1)->childCount(), 0);
+    EXPECT_EQ(group(2)->childCount(), 0);
     EXPECT_FALSE(group(0)->flags().testFlag(Qt::ItemIsSelectable)) << "a group is a heading, not an object";
     EXPECT_FALSE(group(0)->flags().testFlag(Qt::ItemIsDragEnabled));
     auto* search = hierarchy.Widget()->findChild<QLineEdit*>();
     ASSERT_NE(search, nullptr);
     EXPECT_EQ(search->placeholderText(), QStringLiteral("Find in Main"));
+
+    // The player goes to the template every player gets a copy of.
+    {
+        SagaEditor::SceneDocumentTransaction edit(*scene, journal);
+        ASSERT_TRUE(edit.SetPlace("player", "PlayerTemplate"));
+    }
+    EXPECT_EQ(journal.GetUndoLabel(), "Move to Player template");
+    QApplication::processEvents();
+    ASSERT_EQ(tree->topLevelItemCount(), 3);
+    EXPECT_EQ(group(0)->childCount(), 3);
+    ASSERT_EQ(group(2)->childCount(), 1);
+    EXPECT_EQ(group(2)->child(0)->text(0), QStringLiteral("Player"));
 
     // Choosing an object anywhere still chooses its row.
     selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
@@ -1850,28 +1860,32 @@ TEST(QtAuthoringPanelsTests, SagaStudioGroupsTheSceneObjectsByWhatTheyAre)
     EXPECT_EQ(tree->selectedItems().front()->text(0), QStringLiteral("Door"));
 
     // The search keeps a group only while one of its objects shows.
-    search->setText(QStringLiteral("sun"));
+    search->setText(QStringLiteral("player"));
     EXPECT_TRUE(group(0)->isHidden());
-    EXPECT_FALSE(group(1)->isHidden());
-    EXPECT_TRUE(group(1)->child(0)->isHidden());
-    EXPECT_TRUE(group(2)->isHidden());
+    EXPECT_FALSE(group(2)->isHidden());
     search->setText(QStringLiteral("world"));
     EXPECT_TRUE(group(0)->isHidden()) << "a group's own name finds nothing";
     search->clear();
-    EXPECT_FALSE(group(2)->isHidden());
+    EXPECT_FALSE(group(0)->isHidden());
 
     // One click on a heading shuts its group, and it stays shut when the rows are made again.
-    Q_EMIT tree->itemClicked(group(1), 0);
-    EXPECT_FALSE(group(1)->isExpanded());
+    Q_EMIT tree->itemClicked(group(2), 0);
+    EXPECT_FALSE(group(2)->isExpanded());
     {
         SagaEditor::SceneDocumentTransaction edit(*scene, journal);
         ASSERT_TRUE(edit.RenameEntity("door", "Front Door"));
     }
     ASSERT_EQ(tree->topLevelItemCount(), 3);
-    EXPECT_FALSE(group(1)->isExpanded());
+    EXPECT_FALSE(group(2)->isExpanded());
     EXPECT_TRUE(group(0)->isExpanded());
-    Q_EMIT tree->itemClicked(group(1), 0);
-    EXPECT_TRUE(group(1)->isExpanded());
+    Q_EMIT tree->itemClicked(group(2), 0);
+    EXPECT_TRUE(group(2)->isExpanded());
+
+    // Undo puts the player back in the world.
+    journal.Undo();
+    journal.Undo();
+    QApplication::processEvents();
+    EXPECT_EQ(scene->FindEntity("player")->place, "World");
 
     hierarchy.SetKindGroups(false);
     EXPECT_EQ(tree->topLevelItemCount(), 4);

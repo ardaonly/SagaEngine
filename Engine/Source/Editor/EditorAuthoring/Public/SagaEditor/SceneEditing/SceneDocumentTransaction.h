@@ -39,14 +39,20 @@ public:
     [[nodiscard]] bool DropToGround(std::span<const GizmoSelectionRoot> roots,
                                     std::span<const GizmoVertexSource> ground, float maxDistance);
     /// Each of these is one undoable step. Create and Duplicate return the new id.
+    /// `kind` and `place` as in SceneDocument::CreateEntity.
     [[nodiscard]] std::optional<std::string> CreateEntity(
-        std::string name, std::optional<std::string> parentEntityId, std::string componentsJson);
+        std::string name, std::optional<std::string> parentEntityId, std::string componentsJson,
+        std::string kind = {}, std::string place = {});
     /// Several objects as one step, as SceneDocument::CreateEntityTree.
     [[nodiscard]] std::optional<std::string> CreateEntityTree(
         std::optional<std::string> parentEntityId, std::string treeJson);
     [[nodiscard]] bool DeleteEntities(std::vector<std::string> entityIds);
     [[nodiscard]] std::optional<std::string> DuplicateEntity(std::string entityId);
     [[nodiscard]] bool SetParent(std::string entityId, std::optional<std::string> parentEntityId);
+    /// One "Move to ..." step, as SceneDocument::SetPlace.
+    [[nodiscard]] bool SetPlace(std::string entityId, std::string place);
+    /// One "Change Kind" step, as SceneDocument::SetKind.
+    [[nodiscard]] bool SetKind(std::string entityId, std::string kind);
     [[nodiscard]] bool AddComponent(std::string entityId, std::string componentJson);
     /// `attachmentId` picks one behavior of several, as in SceneDocument.
     [[nodiscard]] bool RemoveComponent(std::string entityId, std::string type,

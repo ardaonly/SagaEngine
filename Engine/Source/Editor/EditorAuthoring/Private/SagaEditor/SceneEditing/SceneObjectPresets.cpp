@@ -3,8 +3,10 @@
 /// @brief The built-in ready-made scene objects.
 
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
+#include "SagaEditor/SceneEditing/Tilemap.h"
 
 #include <cctype>
+#include <initializer_list>
 #include <utility>
 
 namespace SagaEditor
@@ -24,28 +26,69 @@ constexpr const char* kPlane =
     R"({"type":"MeshRenderer","meshAssetId":"saga.primitive.plane.mesh",)"
     R"("materialAssetId":"saga.primitive.plane.material"})";
 
-std::string Transform(const std::string& height)
+// A body that falls, rolls and is pushed: a one-metre box by default.
+constexpr const char* kRigidBody =
+    R"({"type":"RigidBody","bodyType":"Dynamic","mass":1,"linearDamping":0.05,)"
+    R"("angularDamping":0.05,"gravityScale":1,"fixedRotation":false})";
+constexpr const char* kBoxCollider =
+    R"({"type":"Collider","shape":"Box","size":[1,1,1],"center":[0,0,0],)"
+    R"("friction":0.6,"restitution":0.1,"isTrigger":false,"layer":0})";
+// A person's size: the capsule a character walks with.
+constexpr const char* kCharacterCollider =
+    R"({"type":"Collider","shape":"Capsule","size":[1,1,1],"center":[0,0,0],)"
+    R"("friction":0,"restitution":0,"isTrigger":false,"layer":0})";
+constexpr const char* kTriggerVolume =
+    R"({"type":"TriggerVolume","bounds":[2,2,2],"enabled":true,"acceptedCategory":"Player"})";
+
+std::string Transform(const std::string& height, const std::string& scale = "1,1,1")
 {
     return R"({"type":"Transform","position":[0,)" + height +
-        R"(,0],"rotation":[0,0,0,1],"scale":[1,1,1]})";
+        R"(,0],"rotation":[0,0,0,1],"scale":[)" + scale + "]}";
 }
 
-std::string Components(const std::string& extra = {}, const std::string& height = "0")
+std::string Components(const std::string& extra = {}, const std::string& height = "0",
+                       const std::string& scale = "1,1,1")
 {
-    return "[" + Transform(height) + (extra.empty() ? "" : "," + extra) + "]";
+    return "[" + Transform(height, scale) + (extra.empty() ? "" : "," + extra) + "]";
+}
+
+std::string Join(std::initializer_list<const char*> parts)
+{
+    std::string joined;
+    for (const char* part : parts) joined += (joined.empty() ? "" : ",") + std::string(part);
+    return joined;
 }
 }
 
 const std::vector<SceneObjectPreset>& BuiltinSceneObjectPresets()
 {
     static const std::vector<SceneObjectPreset> presets{
-        {"empty", "Empty", Components()},
-        {"cube", "Cube", Components(kCube, "0.5")}, // Rests on the ground.
-        {"plane", "Plane", Components(kPlane)},
-        {"camera", "Camera", Components(kCamera)},
-        {"light", "Light", Components(kLight)},
+        {"empty", "Empty", Components(), "Group"},
+        {"cube", "Cube", Components(kCube, "0.5"), "Part"}, // Rests on the ground.
+        {"plane", "Plane", Components(kPlane), "Part"},
+        {"physics-body", "Physics body", Components(Join({kCube, kRigidBody, kBoxCollider}), "0.5"),
+         "PhysicsBody"},
+        // Stands on the ground: the capsule's middle is half its height up.
+        {"character", "Character", Components(Join({kCube, kCharacterCollider}), "0.9", "0.8,1.8,0.8"),
+         "Character"},
+        {"player-start", "Player start", Components(), "PlayerStart"},
+        {"trigger-zone", "Trigger zone", Components(kTriggerVolume, "1"), "TriggerZone"},
+        {"camera", "Camera", Components(kCamera), "Camera"},
+        {"light", "Light", Components(kLight), "Light"},
     };
     return presets;
+}
+
+std::vector<SceneKindComponent> ComponentsForKind(std::string_view kind)
+{
+    if (kind == "Part") return {{"MeshRenderer", kCube}};
+    if (kind == "PhysicsBody") return {{"MeshRenderer", kCube}, {"RigidBody", kRigidBody}, {"Collider", kBoxCollider}};
+    if (kind == "Character") return {{"Collider", kCharacterCollider}};
+    if (kind == "TriggerZone") return {{"TriggerVolume", kTriggerVolume}};
+    if (kind == "Camera") return {{"Camera", kCamera}};
+    if (kind == "Light") return {{"DirectionalLight", kLight}};
+    if (kind == "Tilemap") return {{"Tilemap", TilemapJson(DefaultTilemap())}};
+    return {};
 }
 
 const std::vector<SceneComponentPreset>& BuiltinComponentPresets()

@@ -1,4 +1,5 @@
 {
+  "dimension": "3D",
   "entities": [
     {
       "components": [
@@ -46,7 +47,9 @@
         }
       ],
       "entityId": "floor",
-      "name": "Floor"
+      "kind": "Part",
+      "name": "Floor",
+      "place": "World"
     },
     {
       "components": [
@@ -94,7 +97,9 @@
         }
       ],
       "entityId": "wall-01",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -142,7 +147,9 @@
         }
       ],
       "entityId": "wall-02",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -190,7 +197,9 @@
         }
       ],
       "entityId": "wall-03",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -238,7 +247,9 @@
         }
       ],
       "entityId": "wall-04",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -286,7 +297,9 @@
         }
       ],
       "entityId": "wall-05",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -334,7 +347,9 @@
         }
       ],
       "entityId": "wall-06",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -382,7 +397,9 @@
         }
       ],
       "entityId": "wall-07",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -430,7 +447,9 @@
         }
       ],
       "entityId": "wall-08",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -478,7 +497,9 @@
         }
       ],
       "entityId": "wall-09",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -526,7 +547,9 @@
         }
       ],
       "entityId": "wall-10",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -574,7 +597,9 @@
         }
       ],
       "entityId": "wall-11",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -622,7 +647,9 @@
         }
       ],
       "entityId": "wall-12",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -670,7 +697,9 @@
         }
       ],
       "entityId": "wall-13",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -718,7 +747,9 @@
         }
       ],
       "entityId": "wall-14",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -766,7 +797,9 @@
         }
       ],
       "entityId": "wall-15",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -814,7 +847,9 @@
         }
       ],
       "entityId": "wall-16",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -862,7 +897,9 @@
         }
       ],
       "entityId": "wall-17",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -910,7 +947,9 @@
         }
       ],
       "entityId": "wall-18",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -958,7 +997,9 @@
         }
       ],
       "entityId": "wall-19",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1006,7 +1047,9 @@
         }
       ],
       "entityId": "wall-20",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1054,7 +1097,9 @@
         }
       ],
       "entityId": "wall-21",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1102,7 +1147,9 @@
         }
       ],
       "entityId": "wall-22",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1150,7 +1197,9 @@
         }
       ],
       "entityId": "wall-23",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1198,7 +1247,9 @@
         }
       ],
       "entityId": "wall-24",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1246,7 +1297,9 @@
         }
       ],
       "entityId": "wall-25",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1294,7 +1347,9 @@
         }
       ],
       "entityId": "wall-26",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1342,7 +1397,9 @@
         }
       ],
       "entityId": "wall-27",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1390,7 +1447,9 @@
         }
       ],
       "entityId": "wall-28",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1438,7 +1497,9 @@
         }
       ],
       "entityId": "wall-29",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1486,7 +1547,9 @@
         }
       ],
       "entityId": "wall-30",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1534,7 +1597,9 @@
         }
       ],
       "entityId": "wall-31",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1582,7 +1647,9 @@
         }
       ],
       "entityId": "wall-32",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1630,7 +1697,9 @@
         }
       ],
       "entityId": "wall-33",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1678,7 +1747,9 @@
         }
       ],
       "entityId": "wall-34",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1726,7 +1797,9 @@
         }
       ],
       "entityId": "wall-35",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1774,7 +1847,9 @@
         }
       ],
       "entityId": "wall-36",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1822,7 +1897,9 @@
         }
       ],
       "entityId": "wall-37",
-      "name": "Wall"
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -1888,7 +1965,9 @@
         }
       ],
       "entityId": "raider",
-      "name": "Raider"
+      "kind": "Character",
+      "name": "Raider",
+      "place": "World"
     },
     {
       "components": [
@@ -1921,8 +2000,10 @@
         }
       ],
       "entityId": "raider-eyes",
+      "kind": "Camera",
       "name": "Raider Eyes",
-      "parentEntityId": "raider"
+      "parentEntityId": "raider",
+      "place": "World"
     },
     {
       "components": [
@@ -1952,8 +2033,10 @@
         }
       ],
       "entityId": "raider-gun",
+      "kind": "Part",
       "name": "Raider Gun",
-      "parentEntityId": "raider-eyes"
+      "parentEntityId": "raider-eyes",
+      "place": "World"
     },
     {
       "components": [
@@ -1988,8 +2071,10 @@
         }
       ],
       "entityId": "raider-flash",
+      "kind": "Light",
       "name": "Muzzle Flash",
-      "parentEntityId": "raider-eyes"
+      "parentEntityId": "raider-eyes",
+      "place": "World"
     },
     {
       "components": [
@@ -2037,7 +2122,9 @@
         }
       ],
       "entityId": "ammo-01",
-      "name": "Ammo"
+      "kind": "Part",
+      "name": "Ammo",
+      "place": "World"
     },
     {
       "components": [
@@ -2110,7 +2197,9 @@
         }
       ],
       "entityId": "puff-01",
-      "name": "Puff"
+      "kind": "Part",
+      "name": "Puff",
+      "place": "World"
     },
     {
       "components": [
@@ -2183,7 +2272,9 @@
         }
       ],
       "entityId": "thorn-01",
-      "name": "Thorn"
+      "kind": "Part",
+      "name": "Thorn",
+      "place": "World"
     },
     {
       "components": [
@@ -2218,7 +2309,9 @@
         }
       ],
       "entityId": "lamp-01",
-      "name": "Lamp"
+      "kind": "Light",
+      "name": "Lamp",
+      "place": "World"
     },
     {
       "components": [
@@ -2282,7 +2375,9 @@
         }
       ],
       "entityId": "door-01",
-      "name": "Door"
+      "kind": "Part",
+      "name": "Door",
+      "place": "World"
     },
     {
       "components": [
@@ -2346,7 +2441,9 @@
         }
       ],
       "entityId": "door-02",
-      "name": "Door"
+      "kind": "Part",
+      "name": "Door",
+      "place": "World"
     },
     {
       "components": [
@@ -2381,7 +2478,9 @@
         }
       ],
       "entityId": "lamp-02",
-      "name": "Lamp"
+      "kind": "Light",
+      "name": "Lamp",
+      "place": "World"
     },
     {
       "components": [
@@ -2416,7 +2515,9 @@
         }
       ],
       "entityId": "lamp-03",
-      "name": "Lamp"
+      "kind": "Light",
+      "name": "Lamp",
+      "place": "World"
     },
     {
       "components": [
@@ -2464,7 +2565,9 @@
         }
       ],
       "entityId": "health-01",
-      "name": "Health"
+      "kind": "Part",
+      "name": "Health",
+      "place": "World"
     },
     {
       "components": [
@@ -2512,7 +2615,9 @@
         }
       ],
       "entityId": "key-heart-01",
-      "name": "Key Heart"
+      "kind": "Part",
+      "name": "Key Heart",
+      "place": "World"
     },
     {
       "components": [
@@ -2585,7 +2690,9 @@
         }
       ],
       "entityId": "puff-02",
-      "name": "Puff"
+      "kind": "Part",
+      "name": "Puff",
+      "place": "World"
     },
     {
       "components": [
@@ -2633,7 +2740,9 @@
         }
       ],
       "entityId": "armor-01",
-      "name": "Armor"
+      "kind": "Part",
+      "name": "Armor",
+      "place": "World"
     },
     {
       "components": [
@@ -2706,7 +2815,9 @@
         }
       ],
       "entityId": "puff-03",
-      "name": "Puff"
+      "kind": "Part",
+      "name": "Puff",
+      "place": "World"
     },
     {
       "components": [
@@ -2770,7 +2881,9 @@
         }
       ],
       "entityId": "door-03",
-      "name": "Door"
+      "kind": "Part",
+      "name": "Door",
+      "place": "World"
     },
     {
       "components": [
@@ -2843,7 +2956,9 @@
         }
       ],
       "entityId": "thorn-02",
-      "name": "Thorn"
+      "kind": "Part",
+      "name": "Thorn",
+      "place": "World"
     },
     {
       "components": [
@@ -2907,7 +3022,9 @@
         }
       ],
       "entityId": "door-04",
-      "name": "Door"
+      "kind": "Part",
+      "name": "Door",
+      "place": "World"
     },
     {
       "components": [
@@ -2980,7 +3097,9 @@
         }
       ],
       "entityId": "puff-04",
-      "name": "Puff"
+      "kind": "Part",
+      "name": "Puff",
+      "place": "World"
     },
     {
       "components": [
@@ -3015,7 +3134,9 @@
         }
       ],
       "entityId": "lamp-04",
-      "name": "Lamp"
+      "kind": "Light",
+      "name": "Lamp",
+      "place": "World"
     },
     {
       "components": [
@@ -3050,7 +3171,9 @@
         }
       ],
       "entityId": "lamp-05",
-      "name": "Lamp"
+      "kind": "Light",
+      "name": "Lamp",
+      "place": "World"
     },
     {
       "components": [
@@ -3114,7 +3237,9 @@
         }
       ],
       "entityId": "door-05",
-      "name": "Door"
+      "kind": "Part",
+      "name": "Door",
+      "place": "World"
     },
     {
       "components": [
@@ -3177,7 +3302,9 @@
         }
       ],
       "entityId": "exit-switch",
-      "name": "Exit Switch"
+      "kind": "Part",
+      "name": "Exit Switch",
+      "place": "World"
     },
     {
       "components": [
@@ -3212,9 +3339,11 @@
         }
       ],
       "entityId": "sky-light",
-      "name": "Sky Light"
+      "kind": "Light",
+      "name": "Sky Light",
+      "place": "World"
     }
   ],
   "sceneId": "retro-raid.rose-hollow",
-  "schemaVersion": 2
+  "schemaVersion": 3
 }

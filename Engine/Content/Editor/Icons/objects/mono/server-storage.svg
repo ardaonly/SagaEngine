@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Server storage</title>
+  <path d="M1 1H15V3H1ZM1 4H15V15H1Z" fill="#111111" fill-rule="evenodd"/>
+  <path d="M3 6H13V13H3Z" fill="#D9D9D4" fill-rule="evenodd"/>
+  <path d="M6 7H10V9.5H9V12H7V9.5H6Z" fill="#111111" fill-rule="evenodd"/>
+</svg>

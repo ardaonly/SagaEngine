@@ -289,20 +289,29 @@ TEST(SceneDocumentTransactionTests, EveryReadyMadeObjectIsAValidSceneEntity)
     const auto path = std::filesystem::temp_directory_path() /
         ("saga-scene-presets-" + std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
-    std::ofstream(path) << R"({"schemaVersion":1,"sceneId":"main","entities":[]})";
-    SagaEditor::SceneDocument document(path);
-    ASSERT_TRUE(document.Load());
-    SagaEditor::UndoRedoStack journal;
-    SagaEditor::SceneDocumentTransaction transaction(document, journal);
-    ASSERT_FALSE(SagaEditor::BuiltinSceneObjectPresets().empty());
-    for (const auto& preset : SagaEditor::BuiltinSceneObjectPresets())
+    // An old scene moves up a version for the components it needs; a
+    // schema 3 scene gives every object its kind.
+    for (const char* scene : {R"({"schemaVersion":1,"sceneId":"main","entities":[]})",
+                              R"({"schemaVersion":3,"sceneId":"main","dimension":"3D","entities":[]})"})
     {
-        const auto created = transaction.CreateEntity(preset.displayName, std::nullopt, preset.componentsJson);
-        ASSERT_TRUE(created.has_value()) << preset.id;
-        const auto* entity = document.FindEntity(*created);
-        ASSERT_NE(entity, nullptr);
-        EXPECT_TRUE(entity->transform.has_value()) << preset.id;
-        EXPECT_EQ(entity->name, preset.displayName);
+        std::ofstream(path) << scene;
+        SagaEditor::SceneDocument document(path);
+        ASSERT_TRUE(document.Load());
+        SagaEditor::UndoRedoStack journal;
+        SagaEditor::SceneDocumentTransaction transaction(document, journal);
+        ASSERT_FALSE(SagaEditor::BuiltinSceneObjectPresets().empty());
+        for (const auto& preset : SagaEditor::BuiltinSceneObjectPresets())
+        {
+            const auto created = transaction.CreateEntity(preset.displayName, std::nullopt,
+                                                          preset.componentsJson, preset.kind);
+            ASSERT_TRUE(created.has_value()) << preset.id;
+            const auto* entity = document.FindEntity(*created);
+            ASSERT_NE(entity, nullptr);
+            EXPECT_TRUE(entity->transform.has_value()) << preset.id;
+            EXPECT_EQ(entity->name, preset.displayName);
+            if (document.HasPlaces()) EXPECT_EQ(entity->kind, preset.kind) << preset.id;
+        }
+        (void)document.DiscardRecovery();
     }
     EXPECT_NE(SagaEditor::FindSceneObjectPreset("camera"), nullptr);
     EXPECT_EQ(SagaEditor::FindSceneObjectPreset("nope"), nullptr);

@@ -197,7 +197,9 @@ std::vector<KitItem> SagaKitItems()
     }
     for (const auto& preset : BuiltinSceneObjectPresets())
     {
-        if (preset.id == "empty") continue;
+        // The Kit keeps its plain parts; the other kinds are in the Add menu.
+        if (preset.id != "cube" && preset.id != "plane" && preset.id != "camera" && preset.id != "light")
+            continue;
         KitItem item;
         item.key = "saga/object." + preset.id;
         item.displayName = preset.displayName;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/SceneEditing/SceneObjectKinds.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
@@ -185,12 +186,13 @@ bool SceneDocumentTransaction::DropToGround(std::span<const GizmoSelectionRoot> 
 }
 
 std::optional<std::string> SceneDocumentTransaction::CreateEntity(
-    std::string name, std::optional<std::string> parentEntityId, std::string componentsJson)
+    std::string name, std::optional<std::string> parentEntityId, std::string componentsJson,
+    std::string kind, std::string place)
 {
     std::optional<std::string> created;
     if (!PushMutation(journal_, document_, "Create Entity", [&]
         {
-            created = document_.CreateEntity(name, parentEntityId, componentsJson);
+            created = document_.CreateEntity(name, parentEntityId, componentsJson, kind, place);
             return created.has_value();
         })) return std::nullopt;
     return created;
@@ -231,6 +233,19 @@ bool SceneDocumentTransaction::SetParent(std::string entityId,
 {
     return PushMutation(journal_, document_, "Change Parent",
         [this, entityId, parentEntityId] { return document_.SetParent(entityId, parentEntityId); });
+}
+
+bool SceneDocumentTransaction::SetPlace(std::string entityId, std::string place)
+{
+    const std::string label = "Move to " + std::string(ScenePlaceLabel(place));
+    return PushMutation(journal_, document_, label,
+        [this, entityId, place] { return document_.SetPlace(entityId, place); });
+}
+
+bool SceneDocumentTransaction::SetKind(std::string entityId, std::string kind)
+{
+    return PushMutation(journal_, document_, "Change Kind",
+        [this, entityId, kind] { return document_.SetKind(entityId, kind); });
 }
 
 bool SceneDocumentTransaction::SetDimension(SceneDimension dimension)

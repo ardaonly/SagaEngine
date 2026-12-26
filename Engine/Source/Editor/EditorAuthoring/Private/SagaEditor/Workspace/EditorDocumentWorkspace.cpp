@@ -87,6 +87,18 @@ Json StarterScene(const std::string& sceneId, int schemaVersion, SceneDimension 
              {{"type", "Camera"}, {"projection", "Perspective"}, {"primary", true},
               {"verticalFovDegrees", 60}, {"nearClip", 0.1}, {"farClip", 200}}}));
     }
+    // From schema 3 the scene says whether it is 2D or 3D, and every
+    // object says what it is; a new scene's objects all live in the world.
+    if (schemaVersion >= 3)
+    {
+        scene["dimension"] = dimension == SceneDimension::TwoD ? "2D" : "3D";
+        for (auto& entity : entities)
+        {
+            const auto id = entity["entityId"].get<std::string>();
+            entity["kind"] = id == "main-camera" ? "Camera" : id == "sun" ? "Light" : "Part";
+            entity["place"] = "World";
+        }
+    }
     scene["entities"] = std::move(entities);
     return scene;
 }
@@ -344,7 +356,9 @@ EditorDocumentWorkspace::SceneCreation EditorDocumentWorkspace::CreateScene(
         std::error_code readError;
         const auto first = Json::parse(ReadDocumentBytes(
             scenes_.front()->Snapshot().canonicalSourcePath, readError), nullptr, false);
-        return !readError && first.is_object() && first.value("schemaVersion", 1) == 2 ? 2 : 1;
+        if (readError || !first.is_object()) return 1;
+        const auto version = first.value("schemaVersion", 1);
+        return version == 3 ? 3 : version == 2 ? 2 : 1;
     }();
     std::filesystem::create_directories(path.parent_path(), error);
     {

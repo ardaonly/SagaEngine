@@ -72,6 +72,7 @@ IconEntry Entry(EditorIcon icon) noexcept
     case EditorIcon::Animation: return {IconKind::Object, "animation"};
     case EditorIcon::BlockBehavior: return {IconKind::Object, "block-behavior"};
     case EditorIcon::Camera: return {IconKind::Object, "camera"};
+    case EditorIcon::Character: return {IconKind::Object, "character"};
     case EditorIcon::Client: return {IconKind::Object, "client"};
     case EditorIcon::Event: return {IconKind::Object, "event"};
     case EditorIcon::Folder: return {IconKind::Object, "folder"};
@@ -83,14 +84,19 @@ IconEntry Entry(EditorIcon icon) noexcept
     case EditorIcon::PackagePhysics: return {IconKind::Object, "package-physics"};
     case EditorIcon::Part: return {IconKind::Object, "part"};
     case EditorIcon::Particles: return {IconKind::Object, "particles"};
+    case EditorIcon::PhysicsBody: return {IconKind::Object, "physics-body"};
     case EditorIcon::Player: return {IconKind::Object, "player"};
+    case EditorIcon::PlayerTemplate: return {IconKind::Object, "player-template"};
     case EditorIcon::ScriptCSharp: return {IconKind::Object, "script-csharp"};
     case EditorIcon::Server: return {IconKind::Object, "server"};
+    case EditorIcon::ServerStorage: return {IconKind::Object, "server-storage"};
     case EditorIcon::Sound: return {IconKind::Object, "sound"};
     case EditorIcon::SpawnPoint: return {IconKind::Object, "spawn-point"};
     case EditorIcon::SpotLight: return {IconKind::Object, "spot-light"};
     case EditorIcon::Terrain: return {IconKind::Object, "terrain"};
     case EditorIcon::Text: return {IconKind::Object, "text"};
+    case EditorIcon::Tilemap: return {IconKind::Object, "tilemap"};
+    case EditorIcon::World: return {IconKind::Object, "world"};
     case EditorIcon::TriggerArea: return {IconKind::Object, "trigger-area"};
     case EditorIcon::UserInterface: return {IconKind::Object, "ui"};
     case EditorIcon::Error: return {IconKind::Status, "error"};

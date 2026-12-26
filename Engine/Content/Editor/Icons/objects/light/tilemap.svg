@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Tilemap</title>
+  <path d="M1 1H15V15H1Z" fill="#2F6BF0" fill-rule="evenodd"/>
+  <path d="M3 3H13V13H3Z" fill="#CFDDFD" fill-rule="evenodd"/>
+  <path d="M7 3H9V13H7ZM3 7H13V9H3ZM3 3H7V7H3ZM9 9H13V13H9Z" fill="#2F6BF0" fill-rule="evenodd"/>
+</svg>

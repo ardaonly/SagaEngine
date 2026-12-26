@@ -11,6 +11,7 @@
 #include "SagaEditor/InspectorEditing/InspectorBinder.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/SceneEditing/SceneObjectKinds.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Scripting/BehaviorSettings.h"
@@ -695,7 +696,8 @@ struct InspectorPanel::Impl
     /// again; otherwise the values are updated where they stand.
     std::string ComponentSignature(const SceneEntityReadModel& entity) const
     {
-        std::string signature = entity.transform ? "T|" : "-|";
+        // The kind row shows the kind, so another kind rebuilds the form.
+        std::string signature = entity.kind + (entity.transform ? "|T|" : "|-|");
         for (const auto& component : entity.components)
         {
             if (component.type == "Transform") continue;
@@ -1912,11 +1914,39 @@ struct InspectorPanel::Impl
             identity->setTextInteractionFlags(Qt::TextSelectableByMouse);
             sceneForm->addRow("Entity ID", identity);
         }
+        AddKindRow(*entity);
         for (const auto& component : entity->components)
             if (component.type != "Transform") AddComponentFields(component);
         ShowComponentValues();
         if (entity->transform) AddFoldedTransform(*entity->transform);
         AddComponentMenu(*entity);
+    }
+
+    /// What the object is, on top: picking another kind adds what that
+    /// kind needs and keeps the rest. An older scene reads each object's
+    /// kind from its parts.
+    void AddKindRow(const SceneEntityReadModel& entity)
+    {
+        if (!workspace || !workspace->ActiveScene()) return;
+        auto* kind = new QComboBox(sceneGroup);
+        kind->setObjectName(QStringLiteral("SagaInspectorKind"));
+        for (const auto value : kSceneObjectKinds)
+            kind->addItem(QString::fromUtf8(SceneObjectKindLabel(value).data(),
+                                            static_cast<int>(SceneObjectKindLabel(value).size())),
+                          QString::fromUtf8(value.data(), static_cast<int>(value.size())));
+        kind->setCurrentIndex(kind->findData(QString::fromStdString(entity.kind)));
+        kind->setEnabled(journal != nullptr);
+        kind->setToolTip(QStringLiteral("What this object is. Another kind adds the parts it needs."));
+        QObject::connect(kind, &QComboBox::activated, kind, [this, kind](int index)
+        {
+            if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty()) return;
+            const auto value = kind->itemData(index).toString().toStdString();
+            const auto* current = workspace->ActiveScene()->FindEntity(selectedEntityId);
+            if (!current || current->kind == value) return;
+            SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
+            (void)transaction.SetKind(selectedEntityId, value);
+        });
+        sceneForm->addRow(QStringLiteral("Kind"), kind);
     }
 
     void DetachSelection()

@@ -1,4 +1,5 @@
 {
+  "dimension": "3D",
   "entities": [
     {
       "components": [
@@ -6,7 +7,9 @@
         { "materialAssetId": "empty-project.ground.material", "meshAssetId": "empty-project.ground.mesh", "type": "MeshRenderer" }
       ],
       "entityId": "ground",
-      "name": "Ground"
+      "kind": "Part",
+      "name": "Ground",
+      "place": "World"
     },
     {
       "components": [
@@ -14,7 +17,9 @@
         { "castsShadows": true, "color": [1, 0.96, 0.88], "intensity": 1.2, "type": "DirectionalLight" }
       ],
       "entityId": "sun",
-      "name": "Sun"
+      "kind": "Light",
+      "name": "Sun",
+      "place": "World"
     },
     {
       "components": [
@@ -22,16 +27,20 @@
         { "farClip": 200, "nearClip": 0.1, "primary": true, "projection": "Perspective", "type": "Camera", "verticalFovDegrees": 60 }
       ],
       "entityId": "main-camera",
-      "name": "MainCamera"
+      "kind": "Camera",
+      "name": "MainCamera",
+      "place": "World"
     },
     {
       "components": [
         { "position": [0, 1, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" }
       ],
       "entityId": "player-start",
-      "name": "PlayerStart"
+      "kind": "PlayerStart",
+      "name": "PlayerStart",
+      "place": "World"
     }
   ],
   "sceneId": "empty-project.scene",
-  "schemaVersion": 1
+  "schemaVersion": 3
 }

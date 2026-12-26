@@ -1,4 +1,5 @@
 {
+  "dimension": "3D",
   "entities": [
     {
       "components": [
@@ -23,7 +24,9 @@
         }
       ],
       "entityId": "arena-rush",
-      "name": "Arena Rush"
+      "kind": "Group",
+      "name": "Arena Rush",
+      "place": "World"
     },
     {
       "components": [
@@ -69,8 +72,10 @@
         }
       ],
       "entityId": "game-mode",
+      "kind": "Group",
       "name": "Arena Rush Game Mode",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -102,8 +107,10 @@
         }
       ],
       "entityId": "game-mode-exit-binding",
+      "kind": "Group",
       "name": "Exit Action Binding",
-      "parentEntityId": "game-mode"
+      "parentEntityId": "game-mode",
+      "place": "World"
     },
     {
       "components": [
@@ -135,8 +142,10 @@
         }
       ],
       "entityId": "game-mode-restart-binding",
+      "kind": "Group",
       "name": "Restart Action Binding",
-      "parentEntityId": "game-mode"
+      "parentEntityId": "game-mode",
+      "place": "World"
     },
     {
       "components": [
@@ -168,8 +177,10 @@
         }
       ],
       "entityId": "game-mode-start-binding",
+      "kind": "Group",
       "name": "Start Challenge Action Binding",
-      "parentEntityId": "game-mode"
+      "parentEntityId": "game-mode",
+      "place": "World"
     },
     {
       "components": [
@@ -201,8 +212,10 @@
         }
       ],
       "entityId": "game-mode-resume-binding",
+      "kind": "Group",
       "name": "Resume Action Binding",
-      "parentEntityId": "game-mode"
+      "parentEntityId": "game-mode",
+      "place": "World"
     },
     {
       "components": [
@@ -236,8 +249,10 @@
         }
       ],
       "entityId": "game-mode-focus-binding",
+      "kind": "Group",
       "name": "Focus Lost Binding",
-      "parentEntityId": "game-mode"
+      "parentEntityId": "game-mode",
+      "place": "World"
     },
     {
       "components": [
@@ -267,8 +282,10 @@
         }
       ],
       "entityId": "ground",
+      "kind": "Part",
       "name": "Ground",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -298,8 +315,10 @@
         }
       ],
       "entityId": "wall-north",
+      "kind": "Part",
       "name": "North Wall",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -329,8 +348,10 @@
         }
       ],
       "entityId": "wall-south",
+      "kind": "Part",
       "name": "South Wall",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -360,8 +381,10 @@
         }
       ],
       "entityId": "wall-west",
+      "kind": "Part",
       "name": "West Wall",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -391,8 +414,10 @@
         }
       ],
       "entityId": "wall-east",
+      "kind": "Part",
       "name": "East Wall",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -422,8 +447,10 @@
         }
       ],
       "entityId": "arena-door",
+      "kind": "Part",
       "name": "Arena Door",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -467,8 +494,10 @@
         }
       ],
       "entityId": "challenge-start-marker",
+      "kind": "TriggerZone",
       "name": "Challenge Start Marker",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -507,8 +536,10 @@
         }
       ],
       "entityId": "player",
+      "kind": "Part",
       "name": "Player",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -557,8 +588,10 @@
         }
       ],
       "entityId": "core-01",
+      "kind": "TriggerZone",
       "name": "Energy Core 01",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -607,8 +640,10 @@
         }
       ],
       "entityId": "core-02",
+      "kind": "TriggerZone",
       "name": "Energy Core 02",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -657,8 +692,10 @@
         }
       ],
       "entityId": "core-03",
+      "kind": "TriggerZone",
       "name": "Energy Core 03",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -707,8 +744,10 @@
         }
       ],
       "entityId": "core-04",
+      "kind": "TriggerZone",
       "name": "Energy Core 04",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -757,8 +796,10 @@
         }
       ],
       "entityId": "core-05",
+      "kind": "TriggerZone",
       "name": "Energy Core 05",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -783,8 +824,10 @@
         }
       ],
       "entityId": "spawn-01",
+      "kind": "PlayerStart",
       "name": "Spawn 01",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -809,8 +852,10 @@
         }
       ],
       "entityId": "spawn-02",
+      "kind": "PlayerStart",
       "name": "Spawn 02",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -835,8 +880,10 @@
         }
       ],
       "entityId": "spawn-03",
+      "kind": "PlayerStart",
       "name": "Spawn 03",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -861,8 +908,10 @@
         }
       ],
       "entityId": "spawn-04",
+      "kind": "PlayerStart",
       "name": "Spawn 04",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -887,8 +936,10 @@
         }
       ],
       "entityId": "spawn-05",
+      "kind": "PlayerStart",
       "name": "Spawn 05",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -921,8 +972,10 @@
         }
       ],
       "entityId": "main-camera",
+      "kind": "Camera",
       "name": "Main Camera",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     },
     {
       "components": [
@@ -957,10 +1010,12 @@
         }
       ],
       "entityId": "directional-light",
+      "kind": "Light",
       "name": "Directional Light",
-      "parentEntityId": "arena-rush"
+      "parentEntityId": "arena-rush",
+      "place": "World"
     }
   ],
   "sceneId": "arena-rush.scene",
-  "schemaVersion": 2
+  "schemaVersion": 3
 }

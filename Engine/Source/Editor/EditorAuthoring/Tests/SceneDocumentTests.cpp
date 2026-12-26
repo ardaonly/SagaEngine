@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -291,4 +292,156 @@ TEST_F(SceneTreeAppendTests, ObserverCanStartAnotherEditAfterTheAppend)
     ASSERT_TRUE(scene.Undo());
     EXPECT_FALSE(scene.FindEntity("oak"));
 }
+}
+
+namespace
+{
+/// A schema 3 scene: every object has a kind and lives in a place.
+class SceneKindsAndPlacesTests : public ::testing::Test
+{
+protected:
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() /
+        ("saga-kinds-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const std::filesystem::path file = folder / "Test.sagascene";
+    SagaEditor::SceneDocument scene{file};
+
+    static std::string Transform()
+    {
+        return R"({"type":"Transform","position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]})";
+    }
+
+    void SetUp() override
+    {
+        std::filesystem::create_directories(folder);
+        std::ofstream(file) << R"({"schemaVersion":3,"sceneId":"test","dimension":"3D","entities":[)"
+            R"({"entityId":"box","name":"Box","kind":"Part","place":"World","components":[)" + Transform() +
+            R"(,{"type":"MeshRenderer","meshAssetId":"m","materialAssetId":"t"}]},)"
+            R"({"entityId":"lid","name":"Lid","kind":"Group","place":"World","parentEntityId":"box",)"
+            R"("components":[)" + Transform() + R"(]}]})";
+        ASSERT_TRUE(scene.Load());
+    }
+
+    void TearDown() override
+    {
+        (void)scene.DiscardRecovery();
+        std::filesystem::remove_all(folder);
+    }
+};
+} // namespace
+
+TEST_F(SceneKindsAndPlacesTests, ReadsKindsAndPlaces)
+{
+    EXPECT_TRUE(scene.HasPlaces());
+    EXPECT_EQ(scene.FindEntity("box")->kind, "Part");
+    EXPECT_EQ(scene.FindEntity("lid")->place, "World");
+}
+
+TEST_F(SceneKindsAndPlacesTests, NewObjectsGetAKindAndTheirParentsPlace)
+{
+    const auto camera = scene.CreateEntity("Camera", std::nullopt, "[" + Transform() +
+        R"(,{"type":"Camera","projection":"Perspective","primary":false,"verticalFovDegrees":60,)"
+        R"("nearClip":0.1,"farClip":100}])");
+    ASSERT_TRUE(camera);
+    EXPECT_EQ(scene.FindEntity(*camera)->kind, "Camera");  // read from its components
+    EXPECT_EQ(scene.FindEntity(*camera)->place, "World");
+
+    const auto start = scene.CreateEntity("Start", std::nullopt, "[" + Transform() + "]", "PlayerStart",
+                                          "PlayerTemplate");
+    ASSERT_TRUE(start);
+    EXPECT_EQ(scene.FindEntity(*start)->kind, "PlayerStart");
+    EXPECT_EQ(scene.FindEntity(*start)->place, "PlayerTemplate");
+
+    // A child lives where its parent lives, whatever was asked.
+    const auto child = scene.CreateEntity("Child", "box", "[" + Transform() + "]", {}, "ServerStorage");
+    ASSERT_TRUE(child);
+    EXPECT_EQ(scene.FindEntity(*child)->place, "World");
+
+    // A kind needs what makes it one.
+    EXPECT_FALSE(scene.CreateEntity("Body", std::nullopt, "[" + Transform() + "]", "PhysicsBody"));
+    EXPECT_FALSE(scene.CreateEntity("Odd", std::nullopt, "[" + Transform() + "]", "Spaceship"));
+
+    const auto tree = scene.CreateEntityTree(std::nullopt,
+        R"([{"name":"Hero","kind":"Character","components":[)" + Transform() +
+        R"(,{"type":"Collider","shape":"Capsule","size":[1,1,1],"center":[0,0,0],"friction":0,)"
+        R"("restitution":0,"isTrigger":false,"layer":0}]},{"name":"Hat","parent":0,"components":[)" +
+        Transform() + "]}]");
+    ASSERT_TRUE(tree);
+    EXPECT_EQ(scene.FindEntity(*tree)->kind, "Character");
+}
+
+TEST_F(SceneKindsAndPlacesTests, PlacesMoveWholeObjectsAndParentsKeepThemTogether)
+{
+    ASSERT_TRUE(scene.SetPlace("box", "ServerStorage"));
+    EXPECT_EQ(scene.FindEntity("box")->place, "ServerStorage");
+    EXPECT_EQ(scene.FindEntity("lid")->place, "ServerStorage");
+    EXPECT_FALSE(scene.SetPlace("box", "Attic"));
+
+    // Taken out of the box, the lid leaves storage for the world.
+    ASSERT_TRUE(scene.SetPlace("lid", "World"));
+    EXPECT_FALSE(scene.FindEntity("lid")->parentEntityId.has_value());
+    EXPECT_EQ(scene.FindEntity("box")->place, "ServerStorage");
+
+    // Put back under the box, it lives where the box lives.
+    ASSERT_TRUE(scene.SetParent("lid", "box"));
+    EXPECT_EQ(scene.FindEntity("lid")->place, "ServerStorage");
+    ASSERT_TRUE(scene.Undo());
+    EXPECT_EQ(scene.FindEntity("lid")->place, "World");
+}
+
+TEST_F(SceneKindsAndPlacesTests, AKindKeepsWhatMakesItThatKind)
+{
+    EXPECT_FALSE(scene.RemoveComponent("box", "MeshRenderer"));
+    ASSERT_TRUE(scene.SetKind("box", "PhysicsBody"));
+    const auto* box = scene.FindEntity("box");
+    EXPECT_EQ(box->kind, "PhysicsBody");
+    const auto has = [box](std::string_view type)
+    {
+        return std::any_of(box->components.begin(), box->components.end(),
+            [type](const auto& component) { return component.type == type; });
+    };
+    EXPECT_TRUE(has("RigidBody"));
+    EXPECT_TRUE(has("Collider"));
+    EXPECT_TRUE(has("MeshRenderer"));
+    ASSERT_TRUE(scene.SetKind("box", "Group"));
+    EXPECT_TRUE(scene.RemoveComponent("box", "RigidBody"));  // a group needs none of it
+}
+
+TEST_F(SceneKindsAndPlacesTests, ADimensionStaysWrittenFromSchemaThree)
+{
+    ASSERT_TRUE(scene.SetDimension(SagaEditor::SceneDimension::TwoD));
+    ASSERT_TRUE(scene.SetDimension(SagaEditor::SceneDimension::ThreeD));
+    EXPECT_NE(scene.Snapshot().inMemoryRevision, 0U);
+    EXPECT_EQ(scene.Dimension(), SagaEditor::SceneDimension::ThreeD);
+    // The file keeps saying 3D, which schema 3 requires.
+    EXPECT_TRUE(scene.Diagnostics().empty());
+}
+
+TEST_F(SceneKindsAndPlacesTests, AnOlderSceneMovesUpWhenAnObjectChangesPlace)
+{
+    std::ofstream(file) << R"({"schemaVersion":1,"sceneId":"test","entities":[)"
+        R"({"entityId":"box","name":"Box","components":[)" + Transform() +
+        R"(,{"type":"MeshRenderer","meshAssetId":"m","materialAssetId":"t"}]},)"
+        R"({"entityId":"spawn","name":"Spawn","components":[)" + Transform() + R"(]}]})";
+    SagaEditor::SceneDocument older(file);
+    ASSERT_TRUE(older.Load());
+    EXPECT_FALSE(older.HasPlaces());
+    EXPECT_EQ(older.FindEntity("box")->kind, "Part");
+    EXPECT_EQ(older.FindEntity("spawn")->kind, "PlayerStart");
+
+    ASSERT_TRUE(older.SetPlace("box", "ServerStorage"));
+    EXPECT_TRUE(older.HasPlaces());
+    EXPECT_TRUE(older.Diagnostics().empty());
+    EXPECT_EQ(older.FindEntity("box")->place, "ServerStorage");
+    EXPECT_EQ(older.FindEntity("spawn")->place, "World");
+    EXPECT_EQ(older.FindEntity("spawn")->kind, "PlayerStart");
+    EXPECT_EQ(older.Dimension(), SagaEditor::SceneDimension::ThreeD);
+}
+
+TEST(SceneDocumentKindTests, OlderScenesReadTheirKindFromTheirComponents)
+{
+    const auto path = TestSourceRoot() / "Samples/StarterArena/Scenes/StarterArena.sagascene";
+    SagaEditor::SceneDocument document(path);
+    ASSERT_TRUE(document.Load());
+    EXPECT_EQ(document.FindEntity("player-start")->kind, "PlayerStart");
+    EXPECT_EQ(document.FindEntity("starter-arena")->kind, "Group");
 }

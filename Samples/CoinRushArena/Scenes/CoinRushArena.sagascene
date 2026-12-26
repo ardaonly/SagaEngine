@@ -1,4 +1,5 @@
 {
+  "dimension": "3D",
   "entities": [
     {
       "components": [
@@ -36,7 +37,9 @@
         }
       ],
       "entityId": "game",
-      "name": "Coin Rush Game"
+      "kind": "Group",
+      "name": "Coin Rush Game",
+      "place": "World"
     },
     {
       "components": [
@@ -74,7 +77,9 @@
         }
       ],
       "entityId": "hud",
-      "name": "Coin Rush HUD"
+      "kind": "Group",
+      "name": "Coin Rush HUD",
+      "place": "World"
     },
     {
       "components": [
@@ -122,7 +127,9 @@
         }
       ],
       "entityId": "ground",
-      "name": "Ground"
+      "kind": "Part",
+      "name": "Ground",
+      "place": "World"
     },
     {
       "components": [
@@ -170,7 +177,9 @@
         }
       ],
       "entityId": "wall-north",
-      "name": "North Wall"
+      "kind": "Part",
+      "name": "North Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -218,7 +227,9 @@
         }
       ],
       "entityId": "wall-south",
-      "name": "South Wall"
+      "kind": "Part",
+      "name": "South Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -266,7 +277,9 @@
         }
       ],
       "entityId": "wall-west",
-      "name": "West Wall"
+      "kind": "Part",
+      "name": "West Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -314,7 +327,9 @@
         }
       ],
       "entityId": "wall-east",
-      "name": "East Wall"
+      "kind": "Part",
+      "name": "East Wall",
+      "place": "World"
     },
     {
       "components": [
@@ -358,7 +373,9 @@
         }
       ],
       "entityId": "runner-red",
-      "name": "Red Runner"
+      "kind": "Part",
+      "name": "Red Runner",
+      "place": "World"
     },
     {
       "components": [
@@ -402,7 +419,9 @@
         }
       ],
       "entityId": "runner-blue",
-      "name": "Blue Runner"
+      "kind": "Part",
+      "name": "Blue Runner",
+      "place": "World"
     },
     {
       "components": [
@@ -446,7 +465,9 @@
         }
       ],
       "entityId": "runner-green",
-      "name": "Green Runner"
+      "kind": "Part",
+      "name": "Green Runner",
+      "place": "World"
     },
     {
       "components": [
@@ -490,7 +511,9 @@
         }
       ],
       "entityId": "runner-yellow",
-      "name": "Yellow Runner"
+      "kind": "Part",
+      "name": "Yellow Runner",
+      "place": "World"
     },
     {
       "components": [
@@ -520,7 +543,9 @@
         }
       ],
       "entityId": "coin-1",
-      "name": "Coin 1"
+      "kind": "Part",
+      "name": "Coin 1",
+      "place": "World"
     },
     {
       "components": [
@@ -550,7 +575,9 @@
         }
       ],
       "entityId": "coin-2",
-      "name": "Coin 2"
+      "kind": "Part",
+      "name": "Coin 2",
+      "place": "World"
     },
     {
       "components": [
@@ -580,7 +607,9 @@
         }
       ],
       "entityId": "coin-3",
-      "name": "Coin 3"
+      "kind": "Part",
+      "name": "Coin 3",
+      "place": "World"
     },
     {
       "components": [
@@ -610,7 +639,9 @@
         }
       ],
       "entityId": "coin-4",
-      "name": "Coin 4"
+      "kind": "Part",
+      "name": "Coin 4",
+      "place": "World"
     },
     {
       "components": [
@@ -640,7 +671,9 @@
         }
       ],
       "entityId": "coin-5",
-      "name": "Coin 5"
+      "kind": "Part",
+      "name": "Coin 5",
+      "place": "World"
     },
     {
       "components": [
@@ -670,7 +703,9 @@
         }
       ],
       "entityId": "coin-6",
-      "name": "Coin 6"
+      "kind": "Part",
+      "name": "Coin 6",
+      "place": "World"
     },
     {
       "components": [
@@ -703,7 +738,9 @@
         }
       ],
       "entityId": "main-camera",
-      "name": "Main Camera"
+      "kind": "Camera",
+      "name": "Main Camera",
+      "place": "World"
     },
     {
       "components": [
@@ -738,9 +775,11 @@
         }
       ],
       "entityId": "directional-light",
-      "name": "Directional Light"
+      "kind": "Light",
+      "name": "Directional Light",
+      "place": "World"
     }
   ],
   "sceneId": "coin-rush-arena.scene",
-  "schemaVersion": 2
+  "schemaVersion": 3
 }

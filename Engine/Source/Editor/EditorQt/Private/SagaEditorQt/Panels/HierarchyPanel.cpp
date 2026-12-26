@@ -66,27 +66,22 @@ constexpr int kCostEntityRole = Qt::UserRole + 3;
 /// At most this many senders are listed under the tree; the rest are small.
 constexpr int kMaxCostRows = 40;
 
-/// The groups of the tree's top objects in Balanced, in their order.
-enum class ObjectGroup : int { World, LightAndCamera, Players };
-constexpr std::array<const char*, 3> kGroupNames{"WORLD", "LIGHT & CAMERA", "PLAYERS"};
+/// The groups of the tree's top objects: the places objects live in, in
+/// their order (SceneObjectKinds.h).
+enum class ObjectGroup : int { World, ServerStorage, PlayerTemplate };
+constexpr std::array<const char*, 3> kGroupNames{"WORLD", "SERVER STORAGE", "PLAYER TEMPLATE"};
+constexpr std::array<const char*, 3> kGroupPlaces{"World", "ServerStorage", "PlayerTemplate"};
 /// A group's row carries its group; object rows never do.
 constexpr int kGroupRole = Qt::UserRole + 4;
 
-/// Lights and cameras light and show the world; the player and its start
-/// are the players; the rest is the world.
 ObjectGroup GroupOf(const SceneEntityReadModel& entity)
 {
-    const auto icon = IconForEntity(entity);
-    if (icon == EditorIcon::Camera || icon == EditorIcon::Light || icon == EditorIcon::SpotLight)
-        return ObjectGroup::LightAndCamera;
-    std::string name = entity.name;
-    std::transform(name.begin(), name.end(), name.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (icon == EditorIcon::SpawnPoint || name.find("player") != std::string::npos) return ObjectGroup::Players;
+    if (entity.place == "ServerStorage") return ObjectGroup::ServerStorage;
+    if (entity.place == "PlayerTemplate") return ObjectGroup::PlayerTemplate;
     return ObjectGroup::World;
 }
 
-/// Balanced's rows, drawn as the editor design shows them: a group's
+/// The grouped rows, drawn as the editor design shows them: a group's
 /// heading in small, spaced capitals with its arrow on the right, and the
 /// chosen object in bold.
 class GroupedRowsDelegate final : public QStyledItemDelegate
@@ -150,9 +145,10 @@ class EntityTree final : public QTreeWidget
 {
 public:
     using QTreeWidget::QTreeWidget;
-    /// Dropped entity id, new parent id (empty for the top level).
-    std::function<void(const std::string&, const std::string&)> onReparent;
-    /// Balanced: the chosen row is marked across the whole width with the
+    /// Dropped entity id, new parent id (empty for the top level), and the
+    /// place of the group it was dropped in (empty outside the groups).
+    std::function<void(const std::string&, const std::string&, const std::string&)> onReparent;
+    /// Grouped: the chosen row is marked across the whole width with the
     /// accent bar at its left edge.
     bool grouped = false;
 
@@ -171,7 +167,7 @@ protected:
                                       palette().color(QPalette::Link));
     }
 
-    /// Balanced draws its own small arrow for an object with objects inside,
+    /// Grouped rows draw their own small arrow for an object with objects inside,
     /// in the same muted ink as the headings.
     void drawBranches(QPainter* painter, const QRect& rect, const QModelIndex& index) const override
     {
@@ -206,17 +202,21 @@ protected:
         { event->ignore(); return; }
         auto* target = itemAt(event->position().toPoint());
         std::string parent;
+        std::string place;
         if (target)
         {
             auto* owner = dropIndicatorPosition() == QAbstractItemView::OnItem
                 ? target : target->parent();
             if (owner) parent = owner->data(0, Qt::UserRole + 1).toString().toStdString();
+            // Dropped on a place's heading, or among the objects at its top.
+            if (owner && owner->data(0, kGroupRole).isValid())
+                place = kGroupPlaces[static_cast<std::size_t>(owner->data(0, kGroupRole).toInt())];
         }
         const auto id = dragged.front()->data(0, Qt::UserRole + 1).toString().toStdString();
         event->setDropAction(Qt::IgnoreAction);
         event->accept();
         // The scene change rebuilds this tree; never do that inside Qt's drop handling.
-        QTimer::singleShot(0, this, [this, id, parent] { onReparent(id, parent); });
+        QTimer::singleShot(0, this, [this, id, parent, place] { onReparent(id, parent, place); });
     }
 };
 } // namespace
@@ -235,12 +235,12 @@ struct HierarchyPanel::Impl
     QLineEdit*   searchBox = nullptr;
     QToolButton* addButton = nullptr;
     EntityTree*  tree      = nullptr;
-    /// Quick shows the objects as cards in a strip under the scene, like
-    /// the sprite list in Scratch; the tree stays behind it, in step.
+    /// The cards show the objects in a strip under the scene, like a list
+    /// of sprites; the tree stays behind it, in step.
     QListWidget* cards     = nullptr;
     bool         cardView  = false;
-    /// The scene picker and the search row; the strip under the scene in
-    /// Quick hides both, because its own header holds the search.
+    /// The scene picker and the search row; the strip under the scene
+    /// hides both, because its own header holds the search.
     QWidget*     sceneBox  = nullptr;
     QWidget*     searchRow = nullptr;
     /// The cards and, in the strip, Duplicate and Delete beside them.
@@ -288,6 +288,7 @@ struct HierarchyPanel::Impl
         std::string id, name;
         std::optional<std::string> parent;
         int icon;
+        std::string place;
     };
     std::vector<RowIdentity> displayedRows;
     std::string displayedScene;
@@ -389,13 +390,21 @@ struct HierarchyPanel::Impl
         tree->setDragDropMode(QAbstractItemView::InternalMove);
         tree->setDefaultDropAction(Qt::MoveAction);
         tree->setContextMenuPolicy(Qt::CustomContextMenu);
-        tree->onReparent = [this](const std::string& id, const std::string& parent)
+        tree->onReparent = [this](const std::string& id, const std::string& parent, const std::string& place)
         {
-            Edit([&](SceneDocumentTransaction& edit)
-            {
-                return edit.SetParent(id, parent.empty() ? std::nullopt
-                                                         : std::optional<std::string>(parent));
-            }, "That move would put the object inside itself.");
+            const auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+            const auto* entity = scene ? scene->FindEntity(id) : nullptr;
+            // Into another place: the object leaves the world for server
+            // storage or the player template, or comes back, with its children.
+            if (entity && !place.empty() && entity->place != place)
+                Edit([&](SceneDocumentTransaction& edit) { return edit.SetPlace(id, place); },
+                     "Could not move the object there.");
+            else
+                Edit([&](SceneDocumentTransaction& edit)
+                {
+                    return edit.SetParent(id, parent.empty() ? std::nullopt
+                                                             : std::optional<std::string>(parent));
+                }, "That move would put the object inside itself.");
             Select(id);
         };
         // A group's heading opens and shuts with one click.
@@ -796,7 +805,7 @@ struct HierarchyPanel::Impl
         Edit([&](SceneDocumentTransaction& edit)
         {
             created = edit.CreateEntity(preset->displayName, parent.empty() ? std::nullopt
-                : std::optional<std::string>(parent), preset->componentsJson);
+                : std::optional<std::string>(parent), preset->componentsJson, preset->kind);
             return created.has_value();
         }, "Could not add an object here.");
         if (created) Select(*created);
@@ -971,7 +980,8 @@ struct HierarchyPanel::Impl
             const auto& row = displayedRows[i];
             const auto& entity = entities[i];
             if (row.id != entity.entityId || row.name != entity.name ||
-                row.parent != entity.parentEntityId || row.icon != static_cast<int>(IconForEntity(entity)))
+                row.parent != entity.parentEntityId || row.icon != static_cast<int>(IconForEntity(entity)) ||
+                row.place != entity.place)
                 return false;
         }
         return true;
@@ -1011,7 +1021,7 @@ struct HierarchyPanel::Impl
             card->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(id));
             card->setData(Qt::UserRole + 1, QString::fromStdString(entity.entityId));
             const auto icon = static_cast<int>(IconForEntity(entity));
-            displayedRows.push_back({entity.entityId, entity.name, entity.parentEntityId, icon});
+            displayedRows.push_back({entity.entityId, entity.name, entity.parentEntityId, icon, entity.place});
             card->setData(kIconRole, icon);
             card->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
             const auto* parent = entity.parentEntityId ? scene.FindEntity(*entity.parentEntityId) : nullptr;
@@ -1040,7 +1050,12 @@ struct HierarchyPanel::Impl
             }
             else tree->addTopLevelItem(item);
         }
-        // The groups keep their order, and a group with nothing in it is left out.
+        // The places keep their order, and all three show, empty ones too,
+        // so an object can be dropped in. An older scene has every object in
+        // the world until one moves.
+        if (kindGroups)
+            for (std::size_t group = 0; group < groups.size(); ++group)
+                if (!groups[group]) groups[group] = MakeGroupRow(static_cast<int>(group));
         for (auto* group : groups)
             if (group) tree->addTopLevelItem(group);
         const QScopedValueRollback<bool> opening(openingRows, true);
@@ -1070,7 +1085,7 @@ struct HierarchyPanel::Impl
     void ShowKindGroups(bool on)
     {
         kindGroups = on;
-        // Balanced draws the tree as the editor design does: headings with
+        // Grouped, the tree is drawn as the editor design does: headings with
         // their arrow on the right, no arrows of their own on the left, and
         // the chosen row marked across the whole width.
         if (!plainTreeDelegate) plainTreeDelegate = tree->itemDelegate();

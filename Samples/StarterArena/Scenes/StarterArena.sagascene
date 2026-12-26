@@ -1,11 +1,14 @@
 {
+  "dimension": "3D",
   "entities": [
     {
       "components": [
         { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" }
       ],
       "entityId": "starter-arena",
-      "name": "StarterArena"
+      "kind": "Group",
+      "name": "StarterArena",
+      "place": "World"
     },
     {
       "components": [
@@ -13,8 +16,10 @@
         { "materialAssetId": "starter-arena.ground.material", "meshAssetId": "starter-arena.ground.mesh", "type": "MeshRenderer" }
       ],
       "entityId": "ground",
+      "kind": "Part",
       "name": "Ground",
-      "parentEntityId": "starter-arena"
+      "parentEntityId": "starter-arena",
+      "place": "World"
     },
     {
       "components": [
@@ -22,8 +27,10 @@
         { "materialAssetId": "starter-arena.door-frame.material", "meshAssetId": "starter-arena.door-frame.mesh", "type": "MeshRenderer" }
       ],
       "entityId": "door-frame",
+      "kind": "Part",
       "name": "DoorFrame",
-      "parentEntityId": "starter-arena"
+      "parentEntityId": "starter-arena",
+      "place": "World"
     },
     {
       "components": [
@@ -32,8 +39,10 @@
         { "behaviorModuleId": "behavior://project/starter-arena.door-controller", "inputActionId": "Interact", "namedActionId": "Interact", "targetAttachmentId": "attachment://starter-arena/door-controller", "type": "ScriptActionBinding" }
       ],
       "entityId": "door-root",
+      "kind": "Group",
       "name": "DoorRoot",
-      "parentEntityId": "starter-arena"
+      "parentEntityId": "starter-arena",
+      "place": "World"
     },
     {
       "components": [
@@ -41,16 +50,20 @@
         { "materialAssetId": "starter-arena.door.material", "meshAssetId": "starter-arena.door.mesh", "type": "MeshRenderer" }
       ],
       "entityId": "door-mesh",
+      "kind": "Part",
       "name": "DoorMesh",
-      "parentEntityId": "door-root"
+      "parentEntityId": "door-root",
+      "place": "World"
     },
     {
       "components": [
         { "position": [0, 1, 4], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" }
       ],
       "entityId": "player-start",
+      "kind": "PlayerStart",
       "name": "PlayerStart",
-      "parentEntityId": "starter-arena"
+      "parentEntityId": "starter-arena",
+      "place": "World"
     },
     {
       "components": [
@@ -58,8 +71,10 @@
         { "farClip": 200, "nearClip": 0.1, "primary": true, "projection": "Perspective", "type": "Camera", "verticalFovDegrees": 60 }
       ],
       "entityId": "main-camera",
+      "kind": "Camera",
       "name": "MainCamera",
-      "parentEntityId": "starter-arena"
+      "parentEntityId": "starter-arena",
+      "place": "World"
     },
     {
       "components": [
@@ -67,10 +82,12 @@
         { "castsShadows": true, "color": [1, 0.96, 0.88], "intensity": 3, "type": "DirectionalLight" }
       ],
       "entityId": "directional-light",
+      "kind": "Light",
       "name": "DirectionalLight",
-      "parentEntityId": "starter-arena"
+      "parentEntityId": "starter-arena",
+      "place": "World"
     }
   ],
   "sceneId": "starter-arena.scene",
-  "schemaVersion": 1
+  "schemaVersion": 3
 }

@@ -59,7 +59,7 @@ public:
 
     // ─── Presentation ─────────────────────────────────────────────────────────
     /// Cards show every object as a big icon with its name, in rows that
-    /// fit a short strip under the scene (Quick). Off shows the tree.
+    /// fit a short strip under the scene. Off shows the tree.
     void SetCardView(bool cards);
     [[nodiscard]] bool CardView() const noexcept;
     /// The objects as one row of Kit-style cards for the strip under the
@@ -68,9 +68,10 @@ public:
     /// returns to the panel's own rows.
     void SetStripView(bool strip);
     [[nodiscard]] bool StripView() const noexcept;
-    /// Groups the tree's top objects under WORLD, LIGHT & CAMERA and
-    /// PLAYERS (Balanced), each object under the group of what it is; the
-    /// objects inside them stay inside their parents. Off lists them as one tree.
+    /// Groups the tree's top objects under the places they live in: WORLD,
+    /// SERVER STORAGE and PLAYER TEMPLATE. A scene older than places shows
+    /// WORLD alone. Objects inside others stay inside their parents, and one
+    /// dropped on a place's heading moves there. Off lists them as one tree.
     void SetKindGroups(bool groups);
     [[nodiscard]] bool KindGroups() const noexcept;
     /// Shows only the objects whose name holds the text, as the panel's

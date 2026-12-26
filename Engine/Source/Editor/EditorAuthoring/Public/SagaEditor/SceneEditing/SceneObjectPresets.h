@@ -17,6 +17,7 @@ struct SceneObjectPreset
     std::string id;             ///< Stable id, such as "camera".
     std::string displayName;    ///< Menu text and the new object's name.
     std::string componentsJson; ///< JSON array of components, Transform first.
+    std::string kind;           ///< What the object is (SceneObjectKinds.h).
 };
 
 /// The objects offered by the Add menu, in menu order.
@@ -24,6 +25,18 @@ struct SceneObjectPreset
 
 /// The preset with `id`, or nullptr.
 [[nodiscard]] const SceneObjectPreset* FindSceneObjectPreset(const std::string& id);
+
+/// A component a kind of object needs, with its default values.
+struct SceneKindComponent
+{
+    std::string type; ///< Component type, such as "RigidBody".
+    std::string json; ///< The component with default values.
+};
+
+/// The components an object of `kind` needs besides its Transform, with
+/// defaults, so an object made that kind has what makes it one. Kinds
+/// that need nothing, Group and PlayerStart, have none.
+[[nodiscard]] std::vector<SceneKindComponent> ComponentsForKind(std::string_view kind);
 
 /// A component the Inspector's Add Component menu offers, with its defaults.
 struct SceneComponentPreset

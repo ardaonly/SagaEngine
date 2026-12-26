@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Physics body</title>
+  <path d="M9.5 4A5.5 5.5 0 1 1 9.5 15A5.5 5.5 0 1 1 9.5 4Z" fill="#D24D17" fill-rule="evenodd"/>
+  <path d="M9.5 6A3.5 3.5 0 1 1 9.5 13A3.5 3.5 0 1 1 9.5 6Z" fill="#FCD9C7" fill-rule="evenodd"/>
+  <path d="M9.5 7.5A2 2 0 0 1 11.5 9.5H9.5Z" fill="#D24D17" fill-rule="evenodd"/>
+  <path d="M1 1H6V3H1ZM1 5H3.5V7H1Z" fill="#D24D17" fill-rule="evenodd"/>
+</svg>

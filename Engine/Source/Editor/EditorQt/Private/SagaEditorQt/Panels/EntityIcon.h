@@ -16,8 +16,9 @@
 namespace SagaEditor
 {
 
-/// An object's most telling component, so a creator sees a camera, a light
-/// or a script at a glance.
+/// The icon of what the object is: its kind (SceneObjectKinds.h). A
+/// behavior does not change it, so a moving platform still reads as a
+/// part and a camera as a camera.
 [[nodiscard]] inline EditorIcon IconForEntity(const SceneEntityReadModel& entity)
 {
     const auto has = [&entity](std::string_view type)
@@ -25,20 +26,24 @@ namespace SagaEditor
         return std::any_of(entity.components.begin(), entity.components.end(),
             [type](const SceneComponentReadModel& component) { return component.type == type; });
     };
-    if (has("Camera")) return EditorIcon::Camera;
-    if (has("SpotLight")) return EditorIcon::SpotLight;
-    if (has("DirectionalLight") || has("PointLight")) return EditorIcon::Light;
-    if (has("TriggerVolume")) return EditorIcon::TriggerArea;
-    if (has("BehaviorAttachment") || has("BehaviorReference")) return EditorIcon::ScriptCSharp;
-    if (has("ScriptActionBinding") || has("ScriptEventBinding")) return EditorIcon::Event;
-    if (has("MeshRenderer")) return EditorIcon::Part;
-    // Scenes mark the player's start with a named empty entity.
-    std::string name = entity.name;
-    std::transform(name.begin(), name.end(), name.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (name.find("spawn") != std::string::npos || name.find("playerstart") != std::string::npos)
-        return EditorIcon::SpawnPoint;
-    return EditorIcon::Model;
+    const std::string_view kind = entity.kind;
+    if (kind == "Camera") return EditorIcon::Camera;
+    if (kind == "Light") return has("SpotLight") ? EditorIcon::SpotLight : EditorIcon::Light;
+    if (kind == "TriggerZone") return EditorIcon::TriggerArea;
+    if (kind == "Tilemap") return EditorIcon::Tilemap;
+    if (kind == "PhysicsBody") return EditorIcon::PhysicsBody;
+    if (kind == "Character") return EditorIcon::Character;
+    if (kind == "PlayerStart") return EditorIcon::SpawnPoint;
+    if (kind == "Part") return EditorIcon::Part;
+    return EditorIcon::Folder;
+}
+
+/// The icon of a place objects live in.
+[[nodiscard]] inline EditorIcon IconForPlace(std::string_view place)
+{
+    if (place == "ServerStorage") return EditorIcon::ServerStorage;
+    if (place == "PlayerTemplate") return EditorIcon::PlayerTemplate;
+    return EditorIcon::World;
 }
 
 } // namespace SagaEditor

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Character</title>
+  <path d="M4 5A4 4 0 0 1 12 5V11A4 4 0 0 1 4 11Z" fill="#111111" fill-rule="evenodd"/>
+  <path d="M6 5A2 2 0 0 1 10 5V11A2 2 0 0 1 6 11Z" fill="#D9D9D4" fill-rule="evenodd"/>
+  <path d="M6 6H10V8H6Z" fill="#111111" fill-rule="evenodd"/>
+</svg>

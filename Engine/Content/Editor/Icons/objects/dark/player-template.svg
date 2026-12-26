@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Player template</title>
+  <path d="M4 1H15V12H13V3H4Z" fill="#8FCB78" fill-rule="evenodd"/>
+  <path d="M1 4H12V15H1Z" fill="#8FCB78" fill-rule="evenodd"/>
+  <path d="M3 6H10V13H3Z" fill="#2F4529" fill-rule="evenodd"/>
+  <path d="M5.5 7H7.5V9H5.5ZM4.5 10H8.5V13H4.5Z" fill="#8FCB78" fill-rule="evenodd"/>
+</svg>
