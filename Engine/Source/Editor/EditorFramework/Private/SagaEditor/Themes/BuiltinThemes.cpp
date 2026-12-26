@@ -199,6 +199,10 @@ QToolButton[kind="primaryArrow"]::menu-indicator { image: none; width: 0; }
 QFrame[role="kitDivider"] { background: {line}; border: 0; }
 QWidget#CodeBoxSymbols { background: {surface}; border-right: 1px solid {line}; }
 QWidget#PanelStage { background: {surface}; }
+QWidget#PanelStageHeader { background: {surface}; border-bottom: 1px solid {line}; }
+QLabel#PanelStageDetail { color: {muted}; }
+QWidget#CodeBoxStatusBar { background: {accent}; }
+QWidget#CodeBoxStatusBar QLabel { color: {onAccent}; font-size: 12px; }
 QWidget#PanelResizeGrip { background: transparent; border-top: 1px solid {line}; }
 QWidget#PanelResizeGrip:hover { background: {line}; }
 QWidget#SagaProjectPanel { background: {surface}; }

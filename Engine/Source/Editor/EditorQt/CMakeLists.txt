@@ -57,6 +57,8 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/ProductionDashboardPanel.cpp
         Private/SagaEditorQt/Panels/ShortcutPreferencesPanel.cpp
         Private/SagaEditorQt/Panels/CodeBoxPanel.cpp
+        Private/SagaEditorQt/Panels/CodeMinimap.cpp
+        Private/SagaEditorQt/Panels/CodeMinimap.h
         Private/SagaEditorQt/Panels/PanelStage.cpp
         Private/SagaEditorQt/Panels/PanelStage.h
         Private/SagaEditorQt/Panels/WorldViewportPanel.cpp
@@ -82,6 +84,7 @@ saga_register_module_tests(EditorQt
         nlohmann_json::nlohmann_json
     SOURCES
         Tests/BehaviorBlocksCanvasTests.cpp
+        Tests/CodeMinimapTests.cpp
         Tests/DrawingDialogTests.cpp
         Tests/FaceModelTests.cpp
         Tests/GlbDropTests.cpp

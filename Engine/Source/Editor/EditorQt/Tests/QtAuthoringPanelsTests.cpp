@@ -396,7 +396,21 @@ TEST(QtAuthoringPanelsTests, TheCodeBoxFillsTheEditorOrTheScreenAndEscBringsItBa
     EXPECT_EQ(editor->window(), &window) << "it covers the editor window";
     EXPECT_GT(editor->height(), dock->height()) << "with more room than the zone had";
     EXPECT_EQ(expand->toolTip(), QStringLiteral("Back under the scene (Esc)"));
+    // With the room it reads like a code editor: the file in miniature, a
+    // status line with the caret's place, and the way out in view.
+    auto* minimap = holder->window()->findChild<QWidget*>(QStringLiteral("CodeMinimap"));
+    auto* status = editor->window()->findChild<QWidget*>(QStringLiteral("CodeBoxStatusBar"));
+    auto* position = editor->window()->findChild<QLabel*>(QStringLiteral("CodeBoxStatusPosition"));
+    ASSERT_TRUE(minimap && status && position);
+    EXPECT_TRUE(minimap->isVisible());
+    EXPECT_TRUE(status->isVisible());
+    EXPECT_EQ(position->text(), QStringLiteral("Ln 1, Col 1"));
+    auto* way = editor->window()->findChild<QPushButton*>(QStringLiteral("PanelStageExit"));
+    ASSERT_NE(way, nullptr);
+    EXPECT_TRUE(way->isVisible());
     escape(editor);
+    EXPECT_FALSE(minimap->isVisible()) << "under the scene the code keeps its width";
+    EXPECT_FALSE(status->isVisible());
     EXPECT_FALSE(expand->isChecked());
     EXPECT_TRUE(holder->isAncestorOf(editor));
 

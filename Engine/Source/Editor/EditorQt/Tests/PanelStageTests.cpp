@@ -19,6 +19,7 @@
 #include <QPushButton>
 #include <QStatusBar>
 #include <QToolBar>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <memory>
@@ -184,6 +185,35 @@ TEST(PanelStageTests, FullScreenOpensItsOwnWindowAndClosingItPutsThePanelBack)
     editor.stage->Toggle(SagaEditor::PanelStage::Mode::FullScreen);
     Settle();
     EXPECT_EQ(editor.stage->CurrentMode(), SagaEditor::PanelStage::Mode::Docked) << "the same button brings it back";
+}
+
+TEST(PanelStageTests, TheBarOverThePanelNamesItsFileAndAlwaysShowsTheWayOut)
+{
+    Editor editor;
+    editor.stage->SetDetail(QStringLiteral("Scripts  \u203A  Door.cs"));
+    editor.stage->Show(SagaEditor::PanelStage::Mode::FullScreen);
+    Settle();
+    QWidget* screen = editor.stage->Stage();
+    ASSERT_NE(screen, nullptr);
+    auto* detail = screen->findChild<QLabel*>(QStringLiteral("PanelStageDetail"));
+    auto* exit = screen->findChild<QPushButton*>(QStringLiteral("PanelStageExit"));
+    auto* other = screen->findChild<QToolButton*>(QStringLiteral("PanelStageSwitch"));
+    ASSERT_TRUE(detail && exit && other);
+    EXPECT_EQ(detail->text(), QStringLiteral("Scripts  \u203A  Door.cs"));
+    EXPECT_EQ(exit->text(), QStringLiteral("Exit full screen"));
+    EXPECT_TRUE(exit->isVisible());
+    EXPECT_EQ(other->text(), QStringLiteral("Fill the window"));
+
+    other->click();
+    Settle();
+    ASSERT_EQ(editor.stage->CurrentMode(), SagaEditor::PanelStage::Mode::Expanded);
+    exit = editor.stage->Stage()->findChild<QPushButton*>(QStringLiteral("PanelStageExit"));
+    ASSERT_NE(exit, nullptr);
+    EXPECT_EQ(exit->text(), QStringLiteral("Back to the editor"));
+    exit->click();
+    Settle();
+    EXPECT_EQ(editor.stage->CurrentMode(), SagaEditor::PanelStage::Mode::Docked);
+    EXPECT_TRUE(editor.holder->isAncestorOf(editor.code));
 }
 
 TEST(PanelStageTests, EscGoesToThePanelFirstWhenItHasAUseForIt)

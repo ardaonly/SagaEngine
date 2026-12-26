@@ -4,6 +4,7 @@
 ///        strip that makes its zone taller.
 
 #include "SagaEditorQt/Panels/PanelStage.h"
+#include "SagaEditorQt/EditorStyle.h"
 
 #include <QApplication>
 #include <QDockWidget>
@@ -18,6 +19,7 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -122,6 +124,7 @@ void PanelStage::Show(Mode mode)
     auto* layout = new QVBoxLayout(stage);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
+    layout->addWidget(MakeHeader(stage, mode));
 
     contentIndex_ = std::max(0, holderLayout_->indexOf(content_));
     holderLayout_->removeWidget(content_);
@@ -185,6 +188,65 @@ void PanelStage::ReturnToDock()
     }
     focusBefore_ = nullptr;
     if (onChanged) onChanged(mode_);
+}
+
+void PanelStage::SetDetail(const QString& detail)
+{
+    detail_ = detail;
+    ShowDetail();
+}
+
+void PanelStage::ShowDetail()
+{
+    if (stageDetail_) stageDetail_->setText(detail_);
+}
+
+/// The bar over the content while it is away, as an editor's title bar:
+/// the panel and its file on the left, the way out always in view on the
+/// right, so leaving does not depend on knowing Esc.
+QWidget* PanelStage::MakeHeader(QWidget* stage, Mode mode)
+{
+    auto* header = new QWidget(stage);
+    header->setObjectName(QStringLiteral("PanelStageHeader"));
+    header->setAttribute(Qt::WA_StyledBackground, true);
+    header->setFixedHeight(38);
+    auto* row = new QHBoxLayout(header);
+    row->setContentsMargins(12, 0, 6, 0);
+    row->setSpacing(8);
+    auto* kicker = MakeKickerLabel(name_, header);
+    kicker->setObjectName(QStringLiteral("PanelStageName"));
+    row->addWidget(kicker);
+    stageDetail_ = new QLabel(header);
+    stageDetail_->setObjectName(QStringLiteral("PanelStageDetail"));
+    row->addWidget(stageDetail_);
+    ShowDetail();
+    row->addStretch(1);
+
+    const bool expanded = mode == Mode::Expanded;
+    auto* other = new QToolButton(header);
+    other->setObjectName(QStringLiteral("PanelStageSwitch"));
+    other->setAutoRaise(true);
+    other->setFocusPolicy(Qt::NoFocus);
+    other->setText(expanded ? QStringLiteral("Full screen") : QStringLiteral("Fill the window"));
+    other->setToolTip(expanded ? QStringLiteral("Full screen (F11)") : QStringLiteral("Fill the editor window (Ctrl+F11)"));
+    row->addWidget(other);
+    QObject::connect(other, &QToolButton::clicked, this, [this, expanded]
+    {
+        QTimer::singleShot(0, this, [this, expanded] { Show(expanded ? Mode::FullScreen : Mode::Expanded); });
+    });
+
+    auto* hint = new QLabel(QStringLiteral("Esc"), header);
+    hint->setObjectName(QStringLiteral("PanelStageEscHint"));
+    SetStyleRole(hint, "muted");
+    row->addWidget(hint);
+    auto* exit = new QPushButton(expanded ? QStringLiteral("Back to the editor") : QStringLiteral("Exit full screen"), header);
+    exit->setObjectName(QStringLiteral("PanelStageExit"));
+    exit->setFocusPolicy(Qt::NoFocus);
+    exit->setToolTip(QStringLiteral("Put the %1 back under the scene (Esc)").arg(name_));
+    row->addWidget(exit);
+    QObject::connect(exit, &QPushButton::clicked, this, [this]
+    { QTimer::singleShot(0, this, [this] { Show(Mode::Docked); }); });
+    return header;
 }
 
 void PanelStage::PlaceOverlay()

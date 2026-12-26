@@ -53,6 +53,10 @@ public:
     /// a use for it (clearing a filter, dropping a selection).
     std::function<bool(QWidget* focus)> keepsEscape;
 
+    /// What the panel shows, such as the open file, named in the bar over
+    /// the content while it is away.
+    void SetDetail(const QString& detail);
+
     /// The window or overlay the content is in while it is away, for tests.
     [[nodiscard]] QWidget* Stage() const noexcept { return stage_; }
 
@@ -62,6 +66,8 @@ protected:
 private:
     void ReturnToDock();
     void PlaceOverlay();
+    [[nodiscard]] QWidget* MakeHeader(QWidget* stage, Mode mode);
+    void ShowDetail();
     [[nodiscard]] QWidget* EditorWindow() const;
     [[nodiscard]] bool EscapeIsOurs() const;
 
@@ -72,6 +78,8 @@ private:
     QWidget* placeholder_ = nullptr;
     QLabel* placeholderText_ = nullptr;
     QString name_;
+    QString detail_;
+    QPointer<QLabel> stageDetail_;
     Mode mode_ = Mode::Docked;
     QPointer<QWidget> stage_;
     QPointer<QWidget> coveredWindow_;

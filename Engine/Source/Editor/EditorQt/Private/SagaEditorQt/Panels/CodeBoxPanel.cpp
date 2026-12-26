@@ -20,6 +20,7 @@
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
 #include "SagaEditorQt/Panels/BehaviorBlocksCanvas.h"
+#include "SagaEditorQt/Panels/CodeMinimap.h"
 #include "SagaEditorQt/Panels/PanelStage.h"
 #include "SagaEditorQt/Panels/ReadOnlyBlocksWidget.h"
 
@@ -380,6 +381,14 @@ struct CodeBoxPanel::Impl
     QAction* expandAction = nullptr;
     QAction* fullScreenAction = nullptr;
     QIcon expandIcon, collapseIcon, fullScreenIcon, exitFullScreenIcon;
+    /// With the room, the Code Box reads like a code editor: the file in
+    /// miniature beside the code, the Symbols as its outline and a status
+    /// line with the caret's place.
+    bool staged = false;
+    CodeMinimap* minimap = nullptr;
+    QWidget* statusBar = nullptr;
+    QLabel* statusFile = nullptr;
+    QLabel* statusPosition = nullptr;
     QWidget* widget = nullptr;
     QWidget* strip = nullptr;
     /// Blocks first, as in Saga Studio: the blocks with their list always
@@ -867,6 +876,9 @@ struct CodeBoxPanel::Impl
         symbols->setVisible(false);
         codeRowLayout->addWidget(symbols);
         codeRowLayout->addWidget(editor, 1);
+        minimap = new CodeMinimap(editor, codeRow);
+        minimap->setVisible(false);
+        codeRowLayout->addWidget(minimap);
         scriptingLayout->addWidget(codeRow, 3);
         // Problems and results take room only when there is something in them,
         // and never more than about three lines: under a short scene the code
@@ -1317,6 +1329,7 @@ struct CodeBoxPanel::Impl
             return false;
         };
         stage->onChanged = [this](PanelStage::Mode) { ShowRoom(); };
+        BuildStatusBar();
 
         const auto roomAction = [this](const char* objectName, const QString& text, const QKeySequence& keys,
                                        PanelStage::Mode mode)
@@ -1353,11 +1366,76 @@ struct CodeBoxPanel::Impl
         ShowRoom();
     }
 
+    /// The status line under the code while the Code Box has the room: the
+    /// file on the left, the caret's line and column and the file's kind on
+    /// the right.
+    void BuildStatusBar()
+    {
+        statusBar = new QWidget(widget);
+        statusBar->setObjectName(QStringLiteral("CodeBoxStatusBar"));
+        statusBar->setAttribute(Qt::WA_StyledBackground, true);
+        statusBar->setFixedHeight(24);
+        auto* row = new QHBoxLayout(statusBar);
+        row->setContentsMargins(12, 0, 12, 0);
+        row->setSpacing(18);
+        const auto part = [this, row](const char* objectName, const QString& text)
+        {
+            auto* label = new QLabel(text, statusBar);
+            label->setObjectName(QString::fromLatin1(objectName));
+            row->addWidget(label);
+            return label;
+        };
+        statusFile = part("CodeBoxStatusFile", QString());
+        row->addStretch(1);
+        statusPosition = part("CodeBoxStatusPosition", QString());
+        (void)part("CodeBoxStatusIndent", QStringLiteral("Spaces: 4"));
+        (void)part("CodeBoxStatusEncoding", QStringLiteral("UTF-8"));
+        (void)part("CodeBoxStatusLanguage", QStringLiteral("C#"));
+        statusBar->setVisible(false);
+        if (auto* column = qobject_cast<QVBoxLayout*>(widget->layout())) column->addWidget(statusBar);
+        QObject::connect(editor, &QPlainTextEdit::cursorPositionChanged, statusBar, [this] { ShowCaretPlace(); });
+        QObject::connect(editor, &QPlainTextEdit::selectionChanged, statusBar, [this] { ShowCaretPlace(); });
+        ShowFileName();
+        ShowCaretPlace();
+    }
+
+    void ShowCaretPlace()
+    {
+        if (!statusPosition) return;
+        const QTextCursor cursor = editor->textCursor();
+        QString text = QStringLiteral("Ln %1, Col %2").arg(cursor.blockNumber() + 1).arg(cursor.positionInBlock() + 1);
+        if (cursor.hasSelection())
+            text += QStringLiteral(" (%1 selected)").arg(cursor.selectionEnd() - cursor.selectionStart());
+        statusPosition->setText(text);
+    }
+
+    /// The open file, as a path from the project, in the status line and
+    /// in the bar over the Code Box while it has the room.
+    void ShowFileName()
+    {
+        QString path;
+        if (document)
+        {
+            const auto source = document->Snapshot().canonicalSourcePath;
+            path = QString::fromStdString(source.is_absolute() ? source.filename().generic_string()
+                                                               : source.generic_string());
+        }
+        const QString shown = path.isEmpty() ? QStringLiteral("No C# source open")
+                                             : QString(path).replace(QLatin1Char('/'), QStringLiteral("  \u203A  "));
+        if (statusFile) statusFile->setText(shown);
+        if (stage) stage->SetDetail(path.isEmpty() ? QString() : shown);
+    }
+
     /// The room buttons show where the Code Box is and how to bring it back.
     void ShowRoom()
     {
         if (!stage || !expandButton || !fullScreenButton) return;
         const PanelStage::Mode mode = stage->CurrentMode();
+        staged = mode != PanelStage::Mode::Docked;
+        if (minimap) minimap->setVisible(staged);
+        if (statusBar) statusBar->setVisible(staged);
+        ShowSymbolColumn();
+        ShowFileName();
         const bool expanded = mode == PanelStage::Mode::Expanded;
         const bool fullScreen = mode == PanelStage::Mode::FullScreen;
         expandButton->setChecked(expanded);
@@ -1416,7 +1494,7 @@ struct CodeBoxPanel::Impl
     /// Technical details show the Symbols list beside an open script's C#.
     void ShowSymbolColumn()
     {
-        const bool shown = technical && document != nullptr;
+        const bool shown = (technical || staged) && document != nullptr;
         const bool appearing = shown && symbols->isHidden();
         symbols->setHidden(!shown);
         // Typing reads the list again through the timer.
@@ -1492,7 +1570,7 @@ struct CodeBoxPanel::Impl
 
     void ReadSymbols()
     {
-        if (!technical || !document) { symbolList->clear(); return; }
+        if (!(technical || staged) || !document) { symbolList->clear(); return; }
         const auto outline = ReadCSharpOutline(editor->toPlainText().toStdString());
         ShowSource(outline);
         const QSignalBlocker blocker(symbolList);
@@ -1559,7 +1637,7 @@ struct CodeBoxPanel::Impl
     /// is not shown.
     bool FocusSymbols()
     {
-        if (!technical || !document) return false;
+        if (!(technical || staged) || !document) return false;
         tabs->setCurrentWidget(scriptingTab);
         CheckViewButton();
         ShowSymbolColumn();
@@ -1725,6 +1803,7 @@ struct CodeBoxPanel::Impl
         {
             waitingForBlockPackages = false;
             identity->setText("No C# source open"); SetState(QString()); editor->clear(); editor->setEnabled(false);
+            ShowFileName();
             ShowSymbolColumn();
             highlighter->ClearSemantic();
             recover->setVisible(false); discardRecovery->setVisible(false);
@@ -1737,6 +1816,7 @@ struct CodeBoxPanel::Impl
         else
         {
             identity->setText(QString::fromStdString(document->Snapshot().canonicalSourcePath.filename().string()));
+            ShowFileName();
             ShowSymbolColumn();
             SetState(document->Snapshot().dirty ? QStringLiteral("Modified") : QStringLiteral("Saved"));
             MarkUnsavedTabs();
