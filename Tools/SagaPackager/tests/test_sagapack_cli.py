@@ -1604,6 +1604,10 @@ def test_tilemap_cells_are_checked_as_the_editor_checks_them() -> None:
         def scene_codes(tilemap: dict, schema: int = 2) -> list[str]:
             scene = json.loads(json.dumps(original_scene))
             scene["schemaVersion"] = schema
+            # Kinds and places are schema 3; the older schemas know neither.
+            for entity in scene["entities"]:
+                entity.pop("kind", None)
+                entity.pop("place", None)
             scene["entities"].append({"entityId": "tiles", "name": "Tiles", "components": [
                 {"type": "Transform", "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
                 {"type": "Tilemap", "cellSize": 1, "tiles": [wall], "cells": [], **tilemap}]})
@@ -1625,6 +1629,53 @@ def test_tilemap_cells_are_checked_as_the_editor_checks_them() -> None:
             {"cells": [{"x": 1, "y": 1, "tileId": "wall"}, {"x": 1, "y": 1, "tileId": "wall"}]})
         assert "Scene.Asset.Unresolved" in scene_codes({"tiles": [{**wall, "meshAssetId": "saga.primitive.tile-lava.mesh"}]})
         assert "Content.Schema.UnknownField" in scene_codes({"layer": 2})
+
+
+def test_scene_objects_have_a_kind_and_live_in_a_place() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "EmptyProject"
+        shutil.copytree(REPO_ROOT / "Samples" / "EmptyProject", project, ignore=shutil.ignore_patterns("Build"))
+        manifest = project / "EmptyProject.sagaproj"
+        scene_path = project / "Scenes" / "Main.sagascene"
+        original_scene = load(scene_path)
+        assert original_scene["schemaVersion"] == 3
+        assert all("kind" in entity and entity["place"] == "World" for entity in original_scene["entities"])
+
+        def scene_codes(change) -> list[str]:
+            scene = json.loads(json.dumps(original_scene))
+            change(scene)
+            write_json(scene_path, scene)
+            output = root / ("scenes-" + str(len(list(root.iterdir()))))
+            run_cli("compile-scenes", "--project", str(manifest), "--out", str(output))
+            return [item["code"] for item in load(output / "compile-result.json")["diagnostics"]]
+
+        def entity(scene: dict, entity_id: str) -> dict:
+            return next(item for item in scene["entities"] if item["entityId"] == entity_id)
+
+        rejected = {"Scene.Entity.KindUnknown", "Scene.Entity.PlaceUnknown", "Scene.Entity.KindIncomplete",
+                    "Scene.Entity.PlaceMismatch", "Scene.Source.DimensionMissing", "Content.Schema.UnknownField",
+                    "Content.Schema.VersionUnsupported"}
+        # Without a script manifest the scene build still fails, but only for that reason.
+        assert not rejected & set(scene_codes(lambda scene: None))
+
+        def stored_ground(scene: dict) -> None:
+            entity(scene, "ground")["place"] = "ServerStorage"
+            scene["entities"].append({"entityId": "stone", "name": "Stone", "kind": "Group",
+                "place": "ServerStorage", "parentEntityId": "ground", "components": [
+                {"type": "Transform", "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}]})
+        assert not rejected & set(scene_codes(stored_ground))
+
+        assert "Scene.Entity.KindUnknown" in scene_codes(lambda scene: entity(scene, "ground").update(kind="Spaceship"))
+        assert "Scene.Entity.PlaceUnknown" in scene_codes(lambda scene: entity(scene, "ground").update(place="Attic"))
+        assert "Scene.Entity.KindIncomplete" in scene_codes(lambda scene: entity(scene, "sun").update(kind="Camera"))
+        assert "Scene.Source.DimensionMissing" in scene_codes(lambda scene: scene.pop("dimension"))
+
+        def wandering_child(scene: dict) -> None:
+            stored_ground(scene)
+            entity(scene, "stone")["place"] = "World"
+        assert "Scene.Entity.PlaceMismatch" in scene_codes(wandering_child)
+        assert "Content.Schema.UnknownField" in scene_codes(lambda scene: scene.update(schemaVersion=2))
 
 
 def test_material_surface_values_are_optional_and_range_checked() -> None:
@@ -1695,6 +1746,7 @@ def run_all() -> None:
         test_builtin_primitives_need_no_project_asset,
         test_two_dimensional_scene_uses_an_orthographic_camera,
         test_tilemap_cells_are_checked_as_the_editor_checks_them,
+        test_scene_objects_have_a_kind_and_live_in_a_place,
         test_material_surface_values_are_optional_and_range_checked,
         *VISIBLE_SLICE_TESTS,
         test_invalid_scene_does_not_replace_current_manifest,

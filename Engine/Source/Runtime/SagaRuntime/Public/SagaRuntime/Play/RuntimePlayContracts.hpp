@@ -314,10 +314,26 @@ struct RuntimeScriptEventBinding
     std::string namedActionId;
 };
 
+/// Where a scene object lives (scene schema 3; older scenes are all World).
+enum class RuntimeScenePlace
+{
+    /// In play for everyone from the start.
+    World,
+    /// On the server only, out of play: not simulated, drawn or sent to
+    /// players until a script copies it into the world.
+    ServerStorage,
+    /// Copied for each player who joins, and owned by that player.
+    PlayerTemplate,
+};
+
 struct RuntimeSceneEntity
 {
     std::string entityId;
     std::string name;
+    /// What the object is: Group, Part, PhysicsBody, Character, PlayerStart,
+    /// TriggerZone, Camera, Light or Tilemap. Empty before scene schema 3.
+    std::string kind;
+    RuntimeScenePlace place = RuntimeScenePlace::World;
     std::optional<std::string> parentEntityId;
     RuntimeTransform transform;
     std::optional<RuntimeMeshRenderer> meshRenderer;
@@ -351,6 +367,8 @@ struct RuntimeSceneEntity
 struct RuntimeSceneArtifact
 {
     std::uint32_t schemaVersion = 1;
+    /// A 2D scene's bodies move on the X/Y plane and turn only around Z.
+    bool twoDimensional = false;
     std::string artifactId;
     std::string contentHash;
     std::string sourceHash;

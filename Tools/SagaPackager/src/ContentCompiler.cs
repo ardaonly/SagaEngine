@@ -357,13 +357,20 @@ internal static partial class ContentCompiler
         }
         var value = source.RootElement;
         RejectUnknown(value, path, ["schemaVersion", "sceneId", "dimension", "entities"], diagnostics);
-        var sceneSchema = RequireSchemaOneOrTwo(value, path, diagnostics);
-        // "2D" or "3D" says how the editor shows the scene; the game reads
-        // its camera, so the compiled scene does not carry it.
-        if (value.TryGetProperty("dimension", out var dimension) &&
-            (dimension.ValueKind != JsonValueKind.String || dimension.GetString() is not ("2D" or "3D")))
-            diagnostics.Add(Error("Scene.Source.DimensionInvalid", path + "#dimension",
-                "dimension must be \"2D\" or \"3D\"."));
+        var sceneSchema = RequireSceneSchema(value, path, diagnostics);
+        // "2D" or "3D". From schema 3 the scene must say which, and the game
+        // gets it too: a 2D scene's bodies stay on the X/Y plane.
+        var sceneDimension = "3D";
+        if (value.TryGetProperty("dimension", out var dimension))
+        {
+            if (dimension.ValueKind != JsonValueKind.String || dimension.GetString() is not ("2D" or "3D"))
+                diagnostics.Add(Error("Scene.Source.DimensionInvalid", path + "#dimension",
+                    "dimension must be \"2D\" or \"3D\"."));
+            else sceneDimension = dimension.GetString()!;
+        }
+        else if (sceneSchema >= 3)
+            diagnostics.Add(Error("Scene.Source.DimensionMissing", path + "#dimension",
+                "A schema 3 scene must say whether it is \"2D\" or \"3D\"."));
         var sceneId = String(value, "sceneId", path, diagnostics);
         if (sceneId != reference.Id)
         {
@@ -376,6 +383,8 @@ internal static partial class ContentCompiler
         var attachmentIds = new Dictionary<string, string>(StringComparer.Ordinal);
         var attachmentReferences = new List<(string Attachment, string Module, string Subject)>();
         var tileEntities = new List<JsonObject>();
+        // Schema 3: what each object is, and where it lives.
+        var places = new Dictionary<string, string>(StringComparer.Ordinal);
         if (!value.TryGetProperty("entities", out var entityArray) || entityArray.ValueKind != JsonValueKind.Array)
         {
             diagnostics.Add(Error("Scene.Source.EntitiesMissing", path, "Scene entities must be an array."));
@@ -383,9 +392,25 @@ internal static partial class ContentCompiler
         }
         foreach (var entity in entityArray.EnumerateArray())
         {
-            RejectUnknown(entity, path + "#entity", ["entityId", "name", "parentEntityId", "components"], diagnostics);
+            RejectUnknown(entity, path + "#entity", sceneSchema >= 3
+                ? ["entityId", "name", "kind", "place", "parentEntityId", "components"]
+                : ["entityId", "name", "parentEntityId", "components"], diagnostics);
             var entityId = String(entity, "entityId", path, diagnostics);
             var name = String(entity, "name", path, diagnostics);
+            var kind = "";
+            var place = "";
+            if (sceneSchema >= 3)
+            {
+                kind = String(entity, "kind", entityId, diagnostics);
+                place = String(entity, "place", entityId, diagnostics);
+                if (kind.Length > 0 && !SceneObjectKinds.Contains(kind))
+                    diagnostics.Add(Error("Scene.Entity.KindUnknown", entityId,
+                        $"Unknown object kind: {kind}. Use one of {string.Join(", ", SceneObjectKinds)}."));
+                if (place.Length > 0 && !ScenePlaces.Contains(place))
+                    diagnostics.Add(Error("Scene.Entity.PlaceUnknown", entityId,
+                        $"Unknown place: {place}. Use World, ServerStorage or PlayerTemplate."));
+                places[entityId] = place;
+            }
             if (!entityIds.Add(entityId))
                 diagnostics.Add(Error("Scene.Entity.DuplicateId", entityId, "Scene entity identities must be unique."));
             var parentId = entity.TryGetProperty("parentEntityId", out var parentValue) && parentValue.ValueKind == JsonValueKind.String
@@ -584,7 +609,7 @@ internal static partial class ContentCompiler
                         if (!legacyActionBinding) actionBinding["targetAttachmentId"] = targetAttachmentId;
                         components.Add(actionBinding);
                         break;
-                    case "TriggerParticipant" when sceneSchema == 2:
+                    case "TriggerParticipant" when sceneSchema >= 2:
                         RejectUnknown(component, entityId + "#TriggerParticipant",
                             ["type", "bounds", "category"], diagnostics);
                         var participantBounds = NumberArray(component, "bounds", entityId, diagnostics);
@@ -594,7 +619,7 @@ internal static partial class ContentCompiler
                                 "TriggerParticipant requires finite positive box bounds[3]."));
                         components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
-                    case "TriggerVolume" when sceneSchema == 2:
+                    case "TriggerVolume" when sceneSchema >= 2:
                         RejectUnknown(component, entityId + "#TriggerVolume",
                             ["type", "bounds", "enabled", "acceptedCategory"], diagnostics);
                         var volumeBounds = NumberArray(component, "bounds", entityId, diagnostics);
@@ -606,7 +631,7 @@ internal static partial class ContentCompiler
                                 "TriggerVolume requires finite positive box bounds[3], enabled, and acceptedCategory."));
                         components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
-                    case "RigidBody" when sceneSchema == 2:
+                    case "RigidBody" when sceneSchema >= 2:
                         RejectUnknown(component, entityId + "#RigidBody",
                             ["type", "bodyType", "mass", "linearDamping", "angularDamping", "gravityScale", "fixedRotation"], diagnostics);
                         var bodyType = String(component, "bodyType", entityId, diagnostics);
@@ -622,7 +647,7 @@ internal static partial class ContentCompiler
                                 "RigidBody requires Dynamic, Kinematic or Static, mass > 0, non-negative damping, finite gravityScale and fixedRotation."));
                         components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
-                    case "Collider" when sceneSchema == 2:
+                    case "Collider" when sceneSchema >= 2:
                         RejectUnknown(component, entityId + "#Collider",
                             ["type", "shape", "size", "center", "friction", "restitution", "isTrigger", "layer"], diagnostics);
                         var colliderShape = String(component, "shape", entityId, diagnostics);
@@ -642,11 +667,11 @@ internal static partial class ContentCompiler
                         components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
                     // The cells become objects of their own; the component does not ship.
-                    case "Tilemap" when sceneSchema == 2:
+                    case "Tilemap" when sceneSchema >= 2:
                         tileEntities.AddRange(CompileTilemap(component, entityId, artifacts, assetHashes, diagnostics));
                         break;
-                    case "PointLight" when sceneSchema == 2:
-                    case "SpotLight" when sceneSchema == 2:
+                    case "PointLight" when sceneSchema >= 2:
+                    case "SpotLight" when sceneSchema >= 2:
                         var spot = type == "SpotLight";
                         RejectUnknown(component, entityId + "#" + type, spot
                             ? ["type", "color", "intensity", "range", "innerConeDegrees", "outerConeDegrees"]
@@ -662,7 +687,7 @@ internal static partial class ContentCompiler
                                 "Point and spot lights require non-negative color[3] and intensity, range > 0, and for spots full cone angles 0 <= inner < outer < 180 degrees."));
                         components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
-                    case "ScriptEventBinding" when sceneSchema == 2:
+                    case "ScriptEventBinding" when sceneSchema >= 2:
                         var legacyEventBinding = component.TryGetProperty("behaviorTypeId", out _);
                         RejectUnknown(component, entityId + "#ScriptEventBinding", legacyEventBinding
                             ? ["type", "eventType", "sourceEntityId", "targetEntityId",
@@ -695,14 +720,22 @@ internal static partial class ContentCompiler
                         break;
                 }
             }
-            entities.Add(new JsonObject
+            if (sceneSchema >= 3 && SceneObjectKinds.Contains(kind))
+                RequireKindComponents(kind, entityId, componentTypes, diagnostics);
+            var compiled = new JsonObject
             {
                 ["components"] = new JsonArray(components.OrderBy(item => item["type"]!.GetValue<string>(), StringComparer.Ordinal)
                     .Select(item => (JsonNode)item).ToArray()),
                 ["entityId"] = entityId,
                 ["name"] = name,
                 ["parentEntityId"] = parentId.Length == 0 ? null : parentId,
-            });
+            };
+            if (sceneSchema >= 3)
+            {
+                compiled["kind"] = kind;
+                compiled["place"] = place;
+            }
+            entities.Add(compiled);
         }
         foreach (var tile in tileEntities)
         {
@@ -710,10 +743,26 @@ internal static partial class ContentCompiler
             if (!entityIds.Add(tileId))
                 diagnostics.Add(Error("Scene.Tilemap.IdTaken", tileId,
                     $"Another object already has the id '{tileId}' a tilemap cell needs."));
-            else entities.Add(tile);
+            else
+            {
+                // A cell is a part that lives where its tilemap lives.
+                if (sceneSchema >= 3)
+                {
+                    tile["kind"] = "Part";
+                    tile["place"] = places.GetValueOrDefault(tile["parentEntityId"]!.GetValue<string>(), "World");
+                }
+                entities.Add(tile);
+            }
         }
         foreach (var parent in parents.Where(item => !entityIds.Contains(item.Value)))
             diagnostics.Add(Error("Scene.Entity.ParentMissing", parent.Key, $"Parent entity '{parent.Value}' does not exist."));
+        // A child lives where its parent lives: the server keeps a stored
+        // object whole, and a player gets the whole template.
+        foreach (var parent in parents.Where(item => sceneSchema >= 3 &&
+                     places.TryGetValue(item.Key, out var childPlace) &&
+                     places.TryGetValue(item.Value, out var parentPlace) && childPlace != parentPlace))
+            diagnostics.Add(Error("Scene.Entity.PlaceMismatch", parent.Key,
+                $"An object must live in the same place as its parent '{parent.Value}'."));
         foreach (var referenceValue in eventReferences)
         {
             if (!entityIds.Contains(referenceValue.Source))
@@ -752,6 +801,7 @@ internal static partial class ContentCompiler
             ["sceneId"] = sceneId,
             ["schemaVersion"] = sceneSchema,
         };
+        if (sceneSchema >= 3) payload["dimension"] = sceneDimension;
         AddArtifact(Artifact(sceneId, "runtime.scene", CanonicalJson.HashFile(path), payload, null, []), artifacts, null);
     }
 
@@ -1231,17 +1281,52 @@ internal static partial class ContentCompiler
         }
     }
 
-    private static int RequireSchemaOneOrTwo(JsonElement value, string path,
+    private static int RequireSceneSchema(JsonElement value, string path,
         List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
     {
         if (!value.TryGetProperty("schemaVersion", out var schema) ||
-            !schema.TryGetInt32(out var number) || number is not (1 or 2))
+            !schema.TryGetInt32(out var number) || number is not (1 or 2 or 3))
         {
             diagnostics.Add(Error("Content.Schema.VersionUnsupported", path,
-                "scene schemaVersion must be 1 or 2."));
+                "scene schemaVersion must be 1, 2 or 3."));
             return 0;
         }
         return number;
+    }
+
+    /// What a scene object is (schema 3). The kind brings the components
+    /// that make it that thing; an object may hold more than those.
+    internal static readonly IReadOnlyList<string> SceneObjectKinds =
+    [
+        "Group", "Part", "PhysicsBody", "Character", "PlayerStart",
+        "TriggerZone", "Camera", "Light", "Tilemap",
+    ];
+
+    /// Where an object lives (schema 3). World objects are in play for
+    /// everyone. ServerStorage objects wait on the server, out of play,
+    /// until a script copies them into the world. A PlayerTemplate object
+    /// is copied for every player who joins and belongs to that player.
+    internal static readonly IReadOnlyList<string> ScenePlaces = ["World", "ServerStorage", "PlayerTemplate"];
+
+    private static void RequireKindComponents(string kind, string entityId, IReadOnlySet<string> types,
+        List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
+    {
+        string? missing = kind switch
+        {
+            "Part" when !types.Contains("MeshRenderer") => "a Shape (MeshRenderer)",
+            "PhysicsBody" when !types.Contains("RigidBody") || !types.Contains("Collider") =>
+                "a RigidBody and a Collider",
+            "Character" when !types.Contains("Collider") => "a Collider",
+            "TriggerZone" when !types.Contains("TriggerVolume") => "a TriggerVolume",
+            "Camera" when !types.Contains("Camera") => "a Camera",
+            "Light" when !types.Contains("DirectionalLight") && !types.Contains("PointLight") &&
+                         !types.Contains("SpotLight") => "a DirectionalLight, PointLight or SpotLight",
+            "Tilemap" when !types.Contains("Tilemap") => "a Tilemap",
+            _ => null,
+        };
+        if (missing is not null)
+            diagnostics.Add(Error("Scene.Entity.KindIncomplete", entityId,
+                $"A {kind} object needs {missing}."));
     }
 
     private static string String(JsonElement value, string name, string path,

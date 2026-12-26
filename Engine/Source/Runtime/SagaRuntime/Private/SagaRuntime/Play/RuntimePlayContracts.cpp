@@ -50,6 +50,19 @@ bool NonEmptyString(const Json& value, std::string_view name)
     return iterator != value.end() && iterator->is_string() && !iterator->get_ref<const std::string&>().empty();
 }
 
+/// A string field holding one of `allowed`.
+bool OneOfString(const Json& value, std::string_view name, std::initializer_list<std::string_view> allowed)
+{
+    if (!NonEmptyString(value, name)) return false;
+    const auto& text = value.at(std::string(name)).get_ref<const std::string&>();
+    return std::find(allowed.begin(), allowed.end(), text) != allowed.end();
+}
+
+/// The kinds of scene object (scene schema 3), as the packager writes them.
+constexpr std::initializer_list<std::string_view> kRuntimeSceneKinds{
+    "Group", "Part", "PhysicsBody", "Character", "PlayerStart",
+    "TriggerZone", "Camera", "Light", "Tilemap"};
+
 /// A number field, or `fallback` when it is missing or not a number.
 double FiniteNumberOr(const Json& value, const char* name, double fallback)
 {
@@ -602,8 +615,11 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
     const bool payloadFieldsValid = sceneSchema == 1
         ? ExactFields(payload, {"entities", "sceneId"}) ||
           ExactFields(payload, {"entities", "sceneId", "schemaVersion"})
-        : sceneSchema == 2 &&
-          ExactFields(payload, {"entities", "sceneId", "schemaVersion"});
+        : sceneSchema == 2
+        ? ExactFields(payload, {"entities", "sceneId", "schemaVersion"})
+        : sceneSchema == 3 &&
+          ExactFields(payload, {"dimension", "entities", "sceneId", "schemaVersion"}) &&
+          (payload["dimension"] == "2D" || payload["dimension"] == "3D");
     if (!payloadFieldsValid || !NonEmptyString(payload, "sceneId") ||
         !payload.contains("entities") || !payload["entities"].is_array())
     {
@@ -613,6 +629,7 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
     }
     RuntimeSceneArtifact scene;
     scene.schemaVersion = static_cast<std::uint32_t>(sceneSchema);
+    scene.twoDimensional = sceneSchema == 3 && payload["dimension"] == "2D";
     scene.artifactId = root["artifactId"].get<std::string>();
     scene.contentHash = root["contentHash"].get<std::string>();
     scene.sourceHash = root["sourceHash"].get<std::string>();
@@ -621,17 +638,30 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
     std::map<std::string, std::string> parents;
     for (const auto& source : payload["entities"])
     {
-        if (!ExactFields(source, {"components", "entityId", "name", "parentEntityId"}) ||
+        const bool fields = sceneSchema >= 3
+            ? ExactFields(source, {"components", "entityId", "kind", "name", "parentEntityId", "place"}) &&
+              OneOfString(source, "kind", kRuntimeSceneKinds) &&
+              OneOfString(source, "place", {"World", "ServerStorage", "PlayerTemplate"})
+            : ExactFields(source, {"components", "entityId", "name", "parentEntityId"});
+        if (!fields ||
             !NonEmptyString(source, "entityId") || !NonEmptyString(source, "name") ||
             !source.contains("components") || !source["components"].is_array())
         {
             result.diagnostics.push_back(Error("Runtime.Scene.EntityInvalid",
-                "Runtime entity identity, name, parent, or component array is invalid."));
+                "Runtime entity identity, name, kind, place, parent, or component array is invalid."));
             continue;
         }
         RuntimeSceneEntity entity;
         entity.entityId = source["entityId"].get<std::string>();
         entity.name = source["name"].get<std::string>();
+        if (sceneSchema >= 3)
+        {
+            entity.kind = source["kind"].get<std::string>();
+            const auto& place = source["place"].get_ref<const std::string&>();
+            entity.place = place == "ServerStorage" ? RuntimeScenePlace::ServerStorage
+                : place == "PlayerTemplate" ? RuntimeScenePlace::PlayerTemplate
+                : RuntimeScenePlace::World;
+        }
         if (!entityIds.insert(entity.entityId).second)
             result.diagnostics.push_back(Error("Runtime.Scene.EntityDuplicate",
                 "Runtime scene entity ids must be unique.", entity.entityId));
@@ -768,7 +798,7 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     legacy ? std::string{} : component["targetAttachmentId"].get<std::string>(),
                     component["namedActionId"].get<std::string>()});
             }
-            else if (type == "TriggerParticipant" && sceneSchema == 2)
+            else if (type == "TriggerParticipant" && sceneSchema >= 2)
             {
                 RuntimeTriggerParticipant participant;
                 if (!ExactFields(component, {"bounds", "category", "type"}) ||
@@ -784,7 +814,7 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     entity.triggerParticipant = std::move(participant);
                 }
             }
-            else if (type == "TriggerVolume" && sceneSchema == 2)
+            else if (type == "TriggerVolume" && sceneSchema >= 2)
             {
                 RuntimeTriggerVolume volume;
                 if (!ExactFields(component, {"acceptedCategory", "bounds", "enabled", "type"}) ||
@@ -804,7 +834,7 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     entity.triggerVolume = std::move(volume);
                 }
             }
-            else if (type == "ScriptEventBinding" && sceneSchema == 2)
+            else if (type == "ScriptEventBinding" && sceneSchema >= 2)
             {
                 const bool legacy = component.contains("behaviorTypeId");
                 const bool shape = legacy
@@ -834,7 +864,7 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     legacy ? std::string{} : component["targetAttachmentId"].get<std::string>(),
                     component["namedActionId"].get<std::string>()});
             }
-            else if (type == "RigidBody" && sceneSchema == 2)
+            else if (type == "RigidBody" && sceneSchema >= 2)
             {
                 RuntimeRigidBody body;
                 const auto finite = [&](const char* name, double& out)
@@ -863,7 +893,7 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     else entity.rigidBody = std::move(body);
                 }
             }
-            else if (type == "Collider" && sceneSchema == 2)
+            else if (type == "Collider" && sceneSchema >= 2)
             {
                 RuntimeCollider collider;
                 const auto friction = FiniteNumberOr(component, "friction", -1.0);
@@ -895,7 +925,7 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     else entity.collider = std::move(collider);
                 }
             }
-            else if ((type == "PointLight" || type == "SpotLight") && sceneSchema == 2)
+            else if ((type == "PointLight" || type == "SpotLight") && sceneSchema >= 2)
             {
                 RuntimeLocalLight light;
                 light.spot = type == "SpotLight";

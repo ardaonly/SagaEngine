@@ -1017,3 +1017,60 @@ TEST(RuntimeSceneArtifactLoaderTests, ReadsAnOrthographicCameraForTwoDimensional
     std::error_code ignored;
     std::filesystem::remove_all(root, ignored);
 }
+
+TEST(RuntimeSceneArtifactLoaderTests, ReadsKindsPlacesAndTheSceneDimension)
+{
+    const auto root = Temporary("scene-kinds");
+    const auto path = root / "scene.json";
+    const auto load = [&](Json payload)
+    {
+        Write(path, ArtifactBytes("game.scene", "runtime.scene", std::move(payload)));
+        return LoadRuntimeSceneArtifact(path);
+    };
+    auto payload = PhysicsScenePayload();
+    payload["schemaVersion"] = 3;
+    payload["dimension"] = "2D";
+    payload["entities"][0]["kind"] = "PhysicsBody";
+    payload["entities"][0]["place"] = "ServerStorage";
+    const auto loaded = load(payload);
+    ASSERT_TRUE(loaded.Succeeded()) << loaded.diagnostics.front().code;
+    EXPECT_TRUE(loaded.value->twoDimensional);
+    EXPECT_EQ(loaded.value->entities.front().kind, "PhysicsBody");
+    EXPECT_EQ(loaded.value->entities.front().place, RuntimeScenePlace::ServerStorage);
+    // Bodies and colliders are as welcome in schema 3 as in schema 2.
+    EXPECT_TRUE(loaded.value->entities.front().rigidBody.has_value());
+
+    auto flat = payload;
+    flat["dimension"] = "3D";
+    flat["entities"][0]["place"] = "PlayerTemplate";
+    const auto threeD = load(flat);
+    ASSERT_TRUE(threeD.Succeeded());
+    EXPECT_FALSE(threeD.value->twoDimensional);
+    EXPECT_EQ(threeD.value->entities.front().place, RuntimeScenePlace::PlayerTemplate);
+
+    auto noKind = payload;
+    noKind["entities"][0].erase("kind");
+    EXPECT_TRUE(HasDiagnostic(load(noKind), "Runtime.Scene.EntityInvalid"));
+    auto badKind = payload;
+    badKind["entities"][0]["kind"] = "Spaceship";
+    EXPECT_TRUE(HasDiagnostic(load(badKind), "Runtime.Scene.EntityInvalid"));
+    auto badPlace = payload;
+    badPlace["entities"][0]["place"] = "Attic";
+    EXPECT_TRUE(HasDiagnostic(load(badPlace), "Runtime.Scene.EntityInvalid"));
+    auto noDimension = payload;
+    noDimension.erase("dimension");
+    EXPECT_TRUE(HasDiagnostic(load(noDimension), "Runtime.Scene.PayloadInvalid"));
+    // Schema 2 knows neither field.
+    auto older = payload;
+    older["schemaVersion"] = 2;
+    older.erase("dimension");
+    EXPECT_TRUE(HasDiagnostic(load(older), "Runtime.Scene.EntityInvalid"));
+    older["entities"][0].erase("kind");
+    older["entities"][0].erase("place");
+    const auto two = load(older);
+    ASSERT_TRUE(two.Succeeded());
+    EXPECT_EQ(two.value->entities.front().place, RuntimeScenePlace::World);
+    EXPECT_TRUE(two.value->entities.front().kind.empty());
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+}
