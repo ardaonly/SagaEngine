@@ -154,7 +154,7 @@ std::string CheckPartModels(const Json& item, const auto& checkSource)
             for (const auto* field : {"meshAssetId", "materialAssetId"})
             {
                 if (!component.contains(field) || !component[field].is_string()) continue;
-                const auto& ref = component[field].get_ref<const std::string&>();
+                const auto& ref = component[field].template get_ref<const std::string&>();
                 if (!ref.starts_with("drawing.")) continue;
                 const auto id = ref.substr(0, ref.rfind('.'));
                 if (!ids.contains(id)) return "The part needs a source for " + id + ".";
