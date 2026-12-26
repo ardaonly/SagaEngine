@@ -343,6 +343,7 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
     const auto toView = [&](Vec3 p)
     {
         const Vec3 d = p - eye;
+        if (view.flatLayers) return Vec3{d.x, d.y, 1.0f};
         return Vec3{Dot(d, right), Dot(d, up), Dot(d, forward)};
     };
     const auto normalToView = [&](Vec3 n) { return Vec3{Dot(n, right), Dot(n, up), Dot(n, forward)}; };
@@ -384,7 +385,7 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
     std::vector<std::array<float, 4>> color(std::size_t(size) * size, {0, 0, 0, 0});
 
     // A soft shadow under the part, on the ground it stands on.
-    if (view.shadow)
+    if (view.shadow && !view.flatLayers)
     {
         const float rx = std::max(high.x - low.x, 0.2f) * 0.62f;
         const float rz = std::max(high.z - low.z, 0.2f) * 0.62f;
@@ -449,7 +450,9 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
                     float w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
                     float w2 = 1 - w0 - w1;
                     if (w0 < 0 || w1 < 0 || w2 < 0) continue;
-                    const float invZ = w0 * a.invZ + w1 * b.invZ + w2 * c.invZ;
+                    // Exactly equal depth keeps the first covered layer, including
+                    // at triangle seams. The same ordering drives pixel picking.
+                    const float invZ = view.flatLayers ? 1.0f : w0 * a.invZ + w1 * b.invZ + w2 * c.invZ;
                     const std::size_t at = std::size_t(y) * size + x;
                     if (invZ <= depth[at]) continue;
                     depth[at] = invZ;

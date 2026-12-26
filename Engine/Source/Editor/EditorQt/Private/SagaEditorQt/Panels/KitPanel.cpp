@@ -575,10 +575,25 @@ struct KitPanel::Impl
         drawing = new QToolButton(widget);
         drawing->setObjectName("SagaKitNewDrawing");
         drawing->setText("New drawing");
-        drawing->setToolTip("Draw a shape and keep it in this project");
+        drawing->setToolTip("Draw a shape. Use the arrow to combine layers in a 2D scene.");
         drawing->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         BindThemedIcon(drawing, [this](const QIcon& icon) { drawing->setIcon(icon); }, EditorIcon::Add,
                        EditorIconSurface::Theme, EditorIconColor::Mono);
+        auto* drawingMenu = new QMenu(drawing);
+        drawing->setMenu(drawingMenu);
+        drawing->setPopupMode(QToolButton::MenuButtonPopup);
+        drawingMenu->addAction("Single drawing...", [this] { EditDrawing({}); });
+        auto* layers = drawingMenu->addAction("2D layers...", [this]
+        {
+            if (!workspace || !journal) return;
+            if (auto draft = OpenDrawingLayers(*workspace)) EditAssembly(std::move(*draft));
+            else ShowNotice("Open a 2D scene to arrange layers.");
+        });
+        layers->setObjectName("SagaKitNewLayers");
+        QObject::connect(drawingMenu, &QMenu::aboutToShow, widget, [this, layers]
+        {
+            layers->setEnabled(journal && SceneIsTwoDimensional().value_or(false));
+        });
         top->addWidget(drawing);
         newModel = new QToolButton(widget);
         newModel->setObjectName("SagaKitNewModel");
@@ -1720,10 +1735,18 @@ struct KitPanel::Impl
         if (draft.rootId.empty())
         {
             for (const auto& entry : workspace->SourceListing())
-                if (entry.kind == "static-model" &&
-                    (entry.id.starts_with("drawing.") || workspace->OpenDrawing(entry.id)))
+            {
+                if (entry.kind != "static-model") continue;
+                if (draft.layers)
+                {
+                    if (EditorDocumentWorkspace::IsImportedModelId(entry.id)) continue;
+                    const auto drawingSource = workspace->OpenDrawing(entry.id);
+                    if (drawingSource && IsFlatDrawing(entry.id, drawingSource->source)) models.push_back(entry.id);
+                }
+                else if (entry.id.starts_with("drawing.") || workspace->OpenDrawing(entry.id))
                     models.push_back(entry.id);
-            if (models.empty())
+            }
+            if (models.empty() && !draft.layers)
             {
                 ShowNotice("Create a Canvas drawing, box or cylinder in Kit first. You can use it more than once.");
                 return;
@@ -1733,6 +1756,7 @@ struct KitPanel::Impl
         const auto generation = draft.generation;
         const auto unchanged = [&] { return workspace == original && workspace->Generation() == generation; };
         KitPlacement placed;
+        const bool newStack = draft.layers && draft.rootId.empty();
         AssemblyDialog dialog(widget, std::move(draft), models,
             [&](const std::string& id) -> std::string
             {
@@ -1747,11 +1771,12 @@ struct KitPanel::Impl
                     SelectedEntity() != result.rootId)) return "The selection changed. Reopen the assembly.";
                 std::optional<KitPlacementAt> at;
                 if (result.rootId.empty() && viewCentre)
-                    if (const auto centre = viewCentre()) at = KitPlacementAt{*centre, 0.f, false};
+                    if (const auto centre = viewCentre()) at = KitPlacementAt{*centre, 0.f, result.layers};
                 placed = ApplyDrawingAssembly(*workspace, *journal, result, at);
                 return placed.failure;
             });
         if (dialog.exec() != QDialog::Accepted || !placed.entityId) return;
+        if (newStack && workspace == original) RefreshAppearance();
         if (selection && workspace == original && workspace->ActiveScene())
             selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
         ShowNotice(placed.note);
@@ -1771,9 +1796,10 @@ struct KitPanel::Impl
         const auto* target = &targets.front();
         if (targets.size() > 1)
         {
-            auto assembly = OpenDrawingAssembly(*workspace, selected);
+            const bool flat = SceneIsTwoDimensional().value_or(false);
+            auto assembly = flat ? OpenDrawingLayers(*workspace, selected) : OpenDrawingAssembly(*workspace, selected);
             QStringList choices;
-            if (assembly) choices << "Arrange all parts...";
+            if (assembly) choices << (flat ? "Arrange layers..." : "Arrange all parts...");
             for (const auto& item : targets)
                 choices << Q(item.name) + "  (" + Q(item.entityId) + ")";
             const auto choice = QInputDialog::getItem(widget, "Edit appearance", "Which part?",

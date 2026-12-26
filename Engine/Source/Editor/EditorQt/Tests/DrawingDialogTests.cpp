@@ -310,6 +310,97 @@ TEST_F(DrawingTest, ThicknessDragIsOneEditAndFlatRestoresTheOriginalProfile)
     EXPECT_EQ(Points(), before);
 }
 
+TEST_F(DrawingTest, LayerPreviewPicksTheTopShapeWithoutPerspectiveScaling)
+{
+    using namespace SagaEditor;
+    PictureMesh mesh;
+    mesh.vertices = {{{-1, -1, 0, 0, 0, 1}}, {{1, -1, 0, 0, 0, 1}}, {{0, 1, 0, 0, 0, 1}}};
+    mesh.indices = {0, 1, 2};
+    PictureObject top{&mesh}, bottom{&mesh};
+    top.world[14] = 0.01f;
+    top.world[0] = top.world[5] = 0.5f;
+    PictureView view{100, 0, 0, false};
+    view.flatLayers = true;
+    PicturePicking picking;
+    const auto image = RenderPicture({top, bottom}, view, &picking);
+    ASSERT_EQ(picking.hits.size(), 10000u);
+    EXPECT_EQ(picking.hits[5050].object, 0);
+    EXPECT_EQ(picking.hits[8050].object, 1);
+    const float units = picking.hits[5050].unitsPerFrame;
+    EXPECT_GT(units, 0);
+    EXPECT_FLOAT_EQ(units, picking.hits[8050].unitsPerFrame);
+    top.world[14] = 100;
+    const auto spaced = RenderPicture({top, bottom}, view, &picking);
+    EXPECT_EQ(image.rgba8, spaced.rgba8);
+    EXPECT_FLOAT_EQ(units, picking.hits[5050].unitsPerFrame);
+    EXPECT_EQ(picking.hits[8050].object, 1);
+}
+
+TEST_F(DrawingTest, LayerModeDrawsDuplicatesReordersAndUndoesWithoutChangingTheSource)
+{
+    using namespace SagaEditor;
+    const ManagedToolRuntime tools(ResolveEditorToolchain().managedRuntime);
+    if (!tools.Inspect(ManagedToolId::Packager).diagnostics.empty())
+        GTEST_SKIP() << "SagaPackager is not staged for this editor build.";
+    const auto wait = [](QPushButton* button)
+    {
+        QElapsedTimer timer;
+        timer.start();
+        while (!button->isEnabled() && timer.elapsed() < 16000)
+        {
+            QApplication::processEvents();
+            QThread::msleep(3);
+        }
+        return button->isEnabled();
+    };
+    DrawingDialog editor(nullptr, "shield", {}, false, save, DrawingDialog::Start::Layer);
+    auto* surface = Show(editor);
+    ASSERT_NE(surface, nullptr);
+    EXPECT_FALSE(editor.findChild<QDoubleSpinBox*>("DrawingThickness")->isVisible());
+    Point(surface, -1, 1);
+    Point(surface, 1, 1);
+    Point(surface, 0, -1);
+    editor.findChild<QPushButton*>("DrawingClose")->click();
+    auto* commit = editor.findChild<QPushButton*>("DrawingSave");
+    ASSERT_TRUE(wait(commit));
+    commit->click();
+    ASSERT_TRUE(IsFlatDrawing(id, saved));
+    DrawingAssembly draft, result;
+    draft.layers = true;
+    draft.name = "Badge";
+    AssemblyDialog dialog(nullptr, draft, {id}, [&](const std::string&) { return saved; },
+        [&](const DrawingAssembly& group) { result = group; return std::string{}; });
+    dialog.show();
+    const auto button = [&](const QString& key) { return dialog.findChild<QPushButton*>("Assembly" + key); };
+    const auto input = [&](const QString& key) { return dialog.findChild<QDoubleSpinBox*>("Assembly" + key); };
+    auto* list = dialog.findChild<QListWidget*>("AssemblyParts");
+    ASSERT_TRUE(list && button("DrawLayer") && button("LayerDown") && input("PositionZ"));
+    EXPECT_FALSE(input("PositionZ")->isVisible());
+    EXPECT_FALSE(button("ThreeD")->isVisible());
+    button("Add")->click();
+    ASSERT_TRUE(wait(button("Add")));
+    ASSERT_EQ(list->count(), 1);
+    button("Duplicate")->click();
+    ASSERT_EQ(list->count(), 2);
+    ASSERT_EQ(list->currentRow(), 0);
+    EXPECT_FALSE(button("LayerUp")->isEnabled());
+    EXPECT_TRUE(button("LayerDown")->isEnabled());
+    const auto selected = list->currentItem()->text();
+    input("PositionX")->setValue(0.5);
+    button("LayerDown")->click();
+    EXPECT_EQ(list->currentRow(), 1);
+    EXPECT_EQ(list->currentItem()->text(), selected);
+    button("Undo")->click();
+    EXPECT_EQ(list->currentRow(), 0);
+    button("Redo")->click();
+    EXPECT_EQ(list->currentRow(), 1);
+    button("Save")->click();
+    ASSERT_EQ(result.parts.size(), 2u);
+    EXPECT_EQ(result.sources.at(id), saved);
+    EXPECT_GT(result.parts[0].transform.position[2], result.parts[1].transform.position[2]);
+    EXPECT_DOUBLE_EQ(result.parts[1].transform.position[0], 0.5);
+}
+
 TEST_F(DrawingTest, AssemblyPicksTheFrontObjectAndKeepsTheCameraFixedDuringDrag)
 {
     using namespace SagaEditor;

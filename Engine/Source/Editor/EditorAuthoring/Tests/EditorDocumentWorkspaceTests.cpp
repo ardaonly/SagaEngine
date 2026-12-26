@@ -442,6 +442,113 @@ TEST_F(ProjectDrawingTest, AssemblyIsOneGroupAndKeepsItsSourcesAndIdentitiesAcro
     EXPECT_EQ(Read(file), source);
 }
 
+TEST_F(ProjectDrawingTest, CanvasLayersPublishOnlyUsedDrawingsAndReorderWithoutReplacingChildren)
+{
+    using namespace SagaEditor;
+    auto* scene = workspace.ActiveScene();
+    EXPECT_FALSE(OpenDrawingLayers(workspace));
+    ASSERT_TRUE(scene->SetDimension(SceneDimension::TwoD));
+    auto draft = OpenDrawingLayers(workspace);
+    ASSERT_TRUE(draft && draft->layers);
+    UndoRedoStack journal;
+    draft->sources[id] = source;
+    const std::string eye = "drawing.eye";
+    const std::string unused = "drawing.unused";
+    for (const auto& key : {eye, unused})
+    {
+        auto bytes = source;
+        bytes.replace(bytes.find(id), id.size(), key);
+        draft->sources[key] = bytes;
+        draft->pendingDrawings.insert(key);
+    }
+    draft->parts = {{"Eye", eye, {}, {}}, {"Face", id, {}, {}}, {"Tail", id, {}, {}}};
+    draft->parts.front().transform.position[0] = 0.75;
+    draft->SpaceNewLayers();
+    EXPECT_FALSE(workspace.OpenDrawing(eye));
+    EXPECT_EQ(draft->parts.back().transform.position[2], 0);
+    const auto count = scene->Entities().size();
+    const auto placed = ApplyDrawingAssembly(workspace, journal, *draft, KitPlacementAt{{4, 2, 0}, 0, true});
+    ASSERT_TRUE(placed.entityId) << placed.failure;
+    const auto group = *placed.entityId;
+    EXPECT_EQ(scene->Entities().size(), count + 4);
+    ASSERT_TRUE(workspace.OpenDrawing(eye));
+    EXPECT_FALSE(workspace.OpenDrawing(unused));
+    EXPECT_FALSE(fs::exists(root / "Content/Models/drawing.unused"));
+    journal.Undo();
+    EXPECT_EQ(scene->Entities().size(), count);
+    EXPECT_TRUE(workspace.OpenDrawing(eye));
+    journal.Redo();
+    auto edit = OpenDrawingLayers(workspace, group);
+    ASSERT_TRUE(edit);
+    ASSERT_EQ(edit->parts.size(), 3u);
+    const auto front = edit->parts[0].entityId;
+    const auto middle = edit->parts[1].entityId;
+    const auto rear = edit->parts[2].entityId;
+    EXPECT_FALSE(edit->MoveLayer(0, 3));
+    ASSERT_TRUE(edit->MoveLayer(0, 2));
+    EXPECT_EQ(edit->parts[0].entityId, middle);
+    EXPECT_EQ(edit->parts[1].entityId, rear);
+    EXPECT_EQ(edit->parts[2].entityId, front);
+    EXPECT_EQ(edit->parts[2].modelId, eye);
+    EXPECT_DOUBLE_EQ(edit->parts[2].transform.position[0], 0.75);
+    const auto updated = ApplyDrawingAssembly(workspace, journal, *edit);
+    ASSERT_EQ(updated.entityId, group) << updated.failure;
+    EXPECT_DOUBLE_EQ(scene->FindEntity(front)->transform->position[2], 0);
+    journal.Undo();
+    EXPECT_DOUBLE_EQ(scene->FindEntity(front)->transform->position[2], 0.02);
+    EXPECT_DOUBLE_EQ(scene->FindEntity(middle)->transform->position[2], 0.01);
+    journal.Redo();
+    ASSERT_TRUE(workspace.SaveAll());
+    EditorDocumentWorkspace reopened(client);
+    ASSERT_TRUE(reopened.OpenProject(root));
+    const auto loaded = OpenDrawingLayers(reopened, group);
+    ASSERT_TRUE(loaded);
+    ASSERT_EQ(loaded->parts.size(), 3u);
+    EXPECT_EQ(loaded->parts.front().entityId, middle);
+    EXPECT_EQ(loaded->parts.back().entityId, front);
+    EXPECT_DOUBLE_EQ(loaded->parts.back().transform.position[0], 0.75);
+    EXPECT_EQ(loaded->sources.at(eye), draft->sources.at(eye));
+    EXPECT_EQ(Read(file), source);
+}
+
+TEST_F(ProjectDrawingTest, CanvasLayersRejectSolidsStaleSourcesAndAmbiguousDepth)
+{
+    using namespace SagaEditor;
+    UndoRedoStack journal;
+    auto* scene = workspace.ActiveScene();
+    ASSERT_TRUE(scene->SetDimension(SceneDimension::TwoD));
+    auto draft = OpenDrawingLayers(workspace);
+    ASSERT_TRUE(draft);
+    auto solid = source;
+    solid.insert(solid.find("\"layerId\""), "\"thickness\":0.2,");
+    EXPECT_FALSE(IsFlatDrawing(id, solid));
+    EXPECT_FALSE(IsFlatDrawing(id, "{}"));
+    EXPECT_FALSE(IsFlatDrawing("drawing.other", source));
+    draft->parts = {{"A", id, {}, {}}, {"B", id, {}, {}}};
+    draft->sources[id] = source;
+    const auto count = scene->Entities().size();
+    EXPECT_FALSE(ApplyDrawingAssembly(workspace, journal, *draft).entityId);
+    draft->SpaceNewLayers();
+    draft->pendingDrawings.insert(id);
+    EXPECT_FALSE(ApplyDrawingAssembly(workspace, journal, *draft).entityId);
+    draft->pendingDrawings.clear();
+    draft->parts[1].transform.rotation = EulerDegreesToRotation({45, 0, 0});
+    EXPECT_FALSE(ApplyDrawingAssembly(workspace, journal, *draft).entityId);
+    draft->parts[1].transform.rotation = {0, 0, 0, 1};
+    Write(file, source + "\n");
+    EXPECT_FALSE(ApplyDrawingAssembly(workspace, journal, *draft).entityId);
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(scene->Entities().size(), count);
+    Write(file, source);
+    const auto placed = ApplyDrawingAssembly(workspace, journal, *draft);
+    ASSERT_TRUE(placed.entityId);
+    auto edit = OpenDrawingLayers(workspace, *placed.entityId);
+    ASSERT_TRUE(edit);
+    edit->parts[0].entityId = edit->parts[1].entityId;
+    EXPECT_FALSE(ApplyDrawingAssembly(workspace, journal, *edit).entityId);
+    EXPECT_EQ(Read(file), source);
+}
+
 TEST_F(ProjectDrawingTest, AssemblyRejectsChangedFilesStaleDraftsAndHiddenDescendants)
 {
     using namespace SagaEditor;

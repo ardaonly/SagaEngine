@@ -710,6 +710,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     body->setContentsMargins(16,16,16,16);
     body->setSpacing(12);
     const bool applying = !targetName.empty();
+    const bool layer = start == Start::Layer;
     const auto model = QJsonDocument::fromJson(QByteArray::fromStdString(source)).object();
     const bool solid = model["geometry"].toObject().contains("quadMesh") || (source.empty() && start == Start::Box);
     const auto initial = solid ? std::optional<Shape>(Shape{}) :
@@ -852,6 +853,15 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     sliderRow->addWidget(slider, 1);
     sliderRow->addWidget(flat);
     tools->addLayout(sliderRow);
+    if (layer)
+    {
+        front->hide();
+        orbit->hide();
+        depthLabel->hide();
+        depth->hide();
+        slider->hide();
+        flat->hide();
+    }
     auto* fillRow = new QHBoxLayout;
     const auto textured = model["material"].toObject().contains("albedo");
     auto* label = new QLabel(textured ? "Tint" : "Fill", panel);
@@ -925,7 +935,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         switchTool->setText("Model in 3D");
         switchTool->setEnabled(!surface->dragging() && shape == *initial);
         switchTool->setToolTip("Start with a box on an empty canvas. Undo drawing changes first.");
-        commit->setText(applying ? "Save && apply" : copy ? "Save copy" :
+        commit->setText(layer ? (copy ? "Replace layer" : "Add layer") : applying ? "Save && apply" : copy ? "Save copy" :
                         start == Start::Cylinder ? "Save model" : "Save drawing");
         const auto total = int(shape.points.size());
         dirty_ = shape != *initial || field->text() != QString::fromStdString(name);
@@ -979,15 +989,18 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
             valid && compiled.height() > 0 ? bounds.height() / compiled.height() : 1, surface->sizing);
         const QString issue = named ? surface->issue.message : nameHint;
         commit->setEnabled(issue.isEmpty() && !surface->dragging() &&
-                           (!applying || (shape != *initial && preview->Ready())));
-        status->setText(!issue.isEmpty() ? issue : applying && !preview->Ready()
+                           (!applying || (shape != *initial && preview->Ready())) && (!layer || preview->Ready()));
+        status->setText(!issue.isEmpty() ? issue : layer && !preview->Ready()
+                           ? "Wait for a valid preview before adding this layer."
+                           : applying && !preview->Ready()
                            ? "A successful preview is required before applying to the scene."
                            : applying
                            ? "Save a new drawing and apply only to " + QString::fromStdString(targetName) + "."
+                           : layer ? "This drawing stays in the draft until you add the group to the scene."
                            : copy ? "Saving a copy keeps the original unchanged."
                            : "Saved drawings appear in Kit under In this project.");
     };
-    if (applying) preview->buildFinished = [surface] { surface->changed(); };
+    if (applying || layer) preview->buildFinished = [surface] { surface->changed(); };
     if (faces)
     {
         faces->changed = [surface] { surface->changed(); };

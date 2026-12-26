@@ -17,6 +17,7 @@ public:
     AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std::vector<std::string>& models,
                    Read read, Apply apply);
     ~AssemblyDialog() override;
+    void reject() override;
 
 private:
     struct State;

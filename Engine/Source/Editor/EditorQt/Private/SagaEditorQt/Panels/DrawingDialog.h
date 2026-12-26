@@ -11,7 +11,7 @@ namespace SagaEditor
 class DrawingDialog final : public QDialog
 {
 public:
-    enum class Start { Drawing, Box, Cylinder };
+    enum class Start { Drawing, Box, Cylinder, Layer };
     using Save = std::function<std::string(const std::string& id, const std::string& bytes)>;
     DrawingDialog(QWidget* parent, const std::string& name, const std::string& source,
                   bool copy, Save save, Start start = Start::Drawing,

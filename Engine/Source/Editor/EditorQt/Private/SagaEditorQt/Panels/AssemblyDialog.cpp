@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "AssemblyDialog.h"
 
+#include "DrawingDialog.h"
 #include "DrawingPreview.h"
 #include "SagaEditor/Kit/PartPicture.h"
 
@@ -13,6 +14,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -52,6 +54,12 @@ public:
         current_ = current;
         if (!pressed_) setCursor(objects_.empty() ? Qt::ArrowCursor : Qt::OpenHandCursor);
         Invalidate();
+    }
+
+    void Layers()
+    {
+        view_.flatLayers = true;
+        Camera(0, 0);
     }
 
     void Camera(float yaw, float pitch)
@@ -184,9 +192,10 @@ double Midpoint(const PictureBounds& b, int axis)
 
 enum class Dock { Above, Below, Left, Right, Front, Back, Center };
 
-void Align(AssemblyPart& part, const PictureBounds& from, const PictureBounds& to, Dock dock)
+void Align(AssemblyPart& part, const PictureBounds& from, const PictureBounds& to, Dock dock,
+           bool layers = false)
 {
-    for (int axis = 0; axis < 3; ++axis)
+    for (int axis = 0; axis < (layers ? 2 : 3); ++axis)
     {
         double offset = Midpoint(to, axis) - Midpoint(from, axis);
         if ((axis == 0 && dock == Dock::Right) || (axis == 1 && dock == Dock::Above) ||
@@ -210,6 +219,7 @@ struct AssemblyDialog::State
     QFutureWatcher<DrawingMeshes> job;
     std::shared_ptr<std::atomic_bool> cancel;
     std::string adding;
+    int replacing = -1;
 
     AssemblyPreview* preview = nullptr;
     QLineEdit* name = nullptr;
@@ -217,6 +227,7 @@ struct AssemblyDialog::State
     QListWidget* list = nullptr;
     QLabel *status = nullptr, *count = nullptr, *size = nullptr;
     QPushButton *back = nullptr, *forward = nullptr, *add = nullptr, *copy = nullptr, *remove = nullptr, *save = nullptr;
+    QPushButton *draw = nullptr, *edit = nullptr, *up = nullptr, *down = nullptr;
     QWidget *fields = nullptr, *alignment = nullptr;
     QDoubleSpinBox* values[3][3]{};
 
@@ -270,12 +281,16 @@ struct AssemblyDialog::State
         list->setEnabled(ready);
         add->setEnabled(space && models->count() > 0);
         models->setEnabled(space);
+        draw->setEnabled(space && !Existing());
+        edit->setEnabled(active && !Existing());
+        up->setEnabled(active && current > 0);
+        down->setEnabled(active && current + 1 < int(draft.parts.size()));
         copy->setEnabled(!Existing() && active && space);
         remove->setEnabled(!Existing() && active);
         fields->setEnabled(active);
         alignment->setEnabled(active && draft.parts.size() >= 2);
         UpdateSave();
-        count->setText(QString("Parts  ·  %1").arg(draft.parts.size()));
+        count->setText(QString(draft.layers ? "Layers  ·  %1" : "Parts  ·  %1").arg(draft.parts.size()));
         const QSignalBlocker block(list);
         while (list->count() > int(draft.parts.size())) delete list->takeItem(list->count() - 1);
         if (relativeTo < 0 && reference->currentIndex() >= 0) relativeTo = reference->currentData().toInt();
@@ -305,6 +320,7 @@ struct AssemblyDialog::State
         list->setCurrentRow(current);
         reference->setCurrentIndex(std::max(0, reference->findData(relativeTo)));
         preview->hint = cancel ? "Preparing models..." : Existing() ? "Could not load the group." :
+            draft.layers ? "Draw a layer or choose a flat drawing from Kit. The top row is in front." :
             "Choose a project model and click Add part.\nNew parts stack on the selected part.";
         preview->Show(std::move(objects), current);
         size->clear();
@@ -321,8 +337,17 @@ struct AssemblyDialog::State
                                                 row == 1 ? angles[axis] : t.scale[axis]);
                 }
             const auto box = Bounds(part);
-            size->setText(QString("%1 × %2 × %3").arg(box.high[0] - box.low[0], 0, 'f', 2)
-                .arg(box.high[1] - box.low[1], 0, 'f', 2).arg(box.high[2] - box.low[2], 0, 'f', 2));
+            auto dimensions = QString("%1 × %2").arg(box.high[0] - box.low[0], 0, 'f', 2)
+                .arg(box.high[1] - box.low[1], 0, 'f', 2);
+            if (!draft.layers) dimensions += QString(" × %1").arg(box.high[2] - box.low[2], 0, 'f', 2);
+            size->setText(dimensions);
+        }
+        if (draft.layers && !cancel)
+        {
+            status->setText(Existing() ? "Reorder or move layers. Edit a shape from its own appearance."
+                : draft.parts.size() < 2 ? "Add 2 to 32 layers. New drawings stay in the draft until you finish."
+                : "Add one group to the scene. New drawings stay in Kit even if you undo placement.");
+            return;
         }
         status->setText(cancel ? "Preparing models..." : Existing() ?
             "Only local transforms will change. The group keeps its parts." :
@@ -330,13 +355,41 @@ struct AssemblyDialog::State
             "The group will be added to the active scene. Each part stays editable.");
     }
 
-    void Add(AssemblyPart part)
+    void Move(int delta)
+    {
+        const int next = current + delta;
+        if (!draft.layers || !Ready() || current < 0 || next < 0 || next >= int(draft.parts.size())) return;
+        const int anchor = reference->currentData().toInt();
+        Remember();
+        if (draft.MoveLayer(std::size_t(current), std::size_t(next)))
+        {
+            const int previous = std::exchange(current, next);
+            Refresh(anchor == next ? previous : anchor);
+        }
+    }
+
+    void Add(AssemblyPart part, bool duplicate = false)
     {
         Remember();
         const auto base = Title(part.modelId);
         part.name = base;
         for (int n = 2; std::any_of(draft.parts.begin(), draft.parts.end(),
              [&](const auto& p) { return p.name == part.name; }); ++n) part.name = base + " " + std::to_string(n);
+        if (draft.layers)
+        {
+            // New shapes share the group origin. Offset a duplicate just enough
+            // to grab the original again without having to find it in the list.
+            if (duplicate)
+            {
+                part.transform.position[0] += 0.1;
+                part.transform.position[1] -= 0.1;
+            }
+            current = std::max(0, current);
+            draft.parts.insert(draft.parts.begin() + current, std::move(part));
+            draft.SpaceNewLayers();
+            Refresh(current + 1);
+            return;
+        }
         const auto referenceRow = current;
         const auto box = Bounds(part);
         if (current >= 0) Align(part, box, Bounds(draft.parts[current]), Dock::Above);
@@ -353,12 +406,48 @@ struct AssemblyDialog::State
         job.setFuture(QtConcurrent::run(CompileDrawingMeshes, std::move(sources), cancel));
     }
 
+    void DrawLayer(QWidget* parent, bool replace)
+    {
+        if (!draft.layers || Existing() || !Ready()) return;
+        if ((replace && current < 0) || (!replace && draft.parts.size() >= DrawingAssembly::MaxParts)) return;
+        const auto taken = [this](const std::string& id)
+        {
+            return draft.sources.contains(id) || models->findData(Text(id)) >= 0;
+        };
+        std::string name = "layer";
+        for (int n = 2; taken("drawing." + name); ++n) name = "layer-" + std::to_string(n);
+        std::string id, source;
+        // Each revision gets its own source so undo and other instances of the
+        // drawing retain the original shape. Unused draft sources stay in memory.
+        const auto original = replace ? draft.sources.at(draft.parts[current].modelId) : std::string{};
+        DrawingDialog editor(parent, name, original, replace,
+            [&](const std::string& key, const std::string& bytes) -> std::string
+            {
+                if (taken(key) || !read(key).empty()) return "Choose a new drawing name.";
+                if (!IsFlatDrawing(key, bytes)) return "Close a flat shape before adding it.";
+                id = key;
+                source = bytes;
+                return {};
+            }, DrawingDialog::Start::Layer);
+        if (editor.exec() != QDialog::Accepted || id.empty()) return;
+        replacing = replace ? current : -1;
+        draft.pendingDrawings.insert(id);
+        adding = id;
+        draft.sources[id] = source;
+        Build({{id, source}});
+    }
+
     void Request()
     {
         const auto id = models->currentData().toString().toStdString();
         if (meshes.contains(id)) { Add({{}, id, {}, {}}); return; }
         const auto source = read(id);
         if (source.empty()) { status->setText("This model is unavailable. Choose a Canvas drawing or solid."); return; }
+        if (draft.layers && !IsFlatDrawing(id, source))
+        {
+            status->setText("Choose a drawing with zero thickness.");
+            return;
+        }
         adding = id;
         draft.sources[id] = source;
         Build({{id, source}});
@@ -369,15 +458,29 @@ struct AssemblyDialog::State
         cancel.reset();
         auto result = job.result();
         const auto id = std::exchange(adding, {});
+        const int target = std::exchange(replacing, -1);
         if (!result.error.isEmpty() || result.meshes.empty())
         {
-            if (!id.empty()) draft.sources.erase(id);
+            if (!id.empty())
+            {
+                draft.sources.erase(id);
+                draft.pendingDrawings.erase(id);
+            }
             Refresh();
             status->setText(result.error.isEmpty() ? "Could not build the preview." : result.error);
             return;
         }
         meshes.merge(result.meshes);
-        if (!id.empty()) Add({{}, id, {}, {}});
+        if (target >= 0)
+        {
+            Remember();
+            current = target;
+            auto& part = draft.parts[current];
+            part.modelId = id;
+            part.name = Title(id);
+            Refresh();
+        }
+        else if (!id.empty()) Add({{}, id, {}, {}});
         else Refresh();
     }
 
@@ -399,7 +502,7 @@ struct AssemblyDialog::State
             }
             else t.scale[axis] = value;
             // Profiles may have an off-centre pivot. Keep the visible centre fixed.
-            Align(part, Bounds(part), old, Dock::Center);
+            Align(part, Bounds(part), old, Dock::Center, draft.layers);
         }
         Refresh();
     }
@@ -415,7 +518,7 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     s.apply = std::move(apply);
     if (s.Existing()) s.current = 0;
     setObjectName("SagaAssemblyDialog");
-    setWindowTitle("Assemble parts  |  Saga Canvas");
+    setWindowTitle(s.draft.layers ? "2D layers  |  Saga Canvas" : "Assemble parts  |  Saga Canvas");
     resize(964, 630);
 
     const auto button = [this](const QString& text, const QString& id)
@@ -482,6 +585,14 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         guide->setText("Click to select. Drag to orbit.");
     });
 
+    if (s.draft.layers)
+    {
+        s.preview->Layers();
+        front->hide();
+        iso->hide();
+        guide->setText("Drag a layer to move it. Hold Shift to snap. The top row is in front.");
+    }
+
     auto* panel = new QWidget(this);
     panel->setFixedWidth(340);
     auto* side = new QVBoxLayout(panel);
@@ -500,10 +611,14 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         s.models->addItem(Text(ambiguous ? id : title), Text(id));
     }
     choose->addWidget(s.models, 1);
-    choose->addWidget(s.add = button("Add part", "Add"));
+    choose->addWidget(s.add = button(s.draft.layers ? "Add" : "Add part", "Add"));
+    choose->addWidget(s.draw = button("Draw layer...", "DrawLayer"));
     side->addLayout(choose);
-    s.add->setVisible(!s.Existing());
-    s.models->setVisible(!s.Existing());
+    const bool chooseModel = !s.Existing() && (!s.draft.layers || !models.empty());
+    s.add->setVisible(chooseModel);
+    s.models->setVisible(chooseModel);
+    s.draw->setVisible(s.draft.layers && !s.Existing());
+    connect(s.draw, &QPushButton::clicked, this, [&s, this] { s.DrawLayer(this, false); });
     auto* actions = new QHBoxLayout;
     actions->addWidget(s.count = section("Parts"), 1);
     actions->addWidget(s.copy = button("Duplicate", "Duplicate"));
@@ -513,16 +628,28 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     side->addLayout(actions);
     s.list = new QListWidget(this);
     s.list->setObjectName("AssemblyParts");
-    s.list->setAccessibleName("Parts");
+    s.list->setAccessibleName(s.draft.layers ? "Layers, front to back" : "Parts");
     s.list->setMinimumHeight(84);
     s.list->setSpacing(2);
     side->addWidget(s.list, 1);
+    auto* order = new QHBoxLayout;
+    order->addWidget(s.edit = button("Edit shape...", "EditLayer"));
+    s.edit->setVisible(s.draft.layers && !s.Existing());
+    connect(s.edit, &QPushButton::clicked, this, [&s, this] { s.DrawLayer(this, true); });
+    order->addWidget(s.up = button("Move up", "LayerUp"));
+    order->addWidget(s.down = button("Move down", "LayerDown"));
+    s.up->setVisible(s.draft.layers);
+    s.down->setVisible(s.draft.layers);
+    side->addLayout(order);
+    connect(s.up, &QPushButton::clicked, this, [&s] { s.Move(-1); });
+    connect(s.down, &QPushButton::clicked, this, [&s] { s.Move(1); });
     connect(s.add, &QPushButton::clicked, this, [&s] { s.Request(); });
-    connect(s.copy, &QPushButton::clicked, this, [&s] { s.Add(s.draft.parts[s.current]); });
+    connect(s.copy, &QPushButton::clicked, this, [&s] { s.Add(s.draft.parts[s.current], true); });
     connect(s.remove, &QPushButton::clicked, this, [&s]
     {
         s.Remember();
         s.draft.parts.erase(s.draft.parts.begin() + s.current);
+        s.draft.SpaceNewLayers();
         s.current = std::min(s.current, int(s.draft.parts.size()) - 1);
         s.Refresh();
     });
@@ -551,7 +678,8 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     metrics->addStretch();
     metrics->addWidget(s.size = new QLabel(this));
     s.size->setObjectName("AssemblySize");
-    s.size->setToolTip("Width × height × depth in group coordinates");
+    s.size->setToolTip(s.draft.layers ? "Width × height in group coordinates" :
+                       "Width × height × depth in group coordinates");
     side->addLayout(metrics);
     s.fields = new QWidget(this);
     auto* grid = new QGridLayout(s.fields);
@@ -563,7 +691,8 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         for (int axis = 0; axis < 3; ++axis)
         {
             const auto letter = QString("XYZ").mid(axis, 1);
-            if (!row) grid->addWidget(new QLabel(letter, s.fields), 0, axis + 1, Qt::AlignCenter);
+            if (!row && (!s.draft.layers || axis < 2))
+                grid->addWidget(new QLabel(letter, s.fields), 0, axis + 1, Qt::AlignCenter);
             auto* input = s.values[row][axis] = new QDoubleSpinBox(s.fields);
             input->setObjectName("Assembly" + labels[row] + letter);
             input->setAccessibleName(labels[row] + " " + letter);
@@ -575,8 +704,17 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
             input->setSingleStep(row == 1 ? 15 : 0.1);
             input->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
             input->setKeyboardTracking(false);
-            grid->addWidget(input, row + 1, axis + 1);
-            grid->setColumnStretch(axis + 1, 1);
+            if (s.draft.layers && (row == 1 ? axis != 2 : axis == 2))
+            {
+                input->hide();
+                continue;
+            }
+            if (s.draft.layers && row == 1) grid->addWidget(input, row + 1, 1, 1, 2);
+            else
+            {
+                grid->addWidget(input, row + 1, axis + 1);
+                grid->setColumnStretch(axis + 1, 1);
+            }
             connect(input, &QDoubleSpinBox::valueChanged, this, [&s, row, axis](double v) { s.Change(row, axis, v); });
         }
     }
@@ -593,14 +731,16 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     const QStringList directions{"Above", "Below", "Left", "Right", "Front", "Back", "Center"};
     for (int i = 0; i < directions.size(); ++i)
     {
+        if (s.draft.layers && (i == 4 || i == 5)) continue;
         auto* b = button(directions[i], "Align" + directions[i]);
-        snap->addWidget(b, 1 + i / 4, i % 4, 1, i == 6 ? 2 : 1);
+        if (s.draft.layers && i == 6) snap->addWidget(b, 2, 0, 1, 4);
+        else snap->addWidget(b, 1 + i / 4, i % 4, 1, i == 6 ? 2 : 1);
         connect(b, &QPushButton::clicked, this, [&s, i]
         {
             const int at = s.reference->currentData().toInt();
             auto& part = s.draft.parts[s.current];
             s.Remember();
-            Align(part, s.Bounds(part), s.Bounds(s.draft.parts[at]), Dock(i));
+            Align(part, s.Bounds(part), s.Bounds(s.draft.parts[at]), Dock(i), s.draft.layers);
             s.Refresh(at);
         });
     }
@@ -630,6 +770,17 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     connect(&s.job, &QFutureWatcher<DrawingMeshes>::finished, this, [&s] { s.Finished(); });
     if (s.Existing()) s.Build(s.draft.sources);
     else s.Refresh();
+}
+
+void AssemblyDialog::reject()
+{
+    const auto& s = *state_;
+    if (s.draft.layers && (!s.undo.empty() || s.draft.pendingDrawings.contains(s.adding)) &&
+        QMessageBox::question(this, "Discard layer changes?",
+            "The new drawings and layout changes in this draft will be lost.",
+            QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Discard)
+        return;
+    QDialog::reject();
 }
 
 AssemblyDialog::~AssemblyDialog()

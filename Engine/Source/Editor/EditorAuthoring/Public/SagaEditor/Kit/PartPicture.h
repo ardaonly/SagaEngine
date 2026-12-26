@@ -58,6 +58,8 @@ struct PictureView
     /// Multiplies every color, for a part whose color comes from its
     /// behavior in Play (Lava glows orange).
     std::array<float, 3> tint{1, 1, 1};
+    /// Orthographic XY stack in front-to-back order, independent of Z spacing.
+    bool flatLayers = false;
 };
 
 /// RGBA8 rows from the top; transparent where nothing is drawn. Empty
