@@ -250,6 +250,23 @@ struct RuntimeMeshRenderer
     ArtifactIdentity material;
 };
 
+/// How a sprite is drawn. Its picture is the entity's MeshRenderer, a quad
+/// with the picture as a see-through material.
+struct RuntimeSprite
+{
+    bool flipX = false;
+    bool flipY = false;
+    /// Background 0, Middle 1, Foreground 2: a higher layer is drawn over
+    /// a lower one.
+    std::int32_t layer = 1;
+    /// Inside a layer, a higher order is drawn over a lower one.
+    std::int32_t order = 0;
+    /// RGBA multiplied with the picture; white leaves it as it is.
+    std::array<double, 4> color{1.0, 1.0, 1.0, 1.0};
+
+    bool operator==(const RuntimeSprite&) const = default;
+};
+
 struct RuntimeScriptBehavior
 {
     std::string attachmentId;
@@ -303,13 +320,19 @@ struct RuntimeRigidBody
 /// diameter is size[0], a capsule's diameter is size[0] and its full height size[1].
 struct RuntimeCollider
 {
-    std::string shape = "Box";  ///< Box, Sphere or Capsule.
+    /// Box, Sphere or Capsule; in a 2D scene also Polygon or Edge.
+    std::string shape = "Box";
     std::array<double, 3> size{1.0, 1.0, 1.0};
     std::array<double, 3> center{0.0, 0.0, 0.0};
     double friction = 0.5;
     double restitution = 0.0;
     bool isTrigger = false;
     std::uint32_t layer = 0;  ///< 0..31.
+    /// A Polygon's corners (3 to 8, convex) or an Edge's line (2 to 256
+    /// points), on the X/Y plane around the center, before scale.
+    std::vector<std::array<double, 2>> points;
+    /// 2D only: solid just for what comes down onto it from above.
+    bool oneWay = false;
 
     bool operator==(const RuntimeCollider&) const = default;
 };
@@ -352,13 +375,15 @@ struct RuntimeSceneEntity
 {
     std::string entityId;
     std::string name;
-    /// What the object is: Group, Part, PhysicsBody, Character, PlayerStart,
-    /// TriggerZone, Camera, Light or Tilemap. Empty before scene schema 3.
+    /// What the object is: Group, Part, Sprite, PhysicsBody, Character,
+    /// PlayerStart, TriggerZone, Camera, Light or Tilemap. Empty before scene
+    /// schema 3.
     std::string kind;
     RuntimeScenePlace place = RuntimeScenePlace::World;
     std::optional<std::string> parentEntityId;
     RuntimeTransform transform;
     std::optional<RuntimeMeshRenderer> meshRenderer;
+    std::optional<RuntimeSprite> sprite;
     /// Every behavior attached to the entity, in scene order. One entity holds
     /// each behavior module at most once.
     std::vector<RuntimeScriptBehavior> scriptBehaviors;

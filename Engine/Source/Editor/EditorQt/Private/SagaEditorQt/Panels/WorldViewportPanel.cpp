@@ -5,6 +5,8 @@
 #include "ModelArchive.h"
 #include "ModelPicker.h"
 #include "ModelImportStrip.h"
+#include "ModelPng.h"
+#include "SagaEditor/Kit/SagaAssets.h"
 #include "SelectionLayoutMenu.h"
 #include "ObjectPaintTool.h"
 #include "ViewportBoxSelection.h"
@@ -803,15 +805,21 @@ public:
     bool CanImportModel() const
     {
         return !shuttingDown && !importingModel && workspace && journal && observedScene &&
-            observedScene == workspace->ActiveScene() && !TwoDimensionalScene() &&
+            observedScene == workspace->ActiveScene() &&
             !placing && !paint && !tiles && !transformDrag && !previousTool;
     }
 
-    static bool IsLocalModelFile(const QString& file)
+    static bool IsPicture(const QString& file)
+    { return file.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive); }
+
+    /// A 3D scene takes models; a 2D scene takes PNG pictures, as sprites.
+    bool IsLocalModelFile(const QString& file) const
     {
-        return (file.endsWith(QStringLiteral(".glb"), Qt::CaseInsensitive) ||
-                file.endsWith(QStringLiteral(".obj"), Qt::CaseInsensitive) || IsModelArchive(file)) &&
-               !QDir::fromNativeSeparators(file).startsWith(QStringLiteral("//")) && QFileInfo(file).isAbsolute();
+        const bool fits = TwoDimensionalScene() ? IsPicture(file)
+            : file.endsWith(QStringLiteral(".glb"), Qt::CaseInsensitive) ||
+              file.endsWith(QStringLiteral(".obj"), Qt::CaseInsensitive) || IsModelArchive(file);
+        return fits && !QDir::fromNativeSeparators(file).startsWith(QStringLiteral("//")) &&
+               QFileInfo(file).isAbsolute();
     }
 
     QString DroppedModelFile(const QDropEvent& event) const
@@ -830,13 +838,15 @@ public:
             QToolTip::showText(mapToGlobal(rect().center()), tr("Finish the current edit before importing a model."), this);
             return;
         }
-        auto* dialog = new QFileDialog(this, tr("Import a 3D model"));
+        const bool sprite = TwoDimensionalScene();
+        auto* dialog = new QFileDialog(this, sprite ? tr("Import a sprite") : tr("Import a 3D model"));
         dialog->setObjectName(QStringLiteral("SagaModelFileDialog"));
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setFileMode(QFileDialog::ExistingFile);
-        dialog->setNameFilters({tr("Models and archives (*.glb *.obj *.zip *.rar *.GLB *.OBJ *.ZIP *.RAR)"),
-                                tr("Model archives (*.zip *.rar *.ZIP *.RAR)"), tr("GLB models (*.glb *.GLB)"),
-                                tr("OBJ geometry only (*.obj *.OBJ)")});
+        if (sprite) dialog->setNameFilters({tr("PNG pictures (*.png *.PNG)")});
+        else dialog->setNameFilters({tr("Models and archives (*.glb *.obj *.zip *.rar *.GLB *.OBJ *.ZIP *.RAR)"),
+                                     tr("Model archives (*.zip *.rar *.ZIP *.RAR)"), tr("GLB models (*.glb *.GLB)"),
+                                     tr("OBJ geometry only (*.obj *.OBJ)")});
         dialog->setSupportedSchemes({QStringLiteral("file")});
         QObject::connect(dialog, &QFileDialog::fileSelected, this,
             [this, revision = workspace->RevisionFence(), expected = workspace->Generation()](const QString& file)
@@ -850,7 +860,8 @@ public:
             }
             if (!IsLocalModelFile(file))
             {
-                QToolTip::showText(mapToGlobal(centre), tr("Choose one local GLB, OBJ, ZIP or RAR file."), this);
+                QToolTip::showText(mapToGlobal(centre), TwoDimensionalScene()
+                    ? tr("Choose one local PNG picture.") : tr("Choose one local GLB, OBJ, ZIP or RAR file."), this);
                 return;
             }
             const auto point = PlacementPoint(centre);
@@ -946,7 +957,8 @@ public:
             }
             importedEntity = *placed.entityId;
             const auto count = result.part->models.size();
-            importSummary = count == 1 ? tr("Model added") : tr("Added · %1 surfaces").arg(count);
+            importSummary = result.part->objects.front().kind == "Sprite" ? tr("Sprite added")
+                : count == 1 ? tr("Model added") : tr("Added · %1 surfaces").arg(count);
             if (CanRenderViewport())
             {
                 importStrip->Busy(tr("Preparing viewport…"));
@@ -966,6 +978,17 @@ public:
         job->setFuture(QtConcurrent::run([file, archive = std::move(archive), index]
             (QPromise<ModelImportResult>& promise)
         {
+            if (IsPicture(file))
+            {
+                // A picture of 64 pixels or less reads as pixel art; 100
+                // pixels make a meter, like a 2D camera of size 5 showing
+                // ten meters top to bottom.
+                ModelImportResult result;
+                result.part = ImportLocalSpritePart(QFileInfo(file).filesystemFilePath(), DecodeModelPng,
+                                                    SpriteImportOptions{}, result.problem);
+                if (!promise.isCanceled()) promise.addResult(std::move(result));
+                return;
+            }
             const ModelSurfaceProgress progress = [&promise](std::size_t prepared, std::size_t total)
             {
                 if (promise.isCanceled()) return false;

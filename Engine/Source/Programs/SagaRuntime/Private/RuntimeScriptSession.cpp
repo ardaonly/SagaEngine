@@ -39,7 +39,7 @@ namespace
             entity.scriptBehaviors, entity.actionBindings, entity.triggerParticipant,
             entity.triggerVolume, entity.eventBindings, entity.rigidBody, entity.collider,
             entity.primaryCamera, entity.verticalFovDegrees, entity.nearClip, entity.farClip,
-            entity.orthographicSize, entity.kind, entity.place};
+            entity.orthographicSize, entity.kind, entity.place, entity.sprite};
 }
 
 /// "behavior://project/retro-raid.door" gives "door": the name a creator gave it.

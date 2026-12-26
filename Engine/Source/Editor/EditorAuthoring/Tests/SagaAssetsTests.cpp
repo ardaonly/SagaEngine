@@ -446,3 +446,71 @@ TEST(SagaAssetsTests, DifferentSourceFoldersCannotOverwriteOneProjectFile)
     fs::remove_all(project);
     fs::remove_all(root);
 }
+
+TEST(SagaAssetsTests, APictureBecomesSpritesFrameByFrameWithItsPixelsKeptSharp)
+{
+    // Three frames of 2 by 2: red, see-through, blue.
+    const auto decode = [](const std::vector<std::uint8_t>&) -> std::optional<SagaEditor::SagaModelImage>
+    {
+        SagaEditor::SagaModelImage image{6, 2, {}};
+        for (std::uint32_t y = 0; y < 2; ++y)
+            for (std::uint32_t x = 0; x < 6; ++x)
+            {
+                const auto frame = x / 2;
+                image.rgba8.insert(image.rgba8.end(), {static_cast<std::uint8_t>(frame == 0 ? 255 : 0), 0,
+                    static_cast<std::uint8_t>(frame == 2 ? 255 : 0), static_cast<std::uint8_t>(frame == 1 ? 0 : 255)});
+            }
+        return image;
+    };
+    const std::vector<std::uint8_t> png{0x89, 'P', 'N', 'G'};
+    SagaEditor::SpriteImportOptions options;
+    options.columns = 3;
+    std::string problem;
+    const auto part = SagaEditor::ImportSpritePartBytes("Hero.png", png, decode, options, problem);
+    ASSERT_TRUE(part) << problem;
+    EXPECT_EQ(part->displayName, "Hero");
+    EXPECT_TRUE(part->fits2D);
+    // The empty middle frame is left out.
+    ASSERT_EQ(part->models.size(), 2u);
+    EXPECT_TRUE(part->models[0].id.ends_with("-1"));
+    EXPECT_TRUE(part->models[1].id.ends_with("-3"));
+    const auto source = nlohmann::json::parse(part->models[0].assetJson);
+    EXPECT_EQ(source["assetId"], part->models[0].id);
+    EXPECT_EQ(source["kind"], "static-model");
+    EXPECT_EQ(source["material"]["surface"], "sprite");
+    // Tiny art is enlarged without smoothing: 2 pixels become 256.
+    EXPECT_EQ(source["material"]["albedo"]["width"], 256);
+    EXPECT_EQ(source["material"]["albedo"]["height"], 256);
+    ASSERT_EQ(part->objects.size(), 1u);
+    EXPECT_EQ(part->objects.front().kind, "Sprite");
+    const auto components = nlohmann::json::parse(part->objects.front().componentsJson);
+    ASSERT_EQ(components.size(), 2u);
+    EXPECT_EQ(components[1]["type"], "Sprite");
+    EXPECT_EQ(components[1]["spriteAssetId"], part->models[0].id);
+    EXPECT_EQ(components[1]["layer"], "Middle");
+
+    // The same picture cut the same way is the same sprite; cut another way,
+    // another one.
+    const auto again = SagaEditor::ImportSpritePartBytes("Copy.PNG", png, decode, options, problem);
+    ASSERT_TRUE(again) << problem;
+    EXPECT_EQ(again->models[0].id, part->models[0].id);
+    options.pixelArt = false;
+    const auto smooth = SagaEditor::ImportSpritePartBytes("Hero.png", png, decode, options, problem);
+    ASSERT_TRUE(smooth) << problem;
+    EXPECT_NE(smooth->models[0].id, part->models[0].id);
+    EXPECT_EQ(nlohmann::json::parse(smooth->models[0].assetJson)["material"]["albedo"]["width"], 2);
+
+    options.columns = 4; // 6 pixels do not split into 4 frames.
+    EXPECT_FALSE(SagaEditor::ImportSpritePartBytes("Hero.png", png, decode, options, problem));
+    EXPECT_FALSE(problem.empty());
+    options.columns = 1;
+    EXPECT_FALSE(SagaEditor::ImportSpritePartBytes("Hero.jpg", png, decode, options, problem));
+    EXPECT_FALSE(SagaEditor::ImportSpritePartBytes("Hero.png", png, nullptr, options, problem));
+    options.pixelsPerUnit = 0;
+    EXPECT_FALSE(SagaEditor::ImportSpritePartBytes("Hero.png", png, decode, options, problem));
+    const auto clear = [](const std::vector<std::uint8_t>&) -> std::optional<SagaEditor::SagaModelImage>
+    { return SagaEditor::SagaModelImage{1, 1, {0, 0, 0, 0}}; };
+    options.pixelsPerUnit = 100;
+    EXPECT_FALSE(SagaEditor::ImportSpritePartBytes("Clear.png", png, clear, options, problem));
+    EXPECT_FALSE(problem.empty());
+}

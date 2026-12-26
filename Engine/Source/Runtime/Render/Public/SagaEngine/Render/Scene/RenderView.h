@@ -331,6 +331,13 @@ struct DrawItem
     /// White leaves the material unchanged.
     float tint[4] = {1.0f, 1.0f, 1.0f, 1.0f};
 
+    /// The order of see-through draws, such as sprites, before distance: a
+    /// higher layer is drawn over a lower one, and inside a layer a higher
+    /// order over a lower one. Draws that leave both at 0 keep the
+    /// back-to-front order by distance among themselves.
+    std::int32_t sortLayer = 0;
+    std::int32_t sortOrder = 0;
+
     /// Squared distance from camera to entity position. Kept as squared
     /// distance so sort passes can compare without a sqrt. Populated by
     /// the culling pipeline so the LOD pass does not recompute it.

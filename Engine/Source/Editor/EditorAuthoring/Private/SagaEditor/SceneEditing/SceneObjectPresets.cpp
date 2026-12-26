@@ -25,6 +25,11 @@ constexpr const char* kCube =
 constexpr const char* kPlane =
     R"({"type":"MeshRenderer","meshAssetId":"saga.primitive.plane.mesh",)"
     R"("materialAssetId":"saga.primitive.plane.material"})";
+// A 2D picture: the engine's white square, one meter across, in the middle
+// layer. A sprite imported from a picture names its own asset.
+constexpr const char* kSprite =
+    R"({"type":"Sprite","spriteAssetId":"saga.primitive.sprite-square","color":[1,1,1,1],)"
+    R"("flipX":false,"flipY":false,"layer":"Middle","order":0})";
 
 // A body that falls, rolls and is pushed: a one-metre box by default.
 constexpr const char* kRigidBody =
@@ -66,6 +71,7 @@ const std::vector<SceneObjectPreset>& BuiltinSceneObjectPresets()
         {"empty", "Empty", Components(), "Group"},
         {"cube", "Cube", Components(kCube, "0.5"), "Part"}, // Rests on the ground.
         {"plane", "Plane", Components(kPlane), "Part"},
+        {"sprite", "Sprite", Components(kSprite), "Sprite"},
         {"physics-body", "Physics body", Components(Join({kCube, kRigidBody, kBoxCollider}), "0.5"),
          "PhysicsBody"},
         // Stands on the ground: the capsule's middle is half its height up.
@@ -82,6 +88,7 @@ const std::vector<SceneObjectPreset>& BuiltinSceneObjectPresets()
 std::vector<SceneKindComponent> ComponentsForKind(std::string_view kind)
 {
     if (kind == "Part") return {{"MeshRenderer", kCube}};
+    if (kind == "Sprite") return {{"Sprite", kSprite}};
     if (kind == "PhysicsBody") return {{"MeshRenderer", kCube}, {"RigidBody", kRigidBody}, {"Collider", kBoxCollider}};
     if (kind == "Character") return {{"Collider", kCharacterCollider}};
     if (kind == "TriggerZone") return {{"TriggerVolume", kTriggerVolume}};
@@ -95,6 +102,7 @@ const std::vector<SceneComponentPreset>& BuiltinComponentPresets()
 {
     static const std::vector<SceneComponentPreset> presets{
         {"MeshRenderer", "Shape", kCube},
+        {"Sprite", "Sprite", kSprite},
         {"Camera", "Camera", kCamera},
         {"DirectionalLight", "Light", kLight},
     };
@@ -148,6 +156,9 @@ std::string ComponentFieldDisplayName(std::string_view type, std::string_view ke
     static const std::pair<std::string_view, std::string_view> names[] = {
         {"castsShadows", "Casts shadows"},
         {"meshAssetId", "Shape"},
+        {"spriteAssetId", "Picture"},
+        {"flipX", "Flip across"},
+        {"flipY", "Flip up and down"},
         {"materialAssetId", "Material"},
         {"primary", "Main camera"},
         {"verticalFovDegrees", "Field of view"},

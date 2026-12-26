@@ -139,6 +139,41 @@ using ModelSurfaceProgress = std::function<bool(std::size_t prepared, std::size_
                                                          SagaModelDecoder decodePng, std::string& problem,
                                                          const ModelSurfaceProgress& progress = {});
 
+/// How a picture becomes sprites.
+struct SpriteImportOptions
+{
+    /// Picture pixels in one meter of the scene.
+    double pixelsPerUnit = 100.0;
+    /// Where the sprite's origin sits on the picture, 0 to 1 from its
+    /// bottom left corner; the middle by default.
+    double pivotX = 0.5;
+    double pivotY = 0.5;
+    /// Pixel art keeps hard square pixels: the picture is enlarged without
+    /// smoothing before it is stored. Left empty, a picture of 64 pixels or
+    /// less on its longer side counts as pixel art.
+    std::optional<bool> pixelArt;
+    /// A sheet of equal frames, read left to right and top to bottom. Frames
+    /// with no visible pixel are left out.
+    std::uint32_t columns = 1;
+    std::uint32_t rows = 1;
+};
+
+/// Prepare sprites from a PNG without changing the project: one static
+/// model per frame, each a flat quad with the picture as a see-through
+/// material. The part places the first frame as a Sprite object; the
+/// others come into the project with it, for animation.
+[[nodiscard]] std::optional<KitItem> ImportSpritePartBytes(const std::filesystem::path& name,
+                                                          const std::vector<std::uint8_t>& png,
+                                                          SagaModelDecoder decodePng,
+                                                          const SpriteImportOptions& options,
+                                                          std::string& problem);
+
+/// Read a local PNG, as ImportSpritePartBytes says.
+[[nodiscard]] std::optional<KitItem> ImportLocalSpritePart(const std::filesystem::path& file,
+                                                          SagaModelDecoder decodePng,
+                                                          const SpriteImportOptions& options,
+                                                          std::string& problem);
+
 /// Use the converted project source even when the original file is gone.
 [[nodiscard]] KitPlacement PlaceImportedModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                                               const std::string& id, const std::string& title,

@@ -4,6 +4,7 @@
 #include "TestSourceRoot.h"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -444,4 +445,53 @@ TEST(SceneDocumentKindTests, OlderScenesReadTheirKindFromTheirComponents)
     ASSERT_TRUE(document.Load());
     EXPECT_EQ(document.FindEntity("player-start")->kind, "PlayerStart");
     EXPECT_EQ(document.FindEntity("starter-arena")->kind, "Group");
+}
+
+TEST(SceneDocumentTests, TwoDimensionalCollidersTakeOutlinesAndTurnBackIntoBoxesIn3D)
+{
+    const auto path = std::filesystem::temp_directory_path() / ("saga_scene_collider_2d_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sagascene");
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << R"({"schemaVersion":2,"sceneId":"flat.scene","dimension":"2D","entities":[)"
+                R"({"entityId":"ledge","name":"Ledge","components":[{"type":"Transform",)"
+                R"("position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},{"type":"Collider",)"
+                R"("shape":"Box","size":[4,1,1],"center":[0,0,0],"friction":0.5,"restitution":0,)"
+                R"("isTrigger":false,"layer":0}]}]})";
+    }
+    SagaEditor::SceneDocument document(path);
+    ASSERT_TRUE(document.Load());
+    const auto collider = [&]
+    {
+        const auto* entity = document.FindEntity("ledge");
+        const auto found = std::find_if(entity->components.begin(), entity->components.end(),
+            [](const auto& component) { return component.type == "Collider"; });
+        return nlohmann::json::parse(found->canonicalProperties);
+    };
+
+    // A box that turns into a polygon starts from its four corners.
+    ASSERT_TRUE(document.SetComponentProperty("ledge", "Collider", "shape", "\"Polygon\""));
+    auto now = collider();
+    ASSERT_EQ(now["points"].size(), 4u);
+    EXPECT_DOUBLE_EQ(now["points"][1][0].get<double>(), 2.0);
+    EXPECT_DOUBLE_EQ(now["points"][1][1].get<double>(), -0.5);
+    // Too few corners is refused; a one-way platform is fine in 2D.
+    EXPECT_FALSE(document.SetComponentProperty("ledge", "Collider", "points", "[[0,0],[1,0]]"));
+    ASSERT_TRUE(document.SetComponentProperty("ledge", "Collider", "oneWay", "true"));
+    ASSERT_TRUE(document.SetComponentProperty("ledge", "Collider", "shape", "\"Box\""));
+    EXPECT_FALSE(collider().contains("points"));
+    // An edge starts as the line along the box's top.
+    ASSERT_TRUE(document.SetComponentProperty("ledge", "Collider", "shape", "\"Edge\""));
+    now = collider();
+    ASSERT_EQ(now["points"].size(), 2u);
+    EXPECT_DOUBLE_EQ(now["points"][0][1].get<double>(), 0.5);
+
+    // In 3D the outline goes and the collider keeps its size as a box.
+    ASSERT_TRUE(document.SetDimension(SagaEditor::SceneDimension::ThreeD));
+    now = collider();
+    EXPECT_EQ(now["shape"], "Box");
+    EXPECT_FALSE(now.contains("points"));
+    EXPECT_FALSE(now.contains("oneWay"));
+    (void)document.DiscardRecovery();
+    std::filesystem::remove(path);
 }

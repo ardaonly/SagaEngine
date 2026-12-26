@@ -38,6 +38,24 @@ namespace SagaEngine::Render::Scene
     return env;
 }
 
+/// A 2D scene: the sky as a backdrop, no fog and no tone mapping, so a
+/// sprite shows exactly the colors of its picture and pixel art stays sharp
+/// (without tone mapping the scene is drawn straight to the screen, with no
+/// anti-aliasing that blends or shifts it between frames).
+[[nodiscard]] inline RenderEnvironmentData MakeFlatEnvironment() noexcept
+{
+    RenderEnvironmentData env{};
+    env.sky.enabled = true;
+    // Seen side on, the sun's disk would sit in the backdrop.
+    env.sky.sunDiskIntensity = 0.0f;
+    env.hemisphere.enabled = true;
+    env.post.toneMapper = ToneMapper::None;
+    env.post.exposureMode = ExposureMode::Manual;
+    env.post.exposure = 1.0f;
+    env.post.bloomIntensity = 0.0f;
+    return env;
+}
+
 /// Stand-in sun for views whose scene has no directional light, such as a
 /// new scene in the editor. It is never written into the scene. Warm
 /// afternoon light from the upper right, so the top, the side and the front

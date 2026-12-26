@@ -388,7 +388,9 @@ TEST_F(GlbDropTests, LocalFilesCopyToThePointerAndReuseTheirSource)
     EXPECT_EQ(scene->Entities().size(), before + 4);
     kit.OnShutdown();
     ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::TwoD));
-    EXPECT_TRUE(importButton->isHidden());
+    // A 2D scene imports pictures as sprites instead.
+    EXPECT_FALSE(importButton->isHidden());
+    EXPECT_EQ(importButton->text(), QStringLiteral("Import sprite"));
 }
 
 TEST_F(GlbDropTests, ProgressBelongsToTheActiveFileAndCancelNeverPlacesIt)

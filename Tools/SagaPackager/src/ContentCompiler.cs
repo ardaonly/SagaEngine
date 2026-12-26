@@ -63,6 +63,10 @@ internal static partial class ContentCompiler
                 {
                     AddBuiltinPrimitive(primitive, artifacts, assetHashes);
                 }
+                foreach (var sprite in BuiltinSprites)
+                {
+                    AddBuiltinSprite(sprite, artifacts, assetHashes);
+                }
             }
             if (domain is "scenes" or "all")
             {
@@ -166,6 +170,10 @@ internal static partial class ContentCompiler
         {
             AddBuiltinPrimitive(primitive, artifacts, hashes);
         }
+        else
+        {
+            ResolveBuiltinSprite(artifactId, artifacts, hashes);
+        }
     }
 
     private static void CompileAsset(string root, SagaProjectKit.Core.ProjectReference reference,
@@ -264,7 +272,7 @@ internal static partial class ContentCompiler
             return;
         }
         RejectUnknown(material, path + "#material",
-            model ? ["baseColor", "metallic", "roughness", "clearCoat", "clearCoatRoughness", "shaderDependency", "albedo"]
+            model ? ["baseColor", "metallic", "roughness", "clearCoat", "clearCoatRoughness", "shaderDependency", "albedo", "surface"]
                   : ["baseColor", "metallic", "roughness", "clearCoat", "clearCoatRoughness", "shaderDependency"], diagnostics);
         if (model && material.TryGetProperty("albedo", out var image))
         {
@@ -283,6 +291,21 @@ internal static partial class ContentCompiler
         {
             diagnostics.Add(Error("Asset.Source.MaterialUnsupported", path,
                 "Materials require RGBA baseColor and renderer.solid."));
+        }
+        // A sprite's picture: drawn in its own colors, see-through, from both
+        // sides and in its layer's order.
+        string? surface = null;
+        if (model && material.TryGetProperty("surface", out var surfaceValue))
+        {
+            if (surfaceValue.ValueKind != JsonValueKind.String || surfaceValue.GetString() != "sprite")
+            {
+                diagnostics.Add(Error("Asset.Source.MaterialSurfaceInvalid", path,
+                    "A material surface must be \"sprite\" when it is given."));
+            }
+            else
+            {
+                surface = "sprite";
+            }
         }
         var metallic = OptionalUnitNumber(material, "metallic", path, diagnostics);
         var roughness = OptionalUnitNumber(material, "roughness", path, diagnostics);
@@ -344,6 +367,10 @@ internal static partial class ContentCompiler
         if (model && material.TryGetProperty("albedo", out var albedo))
         {
             materialPayload["albedo"] = JsonNode.Parse(albedo.GetRawText());
+        }
+        if (surface is not null)
+        {
+            materialPayload["surface"] = surface;
         }
         var materialId = assetId + ".material";
         var materialArtifact = Artifact(materialId, "renderer.material", sourceHash, materialPayload,
@@ -672,24 +699,67 @@ internal static partial class ContentCompiler
                         break;
                     case "Collider" when sceneSchema >= 2:
                         RejectUnknown(component, entityId + "#Collider",
-                            ["type", "shape", "size", "center", "friction", "restitution", "isTrigger", "layer"], diagnostics);
+                            ["type", "shape", "size", "center", "friction", "restitution", "isTrigger", "layer",
+                             "points", "oneWay"], diagnostics);
                         var colliderShape = String(component, "shape", entityId, diagnostics);
                         var colliderSize = NumberArray(component, "size", entityId, diagnostics);
                         var colliderCenter = NumberArray(component, "center", entityId, diagnostics);
                         var friction = Number(component, "friction", entityId, diagnostics);
                         var restitution = Number(component, "restitution", entityId, diagnostics);
                         var layer = Number(component, "layer", entityId, diagnostics);
-                        if (colliderShape is not ("Box" or "Sphere" or "Capsule") ||
+                        // Polygons and edges are 2D shapes, and only a 2D scene has
+                        // one-way platforms.
+                        var planarShape = colliderShape is "Polygon" or "Edge";
+                        var colliderPoints = ColliderPoints(component);
+                        if (planarShape && sceneDimension != "2D")
+                            diagnostics.Add(Error("Scene.Component.ColliderNeeds2D", entityId,
+                                $"A {colliderShape} collider is a 2D shape. Use it in a 2D scene, or use Box, Sphere or Capsule."));
+                        if (colliderShape == "Polygon" && colliderPoints is not { Count: >= 3 and <= 8 })
+                            diagnostics.Add(Error("Scene.Component.ColliderPointsInvalid", entityId,
+                                "A Polygon collider needs 3 to 8 points, each [x, y], around a convex outline."));
+                        else if (colliderShape == "Edge" && colliderPoints is not { Count: >= 2 and <= 256 })
+                            diagnostics.Add(Error("Scene.Component.ColliderPointsInvalid", entityId,
+                                "An Edge collider needs 2 to 256 points, each [x, y]."));
+                        else if (!planarShape && colliderPoints is { Count: > 0 })
+                            diagnostics.Add(Error("Scene.Component.ColliderPointsInvalid", entityId,
+                                $"Only Polygon and Edge colliders have points; a {colliderShape} has a size."));
+                        if (component.TryGetProperty("oneWay", out var colliderOneWay))
+                        {
+                            if (colliderOneWay.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                                diagnostics.Add(Error("Scene.Component.ColliderInvalid", entityId,
+                                    "Collider oneWay must be true or false."));
+                            else if (colliderOneWay.ValueKind == JsonValueKind.True && sceneDimension != "2D")
+                                diagnostics.Add(Error("Scene.Component.ColliderNeeds2D", entityId,
+                                    "One-way platforms are for 2D scenes."));
+                        }
+                        if (colliderShape is not ("Box" or "Sphere" or "Capsule" or "Polygon" or "Edge") ||
                             colliderSize.Count != 3 || colliderSize.Any(number => !(number > 0)) ||
                             colliderCenter.Count != 3 || !(friction >= 0) || !(restitution >= 0 && restitution <= 1) ||
                             !(layer >= 0 && layer <= 31) || System.Math.Floor(layer) != layer ||
                             !component.TryGetProperty("isTrigger", out var isTrigger) ||
                             isTrigger.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                             diagnostics.Add(Error("Scene.Component.ColliderInvalid", entityId,
-                                "Collider requires Box, Sphere or Capsule, positive size[3], center[3], friction >= 0, restitution 0..1, isTrigger and layer 0..31."));
+                                "Collider requires Box, Sphere, Capsule, Polygon or Edge, positive size[3], center[3], friction >= 0, restitution 0..1, isTrigger and layer 0..31."));
                         components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
                     // The cells become objects of their own; the component does not ship.
+                    case "Sprite" when sceneSchema >= 2:
+                        if (componentArray.EnumerateArray().Any(other =>
+                                other.ValueKind == JsonValueKind.Object &&
+                                other.TryGetProperty("type", out var otherType) &&
+                                otherType.ValueKind == JsonValueKind.String &&
+                                otherType.GetString() == "MeshRenderer"))
+                        {
+                            diagnostics.Add(Error("Scene.Component.SpriteAndShape", entityId,
+                                "An object shows a Sprite or a Shape (MeshRenderer), not both."));
+                            break;
+                        }
+                        if (CompileSprite(component, entityId, artifacts, assetHashes, diagnostics) is { } compiledSprite)
+                        {
+                            components.Add(compiledSprite.Renderer);
+                            components.Add(compiledSprite.Sprite);
+                        }
+                        break;
                     case "Tilemap" when sceneSchema >= 2:
                         tileEntities.AddRange(CompileTilemap(component, entityId, artifacts, assetHashes, diagnostics));
                         break;
@@ -1321,7 +1391,7 @@ internal static partial class ContentCompiler
     /// that make it that thing; an object may hold more than those.
     internal static readonly IReadOnlyList<string> SceneObjectKinds =
     [
-        "Group", "Part", "PhysicsBody", "Character", "PlayerStart",
+        "Group", "Part", "Sprite", "PhysicsBody", "Character", "PlayerStart",
         "TriggerZone", "Camera", "Light", "Tilemap",
     ];
 
@@ -1337,6 +1407,7 @@ internal static partial class ContentCompiler
         string? missing = kind switch
         {
             "Part" when !types.Contains("MeshRenderer") => "a Shape (MeshRenderer)",
+            "Sprite" when !types.Contains("Sprite") => "a Sprite",
             "PhysicsBody" when !types.Contains("RigidBody") || !types.Contains("Collider") =>
                 "a RigidBody and a Collider",
             "Character" when !types.Contains("Collider") => "a Collider",
@@ -1386,6 +1457,26 @@ internal static partial class ContentCompiler
             result.Add(number);
         }
         return result;
+    }
+
+    /// A Polygon's or Edge's points, each [x, y]; empty when the collider has
+    /// none, null when they are malformed.
+    private static List<double[]>? ColliderPoints(JsonElement component)
+    {
+        var points = new List<double[]>();
+        if (!component.TryGetProperty("points", out var array)) return points;
+        if (array.ValueKind != JsonValueKind.Array) return null;
+        foreach (var point in array.EnumerateArray())
+        {
+            if (point.ValueKind != JsonValueKind.Array || point.GetArrayLength() != 2) return null;
+            var x = point[0];
+            var y = point[1];
+            if (x.ValueKind != JsonValueKind.Number || y.ValueKind != JsonValueKind.Number ||
+                !double.IsFinite(x.GetDouble()) || !double.IsFinite(y.GetDouble()))
+                return null;
+            points.Add([x.GetDouble(), y.GetDouble()]);
+        }
+        return points;
     }
 
     private static double Number(JsonElement value, string name, string path,

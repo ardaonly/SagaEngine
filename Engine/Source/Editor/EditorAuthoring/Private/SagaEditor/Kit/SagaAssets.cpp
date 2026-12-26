@@ -621,6 +621,147 @@ std::optional<KitItem> ImportModelPartBytes(const fs::path& name, const std::vec
     return part;
 }
 
+namespace
+{
+/// A quad on the X/Y plane facing +Z, `width` by `height` meters, its pivot
+/// at the origin. The picture's top row is v = 0.
+Json SpriteQuad(double width, double height, double pivotX, double pivotY)
+{
+    const auto left = static_cast<float>(-pivotX * width);
+    const auto bottom = static_cast<float>(-pivotY * height);
+    const auto right = left + static_cast<float>(width);
+    const auto top = bottom + static_cast<float>(height);
+    SagaEngine::Resources::StaticModel quad;
+    quad.vertices = {
+        {left, bottom, 0, 0, 0, 1, 0, 1}, {right, bottom, 0, 0, 0, 1, 1, 1},
+        {right, top, 0, 0, 0, 1, 1, 0}, {left, top, 0, 0, 0, 1, 0, 0}};
+    quad.indices = {0, 1, 2, 0, 2, 3};
+    return ModelGeometry(quad);
+}
+}
+
+std::optional<KitItem> ImportSpritePartBytes(const fs::path& name, const std::vector<std::uint8_t>& png,
+                                             SagaModelDecoder decodePng, const SpriteImportOptions& options,
+                                             std::string& problem)
+{
+    problem.clear();
+    const auto ext = name.extension().u8string();
+    if (name.has_parent_path() || Lower(std::string(ext.begin(), ext.end())) != ".png" ||
+        png.empty() || png.size() > 32U * 1024U * 1024U)
+    {
+        problem = "Expected a PNG picture up to 32 MiB.";
+        return {};
+    }
+    if (!(options.pixelsPerUnit >= 1.0 && options.pixelsPerUnit <= 10000.0) ||
+        !(options.pivotX >= 0.0 && options.pivotX <= 1.0) || !(options.pivotY >= 0.0 && options.pivotY <= 1.0) ||
+        options.columns < 1 || options.rows < 1 || options.columns * options.rows > 256)
+    {
+        problem = "Expected 1 to 10000 pixels per meter, a pivot from 0 to 1 and at most 256 frames.";
+        return {};
+    }
+    const auto image = decodePng ? decodePng(png) : std::nullopt;
+    if (!image || !image->width || !image->height || image->width > 2048 || image->height > 2048 ||
+        image->rgba8.size() != std::size_t{image->width} * image->height * 4U)
+    {
+        problem = "Expected a PNG picture up to 2048 by 2048 pixels.";
+        return {};
+    }
+    if (image->width % options.columns || image->height % options.rows)
+    {
+        problem = "The picture does not split evenly into " + std::to_string(options.columns) + " by " +
+            std::to_string(options.rows) + " frames.";
+        return {};
+    }
+    const auto frameWidth = image->width / options.columns;
+    const auto frameHeight = image->height / options.rows;
+    const bool pixelArt = options.pixelArt.value_or(std::max(frameWidth, frameHeight) <= 64);
+    // Hard pixels stay hard when the renderer smooths the enlarged picture.
+    const auto longer = std::max(frameWidth, frameHeight);
+    const auto scale = pixelArt ? std::max<std::uint32_t>(1, std::min<std::uint32_t>(256 / longer, 2048 / longer)) : 1;
+
+    const std::string_view raw{reinterpret_cast<const char*>(png.data()), png.size()};
+    const auto hash = Sha256Hex(raw);
+    // The settings are part of what the sprite is: the same picture cut
+    // another way is another sprite.
+    std::ostringstream settings;
+    settings << options.pixelsPerUnit << ' ' << options.pivotX << ' ' << options.pivotY << ' '
+             << pixelArt << ' ' << options.columns << ' ' << options.rows;
+    const auto id = "sprite." + Sha256Hex(hash + settings.str()).substr(0, 32);
+    const auto stem = name.stem().u8string();
+    const std::string title(stem.begin(), stem.end());
+
+    KitItem part;
+    part.displayName = title;
+    part.fits2D = true;
+    std::string firstFrame;
+    std::size_t frameNumber = 0;
+    for (std::uint32_t row = 0; row < options.rows; ++row)
+        for (std::uint32_t column = 0; column < options.columns; ++column)
+        {
+            ++frameNumber;
+            std::vector<std::uint8_t> pixels;
+            pixels.reserve(std::size_t{frameWidth} * scale * frameHeight * scale * 4U);
+            bool visible = false;
+            for (std::uint32_t y = 0; y < frameHeight * scale; ++y)
+                for (std::uint32_t x = 0; x < frameWidth * scale; ++x)
+                {
+                    const auto sourceX = column * frameWidth + x / scale;
+                    const auto sourceY = row * frameHeight + y / scale;
+                    const auto at = (std::size_t{sourceY} * image->width + sourceX) * 4U;
+                    pixels.insert(pixels.end(), image->rgba8.begin() + static_cast<std::ptrdiff_t>(at),
+                                  image->rgba8.begin() + static_cast<std::ptrdiff_t>(at + 4));
+                    visible = visible || image->rgba8[at + 3] != 0;
+                }
+            if (!visible) continue;
+            const auto frameId = options.columns * options.rows == 1 ? id : id + "-" + std::to_string(frameNumber);
+            Json material = {{"shaderDependency", "renderer.solid"}, {"baseColor", {1, 1, 1, 1}},
+                {"surface", "sprite"},
+                {"albedo", {{"width", frameWidth * scale}, {"height", frameHeight * scale},
+                            {"rgba8", Base64(pixels)}}}};
+            const Json asset = {{"schemaVersion", 1}, {"assetId", frameId}, {"kind", "static-model"},
+                {"geometry", SpriteQuad(frameWidth / options.pixelsPerUnit, frameHeight / options.pixelsPerUnit,
+                                        options.pivotX, options.pivotY)},
+                {"material", std::move(material)},
+                {"provenance", {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"},
+                                {"origin", "PNG sha256:" + hash}}}};
+            part.models.push_back({frameId, asset.dump()});
+            if (firstFrame.empty()) firstFrame = frameId;
+        }
+    if (firstFrame.empty())
+    {
+        problem = "The picture has no visible pixels.";
+        return {};
+    }
+    const auto components = Json::array({
+        {{"type", "Transform"}, {"position", {0, 0, 0}}, {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}},
+        {{"type", "Sprite"}, {"spriteAssetId", firstFrame}, {"color", {1, 1, 1, 1}},
+         {"flipX", false}, {"flipY", false}, {"layer", "Middle"}, {"order", 0}}});
+    part.objects.push_back({title, components.dump(), std::nullopt, "Sprite", "World"});
+    return part;
+}
+
+std::optional<KitItem> ImportLocalSpritePart(const fs::path& file, SagaModelDecoder decodePng,
+                                             const SpriteImportOptions& options, std::string& problem)
+{
+    problem.clear();
+    std::error_code error;
+    const auto size = fs::file_size(file, error);
+    if (error || !fs::is_regular_file(file, error) || size == 0 || size > 32U * 1024U * 1024U)
+    {
+        problem = "Expected a non-empty PNG picture up to 32 MiB.";
+        return {};
+    }
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    std::ifstream input(file, std::ios::binary);
+    if (!input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())) ||
+        input.peek() != std::char_traits<char>::eof() || input.bad())
+    {
+        problem = "Could not read the picture. Check that it is available and has finished saving.";
+        return {};
+    }
+    return ImportSpritePartBytes(file.filename(), bytes, decodePng, options, problem);
+}
+
 KitPlacement PlaceImportedModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                                 const std::string& id, const std::string& title, std::optional<KitPlacementAt> at)
 {

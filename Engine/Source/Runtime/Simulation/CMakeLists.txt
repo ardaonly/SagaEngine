@@ -2,12 +2,14 @@
 saga_add_runtime_module(Simulation
     MODULE_DIR Engine/Source/Runtime/Simulation
     TARGET SagaEngine
+    PRIVATE_DEPS VendorBox2D
     SOURCES
         Private/SagaEngine/Animation/AnimationClip.cpp
         Private/SagaEngine/Animation/PoseEvaluator.cpp
         Private/SagaEngine/Animation/Skeleton.cpp
         Private/SagaEngine/Physics/PhysicsCollision.cpp
         Private/SagaEngine/Physics/PhysicsCollision.h
+        Private/SagaEngine/Physics/Physics2DWorld.cpp
         Private/SagaEngine/Physics/PhysicsWorld.cpp
         Private/SagaEngine/Simulation/Authority.cpp
         Private/SagaEngine/Simulation/Deterministic.cpp
@@ -17,6 +19,7 @@ saga_add_runtime_module(Simulation
         Public/SagaEngine/Animation/AnimationClip.h
         Public/SagaEngine/Animation/PoseEvaluator.h
         Public/SagaEngine/Animation/Skeleton.h
+        Public/SagaEngine/Physics/Physics2DWorld.h
         Public/SagaEngine/Physics/PhysicsTypes.h
         Public/SagaEngine/Physics/PhysicsWorld.h
         Public/SagaEngine/Simulation/Authority.h
@@ -81,6 +84,7 @@ saga_register_module_tests(Simulation
         Tests/FixedMotionTests.cpp
         Tests/TerrainMotionTests.cpp
         Tests/PhysicsWorldTests.cpp
+        Tests/Physics2DWorldTests.cpp
         Tests/SimulationTests.cpp
         Tests/WorldPartitionTests.cpp
         Tests/TwoBoneIKTests.cpp

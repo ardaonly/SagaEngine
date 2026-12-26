@@ -64,6 +64,8 @@ struct RuntimeEntityDefinition
     /// Where it lives. Only World objects start their behaviors; a copy of a
     /// stored object lives in the world.
     SagaRuntime::Play::RuntimeScenePlace place = SagaRuntime::Play::RuntimeScenePlace::World;
+    /// How its MeshRenderer is drawn when it is a sprite.
+    std::optional<SagaRuntime::Play::RuntimeSprite> sprite;
 };
 
 /// A copy made of a stored object: the object copied and the copy's

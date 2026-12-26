@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "RuntimePhysicsSession.h"
 
+#include "RuntimePhysics2D.h"
 #include "RuntimeScriptSession.h"
 
 #include <SagaEngine/Gameplay/CharacterMotor.h>
@@ -77,6 +78,8 @@ void RuntimePhysicsSession::Create()
 
 RuntimePhysicsSession::RuntimePhysicsSession(RuntimeWorld& world) : world_(world)
 {
+    // A 2D scene's bodies, shapes and character moves are Box2D's.
+    if (world_.TwoDimensional()) flat_ = std::make_unique<RuntimePhysics2D>(world_);
     world_.Script().AttachPhysics(this);
 }
 
@@ -87,6 +90,7 @@ RuntimePhysicsSession::~RuntimePhysicsSession()
 
 void RuntimePhysicsSession::Reset() noexcept
 {
+    if (flat_) flat_->Reset();
     physics_.reset();
     proxies_.clear();
     overrides_.clear();
@@ -97,11 +101,13 @@ void RuntimePhysicsSession::Reset() noexcept
 
 std::size_t RuntimePhysicsSession::BodyCount() const noexcept
 {
+    if (flat_) return flat_->BodyCount();
     return physics_ ? physics_->BodyCount() : 0;
 }
 
 void RuntimePhysicsSession::Tick(const double fixedDelta)
 {
+    if (flat_) { flat_->Tick(fixedDelta); return; }
     if (!(fixedDelta > 0.0)) return;
     if (!physics_) Create();
     Sync(fixedDelta);
@@ -128,6 +134,7 @@ void RuntimePhysicsSession::UpdateContacts()
 std::vector<Scripting::ScriptEntityHandle> RuntimePhysicsSession::Touching(
     const Scripting::ScriptEntityHandle entity)
 {
+    if (flat_) return flat_->Touching(entity);
     const auto index = world_.IndexOf(entity);
     if (!index) return {};
     if (!contactsWanted_)
@@ -145,6 +152,7 @@ std::optional<Scripting::ISagaScriptPhysicsPort::CharacterMove> RuntimePhysicsSe
     const Scripting::ScriptEntityHandle entity, const Scripting::ScriptVector3 position,
     const Scripting::ScriptVector3 displacement)
 {
+    if (flat_) return flat_->MoveCharacter(entity, position, displacement);
     const auto index = world_.IndexOf(entity);
     if (!index) return std::nullopt;
     // Children move with their parent; their position is not in world space.
@@ -326,6 +334,7 @@ RuntimePhysicsSession::BodyId RuntimePhysicsSession::DynamicBodyOf(const std::st
 
 bool RuntimePhysicsSession::SetVelocity(const std::string_view entityId, const Vec3& velocity)
 {
+    if (flat_) return flat_->SetVelocity(entityId, velocity);
     const BodyId id = DynamicBodyOf(entityId);
     if (id == BodyId::kInvalid) return false;
     physics_->SetLinearVelocity(id, velocity);
@@ -334,6 +343,7 @@ bool RuntimePhysicsSession::SetVelocity(const std::string_view entityId, const V
 
 std::optional<Vec3> RuntimePhysicsSession::GetVelocity(const std::string_view entityId)
 {
+    if (flat_) return flat_->GetVelocity(entityId);
     const BodyId id = BodyOf(entityId);
     if (id == BodyId::kInvalid) return std::nullopt;
     return physics_->GetBody(id)->velocity;
@@ -341,6 +351,7 @@ std::optional<Vec3> RuntimePhysicsSession::GetVelocity(const std::string_view en
 
 std::optional<Vec3> RuntimePhysicsSession::GetAngularVelocity(const std::string_view entityId)
 {
+    if (flat_) return flat_->GetAngularVelocity(entityId);
     const BodyId id = BodyOf(entityId);
     if (id == BodyId::kInvalid) return std::nullopt;
     return physics_->GetBody(id)->angularVelocity;
@@ -348,6 +359,7 @@ std::optional<Vec3> RuntimePhysicsSession::GetAngularVelocity(const std::string_
 
 bool RuntimePhysicsSession::SetAngularVelocity(const std::string_view entityId, const Vec3& radiansPerSecond)
 {
+    if (flat_) return flat_->SetAngularVelocity(entityId, radiansPerSecond);
     const BodyId id = DynamicBodyOf(entityId);
     if (id == BodyId::kInvalid) return false;
     physics_->SetAngularVelocity(id, radiansPerSecond);
@@ -356,6 +368,7 @@ bool RuntimePhysicsSession::SetAngularVelocity(const std::string_view entityId, 
 
 bool RuntimePhysicsSession::AddForce(const std::string_view entityId, const Vec3& force)
 {
+    if (flat_) return flat_->AddForce(entityId, force);
     const BodyId id = DynamicBodyOf(entityId);
     if (id == BodyId::kInvalid) return false;
     physics_->ApplyForce(id, force);
@@ -364,6 +377,7 @@ bool RuntimePhysicsSession::AddForce(const std::string_view entityId, const Vec3
 
 bool RuntimePhysicsSession::AddImpulse(const std::string_view entityId, const Vec3& impulse)
 {
+    if (flat_) return flat_->AddImpulse(entityId, impulse);
     const BodyId id = DynamicBodyOf(entityId);
     if (id == BodyId::kInvalid) return false;
     physics_->ApplyImpulse(id, impulse);
@@ -372,6 +386,7 @@ bool RuntimePhysicsSession::AddImpulse(const std::string_view entityId, const Ve
 
 bool RuntimePhysicsSession::AddTorque(const std::string_view entityId, const Vec3& torque)
 {
+    if (flat_) return flat_->AddTorque(entityId, torque);
     const BodyId id = DynamicBodyOf(entityId);
     if (id == BodyId::kInvalid) return false;
     physics_->ApplyTorque(id, torque);
@@ -382,6 +397,12 @@ std::optional<RuntimePhysicsSession::RayHit> RuntimePhysicsSession::Raycast(
     const Vec3& origin, const Vec3& direction, const float maxDistance,
     const std::string_view ignoreEntityId, const bool includeTriggers)
 {
+    if (flat_)
+    {
+        auto hit = flat_->Raycast(origin, direction, maxDistance, ignoreEntityId, includeTriggers);
+        if (!hit) return std::nullopt;
+        return RayHit{std::move(hit->entityId), hit->point, hit->normal, hit->distance};
+    }
     auto& physics = Physics();
     if (proxies_.size() < world_.EntityCount()) Sync(1.0 / 60.0);
     Physics::QueryFilter filter;
@@ -421,6 +442,7 @@ RuntimePhysicsSession::BodyId RuntimePhysicsSession::DynamicBodyAt(const Scripti
 bool RuntimePhysicsSession::SetVector(const Scripting::ScriptEntityHandle entity,
     const Scripting::ScriptPhysicsVector kind, const Scripting::ScriptVector3 value)
 {
+    if (flat_) return flat_->SetVector(entity, kind, value);
     const BodyId id = DynamicBodyAt(entity);
     if (id == BodyId::kInvalid) return false;
     const Vec3 vector{value.x, value.y, value.z};
@@ -432,6 +454,7 @@ bool RuntimePhysicsSession::SetVector(const Scripting::ScriptEntityHandle entity
 std::optional<Scripting::ScriptVector3> RuntimePhysicsSession::GetVector(
     const Scripting::ScriptEntityHandle entity, const Scripting::ScriptPhysicsVector kind)
 {
+    if (flat_) return flat_->GetVector(entity, kind);
     const BodyId id = BodyAt(entity);
     if (id == BodyId::kInvalid) return std::nullopt;
     const auto* body = physics_->GetBody(id);
@@ -442,6 +465,7 @@ std::optional<Scripting::ScriptVector3> RuntimePhysicsSession::GetVector(
 bool RuntimePhysicsSession::ApplyForce(const Scripting::ScriptEntityHandle entity,
     const Scripting::ScriptForceMode mode, const Scripting::ScriptVector3 value)
 {
+    if (flat_) return flat_->ApplyForce(entity, mode, value);
     const BodyId id = DynamicBodyAt(entity);
     if (id == BodyId::kInvalid) return false;
     const Vec3 vector{value.x, value.y, value.z};
@@ -458,6 +482,7 @@ bool RuntimePhysicsSession::ApplyForceAtPoint(const Scripting::ScriptEntityHandl
     const Scripting::ScriptForceMode mode, const Scripting::ScriptVector3 value,
     const Scripting::ScriptVector3 point)
 {
+    if (flat_) return flat_->ApplyForceAtPoint(entity, mode, value, point);
     const BodyId id = DynamicBodyAt(entity);
     if (id == BodyId::kInvalid) return false;
     const Vec3 vector{value.x, value.y, value.z};
@@ -483,6 +508,7 @@ bool IsLayerMask(const double value)
 bool RuntimePhysicsSession::SetBodySetting(const Scripting::ScriptEntityHandle entity,
     const Scripting::ScriptBodySetting setting, const double value)
 {
+    if (flat_) return flat_->SetBodySetting(entity, setting, value);
     const auto index = world_.IndexOf(entity);
     const BodyId id = BodyAt(entity);
     if (!index || id == BodyId::kInvalid || !std::isfinite(value)) return false;
@@ -545,6 +571,7 @@ bool RuntimePhysicsSession::SetBodySetting(const Scripting::ScriptEntityHandle e
 std::optional<double> RuntimePhysicsSession::GetBodySetting(const Scripting::ScriptEntityHandle entity,
     const Scripting::ScriptBodySetting setting)
 {
+    if (flat_) return flat_->GetBodySetting(entity, setting);
     const auto index = world_.IndexOf(entity);
     const BodyId id = BodyAt(entity);
     if (!index || id == BodyId::kInvalid) return std::nullopt;
@@ -592,6 +619,7 @@ std::optional<std::vector<Scripting::ScriptEntityHandle>> RuntimePhysicsSession:
     const Scripting::ScriptVector3 centre, const float radius, const std::uint32_t layers,
     const Scripting::ScriptEntityHandle ignore)
 {
+    if (flat_) return flat_->OverlapSphere(centre, radius, layers, ignore);
     auto& physics = Physics();
     if (proxies_.size() < world_.EntityCount()) Sync(1.0 / 60.0);
     Physics::QueryFilter filter;
@@ -630,6 +658,7 @@ std::optional<Scripting::ISagaScriptPhysicsPort::RayHit> RuntimePhysicsSession::
     const Scripting::ScriptVector3 origin, const Scripting::ScriptVector3 direction, const float maxDistance,
     const Scripting::ScriptEntityHandle ignore, const std::uint32_t layers)
 {
+    if (flat_) return flat_->RaycastLayers(origin, direction, maxDistance, ignore, layers);
     const BodyId skipped = ignore.IsValid() ? BodyAt(ignore) : BodyId::kInvalid;
     return CastRay(Vec3{origin.x, origin.y, origin.z}, Vec3{direction.x, direction.y, direction.z},
         maxDistance, skipped, layers);
@@ -639,6 +668,7 @@ std::optional<Scripting::ISagaScriptPhysicsPort::RayHit> RuntimePhysicsSession::
     const Scripting::ScriptVector3 origin, const Scripting::ScriptVector3 direction,
     const float maxDistance, const Scripting::ScriptEntityHandle ignore)
 {
+    if (flat_) return flat_->Raycast(origin, direction, maxDistance, ignore);
     const auto hit = Raycast(Vec3{origin.x, origin.y, origin.z},
         Vec3{direction.x, direction.y, direction.z}, maxDistance, IdOf(ignore));
     if (!hit) return std::nullopt;

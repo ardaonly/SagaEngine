@@ -5,7 +5,9 @@
 #include "SagaEditor/SceneEditing/Tilemap.h"
 #include "SagaEngine/Math/Transform.h"
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -24,6 +26,11 @@ struct EditorRenderEntitySnapshot
     std::string materialArtifactId;
     float boundsRadius = 1.0f;
     bool inWorld = true;
+    /// A sprite's color and draw order; white, 0 and 0 for everything else.
+    /// A flipped sprite's flip is in its world transform.
+    std::array<float, 4> color{1.0f, 1.0f, 1.0f, 1.0f};
+    std::int32_t sortLayer = 0;
+    std::int32_t sortOrder = 0;
 };
 
 struct EditorDirectionalLightSnapshot
@@ -47,6 +54,9 @@ struct EditorGameCameraSnapshot
 struct EditorRenderSceneSnapshot
 {
     std::string sceneId;
+    /// A 2D scene is drawn as the game draws it: sprites in their own
+    /// colors, with no tone mapping or fog.
+    bool twoDimensional = false;
     std::vector<EditorRenderEntitySnapshot> entities;
     std::optional<EditorDirectionalLightSnapshot> directionalLight;
     std::string revisionHash;
@@ -60,6 +70,17 @@ struct EditorRenderSceneSnapshotResult
     EditorRenderSceneSnapshot snapshot;
     std::vector<std::string> diagnostics;
     [[nodiscard]] bool Succeeded() const noexcept { return diagnostics.empty(); }
+};
+
+/// A Sprite component as the viewport draws it.
+struct EditorSpriteLook
+{
+    std::string asset;
+    std::array<float, 4> color{1.0f, 1.0f, 1.0f, 1.0f};
+    bool flipX = false;
+    bool flipY = false;
+    std::int32_t layer = 1;
+    std::int32_t order = 0;
 };
 
 /// Owned by one viewport. Snapshots own their data and never refer back to the builder.
@@ -77,6 +98,7 @@ private:
     std::unordered_map<std::string, Entry<EditorDirectionalLightSnapshot>> lights_;
     std::unordered_map<std::string, Entry<std::optional<EditorGameCameraSnapshot>>> cameras_;
     std::unordered_map<std::string, Entry<std::optional<Tilemap>>> tilemaps_;
+    std::unordered_map<std::string, Entry<std::optional<EditorSpriteLook>>> sprites_;
     std::size_t parseCount_ = 0;
     std::size_t previousMeshCount_ = 0;
 

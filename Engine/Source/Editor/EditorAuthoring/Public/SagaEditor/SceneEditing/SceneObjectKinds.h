@@ -22,8 +22,8 @@
 namespace SagaEditor
 {
 
-inline constexpr std::array<std::string_view, 9> kSceneObjectKinds{
-    "Group", "Part", "PhysicsBody", "Character", "PlayerStart",
+inline constexpr std::array<std::string_view, 10> kSceneObjectKinds{
+    "Group", "Part", "Sprite", "PhysicsBody", "Character", "PlayerStart",
     "TriggerZone", "Camera", "Light", "Tilemap"};
 
 inline constexpr std::array<std::string_view, 3> kScenePlaces{
@@ -68,6 +68,7 @@ template<class Has>
     if (has("TriggerVolume")) return "TriggerZone";
     if (has("Tilemap")) return "Tilemap";
     if (has("RigidBody") && has("Collider")) return "PhysicsBody";
+    if (has("Sprite")) return "Sprite";
     if (has("MeshRenderer")) return "Part";
     std::string lower(name);
     std::transform(lower.begin(), lower.end(), lower.begin(),
@@ -84,6 +85,7 @@ template<class Has>
 [[nodiscard]] std::optional<std::string> MissingForKind(std::string_view kind, Has&& has)
 {
     if (kind == "Part" && !has("MeshRenderer")) return "a Shape";
+    if (kind == "Sprite" && !has("Sprite")) return "a Sprite";
     if (kind == "PhysicsBody" && (!has("RigidBody") || !has("Collider"))) return "a Physics body and a Collider";
     if (kind == "Character" && !has("Collider")) return "a Collider";
     if (kind == "TriggerZone" && !has("TriggerVolume")) return "a Trigger zone";

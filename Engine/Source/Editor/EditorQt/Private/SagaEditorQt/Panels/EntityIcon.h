@@ -35,6 +35,7 @@ namespace SagaEditor
     if (kind == "Character") return EditorIcon::Character;
     if (kind == "PlayerStart") return EditorIcon::SpawnPoint;
     if (kind == "Part") return EditorIcon::Part;
+    if (kind == "Sprite") return EditorIcon::Material;
     return EditorIcon::Folder;
 }
 

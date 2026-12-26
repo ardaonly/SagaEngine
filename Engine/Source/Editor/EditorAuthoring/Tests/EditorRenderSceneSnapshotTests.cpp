@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 TEST(EditorRenderSceneSnapshotTests, PrimaryCameraTracksParentAndLensWithoutChangingTheDocument)
 {
     SagaEditor::SceneDocument scene(TestSourceRoot() /
@@ -217,4 +219,45 @@ TEST(EditorRenderSceneSnapshotTests, RootLightLookupMatchesSnapshotWithRoundedRo
     EXPECT_EQ(light.rotation.Rotate({0,-1,0}), snapshot.snapshot.directionalLight->direction);
     EXPECT_EQ(SagaEditor::SceneEntityWorldTransform(scene, "missing"),
               SagaEngine::Math::AffineTransform{});
+}
+
+TEST(EditorRenderSceneSnapshotTests, SpritesDrawTheirPictureInTheirLayerWithTheirColorAndFlip)
+{
+    SagaEditor::SceneDocument scene(TestSourceRoot() /
+        "Samples/StarterArena/Scenes/StarterArena.sagascene");
+    ASSERT_TRUE(scene.Load());
+    ASSERT_TRUE(scene.SetDimension(SagaEditor::SceneDimension::TwoD));
+    const auto id = scene.CreateEntity("Hero", std::nullopt,
+        R"([{"type":"Transform","position":[1,2,0],"rotation":[0,0,0,1],"scale":[2,2,1]},)"
+        R"({"type":"Sprite","spriteAssetId":"saga.primitive.sprite-circle","color":[1,0.5,0.25,1],)"
+        R"("flipX":true,"flipY":false,"layer":"Foreground","order":7}])", "Sprite");
+    ASSERT_TRUE(id);
+    EXPECT_EQ(scene.FindEntity(*id)->kind, "Sprite");
+    SagaEditor::EditorRenderSceneSnapshotBuilder builder;
+    const auto built = builder.Build(scene);
+    ASSERT_TRUE(built.Succeeded()) << built.diagnostics.front();
+    EXPECT_TRUE(built.snapshot.twoDimensional);
+    const auto found = std::find_if(built.snapshot.entities.begin(), built.snapshot.entities.end(),
+        [&](const auto& entity) { return entity.sceneEntityId == *id; });
+    ASSERT_NE(found, built.snapshot.entities.end());
+    EXPECT_EQ(found->meshArtifactId, "saga.primitive.sprite-circle.mesh");
+    EXPECT_EQ(found->materialArtifactId, "saga.primitive.sprite-circle.material");
+    EXPECT_EQ(found->sortLayer, 2);
+    EXPECT_EQ(found->sortOrder, 7);
+    EXPECT_FLOAT_EQ(found->color[1], 0.5f);
+    // Flipped across: the picture is mirrored where it stands.
+    EXPECT_FLOAT_EQ(found->worldTransform.position.x, 1.0f);
+    EXPECT_LT(found->worldTransform.TransformPoint({1.0f, 0.0f, 0.0f}).x, 1.0f);
+
+    // A Sprite and a Shape on one object is refused.
+    EXPECT_FALSE(scene.AddComponent(*id,
+        R"({"type":"MeshRenderer","meshAssetId":"saga.primitive.cube.mesh","materialAssetId":"saga.primitive.cube.material"})"));
+    EXPECT_FALSE(scene.SetComponentProperty(*id, "Sprite", "layer", "\"Sky\""));
+    EXPECT_FALSE(scene.SetComponentProperty(*id, "Sprite", "order", "1.5"));
+    ASSERT_TRUE(scene.SetComponentProperty(*id, "Sprite", "layer", "\"Background\""));
+    const auto rebuilt = builder.Build(scene);
+    const auto again = std::find_if(rebuilt.snapshot.entities.begin(), rebuilt.snapshot.entities.end(),
+        [&](const auto& entity) { return entity.sceneEntityId == *id; });
+    ASSERT_NE(again, rebuilt.snapshot.entities.end());
+    EXPECT_EQ(again->sortLayer, 0);
 }

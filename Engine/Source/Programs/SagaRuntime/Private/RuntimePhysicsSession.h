@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,6 +22,7 @@
 namespace SagaRuntimeApp
 {
 class RuntimeWorld;
+class RuntimePhysics2D;
 
 /// Simulates scene entities that have a Collider, on the gameplay thread.
 ///
@@ -39,6 +41,10 @@ class RuntimeWorld;
 ///
 /// Once a script first asks what an entity touches, every tick also records
 /// which colliders touch, triggers and resting bodies included.
+///
+/// A 2D scene's physics runs on Box2D instead (RuntimePhysics2D), with the
+/// same rules; this session hands it every call. Its colliders can then be
+/// polygons and edges too, and one-way platforms.
 ///
 /// Scripts can also change a body's settings (the physics package): its
 /// gravity, whether it is frozen, its collision layers and whether it rests.
@@ -169,6 +175,8 @@ private:
     [[nodiscard]] std::string_view IdOf(SagaEngine::Scripting::ScriptEntityHandle entity) const;
 
     RuntimeWorld& world_;
+    /// Set for a 2D scene; then it does all the work.
+    std::unique_ptr<RuntimePhysics2D> flat_;
     std::optional<SagaEngine::Physics::PhysicsWorld> physics_;
     std::vector<Proxy> proxies_;  ///< Per world entity index.
     std::vector<BodyOverrides> overrides_;  ///< Per world entity index, grown on demand.

@@ -25,6 +25,8 @@ saga_add_program(SagaRuntime
         Private/RuntimeArtifactSession.h
         Private/RuntimeAudioSession.cpp
         Private/RuntimeAudioSession.h
+        Private/RuntimePhysics2D.cpp
+        Private/RuntimePhysics2D.h
         Private/RuntimePhysicsSession.cpp
         Private/RuntimePhysicsSession.h
         Private/RuntimeRenderSession.cpp

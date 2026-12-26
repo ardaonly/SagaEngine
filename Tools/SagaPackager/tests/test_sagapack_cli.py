@@ -1643,6 +1643,75 @@ def test_tilemap_cells_are_checked_as_the_editor_checks_them() -> None:
         assert "Content.Schema.UnknownField" in scene_codes({"layer": 2})
 
 
+def test_sprites_draw_a_picture_and_2d_colliders_take_points() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "EmptyProject"
+        shutil.copytree(REPO_ROOT / "Samples" / "EmptyProject", project, ignore=shutil.ignore_patterns("Build"))
+        manifest = project / "EmptyProject.sagaproj"
+
+        # The built-in sprites come with every asset build, as see-through pictures.
+        assets = root / "assets"
+        result = run_cli("compile-assets", "--project", str(manifest), "--out", str(assets))
+        assert result.returncode == 0, result.stderr + result.stdout
+        sprites = {f"saga.primitive.sprite-{name}.{kind}" for name in ("square", "circle")
+                   for kind in ("mesh", "material")}
+        assert sprites <= set(artifact_hashes(assets))
+
+        scene_path = project / "Scenes" / "Main.sagascene"
+        original_scene = load(scene_path)
+        transform = {"type": "Transform", "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}
+        sprite = {"type": "Sprite", "spriteAssetId": "saga.primitive.sprite-circle", "color": [1, 0.5, 0.5, 1],
+                  "flipX": True, "flipY": False, "layer": "Foreground", "order": 3}
+
+        def compile_with(entity: dict, dimension: str = "2D") -> tuple[list[str], Path]:
+            scene = json.loads(json.dumps(original_scene))
+            scene["dimension"] = dimension
+            scene["entities"].append({"entityId": "thing", "name": "Thing", "kind": entity.pop("kind", "Group"),
+                                      "place": "World", **entity})
+            write_json(scene_path, scene)
+            output = root / ("scenes-" + str(len(list(root.iterdir()))))
+            run_cli("compile-scenes", "--project", str(manifest), "--out", str(output))
+            return [item["code"] for item in load(output / "compile-result.json")["diagnostics"]], output
+
+        def codes(entity: dict, dimension: str = "2D") -> list[str]:
+            return compile_with(entity, dimension)[0]
+
+        rejected = {"Scene.Component.SpriteInvalid", "Scene.Component.SpriteAndShape",
+                    "Scene.Component.SpriteAssetNotSprite", "Scene.Asset.Unresolved", "Scene.Component.Unknown",
+                    "Content.Schema.UnknownField", "Scene.Entity.KindIncomplete", "Scene.Entity.KindUnknown",
+                    "Scene.Component.ColliderInvalid", "Scene.Component.ColliderNeeds2D",
+                    "Scene.Component.ColliderPointsInvalid"}
+        assert not rejected & set(codes({"kind": "Sprite", "components": [transform, sprite]}))
+        # A sprite may stand in a 3D scene too.
+        assert not rejected & set(codes({"kind": "Sprite", "components": [transform, sprite]}, "3D"))
+        assert "Scene.Entity.KindIncomplete" in codes({"kind": "Sprite", "components": [transform]})
+        assert "Scene.Component.SpriteInvalid" in codes({"components": [transform, {**sprite, "layer": "Sky"}]})
+        assert "Scene.Component.SpriteInvalid" in codes({"components": [transform, {**sprite, "order": 1.5}]})
+        assert "Scene.Component.SpriteInvalid" in codes({"components": [transform, {**sprite, "color": [2, 0, 0, 1]}]})
+        assert "Content.Schema.UnknownField" in codes({"components": [transform, {**sprite, "tiled": True}]})
+        assert "Scene.Asset.Unresolved" in codes(
+            {"components": [transform, {**sprite, "spriteAssetId": "saga.primitive.sprite-star"}]})
+        # A model is not a picture.
+        assert "Scene.Component.SpriteAssetNotSprite" in codes(
+            {"components": [transform, {**sprite, "spriteAssetId": "saga.primitive.cube"}]})
+        assert "Scene.Component.SpriteAndShape" in codes({"components": [transform, sprite, {
+            "type": "MeshRenderer", "meshAssetId": "saga.primitive.cube.mesh",
+            "materialAssetId": "saga.primitive.cube.material"}]})
+
+        collider = {"type": "Collider", "shape": "Polygon", "size": [1, 1, 1], "center": [0, 0, 0],
+                    "friction": 0.5, "restitution": 0, "isTrigger": False, "layer": 0,
+                    "points": [[-0.5, -0.5], [0.5, -0.5], [0, 0.5]]}
+        edge = {**collider, "shape": "Edge", "points": [[-4, 0], [4, 0]], "oneWay": True}
+        assert not rejected & set(codes({"components": [transform, collider]}))
+        assert not rejected & set(codes({"components": [transform, edge]}))
+        assert "Scene.Component.ColliderNeeds2D" in codes({"components": [transform, collider]}, "3D")
+        assert "Scene.Component.ColliderPointsInvalid" in codes(
+            {"components": [transform, {**collider, "points": [[0, 0], [1, 0]]}]})
+        assert "Scene.Component.ColliderPointsInvalid" in codes(
+            {"components": [transform, {**collider, "shape": "Box"}]})
+
+
 def test_scene_objects_have_a_kind_and_live_in_a_place() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

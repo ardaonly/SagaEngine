@@ -461,6 +461,25 @@ CookedMaterialLoadResult LoadCookedMaterialArtifact(
             Fail(result, "RenderArtifact.AlbedoInvalid", "Invalid RGBA8 base colour image.");
             return result;
         }
+        // A sprite shows its picture as painted: unlit, see-through where
+        // the picture is, from both sides, casting and taking no shadow.
+        if (payload.contains("surface"))
+        {
+            if (payload["surface"] != "sprite")
+            {
+                Fail(result, "RenderArtifact.MaterialSurfaceInvalid",
+                     "surface must be \"sprite\" when it is given.");
+                result.material = MakeErrorMaterial();
+                return result;
+            }
+            result.material.shadingModel = OpaqueShadingModel::Unlit;
+            result.material.renderQueue = MaterialRenderQueue::Transparent;
+            result.material.cullMode = MaterialCullMode::None;
+            result.material.writesDepth = false;
+            result.material.receivesShadows = false;
+            result.material.castsShadows = false;
+            result.material.receivesDecals = false;
+        }
         const auto x = payload["baseColor"][0].get<double>();
         const auto y = payload["baseColor"][1].get<double>();
         const auto z = payload["baseColor"][2].get<double>();

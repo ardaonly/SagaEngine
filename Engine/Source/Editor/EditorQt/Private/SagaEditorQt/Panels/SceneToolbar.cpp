@@ -247,9 +247,10 @@ void SceneToolbar::Show(const SceneToolbarState& state)
         QStringLiteral("Paint %1 tiles: click or drag on the scene. The arrow picks another tile. "
                        "Esc goes back to Select.").arg(QString::fromStdString(state.brushTileName)));
     objects_->setEnabled(state.hasScene);
-    importModel_->setVisible(!state.twoDimensional);
+    // A 3D scene imports models; a 2D scene imports pictures as sprites.
     importModel_->setEnabled(state.hasScene && !state.importingModel);
-    importModel_->setText(state.importingModel ? tr("Importing...") : tr("Import 3D"));
+    importModel_->setText(state.importingModel ? tr("Importing...")
+                          : state.twoDimensional ? tr("Import sprite") : tr("Import 3D"));
     dimension_->setEnabled(state.hasScene);
     dimension_->setText((state.twoDimensional ? QStringLiteral("2D") : QStringLiteral("3D")) +
                         QStringLiteral("  \u25BE"));

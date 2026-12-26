@@ -67,6 +67,37 @@ std::optional<EditorGameCameraSnapshot> ReadCamera(const Json& properties)
     else return std::nullopt;
     return lens;
 }
+
+/// A Sprite component's properties, or nothing when they are malformed.
+std::optional<EditorSpriteLook> ReadSprite(const std::string& source)
+{
+    const auto properties = Json::parse(source, nullptr, false);
+    if (!properties.is_object()) return std::nullopt;
+    EditorSpriteLook look;
+    const auto asset = properties.find("spriteAssetId");
+    if (asset == properties.end() || !asset->is_string() || asset->get_ref<const std::string&>().empty())
+        return std::nullopt;
+    look.asset = asset->get<std::string>();
+    if (const auto color = properties.find("color"); color != properties.end())
+    {
+        if (!color->is_array() || color->size() != 4) return std::nullopt;
+        for (std::size_t channel = 0; channel < 4; ++channel)
+        {
+            if (!(*color)[channel].is_number()) return std::nullopt;
+            look.color[channel] = (*color)[channel].get<float>();
+        }
+    }
+    try
+    {
+        look.flipX = properties.value("flipX", false);
+        look.flipY = properties.value("flipY", false);
+        const auto layer = properties.value("layer", std::string("Middle"));
+        look.layer = layer == "Background" ? 0 : layer == "Foreground" ? 2 : 1;
+        look.order = properties.value("order", 0);
+    }
+    catch (const Json::exception&) { return std::nullopt; }
+    return look;
+}
 }
 
 EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocument& document)
@@ -82,6 +113,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
     for (auto& pair : lights_) pair.second.used = false;
     for (auto& pair : cameras_) pair.second.used = false;
     for (auto& pair : tilemaps_) pair.second.used = false;
+    for (auto& pair : sprites_) pair.second.used = false;
     const auto decode = [this](auto& cache, const std::string& source, auto parse) -> const auto&
     {
         auto it = cache.find(source);
@@ -100,6 +132,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
     EditorRenderSceneSnapshotResult result;
     std::size_t primaryCount = 0;
     result.snapshot.sceneId = document.SceneId();
+    result.snapshot.twoDimensional = document.Dimension() == SceneDimension::TwoD;
     result.snapshot.revisionHash = HashDocumentBytes(document.Snapshot().baseDiskHash +
         std::to_string(document.Snapshot().inMemoryRevision));
     // Reuse the document ID index. Resolve each ancestor once and avoid recursing
@@ -134,6 +167,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
                 meshes_.clear();
                 lights_.clear();
                 tilemaps_.clear();
+                sprites_.clear();
                 cameras_.clear();
                 result.diagnostics.push_back("Scene snapshot parent is missing: " + *parentId);
                 return result;
@@ -144,6 +178,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
                 meshes_.clear();
                 lights_.clear();
                 tilemaps_.clear();
+                sprites_.clear();
                 cameras_.clear();
                 result.diagnostics.push_back("Scene snapshot encountered a parent cycle: " + parent->entityId);
                 return result;
@@ -210,6 +245,38 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
             catch (const Json::exception&)
             { result.diagnostics.push_back("MeshRenderer properties are malformed: " + entity.entityId); }
         }
+        // A sprite is drawn as its picture's quad, see-through, in its layer.
+        if (const auto* sprite = Component(entity, "Sprite"))
+        {
+            auto found = sprites_.find(sprite->canonicalProperties);
+            if (found == sprites_.end())
+            {
+                ++parseCount_;
+                found = sprites_.try_emplace(sprite->canonicalProperties).first;
+                found->second.value = ReadSprite(sprite->canonicalProperties);
+            }
+            found->second.used = true;
+            if (const auto& look = found->second.value)
+            {
+                EditorRenderEntitySnapshot renderEntity;
+                renderEntity.sceneEntityId = entity.entityId;
+                renderEntity.inWorld = inWorld;
+                renderEntity.worldTransform = worldTransform;
+                if (look->flipX || look->flipY)
+                {
+                    Transform flip;
+                    flip.scale = {look->flipX ? -1.0f : 1.0f, look->flipY ? -1.0f : 1.0f, 1.0f};
+                    renderEntity.worldTransform = worldTransform.CombineWith(AffineTransform(flip));
+                }
+                renderEntity.meshArtifactId = look->asset + ".mesh";
+                renderEntity.materialArtifactId = look->asset + ".material";
+                renderEntity.color = look->color;
+                renderEntity.sortLayer = look->layer;
+                renderEntity.sortOrder = look->order;
+                result.snapshot.entities.push_back(std::move(renderEntity));
+            }
+            else result.diagnostics.push_back("Sprite properties are malformed: " + entity.entityId);
+        }
         // Each cell of a tilemap is drawn as its tile's mesh, and picks as
         // the tilemap's own object.
         if (const auto* tiles = Component(entity, "Tilemap"))
@@ -272,6 +339,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
     std::erase_if(lights_, unused);
     std::erase_if(cameras_, unused);
     std::erase_if(tilemaps_, unused);
+    std::erase_if(sprites_, unused);
     auto& rendered = result.snapshot.entities;
     previousMeshCount_ = rendered.size();
     const auto byId = [](const auto& left, const auto& right)

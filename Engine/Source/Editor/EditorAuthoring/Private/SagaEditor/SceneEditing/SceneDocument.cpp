@@ -311,9 +311,19 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
             {
                 const auto restitution = NumberAt(component, "restitution");
                 const auto layer = NumberAt(component, "layer");
+                // Polygons and edges carry their points on the X/Y plane.
+                const auto points = component.value("points", Json::array());
+                const bool planar = OneOf(component, "shape", {"Polygon", "Edge"});
+                const bool pointsValid = points.is_array() &&
+                    std::ranges::all_of(points, [](const Json& point) { return FiniteArray(point, 2); }) &&
+                    (planar ? points.size() >= (component.value("shape", std::string{}) == "Polygon" ? 3u : 2u) &&
+                              points.size() <= (component.value("shape", std::string{}) == "Polygon" ? 8u : 256u)
+                            : points.empty());
                 if (!ContainsOnly(component, {"type", "shape", "size", "center", "friction",
-                        "restitution", "isTrigger", "layer"}) ||
-                    !OneOf(component, "shape", {"Box", "Sphere", "Capsule"}) ||
+                        "restitution", "isTrigger", "layer", "points", "oneWay"}) ||
+                    !OneOf(component, "shape", {"Box", "Sphere", "Capsule", "Polygon", "Edge"}) ||
+                    !pointsValid ||
+                    (component.contains("oneWay") && !BooleanAt(component, "oneWay")) ||
                     !PositiveFiniteArray(component.value("size", Json{}), 3) ||
                     !FiniteArrayAt(component, "center", 3) ||
                     !(NumberAt(component, "friction") >= 0) ||
@@ -321,7 +331,28 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                     !(layer >= 0 && layer <= 31) || std::floor(layer) != layer ||
                     !BooleanAt(component, "isTrigger"))
                     return {{"Scene.ColliderInvalid",
-                        ObjectLabel(entity) + "Collider needs a box, sphere or capsule shape, a size above zero, bounce between 0 and 1 and a layer from 0 to 31."}};
+                        ObjectLabel(entity) + "Collider needs a box, sphere, capsule, polygon or edge shape, a size above zero, bounce between 0 and 1 and a layer from 0 to 31. A polygon has 3 to 8 points and an edge 2 to 256."}};
+            }
+            // A picture drawn flat, see-through, in one of three layers.
+            else if (type == "Sprite" && schemaVersion >= 2)
+            {
+                const auto order = NumberAt(component, "order");
+                const auto layer = component.contains("layer") && component["layer"].is_string()
+                    ? component["layer"].get<std::string>() : std::string{};
+                bool colorValid = FiniteArrayAt(component, "color", 4);
+                if (colorValid)
+                    for (const auto& channel : component["color"])
+                        colorValid = colorValid && channel.get<double>() >= 0 && channel.get<double>() <= 1;
+                if (!ContainsOnly(component, {"type", "spriteAssetId", "color", "flipX", "flipY", "layer", "order"}) ||
+                    !NonEmptyString(component, "spriteAssetId") || !colorValid ||
+                    !BooleanAt(component, "flipX") || !BooleanAt(component, "flipY") ||
+                    (layer != "Background" && layer != "Middle" && layer != "Foreground") ||
+                    !std::isfinite(order) || std::floor(order) != order || std::fabs(order) > 1.0e6)
+                    return {{"Scene.SpriteInvalid", ObjectLabel(entity) +
+                        "Sprite needs a picture, a color from 0 to 1, a layer (Background, Middle or Foreground) and a whole order."}};
+                if (std::any_of(entity["components"].begin(), entity["components"].end(),
+                        [](const Json& other) { return other.is_object() && other.value("type", std::string{}) == "MeshRenderer"; }))
+                    return {{"Scene.SpriteInvalid", ObjectLabel(entity) + "An object shows a Sprite or a Shape, not both."}};
             }
             // A grid of tiles; the packager turns its cells into objects.
             else if (type == "Tilemap" && schemaVersion >= 2)
@@ -703,6 +734,15 @@ bool SceneDocument::SetDimension(SceneDimension dimension)
             const auto type = component.value("type", std::string{});
             if (type == "Camera") camera = &component;
             else if (type == "Transform") transform = &component;
+            // Polygons, edges and one-way platforms are 2D only; in 3D the
+            // collider keeps its size as a box.
+            else if (type == "Collider" && !twoD)
+            {
+                const auto shape = component.value("shape", std::string{});
+                if (shape == "Polygon" || shape == "Edge") component["shape"] = "Box";
+                component.erase("points");
+                component.erase("oneWay");
+            }
         }
         if (!camera) continue;
         if (twoD && camera->value("projection", std::string{}) != "Orthographic")
@@ -847,7 +887,7 @@ void RaiseSchemaForTiles(Json& next, const Json& components)
 {
     if (next.value("schemaVersion", 1) != 1) return;
     static constexpr std::string_view kSchemaTwoTypes[] = {"Tilemap", "Collider", "RigidBody", "TriggerVolume",
-        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding"};
+        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding", "Sprite"};
     for (const auto& component : components)
     {
         if (!component.is_object()) continue;
@@ -1307,6 +1347,29 @@ bool SceneDocument::SetComponentProperty(std::string_view entityId, std::string_
         if (!attachmentId.empty() && component.value("attachmentId", std::string{}) != attachmentId) continue;
         if (component.contains(property) && component[std::string(property)] == value) return false;
         component[std::string(property)] = std::move(value);
+        // A collider that turns into a polygon or an edge starts from its
+        // box: the four corners, or the line along its top. Other shapes
+        // have no points.
+        if (type == "Collider" && property == "shape")
+        {
+            const auto shape = component.value("shape", std::string{});
+            const bool planar = shape == "Polygon" || shape == "Edge";
+            if (!planar) component.erase("points");
+            else if (!component.contains("points") || !component["points"].is_array() ||
+                     component["points"].size() < (shape == "Polygon" ? 3u : 2u) ||
+                     component["points"].size() > (shape == "Polygon" ? 8u : 256u))
+            {
+                const auto size = component.value("size", Json::array({1.0, 1.0, 1.0}));
+                const double halfX = size.is_array() && size.size() == 3 && size[0].is_number()
+                    ? 0.5 * size[0].get<double>() : 0.5;
+                const double halfY = size.is_array() && size.size() == 3 && size[1].is_number()
+                    ? 0.5 * size[1].get<double>() : 0.5;
+                component["points"] = shape == "Polygon"
+                    ? Json::array({Json::array({-halfX, -halfY}), Json::array({halfX, -halfY}),
+                                   Json::array({halfX, halfY}), Json::array({-halfX, halfY})})
+                    : Json::array({Json::array({-halfX, halfY}), Json::array({halfX, halfY})});
+            }
+        }
         if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
         return RefreshReadModel();
     }

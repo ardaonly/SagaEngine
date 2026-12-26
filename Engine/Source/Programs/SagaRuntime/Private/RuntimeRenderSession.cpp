@@ -463,7 +463,11 @@ bool RuntimeRenderSession::RenderFrame(
         return true;
     }
     SagaEngine::Render::Scene::RenderView view;
-    view.environment = SagaEngine::Render::Scene::MakeOutdoorEnvironment();
+    // A 2D scene shows its sprites in their own colors, sharp; a 3D one is
+    // outdoors.
+    view.environment = impl_->world && impl_->world->TwoDimensional()
+        ? SagaEngine::Render::Scene::MakeFlatEnvironment()
+        : SagaEngine::Render::Scene::MakeOutdoorEnvironment();
     const auto now = std::chrono::steady_clock::now();
     if (impl_->lastFrame)
         view.frameSeconds = std::chrono::duration<float>(now - *impl_->lastFrame).count();
@@ -504,6 +508,18 @@ bool RuntimeRenderSession::RenderFrame(
         const auto tint = world.Tint(index);
         for (std::size_t channel = 0; channel < 4; ++channel)
             item.tint[channel] = tint[channel];
+        if (const auto& sprite = entity.sprite)
+        {
+            // A flipped sprite is its quad mirrored in place; the quad is
+            // drawn from both sides.
+            if (sprite->flipX || sprite->flipY)
+                item.model = item.model * SagaEngine::Math::Mat4::FromScale(
+                    {sprite->flipX ? -1.0f : 1.0f, sprite->flipY ? -1.0f : 1.0f, 1.0f});
+            for (std::size_t channel = 0; channel < 4; ++channel)
+                item.tint[channel] *= static_cast<float>(sprite->color[channel]);
+            item.sortLayer = sprite->layer;
+            item.sortOrder = sprite->order;
+        }
         view.drawItems.push_back(item);
     }
     // A scene with no camera is still shown, from above and behind the middle

@@ -211,6 +211,9 @@ DrawList BuildDrawList(Impl& impl,
         {
             if (a.material->renderQueue != b.material->renderQueue)
                 return a.material->renderQueue < b.material->renderQueue;
+            // Sprites go by their layer and order, as painted.
+            if (a.item->sortLayer != b.item->sortLayer) return a.item->sortLayer < b.item->sortLayer;
+            if (a.item->sortOrder != b.item->sortOrder) return a.item->sortOrder < b.item->sortOrder;
             return a.viewDistanceSq > b.viewDistanceSq;
         });
     return list;

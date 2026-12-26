@@ -422,3 +422,94 @@ TEST(RuntimePhysicsSessionTests, TwoDimensionalScenesKeepBodiesOnTheirPlane)
     EXPECT_NEAR(moved->position.x, -2.5F, 1.0e-3F);
     EXPECT_FLOAT_EQ(moved->position.z, 0.0F);
 }
+
+TEST(RuntimePhysicsSessionTests, TwoDimensionalScenesHaveOneWayPlatformsPolygonsAndEdges)
+{
+    Play::RuntimeSceneArtifact scene;
+    scene.twoDimensional = true;
+    // A slope made of an edge, a one-way ledge above it and a wedge.
+    Play::RuntimeSceneEntity slope;
+    slope.entityId = "slope";
+    auto& line = slope.collider.emplace();
+    line.shape = "Edge";
+    line.points = {{-10.0, 0.0}, {10.0, 0.0}};
+    Play::RuntimeSceneEntity ledge;
+    ledge.entityId = "ledge";
+    ledge.transform.position = {0.0, 2.0, 0.0};
+    auto& board = ledge.collider.emplace();
+    board.size = {6.0, 0.2, 1.0};
+    board.oneWay = true;
+    Play::RuntimeSceneEntity wedge = Crate("wedge", 5.0);
+    wedge.transform.position[0] = 4.0;
+    wedge.collider->shape = "Polygon";
+    wedge.collider->points = {{-0.5, -0.5}, {0.5, -0.5}, {0.0, 0.5}};
+    // Thrown up from under the ledge.
+    Play::RuntimeSceneEntity ball = Crate("ball", 0.5);
+    ball.collider->shape = "Sphere";
+    ball.collider->size = {0.5, 0.5, 0.5};
+    scene.entities = {slope, ledge, wedge, ball};
+    RuntimeWorld world(scene);
+    RuntimePhysicsSession physics(world);
+    physics.Tick(kStep);
+    EXPECT_EQ(physics.BodyCount(), 4u);
+    ASSERT_TRUE(physics.SetVelocity("ball", {0.0F, 12.0F, 0.0F}));
+    double highest = 0.0;
+    for (int i = 0; i < 90; ++i)
+    {
+        physics.Tick(kStep);
+        highest = std::max(highest, Height(world, "ball"));
+    }
+    // It went up through the ledge and came down onto it.
+    EXPECT_GT(highest, 3.0);
+    Simulate(physics, 2.0);
+    EXPECT_NEAR(Height(world, "ball"), 2.1 + 0.25, 0.05);
+    EXPECT_TRUE(Contains(physics.Touching(world.Handle("ball")), world.Handle("ledge")));
+    // The wedge lands on the edge on its flat side.
+    EXPECT_NEAR(Height(world, "wedge"), 0.5, 0.05);
+    const auto grounded = physics.GetBodySetting(world.Handle("wedge"),
+        SagaEngine::Scripting::ScriptBodySetting::Grounded);
+    ASSERT_TRUE(grounded.has_value());
+    EXPECT_EQ(*grounded, 1.0);
+}
+
+TEST(RuntimePhysicsSessionTests, TwoDimensionalCharactersStandOnOneWayLedgesAndRideTheirBodies)
+{
+    Play::RuntimeSceneArtifact scene;
+    scene.twoDimensional = true;
+    Play::RuntimeSceneEntity ledge;
+    ledge.entityId = "ledge";
+    ledge.transform.position = {0.0, 2.0, 0.0};
+    auto& board = ledge.collider.emplace();
+    board.size = {6.0, 0.2, 1.0};
+    board.oneWay = true;
+    Play::RuntimeSceneEntity hero;
+    hero.entityId = "hero";
+    hero.transform.position = {0.0, 0.0, 1.5};
+    auto& body = hero.collider.emplace();
+    body.shape = "Capsule";
+    body.size = {0.6, 1.4, 0.6};
+    scene.entities = {Floor(), ledge, hero};
+    RuntimeWorld world(scene);
+    RuntimePhysicsSession physics(world);
+    physics.Tick(kStep);
+    const auto handle = world.Handle("hero");
+    SagaEngine::Scripting::ScriptVector3 at{0.0F, 0.71F, 1.5F};
+    // Jumps up through the ledge, then falls back onto it.
+    for (int i = 0; i < 20; ++i)
+    {
+        const auto move = physics.MoveCharacter(handle, at, {0.0F, 0.15F, 0.0F});
+        ASSERT_TRUE(move.has_value());
+        at = move->position;
+    }
+    std::optional<SagaEngine::Scripting::ISagaScriptPhysicsPort::CharacterMove> move;
+    for (int i = 0; i < 40; ++i)
+    {
+        move = physics.MoveCharacter(handle, at, {0.0F, -0.1F, 0.0F});
+        ASSERT_TRUE(move.has_value());
+        at = move->position;
+    }
+    EXPECT_NEAR(at.y, 2.1F + 0.7F, 0.03F);
+    EXPECT_TRUE(move->grounded);
+    // Depth stays as the scene has it.
+    EXPECT_FLOAT_EQ(at.z, 1.5F);
+}

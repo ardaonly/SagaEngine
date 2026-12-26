@@ -666,11 +666,17 @@ struct QtRenderHost::Impl
             item.material = !game && highlighted.contains(entity.selectionId) ?
                 highlightedMaterials.at(source.materialArtifactId) : entity.material;
             item.model = SagaEngine::Math::Mat4::FromAffine(game ? source.worldTransform : entity.world);
+            for (std::size_t channel = 0; channel < 4; ++channel)
+                item.tint[channel] = source.color[channel];
+            item.sortLayer = source.sortLayer;
+            item.sortOrder = source.sortOrder;
             view.drawItems.push_back(item);
         }
         // The same sky, fog, ambient and tone mapping the game uses, so the
         // viewport shows what the player will see.
-        view.environment = SagaEngine::Render::Scene::MakeOutdoorEnvironment();
+        view.environment = snapshot.twoDimensional
+            ? SagaEngine::Render::Scene::MakeFlatEnvironment()
+            : SagaEngine::Render::Scene::MakeOutdoorEnvironment();
         const auto& sun = game ? snapshot.worldLight : snapshot.directionalLight;
         if (sun)
         {
@@ -730,6 +736,17 @@ bool QtRenderHost::LoadScene(EditorRenderSceneSnapshot snapshot,
     {
         // Placement and the world light may change without changing mesh bindings.
         impl_->gameView.reset();
+        // A sprite's color or draw order, or the scene's look, is part of the
+        // built view.
+        bool restyled = impl_->snapshot.twoDimensional != snapshot.twoDimensional;
+        for (std::size_t i = 0; !restyled && i < impl_->entities.size(); ++i)
+        {
+            const auto& old = impl_->snapshot.entities[i];
+            const auto& now = snapshot.entities[i];
+            restyled = old.color != now.color || old.sortLayer != now.sortLayer ||
+                old.sortOrder != now.sortOrder;
+        }
+        if (restyled) impl_->cachedView.reset();
         // Restore the old bind pose before comparing the committed transforms.
         ClearTransformPreview();
         for (std::size_t i = 0; i < impl_->entities.size(); ++i)

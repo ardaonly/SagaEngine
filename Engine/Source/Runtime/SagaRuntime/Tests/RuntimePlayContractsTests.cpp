@@ -1022,6 +1022,55 @@ TEST(RuntimeSceneArtifactLoaderTests, RejectsMalformedPhysicsAndLightComponents)
     std::filesystem::remove_all(root, ignored);
 }
 
+TEST(RuntimeSceneArtifactLoaderTests, ReadsSpritesAndTwoDimensionalColliderShapes)
+{
+    const auto root = Temporary("scene-sprite");
+    const auto path = root / "scene.json";
+    const auto load = [&](Json payload)
+    {
+        Write(path, ArtifactBytes("game.scene", "runtime.scene", std::move(payload)));
+        return LoadRuntimeSceneArtifact(path);
+    };
+    auto payload = PhysicsScenePayload();
+    auto& components = payload["entities"][0]["components"];
+    components[2]["shape"] = "Polygon";
+    components[2]["points"] = {{-0.5, -0.5}, {0.5, -0.5}, {0, 0.5}};
+    components[2]["oneWay"] = true;
+    components.push_back({{"color", {1, 0.5, 0.25, 1}}, {"flipX", true}, {"flipY", false},
+        {"layer", 2}, {"order", -4}, {"type", "Sprite"}});
+    const auto loaded = load(payload);
+    ASSERT_TRUE(loaded.Succeeded()) << loaded.diagnostics.front().code;
+    const auto& entity = loaded.value->entities.front();
+    ASSERT_TRUE(entity.sprite && entity.collider);
+    EXPECT_TRUE(entity.sprite->flipX);
+    EXPECT_FALSE(entity.sprite->flipY);
+    EXPECT_EQ(entity.sprite->layer, 2);
+    EXPECT_EQ(entity.sprite->order, -4);
+    EXPECT_DOUBLE_EQ(entity.sprite->color[1], 0.5);
+    EXPECT_EQ(entity.collider->shape, "Polygon");
+    ASSERT_EQ(entity.collider->points.size(), 3u);
+    EXPECT_DOUBLE_EQ(entity.collider->points[2][1], 0.5);
+    EXPECT_TRUE(entity.collider->oneWay);
+
+    auto badLayer = payload;
+    badLayer["entities"][0]["components"][4]["layer"] = 3;
+    EXPECT_TRUE(HasDiagnostic(load(badLayer), "Runtime.Scene.SpriteInvalid"));
+    auto badOrder = payload;
+    badOrder["entities"][0]["components"][4]["order"] = 0.5;
+    EXPECT_TRUE(HasDiagnostic(load(badOrder), "Runtime.Scene.SpriteInvalid"));
+    auto extra = payload;
+    extra["entities"][0]["components"][4]["tiled"] = true;
+    EXPECT_TRUE(HasDiagnostic(load(extra), "Runtime.Scene.SpriteInvalid"));
+    auto twoPoints = payload;
+    twoPoints["entities"][0]["components"][2]["points"] = {{0, 0}, {1, 0}};
+    EXPECT_TRUE(HasDiagnostic(load(twoPoints), "Runtime.Scene.ColliderInvalid"));
+    auto boxWithPoints = payload;
+    boxWithPoints["entities"][0]["components"][2]["shape"] = "Box";
+    EXPECT_TRUE(HasDiagnostic(load(boxWithPoints), "Runtime.Scene.ColliderInvalid"));
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+}
+
 TEST(RuntimeSceneArtifactLoaderTests, ReadsAnOrthographicCameraForTwoDimensionalGames)
 {
     const auto root = Temporary("scene-orthographic");

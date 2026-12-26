@@ -60,7 +60,7 @@ bool OneOfString(const Json& value, std::string_view name, std::initializer_list
 
 /// The kinds of scene object (scene schema 3), as the packager writes them.
 constexpr std::initializer_list<std::string_view> kRuntimeSceneKinds{
-    "Group", "Part", "PhysicsBody", "Character", "PlayerStart",
+    "Group", "Part", "Sprite", "PhysicsBody", "Character", "PlayerStart",
     "TriggerZone", "Camera", "Light", "Tilemap"};
 
 /// A number field, or `fallback` when it is missing or not a number.
@@ -750,6 +750,31 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     {component["meshAssetId"].get<std::string>(), component["meshHash"].get<std::string>()},
                     {component["materialAssetId"].get<std::string>(), component["materialHash"].get<std::string>()}};
             }
+            else if (type == "Sprite" && sceneSchema >= 2)
+            {
+                RuntimeSprite sprite;
+                const auto layer = FiniteNumberOr(component, "layer", -1.0);
+                const auto order = FiniteNumberOr(component, "order", std::numeric_limits<double>::quiet_NaN());
+                if (!ExactFields(component, {"color", "flipX", "flipY", "layer", "order", "type"}) ||
+                    !NumberArray(component, "color", sprite.color) ||
+                    std::any_of(sprite.color.begin(), sprite.color.end(),
+                        [](const double value) { return value < 0.0; }) ||
+                    !component.contains("flipX") || !component["flipX"].is_boolean() ||
+                    !component.contains("flipY") || !component["flipY"].is_boolean() ||
+                    !(layer >= 0.0 && layer <= 2.0) || std::floor(layer) != layer ||
+                    !std::isfinite(order) || std::floor(order) != order || std::fabs(order) > 1.0e6)
+                    result.diagnostics.push_back(Error("Runtime.Scene.SpriteInvalid",
+                        "Sprite needs color[4], flipX, flipY, a layer from 0 to 2 and a whole order.",
+                        entity.entityId));
+                else
+                {
+                    sprite.flipX = component["flipX"].get<bool>();
+                    sprite.flipY = component["flipY"].get<bool>();
+                    sprite.layer = static_cast<std::int32_t>(layer);
+                    sprite.order = static_cast<std::int32_t>(order);
+                    entity.sprite = sprite;
+                }
+            }
             else if (type == "BehaviorAttachment")
             {
                 if (!ExactFields(component, {"attachmentId", "behaviorModuleId", "enabled",
@@ -944,8 +969,8 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                 const auto friction = FiniteNumberOr(component, "friction", -1.0);
                 const auto restitution = FiniteNumberOr(component, "restitution", -1.0);
                 const auto layer = FiniteNumberOr(component, "layer", -1.0);
-                if (!ExactFields(component, {"center", "friction", "isTrigger", "layer",
-                                              "restitution", "shape", "size", "type"}) ||
+                if (!ExactFields(component, {"center", "friction", "isTrigger", "layer", "oneWay",
+                                              "points", "restitution", "shape", "size", "type"}) ||
                     !NonEmptyString(component, "shape") ||
                     !NumberArray(component, "size", collider.size) ||
                     !NumberArray(component, "center", collider.center) ||
@@ -964,9 +989,41 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     collider.restitution = restitution;
                     collider.layer = static_cast<std::uint32_t>(layer);
                     collider.isTrigger = component["isTrigger"].get<bool>();
-                    if (collider.shape != "Box" && collider.shape != "Sphere" && collider.shape != "Capsule")
+                    // A polygon's corners or an edge's line, on the X/Y plane.
+                    bool pointsValid = true;
+                    if (const auto points = component.find("points"); points != component.end())
+                    {
+                        pointsValid = points->is_array();
+                        for (const auto& point : pointsValid ? *points : Json::array())
+                        {
+                            if (!point.is_array() || point.size() != 2 || !point[0].is_number() ||
+                                !point[1].is_number() || !std::isfinite(point[0].get<double>()) ||
+                                !std::isfinite(point[1].get<double>()))
+                            {
+                                pointsValid = false;
+                                break;
+                            }
+                            collider.points.push_back({point[0].get<double>(), point[1].get<double>()});
+                        }
+                    }
+                    if (const auto oneWay = component.find("oneWay"); oneWay != component.end())
+                    {
+                        pointsValid = pointsValid && oneWay->is_boolean();
+                        collider.oneWay = oneWay->is_boolean() && oneWay->get<bool>();
+                    }
+                    const auto pointCount = collider.points.size();
+                    const bool planar = collider.shape == "Polygon" || collider.shape == "Edge";
+                    if (collider.shape != "Box" && collider.shape != "Sphere" &&
+                        collider.shape != "Capsule" && !planar)
                         result.diagnostics.push_back(Error("Runtime.Scene.ColliderInvalid",
-                            "Collider shape must be Box, Sphere, or Capsule.", entity.entityId));
+                            "Collider shape must be Box, Sphere, Capsule, Polygon or Edge.", entity.entityId));
+                    else if (!pointsValid ||
+                             (collider.shape == "Polygon" && (pointCount < 3 || pointCount > 8)) ||
+                             (collider.shape == "Edge" && (pointCount < 2 || pointCount > 256)) ||
+                             (!planar && pointCount != 0))
+                        result.diagnostics.push_back(Error("Runtime.Scene.ColliderInvalid",
+                            "A Polygon collider needs 3 to 8 points and an Edge 2 to 256, each [x, y]; "
+                            "other shapes have none.", entity.entityId));
                     else entity.collider = std::move(collider);
                 }
             }
