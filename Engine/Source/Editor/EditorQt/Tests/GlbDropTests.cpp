@@ -394,6 +394,35 @@ TEST_F(GlbDropTests, LocalFilesCopyToThePointerAndReuseTheirSource)
     EXPECT_EQ(importButton->text(), QStringLiteral("Import sprite"));
 }
 
+TEST_F(GlbDropTests, UnusedModelsKeepTheirFormatAndShortIdInTheKit)
+{
+    const auto medal = fs::path(SAGA_SOURCE_ROOT) / "Engine/Content/Editor/SagaAssets/Saga/Models/mix.medal.glb";
+    const auto boat = root / "Boat.ObJ";
+    std::ofstream(boat, std::ios::binary) << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    for (const auto& path : {medal, boat})
+    {
+        data.setUrls({QUrl::fromLocalFile(QString::fromStdU16String(path.u16string()))});
+        ASSERT_TRUE(drop());
+        ASSERT_TRUE(wait());
+        ASSERT_EQ(workspace.ActiveScene()->Entities().size(), 1u);
+        journal.Undo();
+        ASSERT_TRUE(workspace.ActiveScene()->Entities().empty());
+    }
+
+    SagaEditor::KitPanel kit;
+    kit.Widget()->setParent(&dock);
+    kit.SetBackpackFolder(root / "Backpack");
+    kit.SetDocumentWorkspace(&workspace);
+    kit.OnInit();
+    auto* sections = kit.Widget()->findChild<QTabBar*>("SagaKitSections");
+    auto* cards = kit.Widget()->findChild<QListWidget*>("SagaKitCards");
+    ASSERT_TRUE(sections && cards);
+    sections->setCurrentIndex(3);
+    EXPECT_EQ(cards->findItems(QStringLiteral("OBJ 697b00ab"), Qt::MatchExactly).size(), 1);
+    EXPECT_EQ(cards->findItems(QStringLiteral("GLB 581b6304"), Qt::MatchExactly).size(), 1);
+    kit.OnShutdown();
+}
+
 TEST_F(GlbDropTests, FilePickerAndDropsKeepModelsAndSpritesSeparate)
 {
     auto* frame = viewport.DockWidget();
@@ -414,6 +443,11 @@ TEST_F(GlbDropTests, FilePickerAndDropsKeepModelsAndSpritesSeparate)
     }
     EXPECT_FALSE(filters.join(' ').contains("*.png", Qt::CaseInsensitive));
     EXPECT_FALSE(filters.join(' ').contains("*.fbx", Qt::CaseInsensitive));
+    EXPECT_TRUE(filters.contains(QStringLiteral("GLB models (*.glb *.GLB)")));
+    EXPECT_TRUE(filters.contains(QStringLiteral("OBJ geometry only (*.obj *.OBJ)")));
+    // A user can type a file name that the active filter hides.
+    Q_EMIT dialog->fileSelected(folder.filePath("Boat.fbx"));
+    EXPECT_FALSE(surface->findChild<QFutureWatcherBase*>("SagaModelImport"));
     static_cast<QDialog*>(dialog)->reject();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 

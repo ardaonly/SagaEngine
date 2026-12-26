@@ -200,8 +200,7 @@ SceneToolbar::SceneToolbar(QWidget* parent) : QFrame(parent)
     { if (onSnap) onSnap(!state_.snap); });
     row->addWidget(snap_);
 
-    importModel_ = MakeButton(this, "SagaSceneImportModel", tr("Import 3D"),
-        tr("Choose a GLB, OBJ, ZIP or RAR to place a model in the centre of the view. You can also drop a file on the scene."));
+    importModel_ = MakeButton(this, "SagaSceneImportModel", tr("Import 3D"), {});
     Icon(importModel_, EditorIcon::Import);
     QObject::connect(importModel_, &QToolButton::clicked, this, [this]
     { if (onImportModel) onImportModel(); });
@@ -251,6 +250,9 @@ void SceneToolbar::Show(const SceneToolbarState& state)
     importModel_->setEnabled(state.hasScene && !state.importingModel);
     importModel_->setText(state.importingModel ? tr("Importing...")
                           : state.twoDimensional ? tr("Import sprite") : tr("Import 3D"));
+    importModel_->setToolTip(state.twoDimensional
+        ? tr("Choose a PNG picture or drop it on the scene to add a sprite.")
+        : tr("Choose a model or archive to import at the centre of the view, or drop it on the scene."));
     dimension_->setEnabled(state.hasScene);
     dimension_->setText((state.twoDimensional ? QStringLiteral("2D") : QStringLiteral("3D")) +
                         QStringLiteral("  \u25BE"));

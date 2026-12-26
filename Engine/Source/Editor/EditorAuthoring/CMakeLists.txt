@@ -124,6 +124,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Kit/DrawingAppearance.h
         Public/SagaEditor/Kit/DrawingAssembly.h
         Public/SagaEditor/Kit/SagaAssets.h
+        Public/SagaEditor/Kit/ModelFormat.h
         Public/SagaEditor/Kit/PartPicture.h
         Public/SagaEditor/Kit/KitLibrary.h
         Public/SagaEditor/Kit/KitUses.h

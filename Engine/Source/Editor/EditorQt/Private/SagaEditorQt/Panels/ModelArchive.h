@@ -5,6 +5,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 
 #include <cstddef>
 #include <memory>
@@ -37,6 +38,7 @@ struct ModelImportResult
 };
 
 bool IsModelArchive(const QString& file);
+QStringList ModelImportFilters();
 
 /// Worker functions. Only a multi-model archive needs a second call.
 ModelImportResult PrepareModelImport(const QString& file, const ModelSurfaceProgress& progress = {});

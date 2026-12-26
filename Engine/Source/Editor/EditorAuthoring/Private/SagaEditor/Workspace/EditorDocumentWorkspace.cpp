@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEditor/Kit/ModelFormat.h"
 
 #include "SagaEngine/Core/Platform/ErrorText.h"
 
@@ -509,8 +510,7 @@ std::string EditorDocumentWorkspace::ReadRegisteredModel(const std::string& id, 
 
 bool EditorDocumentWorkspace::IsImportedModelId(std::string_view id)
 {
-    return id.size() == 36 && (id.starts_with("glb.") || id.starts_with("obj.")) &&
-           id.find_first_not_of("0123456789abcdef", 4) == std::string_view::npos;
+    return ModelFormatForId(id) != nullptr;
 }
 
 bool EditorDocumentWorkspace::HasImportedModel(const std::string& id) const

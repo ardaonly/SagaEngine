@@ -3,6 +3,7 @@
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 #include "SagaEditor/Panels/KitPanel.h"
 #include "ModelArchive.h"
+#include "SagaEditor/Kit/ModelFormat.h"
 #include "ModelPicker.h"
 #include "ModelImportStrip.h"
 #include "ModelPng.h"
@@ -816,8 +817,7 @@ public:
     bool IsLocalModelFile(const QString& file) const
     {
         const bool fits = TwoDimensionalScene() ? IsPicture(file)
-            : file.endsWith(QStringLiteral(".glb"), Qt::CaseInsensitive) ||
-              file.endsWith(QStringLiteral(".obj"), Qt::CaseInsensitive) || IsModelArchive(file);
+            : ModelFormatForFile(QFileInfo(file).fileName().toStdString()) || IsModelArchive(file);
         return fits && !QDir::fromNativeSeparators(file).startsWith(QStringLiteral("//")) &&
                QFileInfo(file).isAbsolute();
     }
@@ -844,9 +844,7 @@ public:
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setFileMode(QFileDialog::ExistingFile);
         if (sprite) dialog->setNameFilters({tr("PNG pictures (*.png *.PNG)")});
-        else dialog->setNameFilters({tr("Models and archives (*.glb *.obj *.zip *.rar *.GLB *.OBJ *.ZIP *.RAR)"),
-                                     tr("Model archives (*.zip *.rar *.ZIP *.RAR)"), tr("GLB models (*.glb *.GLB)"),
-                                     tr("OBJ geometry only (*.obj *.OBJ)")});
+        else dialog->setNameFilters(ModelImportFilters());
         dialog->setSupportedSchemes({QStringLiteral("file")});
         QObject::connect(dialog, &QFileDialog::fileSelected, this,
             [this, revision = workspace->RevisionFence(), expected = workspace->Generation()](const QString& file)
@@ -861,7 +859,7 @@ public:
             if (!IsLocalModelFile(file))
             {
                 QToolTip::showText(mapToGlobal(centre), TwoDimensionalScene()
-                    ? tr("Choose one local PNG picture.") : tr("Choose one local GLB, OBJ, ZIP or RAR file."), this);
+                    ? tr("Choose one local PNG picture.") : tr("Choose one local model or model archive."), this);
                 return;
             }
             const auto point = PlacementPoint(centre);
@@ -965,8 +963,10 @@ public:
                 QueueContentScan();
             }
             else FinishImportPreview(true);
-            if (result.part->models.front().id.starts_with("obj."))
-                QToolTip::showText(cursor, tr("OBJ geometry added. For textures, use a GLB with an embedded PNG."), this);
+            const auto* format = ModelFormatForId(result.part->models.front().id);
+            if (format && format->content == ModelContent::GeometryOnly)
+                QToolTip::showText(cursor, tr("%1 geometry added. For textures, use a GLB with an embedded PNG.")
+                    .arg(QString::fromLatin1(format->label)), this);
             else
                 QToolTip::hideText();
             if (selection && observedScene == target && workspace && workspace->ActiveScene() == target)

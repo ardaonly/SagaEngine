@@ -503,6 +503,20 @@ TEST_F(ProjectDrawingTest, PlacementIsOneUndoStepAndUsedSourceRequiresACopy)
 }
 } // namespace
 
+TEST(EditorDocumentWorkspaceTests, ImportedModelIdsRequireAKnownPrefixAnd32LowercaseHexDigits)
+{
+    using SagaEditor::EditorDocumentWorkspace;
+    const std::string digest = "697b00ab13410c52a542d2e9c63711fc";
+    EXPECT_TRUE(EditorDocumentWorkspace::IsImportedModelId("glb." + digest));
+    EXPECT_TRUE(EditorDocumentWorkspace::IsImportedModelId("obj." + digest));
+    for (const auto* prefix : {"fbx.", "png.", "zip.", "GLB.", "obj/", ""})
+        EXPECT_FALSE(EditorDocumentWorkspace::IsImportedModelId(prefix + digest));
+    EXPECT_FALSE(EditorDocumentWorkspace::IsImportedModelId("glb." + digest.substr(1)));
+    EXPECT_FALSE(EditorDocumentWorkspace::IsImportedModelId("obj." + digest + "0"));
+    EXPECT_FALSE(EditorDocumentWorkspace::IsImportedModelId("obj.A" + digest.substr(1)));
+    EXPECT_FALSE(EditorDocumentWorkspace::IsImportedModelId("glb.g" + digest.substr(1)));
+}
+
 TEST(EditorDocumentWorkspaceTests, ModelRegistrationProtectsProjectSourcesAndRejectsCollisions)
 {
     const auto root = FixtureRoot();

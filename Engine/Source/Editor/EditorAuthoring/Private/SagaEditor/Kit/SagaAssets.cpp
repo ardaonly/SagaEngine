@@ -3,6 +3,7 @@
 /// @brief Reading the Saga Assets catalog and copying assets into a project.
 
 #include "SagaEditor/Kit/SagaAssets.h"
+#include "SagaEditor/Kit/ModelFormat.h"
 
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
@@ -451,31 +452,37 @@ KitItem ModelPart(const std::string& id, const std::string& title)
     return part;
 }
 
-std::optional<KitItem> GlbPart(const fs::path& name, const std::vector<std::uint8_t>& bytes,
+const ModelFormat* FormatOf(const fs::path& file)
+{
+    const auto name = file.filename().u8string();
+    return ModelFormatForFile(std::string(name.begin(), name.end()));
+}
+
+std::optional<KitItem> GlbPart(const ModelFormat& format, const fs::path& name,
+                               const std::vector<std::uint8_t>& bytes,
                                const std::string& hash, SagaModelDecoder decodePng, std::string& problem,
                                const ModelSurfaceProgress& progress)
 {
     const auto scene = SagaEngine::Resources::ImportStaticScene(bytes, problem);
     if (!scene) return {};
     const auto stem = name.stem().u8string();
-    const auto prefix = "glb." + hash.substr(0, 32);
+    const auto singleId = format.SourceId(hash);
     const Json provenance = {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"},
-                             {"origin", "GLB sha256:" + hash}};
+                             {"origin", std::string(format.label) + " sha256:" + hash}};
 
     // Preserve the existing single-model id, bytes and selection. Otherwise
     // place the file's pivot, leaving even its top-level node transforms intact.
     const bool simple = scene->nodes.size() == 1 && scene->surfaces.size() == 1 &&
                         scene->nodes.front().local == SagaEngine::Math::Transform{};
-    auto part = ModelPart(simple ? prefix : "", std::string(stem.begin(), stem.end()));
+    auto part = ModelPart(simple ? singleId : "", std::string(stem.begin(), stem.end()));
     part.fits2D = false;
     std::size_t total = 0;
     if (progress && !progress(0, scene->surfaces.size())) return {};
     for (const auto& surface : scene->surfaces)
     {
-        // Project cards and portable Kit parts expect glb.<32 hex digits>.
         // Stable scene order lets instances and repeated drops share each surface.
-        const auto id = scene->surfaces.size() == 1 ? prefix :
-            "glb." + Sha256Hex(hash + "/surface/" + std::to_string(part.models.size())).substr(0, 32);
+        const auto id = scene->surfaces.size() == 1 ? singleId :
+            format.SourceId(Sha256Hex(hash + "/surface/" + std::to_string(part.models.size())));
         std::string data;
         problem = EncodeModel(surface.model, id, decodePng, provenance, data);
         if (!problem.empty())
@@ -546,8 +553,8 @@ std::string RegisterSagaModel(EditorDocumentWorkspace& workspace, const SagaAsse
 
 std::optional<KitItem> ImportGlbPart(const fs::path& file, SagaModelDecoder decodePng, std::string& problem)
 {
-    const auto ext = file.extension().u8string();
-    if (Lower(std::string(ext.begin(), ext.end())) != ".glb")
+    const auto* format = FormatOf(file);
+    if (!format || format->reader != ModelReader::Glb)
     {
         problem = "Choose one local .glb file.";
         return {};
@@ -560,11 +567,9 @@ std::optional<KitItem> ImportLocalModelPart(const fs::path& file, SagaModelDecod
 {
     problem.clear();
     std::error_code error;
-    const auto ext = file.extension().u8string();
-    const auto format = Lower(std::string(ext.begin(), ext.end()));
-    if ((format != ".glb" && format != ".obj") || !fs::is_regular_file(file, error))
+    if (!FormatOf(file) || !fs::is_regular_file(file, error))
     {
-        problem = "Choose one local .glb or .obj file.";
+        problem = "Choose one supported local 3D model file.";
         return {};
     }
     const auto size = fs::file_size(file, error);
@@ -590,28 +595,33 @@ std::optional<KitItem> ImportModelPartBytes(const fs::path& name, const std::vec
                                             const ModelSurfaceProgress& progress)
 {
     problem.clear();
-    const auto ext = name.extension().u8string();
-    const auto format = Lower(std::string(ext.begin(), ext.end()));
-    if (name.has_parent_path() || (format != ".obj" && format != ".glb") ||
+    const auto* format = FormatOf(name);
+    if (name.has_parent_path() || !format ||
         bytes.empty() || bytes.size() > 32U * 1024U * 1024U)
     {
-        problem = "Expected a GLB or OBJ model up to 32 MiB.";
+        problem = "Expected a supported 3D model up to 32 MiB.";
         return {};
     }
     // Reuse identical drops across folders. Different revisions of the same file
     // remain independent. Keep the full digest in the source, never a local path.
     const std::string_view raw{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
     const auto hash = Sha256Hex(raw);
-    if (format == ".glb") return GlbPart(name, bytes, hash, decodePng, problem, progress);
+    if (format->reader == ModelReader::Glb)
+        return GlbPart(*format, name, bytes, hash, decodePng, problem, progress);
+    if (format->reader != ModelReader::Obj)
+    {
+        problem = "The model reader is unavailable.";
+        return {};
+    }
 
     const auto model = SagaEngine::Resources::ImportObjModel(raw, problem);
     if (!model) return {};
     if (progress && !progress(0, 1)) return {};
-    const auto id = "obj." + hash.substr(0, 32);
+    const auto id = format->SourceId(hash);
     std::string data;
     problem = EncodeModel(*model, id, decodePng,
         {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"},
-         {"origin", "OBJ sha256:" + hash}}, data);
+         {"origin", std::string(format->label) + " sha256:" + hash}}, data);
     if (!problem.empty()) return {};
     if (progress && !progress(1, 1)) return {};
     const auto stem = name.stem().u8string();

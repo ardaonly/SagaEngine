@@ -7,6 +7,7 @@
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
+#include "SagaEditor/Kit/ModelFormat.h"
 #include "SagaEditor/Kit/DrawingAppearance.h"
 #include "SagaEditor/Kit/DrawingAssembly.h"
 #include "SagaEditor/Kit/PartPicture.h"
@@ -1903,7 +1904,9 @@ struct KitPanel::Impl
     static std::string ImportedModelTitle(const KitModelUse& model)
     {
         if (!model.instanceName.empty()) return model.instanceName;
-        return (model.id.starts_with("obj.") ? "OBJ " : "GLB ") + model.id.substr(4, 8);
+        const auto* format = ModelFormatForId(model.id);
+        if (!format) return model.id;
+        return std::string(format->label) + " " + model.id.substr(format->idPrefix.size(), 8);
     }
 
     void AddImportedModel(const std::string& id)

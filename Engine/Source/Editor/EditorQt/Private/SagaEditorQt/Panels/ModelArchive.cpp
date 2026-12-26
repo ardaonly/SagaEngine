@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "ModelArchive.h"
 #include "ModelPng.h"
+#include "SagaEditor/Kit/ModelFormat.h"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QLibrary>
@@ -29,6 +31,8 @@ constexpr qint64 kArchiveLimit = 128 * kMiB;
 constexpr qint64 kModelLimit = 32 * kMiB;
 constexpr int kEntryLimit = 4096;
 constexpr int kModelCountLimit = 512;
+constexpr auto kZip = QLatin1StringView(".zip");
+constexpr auto kRar = QLatin1StringView(".rar");
 
 // Bind only the read side of libarchive. Never search the project or the
 // directory containing a download for DLLs, executables or extraction tools.
@@ -53,7 +57,7 @@ class Reader final
     {
         const auto address = library.resolve(name);
         if (!address)
-            throw std::runtime_error("The system archive reader is unavailable or too old. Extract the model and import the GLB or OBJ.");
+            throw std::runtime_error("The system archive reader is unavailable or too old. Extract the model and import it directly.");
         return reinterpret_cast<F>(address);
     }
 
@@ -169,7 +173,7 @@ std::shared_ptr<ModelArchive> Scan(const QString& file)
     if (length <= 0 || length > kArchiveLimit)
         throw std::runtime_error("Choose a non-empty archive up to 128 MiB.");
     auto result = std::make_shared<ModelArchive>();
-    result->rar = file.endsWith(".rar", Qt::CaseInsensitive);
+    result->rar = file.endsWith(kRar, Qt::CaseInsensitive);
     result->bytes = stream.read(length + 1);
     if (result->bytes.size() != length || !stream.atEnd() || stream.error() != QFileDevice::NoError)
         throw std::runtime_error("The archive changed during import. Try again.");
@@ -189,7 +193,7 @@ std::shared_ptr<ModelArchive> Scan(const QString& file)
         const auto path = reader.Path();
         const auto leaf = path.section('/', -1);
         if (path.startsWith("__MACOSX/") || leaf.startsWith("._") ||
-            (!leaf.endsWith(".obj", Qt::CaseInsensitive) && !leaf.endsWith(".glb", Qt::CaseInsensitive))) continue;
+            !ModelFormatForFile(leaf.toStdString())) continue;
         if (!size || size > kModelLimit) { oversized = true; continue; }
         const auto key = path.normalized(QString::NormalizationForm_C).toCaseFolded();
         if (seen.contains(key)) throw std::runtime_error("The archive contains duplicate model paths.");
@@ -199,8 +203,8 @@ std::shared_ptr<ModelArchive> Scan(const QString& file)
         result->models.push_back({path, ordinal, static_cast<std::size_t>(size)});
     }
     if (result->models.empty())
-        throw std::runtime_error(oversized ? "Choose a non-empty GLB or OBJ up to 32 MiB inside the archive." :
-                                             "No GLB or OBJ files were found in this archive.");
+        throw std::runtime_error(oversized ? "Choose a non-empty model up to 32 MiB inside the archive." :
+                                             "No supported 3D models were found in this archive.");
     std::sort(result->models.begin(), result->models.end(), [](const ArchivedModel& a, const ArchivedModel& b)
     { return a.path.compare(b.path, Qt::CaseInsensitive) < 0; });
     return result;
@@ -209,7 +213,32 @@ std::shared_ptr<ModelArchive> Scan(const QString& file)
 
 bool IsModelArchive(const QString& file)
 {
-    return file.endsWith(".zip", Qt::CaseInsensitive) || file.endsWith(".rar", Qt::CaseInsensitive);
+    return file.endsWith(kZip, Qt::CaseInsensitive) || file.endsWith(kRar, Qt::CaseInsensitive);
+}
+
+QStringList ModelImportFilters()
+{
+    const auto patterns = [](const QString& extension)
+    {
+        return QStringLiteral("*%1 *%2").arg(extension, extension.toUpper());
+    };
+    const auto archives = patterns(kZip) + ' ' + patterns(kRar);
+    QStringList models;
+    QStringList filters;
+    for (const auto& format : kModelFormats)
+    {
+        const auto mask = patterns(QString::fromLatin1(format.extension));
+        const auto label = QString::fromLatin1(format.label);
+        models << mask;
+        const auto caption = format.content == ModelContent::GeometryOnly
+            ? QCoreApplication::translate("ModelImport", "%1 geometry only (%2)")
+            : QCoreApplication::translate("ModelImport", "%1 models (%2)");
+        filters << caption.arg(label, mask);
+    }
+    models << archives;
+    filters.prepend(QCoreApplication::translate("ModelImport", "Model archives (%1)").arg(archives));
+    filters.prepend(QCoreApplication::translate("ModelImport", "Models and archives (%1)").arg(models.join(' ')));
+    return filters;
 }
 
 ModelImportResult ReadArchivedModel(const ModelArchive& input, int index, const ModelSurfaceProgress& progress)
