@@ -109,6 +109,7 @@ TEST(SagaAssetsTests, DroppedGlbUsesTheBytesAndNeverTheLocalPathAsItsIdentity)
     EXPECT_FALSE(first->fits2D);
     EXPECT_EQ(first->displayName, "Sign");
     const auto& model = first->models.front();
+    EXPECT_EQ(model.id, "glb.581b630416393c5c0f55070450bfcec4");
     const auto source = nlohmann::json::parse(model.assetJson);
     EXPECT_EQ(source["assetId"], model.id);
     EXPECT_EQ(source["kind"], "static-model");
@@ -116,7 +117,7 @@ TEST(SagaAssetsTests, DroppedGlbUsesTheBytesAndNeverTheLocalPathAsItsIdentity)
     EXPECT_TRUE(source["material"].contains("albedo"));
     EXPECT_EQ(model.assetJson.find(root.filename().string()), std::string::npos);
     EXPECT_EQ(model.assetJson.find("Sign.glb"), std::string::npos);
-    const auto renamed = root / "Other.GLB";
+    const auto renamed = root / "Other.GlB";
     fs::rename(file, renamed);
     auto other = SagaEditor::ImportGlbPart(renamed, decode, problem);
     ASSERT_TRUE(other) << problem;

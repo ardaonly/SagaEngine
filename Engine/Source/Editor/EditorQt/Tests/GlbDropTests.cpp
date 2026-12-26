@@ -23,6 +23,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFutureWatcher>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
@@ -391,6 +392,62 @@ TEST_F(GlbDropTests, LocalFilesCopyToThePointerAndReuseTheirSource)
     // A 2D scene imports pictures as sprites instead.
     EXPECT_FALSE(importButton->isHidden());
     EXPECT_EQ(importButton->text(), QStringLiteral("Import sprite"));
+}
+
+TEST_F(GlbDropTests, FilePickerAndDropsKeepModelsAndSpritesSeparate)
+{
+    auto* frame = viewport.DockWidget();
+    frame->setParent(&dock);
+    surface->resize(800, 600);
+    auto* button = frame->findChild<QToolButton*>("SagaSceneImportModel");
+    ASSERT_NE(button, nullptr);
+    button->click();
+    auto* dialog = surface->findChild<QFileDialog*>("SagaModelFileDialog");
+    ASSERT_NE(dialog, nullptr);
+    const auto filters = dialog->nameFilters();
+    ASSERT_FALSE(filters.empty());
+    for (const auto* suffix : {"glb", "obj", "zip", "rar"})
+    {
+        const auto pattern = QStringLiteral("*.") + QString::fromLatin1(suffix);
+        EXPECT_TRUE(filters.first().contains(pattern));
+        EXPECT_TRUE(filters.first().contains(pattern.toUpper()));
+    }
+    EXPECT_FALSE(filters.join(' ').contains("*.png", Qt::CaseInsensitive));
+    EXPECT_FALSE(filters.join(' ').contains("*.fbx", Qt::CaseInsensitive));
+    static_cast<QDialog*>(dialog)->reject();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    const auto picture = folder.filePath("Boat.PnG");
+    QImage image(8, 8, QImage::Format_RGBA8888);
+    image.fill(Qt::red);
+    ASSERT_TRUE(image.save(picture, "PNG"));
+    for (const auto& path : {picture, folder.filePath("Boat.fbx"), folder.filePath("Boat.glb.bak")})
+    {
+        data.setUrls({QUrl::fromLocalFile(path)});
+        EXPECT_FALSE(drop());
+    }
+    auto* scene = workspace.ActiveScene();
+    ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::TwoD));
+    button->click();
+    dialog = surface->findChild<QFileDialog*>("SagaModelFileDialog");
+    ASSERT_NE(dialog, nullptr);
+    ASSERT_EQ(dialog->nameFilters().size(), 1);
+    EXPECT_TRUE(dialog->nameFilters().first().contains("*.png"));
+    EXPECT_FALSE(dialog->nameFilters().first().contains("*.glb", Qt::CaseInsensitive));
+    static_cast<QDialog*>(dialog)->reject();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    for (const auto* file : {"Boat.glb", "Boat.OBJ", "Boat.zip", "Boat.RAR"})
+    {
+        data.setUrls({QUrl::fromLocalFile(folder.filePath(file))});
+        EXPECT_FALSE(drop());
+    }
+    data.setUrls({QUrl::fromLocalFile(picture)});
+    ASSERT_TRUE(drop());
+    ASSERT_TRUE(wait());
+    ASSERT_EQ(scene->Entities().size(), 1u);
+    EXPECT_EQ(scene->Entities().front().name, "Boat");
+    journal.Undo();
+    EXPECT_TRUE(scene->Entities().empty());
 }
 
 TEST_F(GlbDropTests, ProgressBelongsToTheActiveFileAndCancelNeverPlacesIt)

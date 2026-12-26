@@ -31,7 +31,7 @@ TEST(ModelArchiveTests, CompressedZipAndRarUseTheSameSourceAsLooseFiles)
     ASSERT_TRUE(root.isValid());
     const auto zip = root.filePath("Ship.ZIP");
     const auto rar = root.filePath("Wings.rar");
-    const auto local = root.filePath("Renamed.obj");
+    const auto local = root.filePath("Renamed.ObJ");
     const QByteArray triangle("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
     Save(zip, Boat());
     Save(rar, SagaEditor::TestArchives::Plane());
@@ -44,9 +44,31 @@ TEST(ModelArchiveTests, CompressedZipAndRarUseTheSameSourceAsLooseFiles)
         Save(local, file == zip ? triangle : QByteArray("# low poly test model\n").repeated(80) + triangle);
         const auto loose = SagaEditor::PrepareModelImport(local);
         ASSERT_TRUE(loose.part) << loose.problem;
+        if (file == zip)
+            EXPECT_EQ(result.part->models.at(0).id, "obj.697b00ab13410c52a542d2e9c63711fc");
         EXPECT_EQ(result.part->models.at(0).assetJson, loose.part->models.at(0).assetJson);
     }
     EXPECT_FALSE(QFile::exists(root.filePath("Models")));
+}
+
+TEST(ModelArchiveTests, RejectsUnsupportedNamesEvenWithValidGeometry)
+{
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const QByteArray triangle("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+    for (const auto* file : {"Boat.fbx", "Boat.obj.bak", "Boat.png", "Boat"})
+    {
+        const auto path = root.filePath(file);
+        Save(path, triangle);
+        const auto result = SagaEditor::PrepareModelImport(path);
+        EXPECT_FALSE(result.part || result.choices);
+        EXPECT_FALSE(result.problem.empty());
+    }
+    const auto archive = root.filePath("Boat.ZiP");
+    Save(archive, Boat().replace("Boat.obj", "Boat.ObJ"));
+    const auto supported = SagaEditor::PrepareModelImport(archive);
+    ASSERT_TRUE(supported.part) << supported.problem;
+    EXPECT_EQ(supported.part->models.front().id, "obj.697b00ab13410c52a542d2e9c63711fc");
 }
 
 TEST(ModelArchiveTests, Utf8NamesArePreserved)
