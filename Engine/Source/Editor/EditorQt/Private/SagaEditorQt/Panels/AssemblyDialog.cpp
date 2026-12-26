@@ -11,6 +11,9 @@
 #include <QFutureWatcher>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -132,7 +135,27 @@ private:
         }
         if (image_.isNull()) Render();
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawImage(Frame(), image_);
+        const auto frame = Frame();
+        painter.drawImage(frame, image_);
+        if (!view_.flatLayers || current_ < 0 || current_ >= int(objects_.size()) ||
+            image_.isNull() || picking_.scale <= 0) return;
+
+        // The source pivot becomes mesh (0, 0). Use the frame that produced
+        // the hit map, including its held offsets while moving a layer.
+        const auto& world = objects_[current_].world;
+        const double x = picking_.offsetX + (world[12] - picking_.eye[0]) * picking_.scale;
+        const double y = picking_.offsetY - (world[13] - picking_.eye[1]) * picking_.scale;
+        if (x < 0 || x > 1 || y < 0 || y > 1) return;
+        const QPointF anchor(frame.x() + x * frame.width(), frame.y() + y * frame.height());
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setBrush(Qt::NoBrush);
+        for (const auto& pen : {QPen(QColor(32, 29, 24), 4), QPen(QColor(255, 197, 66), 2)})
+        {
+            painter.setPen(pen);
+            painter.drawEllipse(anchor, 5, 5);
+            painter.drawLine(anchor - QPointF(8, 0), anchor + QPointF(8, 0));
+            painter.drawLine(anchor - QPointF(0, 8), anchor + QPointF(0, 8));
+        }
     }
 
     void mousePressEvent(QMouseEvent* e) override
@@ -220,6 +243,7 @@ struct AssemblyDialog::State
     std::shared_ptr<std::atomic_bool> cancel;
     std::string adding;
     int replacing = -1;
+    QPointF replacementPosition;
 
     AssemblyPreview* preview = nullptr;
     QLineEdit* name = nullptr;
@@ -425,6 +449,25 @@ struct AssemblyDialog::State
             {
                 if (taken(key) || !read(key).empty()) return "Choose a new drawing name.";
                 if (!IsFlatDrawing(key, bytes)) return "Close a flat shape before adding it.";
+                if (replace)
+                {
+                    // Preserve the drawing's location in the group when moving
+                    // its local origin. Only commit this offset after compilation.
+                    const auto pivot = [](const std::string& data)
+                    {
+                        const auto model = QJsonDocument::fromJson(QByteArray::fromStdString(data)).object();
+                        const auto xy = model["geometry"].toObject()["profile"].toObject()["pivot"].toArray();
+                        return QPointF(xy.at(0).toDouble(), xy.at(1).toDouble());
+                    };
+                    const auto delta = pivot(bytes) - pivot(original);
+                    const auto& part = draft.parts[current];
+                    const auto m = Object(part).world;
+                    const auto& p = part.transform.position;
+                    replacementPosition = {p[0] + m[0]*delta.x() + m[4]*delta.y(),
+                                           p[1] + m[1]*delta.x() + m[5]*delta.y()};
+                    if (std::abs(replacementPosition.x()) > 100000 || std::abs(replacementPosition.y()) > 100000)
+                        return "This pivot would move the layer origin outside the position limits.";
+                }
                 id = key;
                 source = bytes;
                 return {};
@@ -478,6 +521,8 @@ struct AssemblyDialog::State
             auto& part = draft.parts[current];
             part.modelId = id;
             part.name = Title(id);
+            part.transform.position[0] = replacementPosition.x();
+            part.transform.position[1] = replacementPosition.y();
             Refresh();
         }
         else if (!id.empty()) Add({{}, id, {}, {}});
@@ -490,7 +535,7 @@ struct AssemblyDialog::State
         Remember();
         auto& part = draft.parts[current];
         auto& t = part.transform;
-        const auto old = Bounds(part);
+        const auto old = draft.layers ? PictureBounds{} : Bounds(part);
         if (row == 0) t.position[axis] = value;
         else
         {
@@ -501,8 +546,9 @@ struct AssemblyDialog::State
                 t.rotation = EulerDegreesToRotation(angles);
             }
             else t.scale[axis] = value;
-            // Profiles may have an off-centre pivot. Keep the visible centre fixed.
-            Align(part, Bounds(part), old, Dock::Center, draft.layers);
+            // The layer position is its authored pivot. Keep it fixed as
+            // rotation and scale change. Solids still turn about their centre.
+            if (!draft.layers) Align(part, Bounds(part), old, Dock::Center);
         }
         Refresh();
     }
@@ -590,7 +636,7 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         s.preview->Layers();
         front->hide();
         iso->hide();
-        guide->setText("Drag a layer to move it. Hold Shift to snap. The top row is in front.");
+        guide->setText("Drag to move. Shift snaps. The gold mark is the layer pivot. The top row is in front.");
     }
 
     auto* panel = new QWidget(this);

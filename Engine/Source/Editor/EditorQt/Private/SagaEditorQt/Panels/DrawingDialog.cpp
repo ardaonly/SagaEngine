@@ -20,6 +20,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -280,7 +281,8 @@ std::string Source(const Shape& shape, const std::string& id, const std::string&
     }
     auto profile = model["geometry"].toObject()["profile"].toObject();
     if (original.empty())
-        profile = QJsonObject{{"layerId", "shape"}, {"closed", true}, {"pivot", QJsonArray{0, 0}}};
+        profile = QJsonObject{{"layerId", "shape"}, {"closed", true}};
+    profile["pivot"] = QJsonArray{shape.pivot.x(), shape.pivot.y()};
     profile["points"] = points;
     if (shape.thickness > 0) profile["thickness"] = shape.thickness;
     else profile.remove("thickness");
@@ -337,13 +339,47 @@ public:
     bool canRedo() const { return !redo.empty(); }
     bool dragging() const { return start.has_value(); }
     bool sizing = false;
-    enum class Tool { Pen, Curve, Pencil, Rectangle, Ellipse };
+    enum class Tool { Pen, Pivot, Curve, Pencil, Rectangle, Ellipse };
     Tool tool = Tool::Pen;
     QString feedback;
 
+    std::function<void()> viewChanged;
+    double magnification() const { return zoom; }
+
+    void zoomBy(double factor) { zoomAt(center(), factor); }
+
+    void resetView(bool frame = false)
+    {
+        if (start || panButton != Qt::NoButton) return;
+        manualView = false;
+        fit(frame);
+        redrawView();
+    }
+
+    bool cancelPan()
+    {
+        if (panButton == Qt::NoButton) return false;
+        viewCenter = panCenter;
+        manualView = wasManual;
+        endPan();
+        return true;
+    }
+
+    void setPivot(QPointF position)
+    {
+        if (start || panButton != Qt::NoButton || shape.points.empty() ||
+            !InRange(position) || position == shape.pivot) return;
+        const Shape before = shape;
+        feedback.clear();
+        manualView = true;
+        shape.pivot = position;
+        record(before);
+    }
+
     void choose(Tool next)
     {
-        if (start || (next > Tool::Curve && !shape.points.empty())) return;
+        if (start || panButton != Qt::NoButton || (next == Tool::Pivot && shape.points.empty()) ||
+            (next > Tool::Curve && !shape.points.empty())) return;
         tool = next;
         feedback.clear();
         setFocus();
@@ -458,6 +494,7 @@ public:
             if (shape.points.size() < 3 || !shape.closed) cancel = true;
             if (!cancel) tool = Tool::Pen;
         }
+        if (gesture == Gesture::Pivot && (cancel || shape.pivot == before.pivot)) manualView = wasManual;
         gesture = Gesture::None;
         stroke.clear();
         if (cancel) { shape = before; selected = -1; fit(); }
@@ -465,6 +502,7 @@ public:
     }
     void step(bool back)
     {
+        if (cancelPan()) return;
         if (start) { finishDrag(true); return; }
         auto& from = back ? undo : redo;
         if (from.empty()) return;
@@ -472,14 +510,15 @@ public:
         shape = std::move(from.back());
         from.pop_back();
         feedback.clear();
-        if (!shape.points.empty() && tool > Tool::Curve) tool = Tool::Pen;
+        if ((!shape.points.empty() && tool > Tool::Curve) ||
+            (shape.points.empty() && tool == Tool::Pivot)) tool = Tool::Pen;
         fit();
         selected = -1;
         refresh();
     }
     void closeShape()
     {
-        if (shape.closed || shape.points.size() < 3 || start) return;
+        if (tool == Tool::Pivot || shape.closed || shape.points.size() < 3 || start) return;
         const Shape before = shape;
         shape.closed = true;
         selected = -1;
@@ -487,7 +526,7 @@ public:
     }
     void removePoint()
     {
-        if (selected < 0 || start) return;
+        if (tool == Tool::Pivot || selected < 0 || start) return;
         const Shape before = shape;
         shape.points.erase(shape.points.begin() + selected);
         if (shape.points.size() < 3) shape.closed = false;
@@ -526,44 +565,103 @@ private:
         return tinted;
     }
 
-    enum class Gesture { None, Move, Tangent, Incoming, Outgoing, Bend, Primitive, Sketch };
+    enum class Gesture { None, Move, Pivot, Tangent, Incoming, Outgoing, Bend, Primitive, Sketch };
     Gesture gesture = Gesture::None;
     QPointF press;
     double bendAt = 0.5;
     std::vector<QPointF> stroke;
     std::vector<Shape> undo, redo;
     std::optional<Shape> start;
-    double half = 2.0;
-    void fit()
+    // Navigation never changes the profile or participates in drawing history.
+    static constexpr double MinZoom = 0.05, MaxZoom = 64.0;
+    double half = 2.0, zoom = 1.0;
+    QPointF viewCenter, panStart, panCenter;
+    bool manualView = false, wasManual = false, spaceDown = false;
+    Qt::MouseButton panButton = Qt::NoButton;
+
+    void fit(bool frame = false)
     {
-        half = 2.0;
-        const auto include = [&](QPointF v)
-        {
-            half = std::max({half, std::abs(v.x() - shape.pivot.x()) * 1.2,
-                             std::abs(v.y() - shape.pivot.y()) * 1.2});
-        };
+        if (manualView) return;
+        QPolygonF extent;
+        extent << shape.pivot;
         for (const auto& p : shape.points)
         {
-            include(p.position);
-            if (p.incoming) include(*p.incoming);
-            if (p.outgoing) include(*p.outgoing);
+            extent << p.position;
+            if (p.incoming) extent << *p.incoming;
+            if (p.outgoing) extent << *p.outgoing;
         }
+        // Recompute the reference scale even for Fit. A distant numeric
+        // pivot can otherwise put the drawing outside the zoom range.
+        const auto box = extent.boundingRect();
+        viewCenter = shape.pivot;
+        half = std::max({2.0, 1.2 * (box.right() - viewCenter.x()), 1.2 * (viewCenter.x() - box.left()),
+                         1.2 * (box.bottom() - viewCenter.y()), 1.2 * (viewCenter.y() - box.top())});
+        zoom = 1.0;
+        if (!frame || box.isNull()) return;
+        const double available = std::min((width() - 48) / std::max(1e-6, box.width()),
+                                          (height() - 48) / std::max(1e-6, box.height()));
+        manualView = true;
+        viewCenter = box.center();
+        zoom = std::clamp(available / baseScale(), MinZoom, MaxZoom);
     }
     int serial = 0;
     std::optional<QPointF> hover;
-    double scale() const { return std::min(width(), height()) / (2.0 * half); }
+    double baseScale() const { return std::max(1, std::min(width(), height())) / (2.0 * half); }
+    double scale() const { return baseScale() * zoom; }
     QPointF center() const { return {width() / 2.0, height() / 2.0}; }
     QPointF screen(QPointF p) const
     {
-        p -= shape.pivot;
+        p -= viewCenter;
         return center() + QPointF(p.x(), -p.y()) * scale();
+    }
+    QPointF worldAt(QPointF pixel) const
+    {
+        const auto d = (pixel - center()) / scale();
+        return viewCenter + QPointF(d.x(), -d.y());
     }
     QPointF local(QPointF pos, bool allowSnap = true) const
     {
-        const QPointF p = (pos - center()) / scale() + QPointF(shape.pivot.x(), -shape.pivot.y());
+        const auto p = worldAt(pos);
         const auto coordinate = [&](double v)
         { return float(std::clamp(snap && allowSnap ? std::round(v * 10) / 10 : v, -16384.0, 16384.0)); };
-        return {coordinate(p.x()), coordinate(-p.y())};
+        return {coordinate(p.x()), coordinate(p.y())};
+    }
+    QPointF pivotAt(QPointF pixel, Qt::KeyboardModifiers modifiers) const
+    {
+        const bool free = modifiers.testFlag(Qt::AltModifier);
+        const int anchor = free ? -1 : hit(pixel);
+        return anchor >= 0 ? shape.points[anchor].position : local(pixel, !free);
+    }
+
+    void redrawView()
+    {
+        hover.reset();
+        update();
+        if (viewChanged) viewChanged();
+    }
+    void zoomAt(QPointF pixel, double factor)
+    {
+        if (start || panButton != Qt::NoButton) return;
+        const double next = std::clamp(zoom * factor, MinZoom, MaxZoom);
+        if (next == zoom) return;
+        const auto anchor = worldAt(pixel);
+        zoom = next;
+        viewCenter += anchor - worldAt(pixel);
+        manualView = true;
+        redrawView();
+    }
+    void panTo(QPointF pixel)
+    {
+        const auto delta = (pixel - panStart) / scale();
+        viewCenter = panCenter + QPointF(-delta.x(), delta.y());
+        manualView = wasManual || !delta.isNull();
+        update();
+    }
+    void endPan()
+    {
+        panButton = Qt::NoButton;
+        setCursor(spaceDown ? Qt::OpenHandCursor : Qt::CrossCursor);
+        update();
     }
     void refresh() { update(); if (changed) changed(); }
     void record(const Shape& before)
@@ -720,12 +818,42 @@ private:
         return {nextId(), mix(left, right), left, right};
     }
 
+    void wheelEvent(QWheelEvent* event) override
+    {
+        const double steps = event->angleDelta().y() != 0 ? event->angleDelta().y() / 120.0
+                                                           : event->pixelDelta().y() / 100.0;
+        if (steps != 0) zoomAt(event->position(), std::pow(1.25, std::clamp(steps, -6.0, 6.0)));
+        event->accept();
+    }
     void mousePressEvent(QMouseEvent* event) override
     {
-        if (event->button() != Qt::LeftButton || start) return;
+        if (start || panButton != Qt::NoButton) return;
+        if (event->button() == Qt::MiddleButton || (spaceDown && event->button() == Qt::LeftButton))
+        {
+            setFocus();
+            panButton = event->button();
+            panStart = event->position();
+            panCenter = viewCenter;
+            wasManual = manualView;
+            hover.reset();
+            setCursor(Qt::ClosedHandCursor);
+            update();
+            return;
+        }
+        if (event->button() != Qt::LeftButton) return;
         setFocus();
         feedback.clear();
         press = event->position();
+        if (tool == Tool::Pivot)
+        {
+            start = shape;
+            gesture = Gesture::Pivot;
+            wasManual = manualView;
+            manualView = true;
+            shape.pivot = pivotAt(press, event->modifiers());
+            refresh();
+            return;
+        }
         if (tool > Tool::Curve && shape.points.empty())
         {
             start = shape;
@@ -804,8 +932,15 @@ private:
     }
     void mouseMoveEvent(QMouseEvent* event) override
     {
+        if (panButton != Qt::NoButton) { panTo(event->position()); return; }
         hover = event->position();
         if (!start || sizing) { update(); return; }
+        if (gesture == Gesture::Pivot)
+        {
+            const auto next = pivotAt(*hover, event->modifiers());
+            if (shape.pivot != next) { shape.pivot = next; refresh(); }
+            return;
+        }
         if (gesture == Gesture::Sketch)
         {
             if (stroke.size() >= 4096)
@@ -863,26 +998,75 @@ private:
     }
     void mouseReleaseEvent(QMouseEvent* event) override
     {
+        if (panButton != Qt::NoButton && event->button() == panButton)
+        {
+            panTo(event->position());
+            endPan();
+            return;
+        }
         if (event->button() != Qt::LeftButton || !start) return;
+        if (gesture == Gesture::Pivot) shape.pivot = pivotAt(event->position(), event->modifiers());
         if (gesture == Gesture::Primitive)
             primitive(event->position(), event->modifiers().testFlag(Qt::ShiftModifier));
         if (gesture == Gesture::Sketch) finishSketch(event->position());
         finishDrag(false);
     }
     void leaveEvent(QEvent*) override { hover.reset(); update(); }
+    void focusOutEvent(QFocusEvent* event) override
+    {
+        spaceDown = false;
+        endPan();
+        QWidget::focusOutEvent(event);
+    }
+    void keyReleaseEvent(QKeyEvent* event) override
+    {
+        if (event->key() == Qt::Key_Space)
+        {
+            if (!event->isAutoRepeat())
+            {
+                spaceDown = false;
+                if (panButton == Qt::NoButton) setCursor(Qt::CrossCursor);
+            }
+            return;
+        }
+        QWidget::keyReleaseEvent(event);
+    }
     void keyPressEvent(QKeyEvent* event) override
     {
         const int key = event->key();
+        if (key == Qt::Key_Escape && cancelPan()) return;
+        if (panButton != Qt::NoButton) return;
+        if (key == Qt::Key_Space && !start)
+        {
+            spaceDown = true;
+            setCursor(Qt::OpenHandCursor);
+            return;
+        }
+        if (!start && !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)))
+        {
+            if (key == Qt::Key_Plus || key == Qt::Key_Equal) { zoomBy(1.25); return; }
+            if (key == Qt::Key_Minus) { zoomBy(0.8); return; }
+            if (key == Qt::Key_F) { resetView(true); return; }
+            if (key == Qt::Key_0) { resetView(); return; }
+            if (key == Qt::Key_P && !event->isAutoRepeat())
+            {
+                choose(tool == Tool::Pivot ? Tool::Pen : Tool::Pivot);
+                return;
+            }
+        }
         if (key == Qt::Key_Escape && start && !sizing) { finishDrag(true); return; }
         if (key == Qt::Key_Delete || key == Qt::Key_Backspace) { removePoint(); return; }
         if (key == Qt::Key_Return || key == Qt::Key_Enter) { closeShape(); return; }
-        if (!start && selected >= 0 && key >= Qt::Key_Left && key <= Qt::Key_Down)
+        if (!start && (tool == Tool::Pivot || selected >= 0) && key >= Qt::Key_Left && key <= Qt::Key_Down)
         {
-            const Shape before = shape;
             const double step = snap ? 0.1 : 0.01;
-            auto p = shape.points[selected].position;
-            p.rx() = float(std::clamp(p.x() + step * ((key == Qt::Key_Right) - (key == Qt::Key_Left)), -16384.0, 16384.0));
-            p.ry() = float(std::clamp(p.y() + step * ((key == Qt::Key_Up) - (key == Qt::Key_Down)), -16384.0, 16384.0));
+            auto p = tool == Tool::Pivot ? shape.pivot : shape.points[selected].position;
+            auto& axis = (key == Qt::Key_Left || key == Qt::Key_Right) ? p.rx() : p.ry();
+            const bool positive = key == Qt::Key_Right || key == Qt::Key_Up;
+            axis = std::clamp(axis + (positive ? step : -step), -16384.0, 16384.0);
+            if (tool == Tool::Pivot) { setPivot(p); return; }
+            const Shape before = shape;
+            axis = float(axis);
             shape.points[selected].moveTo(p);
             record(before);
             return;
@@ -898,12 +1082,15 @@ private:
         double step = 0.1 * scale();
         while (step < 9.0) step *= 2;
         painter.setPen(faded(32));
-        for (double x = std::fmod(center().x(), step); x < width(); x += step)
-            for (double y = std::fmod(center().y(), step); y < height(); y += step)
+        // Snap is in source coordinates. Moving the pivot must not move the dots.
+        const auto grid = screen({});
+        const auto origin = screen(shape.pivot);
+        for (double x = std::fmod(grid.x(), step); x < width(); x += step)
+            for (double y = std::fmod(grid.y(), step); y < height(); y += step)
                 painter.drawPoint(QPointF(x,y));
         painter.setPen(faded(34));
-        painter.drawLine(QPointF(0, center().y()), QPointF(width(), center().y()));
-        painter.drawLine(QPointF(center().x(), 0), QPointF(center().x(), height()));
+        painter.drawLine(QPointF(0, origin.y()), QPointF(width(), origin.y()));
+        painter.drawLine(QPointF(origin.x(), 0), QPointF(origin.x(), height()));
         painter.setRenderHint(QPainter::Antialiasing);
         if (gesture == Gesture::Sketch && !stroke.empty())
         {
@@ -946,7 +1133,7 @@ private:
         else
         {
             painter.drawPolyline(path);
-            if (hover)
+            if (hover && tool != Tool::Pivot && !spaceDown)
             {
                 painter.setPen(QPen(line, 1.5, Qt::DashLine));
                 painter.drawLine(path.back(), hit(*hover) == 0 ? path.front() : screen(local(*hover)));
@@ -997,7 +1184,7 @@ private:
             const int vertex = sampled.anchors[i];
             const auto at = path[vertex];
             if (i != selected && chosen >= 0 && at == path[chosen]) continue;
-            if (tool == Tool::Curve || i == selected)
+            if (tool == Tool::Curve || (tool != Tool::Pivot && i == selected))
             {
                 const auto control = [&](const std::optional<QPointF>& handle)
                 {
@@ -1032,6 +1219,17 @@ private:
             {
                 painter.setPen(text);
                 painter.drawText(at + QPointF(12,-12), QString::number(vertex + 1));
+            }
+        }
+        if (tool == Tool::Pivot)
+        {
+            painter.setBrush(Qt::NoBrush);
+            for (const auto& pen : {QPen(QColor(32, 29, 24), 4), QPen(QColor(255, 197, 66), 2)})
+            {
+                painter.setPen(pen);
+                painter.drawEllipse(origin, 7, 7);
+                painter.drawLine(origin - QPointF(11, 0), origin + QPointF(11, 0));
+                painter.drawLine(origin - QPointF(0, 11), origin + QPointF(0, 11));
             }
         }
     }
@@ -1228,6 +1426,88 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     edit->addWidget(remove);
     drawing->addLayout(edit);
     drawing->addWidget(surface, 1);
+    auto* navigation = new QHBoxLayout;
+    navigation->setSpacing(4);
+    const auto control = [&](const char* caption, const char* key, const char* tip)
+    {
+        auto* button = new QToolButton(drawingPage);
+        button->setText(caption);
+        button->setObjectName(key);
+        button->setToolTip(tip);
+        button->setAccessibleName(tip);
+        navigation->addWidget(button);
+        return button;
+    };
+    auto* pivot = control("Pivot", "DrawingPivot", "Set the rotation and scale origin (P)");
+    pivot->setCheckable(true);
+    modes->addButton(pivot, int(Tool::Pivot));
+    connect(pivot, &QToolButton::clicked, this, [surface] { surface->choose(Tool::Pivot); });
+    auto* pivotMenu = new QMenu(pivot);
+    pivot->setMenu(pivotMenu);
+    pivot->setPopupMode(QToolButton::MenuButtonPopup);
+    const auto preset = [surface](QPointF point)
+    {
+        surface->choose(Tool::Pivot);
+        surface->setPivot(point);
+    };
+    pivotMenu->addAction("Center of shape", [surface, preset]
+        { preset(Bounds(surface->shape).center()); })->setObjectName("DrawingPivotCenter");
+    pivotMenu->addAction("Bottom center", [surface, preset]
+    {
+        const auto box = Bounds(surface->shape);
+        // Profile Y increases upwards. QRectF::top() is the lower numeric Y.
+        preset({box.center().x(), box.top()});
+    })->setObjectName("DrawingPivotBottom");
+    auto* selectedPoint = pivotMenu->addAction("Selected point", [surface, preset]
+    {
+        if (surface->selected >= 0) preset(surface->shape.points[surface->selected].position);
+    });
+    selectedPoint->setObjectName("DrawingPivotSelected");
+    pivotMenu->addSeparator();
+    pivotMenu->addAction("Original pivot", [preset, original = initial->pivot]
+        { preset(original); })->setObjectName("DrawingPivotOriginal");
+
+    const auto pivotInput = [&](const QString& axis, bool horizontal)
+    {
+        auto* number = new QDoubleSpinBox(drawingPage);
+        number->setObjectName("DrawingPivot" + axis);
+        number->setAccessibleName("Pivot " + axis);
+        number->setPrefix(axis + "  ");
+        number->setDecimals(5);
+        number->setRange(-16384, 16384);
+        number->setKeyboardTracking(false);
+        number->setSingleStep(0.1);
+        number->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        connect(number, &QDoubleSpinBox::valueChanged, this, [surface, horizontal](double value)
+        {
+            auto p = surface->shape.pivot;
+            if (horizontal) p.setX(value);
+            else p.setY(value);
+            surface->setPivot(p);
+        });
+        navigation->addWidget(number);
+        return number;
+    };
+    auto* pivotX = pivotInput("X", true);
+    auto* pivotY = pivotInput("Y", false);
+    auto* panHint = new QLabel("Wheel to zoom. Space + drag to pan.", drawingPage);
+    panHint->setProperty("role", "muted");
+    panHint->setToolTip("You can also drag with the middle mouse button.");
+    navigation->addWidget(panHint);
+    navigation->addStretch();
+    auto* zoomOut = control("-", "DrawingZoomOut", "Zoom out (-)");
+    auto* reset = control("100%", "DrawingZoomReset", "Reset zoom and center on the pivot (0)");
+    auto* zoomIn = control("+", "DrawingZoomIn", "Zoom in (+)");
+    auto* frame = control("Fit", "DrawingFit", "Fit shape, handles and pivot (F)");
+    connect(zoomOut, &QToolButton::clicked, this, [surface] { surface->zoomBy(0.8); surface->setFocus(); });
+    connect(zoomIn, &QToolButton::clicked, this, [surface] { surface->zoomBy(1.25); surface->setFocus(); });
+    connect(reset, &QToolButton::clicked, this, [surface] { surface->resetView(); surface->setFocus(); });
+    connect(frame, &QToolButton::clicked, this, [surface] { surface->resetView(true); surface->setFocus(); });
+    surface->viewChanged = [surface, reset]
+    {
+        reset->setText(QString::number(qRound(100 * surface->magnification())) + "%");
+    };
+    drawing->addLayout(navigation);
     auto* hint = new QLabel(this);
     hint->setProperty("role", "muted");
     hint->setWordWrap(true);
@@ -1362,7 +1642,8 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     bottom->addWidget(cancel);
     bottom->addWidget(commit);
     body->addLayout(bottom);
-    surface->changed = [=, this, shown = std::vector<Corner>{}, compiled = QSizeF{}]() mutable
+    surface->changed = [=, this, shown = std::vector<Corner>{}, shownPivot = QPointF{},
+                        compiled = QSizeF{}]() mutable
     {
         static const QRegularExpression validName("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$");
         const bool named = validName.match(field->text()).hasMatch();
@@ -1402,7 +1683,19 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         {
             const auto mode = Tool(modes->id(button));
             button->setChecked(mode == surface->tool);
-            button->setEnabled(idle && (mode == Tool::Pen || (mode == Tool::Curve ? total >= 2 : total == 0)));
+            button->setEnabled(idle && (mode == Tool::Pen || (mode == Tool::Pivot ? total > 0 :
+                               mode == Tool::Curve ? total >= 2 : total == 0)));
+        }
+        const bool pivotMode = surface->tool == Tool::Pivot;
+        selectedPoint->setEnabled(idle && surface->selected >= 0);
+        panHint->setVisible(!pivotMode);
+        for (auto* input : {pivotX, pivotY})
+        {
+            const QSignalBlocker block(input);
+            input->setVisible(pivotMode);
+            input->setEnabled(idle);
+            input->setSingleStep(surface->snap ? 0.1 : 0.01);
+            input->setValue(input == pivotX ? shape.pivot.x() : shape.pivot.y());
         }
         mirror->setEnabled(idle && total >= 2);
         mirror->setToolTip(shape.closed ? "Flip the shape across the pivot." : "Complete a half outline across the pivot.");
@@ -1410,6 +1703,8 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         acrossY->setText(shape.closed ? "Flip top / bottom" : "Complete top / bottom");
         QString help;
         if (!surface->feedback.isEmpty()) help = surface->feedback;
+        else if (pivotMode)
+            help = "Click or drag to set the pivot. Alt skips snapping. Arrow keys nudge. P returns to Pen.";
         else if (surface->tool == Tool::Curve)
             help = "Drag an edge or a square handle. Shift links handles. Alt-click an edge to straighten it.";
         else if (surface->tool == Tool::Pencil)
@@ -1421,8 +1716,8 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         else if (valid) help = "Drag a point to move it. Click an edge to add a point. Use Curve to bend an edge.";
         else help = "Move a point or a curve handle. Delete removes the selected point.";
         hint->setText(help);
-        close->setEnabled(!surface->dragging() && !shape.closed && total >= 3);
-        remove->setEnabled(!surface->dragging() && surface->selected >= 0);
+        close->setEnabled(idle && !pivotMode && !shape.closed && total >= 3);
+        remove->setEnabled(idle && !pivotMode && surface->selected >= 0);
         undo->setEnabled(!surface->dragging() && surface->canUndo());
         redo->setEnabled(!surface->dragging() && surface->canRedo());
         const bool outlineDrag = surface->dragging() && !surface->sizing;
@@ -1449,9 +1744,10 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
             shown.clear();
             preview->SetOutline({});
         }
-        else if (!surface->dragging() && shown != shape.points)
+        else if (idle && (shown != shape.points || shownPivot != shape.pivot))
         {
             shown = shape.points;
+            shownPivot = shape.pivot;
             compiled = bounds.size();
             Shape unit = shape;
             unit.thickness = 1;
@@ -1488,6 +1784,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     cancelGesture_ = [surface, slider, modeling, faces]
     {
         if (modeling()) return faces->CancelGesture();
+        if (surface->cancelPan()) return true;
         if (!surface->dragging()) return false;
         const QSignalBlocker block(slider);
         slider->setSliderDown(false);
@@ -1500,7 +1797,12 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     connect(slider, &QSlider::sliderPressed, this, [surface] { surface->beginSizing(); });
     connect(slider, &QSlider::valueChanged, this, [surface](int v) { surface->setThickness(v / 100.0); });
     connect(slider, &QSlider::sliderReleased, this, [surface] { surface->finishDrag(false); });
-    connect(snap, &QCheckBox::toggled, this, [surface](bool on) { surface->snap = on; surface->setFocus(); });
+    connect(snap, &QCheckBox::toggled, this, [surface](bool on)
+    {
+        surface->snap = on;
+        surface->setFocus();
+        surface->changed();
+    });
     connect(undo, &QPushButton::clicked, this, [=] { if (modeling()) faces->Step(true); else surface->step(true); });
     connect(redo, &QPushButton::clicked, this, [=] { if (modeling()) faces->Step(false); else surface->step(false); });
     connect(close, &QPushButton::clicked, this, [surface] { surface->closeShape(); });
@@ -1510,6 +1812,11 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     {
         if (!modeling())
         {
+            if (surface->tool == Tool::Pivot)
+            {
+                pivotX->interpretText();
+                pivotY->interpretText();
+            }
             xSize.second->interpretText();
             ySize.second->interpretText();
             depth->interpretText();

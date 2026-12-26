@@ -14,6 +14,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -22,7 +23,9 @@
 #include <QPushButton>
 #include <QSlider>
 #include <QThread>
+#include <QTimer>
 #include <QToolButton>
+#include <QWheelEvent>
 
 namespace
 {
@@ -55,13 +58,20 @@ struct DrawingTest : testing::Test
         return dialog.findChild<QWidget*>("SagaDrawingSurface");
     }
 
-    void Mouse(QWidget* surface, QEvent::Type type, double x, double y)
+    void Mouse(QWidget* surface, QEvent::Type type, double x, double y,
+               Qt::MouseButton button = Qt::LeftButton, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
     {
         const auto scale = std::min(surface->width(), surface->height()) / 4.0;
         const QPointF at(surface->width() / 2.0 + x * scale, surface->height() / 2.0 - y * scale);
         QMouseEvent event(type, at, surface->mapToGlobal(at),
-            type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
-            type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+            type == QEvent::MouseMove ? Qt::NoButton : button,
+            type == QEvent::MouseButtonRelease ? Qt::NoButton : button, modifiers);
+        QApplication::sendEvent(surface, &event);
+    }
+
+    void Key(QWidget* surface, int key, QEvent::Type type = QEvent::KeyPress)
+    {
+        QKeyEvent event(type, key, Qt::NoModifier);
         QApplication::sendEvent(surface, &event);
     }
 
@@ -362,6 +372,7 @@ TEST_F(DrawingTest, LayerModeDrawsDuplicatesReordersAndUndoesWithoutChangingTheS
     Point(surface, 1, 1);
     Point(surface, 0, -1);
     editor.findChild<QPushButton*>("DrawingClose")->click();
+    editor.findChild<QAction*>("DrawingPivotBottom")->trigger();
     auto* commit = editor.findChild<QPushButton*>("DrawingSave");
     ASSERT_TRUE(wait(commit));
     commit->click();
@@ -369,7 +380,8 @@ TEST_F(DrawingTest, LayerModeDrawsDuplicatesReordersAndUndoesWithoutChangingTheS
     DrawingAssembly draft, result;
     draft.layers = true;
     draft.name = "Badge";
-    AssemblyDialog dialog(nullptr, draft, {id}, [&](const std::string&) { return saved; },
+    AssemblyDialog dialog(nullptr, draft, {id},
+        [&](const std::string& key) { return key == id ? saved : std::string{}; },
         [&](const DrawingAssembly& group) { result = group; return std::string{}; });
     dialog.show();
     const auto button = [&](const QString& key) { return dialog.findChild<QPushButton*>("Assembly" + key); };
@@ -388,6 +400,39 @@ TEST_F(DrawingTest, LayerModeDrawsDuplicatesReordersAndUndoesWithoutChangingTheS
     EXPECT_TRUE(button("LayerDown")->isEnabled());
     const auto selected = list->currentItem()->text();
     input("PositionX")->setValue(0.5);
+    input("ScaleY")->setValue(0.5);
+    EXPECT_DOUBLE_EQ(input("PositionY")->value(), -0.1);
+    input("RotationZ")->setValue(90);
+    EXPECT_DOUBLE_EQ(input("PositionX")->value(), 0.5);
+    EXPECT_DOUBLE_EQ(input("PositionY")->value(), -0.1);
+
+    // Change just the duplicate's pivot. A unit up in the profile now
+    // corresponds to half a unit left in the group.
+    QTimer::singleShot(0, &dialog, [&]
+    {
+        auto* shape = dialog.findChild<QDialog*>("SagaDrawingDialog");
+        if (!shape) { ADD_FAILURE() << "Missing layer editor"; return; }
+        auto* center = shape->findChild<QAction*>("DrawingPivotCenter");
+        auto* replace = shape->findChild<QPushButton*>("DrawingSave");
+        if (center && replace)
+        {
+            center->trigger();
+            if (wait(replace)) replace->click();
+        }
+        if (shape->result() != QDialog::Accepted)
+        {
+            ADD_FAILURE() << "Could not replace the layer";
+            shape->done(QDialog::Rejected);
+        }
+    });
+    button("EditLayer")->click();
+    ASSERT_TRUE(wait(button("EditLayer")));
+    ASSERT_NE(list->currentItem()->text(), selected);
+    EXPECT_NEAR(input("PositionX")->value(), 0, 0.001);
+    EXPECT_NEAR(input("PositionY")->value(), -0.1, 0.001);
+    button("Undo")->click();
+    EXPECT_EQ(list->currentItem()->text(), selected);
+    EXPECT_DOUBLE_EQ(input("PositionX")->value(), 0.5);
     button("LayerDown")->click();
     EXPECT_EQ(list->currentRow(), 1);
     EXPECT_EQ(list->currentItem()->text(), selected);
@@ -569,6 +614,17 @@ TEST_F(DrawingTest, MovingPointInTexturedCopyKeepsDepthPivotUvAndMaterial)
         EXPECT_EQ(profile[key], original[key]) << key;
     EXPECT_EQ(Model()["material"], before["material"]);
     EXPECT_EQ(Model()["provenance"], before["provenance"]);
+
+    DrawingDialog moved(nullptr, "arrow-hinge", source, true, save);
+    auto* canvas = Show(moved);
+    ASSERT_NE(canvas, nullptr);
+    moved.findChild<QToolButton*>("DrawingPivot")->click();
+    Point(canvas, -1, 1);
+    moved.findChild<QPushButton*>("DrawingSave")->click();
+    auto expected = original;
+    expected["pivot"] = QJsonArray{2, 5};
+    EXPECT_EQ(Model()["geometry"].toObject()["profile"].toObject(), expected);
+    EXPECT_EQ(Model()["material"], before["material"]);
     for (const auto bad : {"-1", "0.000001", "16385", "null"})
     {
         auto invalid = source;
@@ -782,6 +838,162 @@ TEST_F(DrawingTest, CurvedLayerWaitsForThePackagerAndKeepsEditableHandles)
     EXPECT_TRUE(IsFlatDrawing(id, saved));
     ASSERT_EQ(Points().size(), 4);
     EXPECT_TRUE(Points()[2].toObject().contains("outHandle"));
+}
+
+TEST_F(DrawingTest, WheelAnchorsAtTheCursorAndBothPanGesturesLeaveHistoryAlone)
+{
+    DrawingDialog dialog(nullptr, "map", {}, false, save);
+    auto* canvas = Show(dialog);
+    ASSERT_NE(canvas, nullptr);
+    auto* zoom = dialog.findChild<QToolButton*>("DrawingZoomReset");
+    auto* undo = dialog.findChild<QPushButton*>("DrawingUndo");
+    ASSERT_TRUE(zoom && undo);
+    const auto scale = std::min(canvas->width(), canvas->height()) / 4.0;
+    const QPointF at(canvas->width()/2.0 + scale/2, canvas->height()/2.0 - scale/2);
+    QWheelEvent wheel(at, canvas->mapToGlobal(at), QPoint{}, QPoint(0, 120),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(canvas, &wheel);
+    EXPECT_EQ(zoom->text(), "125%");
+    EXPECT_FALSE(undo->isEnabled());
+    Point(canvas, 0.5, 0.5);
+    Mouse(canvas, QEvent::MouseButtonPress, 0, 0, Qt::MiddleButton);
+    Mouse(canvas, QEvent::MouseMove, 0.5, -0.5, Qt::MiddleButton);
+    Mouse(canvas, QEvent::MouseButtonRelease, 0.5, -0.5, Qt::MiddleButton);
+    Point(canvas, -0.25, 0);
+    Key(canvas, Qt::Key_Space);
+    Drag(canvas, 0, 0, -0.25, 0.25);
+    Key(canvas, Qt::Key_Space, QEvent::KeyRelease);
+    Point(canvas, 0.75, -1);
+    dialog.findChild<QPushButton*>("DrawingClose")->click();
+    Key(canvas, Qt::Key_F);
+    undo->click();
+    EXPECT_TRUE(dialog.findChild<QPushButton*>("DrawingClose")->isEnabled());
+    zoom->click();
+    EXPECT_EQ(zoom->text(), "100%");
+    dialog.findChild<QPushButton*>("DrawingRedo")->click();
+    dialog.findChild<QPushButton*>("DrawingSave")->click();
+    const auto points = Points();
+    ASSERT_EQ(points.size(), 3);
+    EXPECT_EQ(points[0].toObject()["position"].toArray(), (QJsonArray{0.5, 0.5}));
+    EXPECT_EQ(points[1].toObject()["position"].toArray(), (QJsonArray{-0.5, 0.5}));
+    EXPECT_EQ(points[2].toObject()["position"].toArray(), (QJsonArray{0.5, -0.5}));
+}
+
+TEST_F(DrawingTest, EscapeRestoresTheViewAndZoomNeverInterruptsADrag)
+{
+    DrawingDialog dialog(nullptr, "tile", {}, false, save);
+    auto* canvas = Show(dialog);
+    ASSERT_NE(canvas, nullptr);
+    auto* zoom = dialog.findChild<QToolButton*>("DrawingZoomReset");
+    ASSERT_NE(zoom, nullptr);
+    Mouse(canvas, QEvent::MouseButtonPress, 0, 0, Qt::MiddleButton);
+    Mouse(canvas, QEvent::MouseMove, 1, 1, Qt::MiddleButton);
+    Key(canvas, Qt::Key_Escape);
+    Mouse(canvas, QEvent::MouseButtonRelease, 1, 1, Qt::MiddleButton);
+    EXPECT_TRUE(dialog.isVisible());
+    EXPECT_FALSE(dialog.findChild<QPushButton*>("DrawingUndo")->isEnabled());
+    dialog.findChild<QToolButton*>("DrawingRectangle")->click();
+    Mouse(canvas, QEvent::MouseButtonPress, -1, -1);
+    Key(canvas, Qt::Key_Plus);
+    Mouse(canvas, QEvent::MouseButtonRelease, 1, 1);
+    EXPECT_EQ(zoom->text(), "100%");
+    for (int i = 0; i < 24; ++i) Key(canvas, Qt::Key_Plus);
+    EXPECT_EQ(zoom->text(), "6400%");
+    for (int i = 0; i < 36; ++i) Key(canvas, Qt::Key_Minus);
+    EXPECT_EQ(zoom->text(), "5%");
+    Key(canvas, Qt::Key_0);
+    EXPECT_EQ(zoom->text(), "100%");
+    dialog.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_EQ(Points().size(), 4);
+    EXPECT_EQ(Points()[0].toObject()["position"].toArray(), (QJsonArray{-1, -1}));
+}
+
+TEST_F(DrawingTest, PivotDragSnapsCancelsAndUndoesWithoutMovingTheOutline)
+{
+    DrawingDialog dialog(nullptr, "hinge", {}, false, save);
+    auto* canvas = Show(dialog);
+    ASSERT_NE(canvas, nullptr);
+    auto* pivot = dialog.findChild<QToolButton*>("DrawingPivot");
+    auto* x = dialog.findChild<QDoubleSpinBox*>("DrawingPivotX");
+    auto* y = dialog.findChild<QDoubleSpinBox*>("DrawingPivotY");
+    ASSERT_TRUE(pivot && x && y);
+    EXPECT_FALSE(pivot->isEnabled());
+    dialog.findChild<QToolButton*>("DrawingRectangle")->click();
+    Drag(canvas, -1, -0.5, 1, 0.5);
+    Point(canvas, -1, -0.5);
+    dialog.findChild<QAction*>("DrawingPivotSelected")->trigger();
+    EXPECT_TRUE(pivot->isChecked());
+    EXPECT_DOUBLE_EQ(x->value(), -1);
+    EXPECT_DOUBLE_EQ(y->value(), -0.5);
+    Key(canvas, Qt::Key_Delete);
+    dialog.findChild<QCheckBox*>("DrawingSnap")->setChecked(false);
+    Drag(canvas, 0.2, 0.3, 0.99, 0.49);
+    EXPECT_DOUBLE_EQ(x->value(), 1);
+    EXPECT_DOUBLE_EQ(y->value(), 0.5);
+    dialog.findChild<QPushButton*>("DrawingUndo")->click();
+    EXPECT_DOUBLE_EQ(x->value(), -1);
+    dialog.findChild<QPushButton*>("DrawingRedo")->click();
+    EXPECT_DOUBLE_EQ(x->value(), 1);
+    Mouse(canvas, QEvent::MouseButtonPress, 0, 0);
+    Mouse(canvas, QEvent::MouseMove, -0.5, 0.25);
+    Key(canvas, Qt::Key_Escape);
+    Mouse(canvas, QEvent::MouseButtonRelease, -0.5, 0.25);
+    EXPECT_DOUBLE_EQ(x->value(), 1);
+    EXPECT_DOUBLE_EQ(y->value(), 0.5);
+    dialog.findChild<QCheckBox*>("DrawingSnap")->setChecked(true);
+    Mouse(canvas, QEvent::MouseButtonPress, 0.99, 0.49, Qt::LeftButton, Qt::AltModifier);
+    Mouse(canvas, QEvent::MouseButtonRelease, 0.99, 0.49, Qt::LeftButton, Qt::AltModifier);
+    EXPECT_NEAR(x->value(), 0.99, 1e-5);
+    EXPECT_NEAR(y->value(), 0.49, 1e-5);
+    dialog.findChild<QAction*>("DrawingPivotBottom")->trigger();
+    EXPECT_DOUBLE_EQ(x->value(), 0);
+    EXPECT_DOUBLE_EQ(y->value(), -0.5);
+    Key(canvas, Qt::Key_Right);
+    EXPECT_NEAR(x->value(), 0.1, 1e-5);
+    Key(canvas, Qt::Key_P);
+    EXPECT_FALSE(pivot->isChecked());
+    dialog.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_EQ(Points().size(), 4);
+    EXPECT_EQ(Points()[0].toObject()["position"].toArray(), (QJsonArray{-1, -0.5}));
+    const auto origin = Model()["geometry"].toObject()["profile"].toObject()["pivot"].toArray();
+    ASSERT_EQ(origin.size(), 2);
+    EXPECT_NEAR(origin[0].toDouble(), 0.1, 1e-5);
+    EXPECT_DOUBLE_EQ(origin[1].toDouble(), -0.5);
+}
+
+TEST_F(DrawingTest, NumericPivotSurvivesReopeningWithoutRewritingBezierPoints)
+{
+    DrawingDialog dialog(nullptr, "wheel", {}, false, save);
+    auto* canvas = Show(dialog);
+    ASSERT_NE(canvas, nullptr);
+    dialog.findChild<QToolButton*>("DrawingEllipse")->click();
+    Drag(canvas, -1, -1, 1, 1);
+    dialog.findChild<QPushButton*>("DrawingSave")->click();
+    const auto before = Points();
+    ASSERT_EQ(before.size(), 4);
+    const auto original = saved;
+    DrawingDialog edit(nullptr, "wheel", original, false, save);
+    auto* surface = Show(edit);
+    ASSERT_NE(surface, nullptr);
+    Key(surface, Qt::Key_P);
+    edit.findChild<QDoubleSpinBox*>("DrawingPivotX")->setValue(-0.125);
+    edit.findChild<QDoubleSpinBox*>("DrawingPivotY")->setValue(0.3125);
+    edit.findChild<QPushButton*>("DrawingSave")->click();
+    EXPECT_EQ(Points(), before);
+    const auto revised = saved;
+    DrawingDialog reopened(nullptr, "wheel", revised, false, save);
+    ASSERT_NE(Show(reopened), nullptr);
+    reopened.findChild<QToolButton*>("DrawingPivot")->click();
+    auto* x = reopened.findChild<QDoubleSpinBox*>("DrawingPivotX");
+    auto* y = reopened.findChild<QDoubleSpinBox*>("DrawingPivotY");
+    EXPECT_DOUBLE_EQ(x->value(), -0.125);
+    EXPECT_DOUBLE_EQ(y->value(), 0.3125);
+    reopened.findChild<QAction*>("DrawingPivotCenter")->trigger();
+    EXPECT_DOUBLE_EQ(x->value(), 0);
+    EXPECT_DOUBLE_EQ(y->value(), 0);
+    reopened.findChild<QAction*>("DrawingPivotOriginal")->trigger();
+    EXPECT_DOUBLE_EQ(x->value(), -0.125);
+    EXPECT_DOUBLE_EQ(y->value(), 0.3125);
 }
 
 TEST_F(DrawingTest, UnsupportedSourcesAreNeverFlattened)
