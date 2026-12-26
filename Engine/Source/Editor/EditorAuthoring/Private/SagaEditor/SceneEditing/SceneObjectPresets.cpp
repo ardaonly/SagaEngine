@@ -143,6 +143,7 @@ std::string ComponentDisplayName(std::string_view type)
         {"ReplicatedBody", "Networked body"},
         {"Tilemap", "Tiles"},
         {"SpriteAnimation", "Animation"},
+        {"Camera2D", "2D camera"},
     };
     for (const auto& [engineName, shownName] : names)
         if (engineName == type) return std::string(shownName);
@@ -163,6 +164,10 @@ std::string ComponentFieldDisplayName(std::string_view type, std::string_view ke
         {"playing", "Plays"},
         {"followMotion", "Follows movement"},
         {"faceMovement", "Faces movement"},
+        {"followEntityId", "Follows"},
+        {"deadZone", "Free area"},
+        {"pixelsPerUnit", "Pixels per meter"},
+        {"factor", "Moves with camera"},
         {"materialAssetId", "Material"},
         {"primary", "Main camera"},
         {"verticalFovDegrees", "Field of view"},

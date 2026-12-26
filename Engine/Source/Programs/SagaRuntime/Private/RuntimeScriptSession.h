@@ -68,6 +68,10 @@ struct RuntimeEntityDefinition
     std::optional<SagaRuntime::Play::RuntimeSprite> sprite;
     /// The sprite's flipbook, when it has one.
     std::optional<SagaRuntime::Play::RuntimeSpriteAnimation> spriteAnimation;
+    /// How a 2D camera follows and shows the scene.
+    std::optional<SagaRuntime::Play::RuntimeCamera2D> camera2D;
+    /// How much the object moves with the camera.
+    std::optional<std::array<double, 2>> parallax;
 };
 
 /// A copy made of a stored object: the object copied and the copy's

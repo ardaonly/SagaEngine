@@ -280,4 +280,53 @@ internal static partial class ContentCompiler
             ["type"] = "SpriteAnimation",
         };
     }
+
+    /// A 2D camera's following, easing, bounds and pixel-perfect view.
+    /// True when it is valid.
+    private static bool CheckCamera2D(JsonElement component, string entityId,
+        List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
+    {
+        RejectUnknown(component, entityId + "#Camera2D",
+            ["type", "followEntityId", "smoothing", "offset", "deadZone", "pixelsPerUnit", "bounds"], diagnostics);
+        static bool Pair(JsonElement value, string name, out double x, out double y)
+        {
+            x = y = 0;
+            if (!value.TryGetProperty(name, out var array) || array.ValueKind != JsonValueKind.Array ||
+                array.GetArrayLength() != 2 || array.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.Number))
+                return false;
+            x = array[0].GetDouble();
+            y = array[1].GetDouble();
+            return double.IsFinite(x) && double.IsFinite(y);
+        }
+        var valid = component.TryGetProperty("followEntityId", out var follow) && follow.ValueKind == JsonValueKind.String &&
+            component.TryGetProperty("smoothing", out var smoothing) && smoothing.ValueKind == JsonValueKind.Number &&
+            smoothing.GetDouble() is >= 0 and <= 10 &&
+            component.TryGetProperty("pixelsPerUnit", out var pixels) && pixels.ValueKind == JsonValueKind.Number &&
+            pixels.GetDouble() is >= 0 and <= 10000 &&
+            Pair(component, "offset", out _, out _) &&
+            Pair(component, "deadZone", out var deadX, out var deadY) && deadX >= 0 && deadY >= 0;
+        if (valid && component.TryGetProperty("bounds", out var bounds))
+        {
+            RejectUnknown(bounds, entityId + "#Camera2D.bounds", ["min", "max"], diagnostics);
+            valid = bounds.ValueKind == JsonValueKind.Object &&
+                Pair(bounds, "min", out var minX, out var minY) && Pair(bounds, "max", out var maxX, out var maxY) &&
+                minX < maxX && minY < maxY;
+        }
+        if (!valid)
+            diagnostics.Add(Error("Scene.Component.Camera2DInvalid", entityId,
+                "Camera2D requires followEntityId, smoothing 0..10, offset[2], deadZone[2] >= 0, pixelsPerUnit >= 0 " +
+                "and, when it has bounds, a min below its max."));
+        return valid;
+    }
+
+    /// How much an object moves with the camera: 1 as the world, 0 with the view.
+    private static bool CheckParallax(JsonElement component, string entityId,
+        List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
+    {
+        RejectUnknown(component, entityId + "#Parallax", ["type", "factor"], diagnostics);
+        var factor = NumberArray(component, "factor", entityId, diagnostics);
+        if (factor.Count == 2 && factor.All(value => value is >= 0 and <= 2)) return true;
+        diagnostics.Add(Error("Scene.Component.ParallaxInvalid", entityId, "Parallax requires factor[2], each 0..2."));
+        return false;
+    }
 }

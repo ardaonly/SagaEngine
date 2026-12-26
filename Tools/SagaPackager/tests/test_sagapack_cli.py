@@ -1726,6 +1726,18 @@ def test_sprites_draw_a_picture_and_2d_colliders_take_points() -> None:
         assert "Scene.Asset.Unresolved" in codes({"components": [transform, sprite, {
             **animation, "clips": [{**animation["clips"][0], "frames": ["saga.primitive.sprite-star"]}]}]})
 
+        # A 2D camera follows, eases, keeps to bounds; far things move less with it.
+        follow = {"type": "Camera2D", "followEntityId": "thing", "smoothing": 0.2, "offset": [0, 1],
+                  "deadZone": [2, 1], "pixelsPerUnit": 16, "bounds": {"min": [0, 0], "max": [50, 20]}}
+        assert "Scene.Component.Camera2DInvalid" not in codes({"components": [transform, follow]})
+        assert "Scene.Component.Camera2DInvalid" in codes({"components": [transform, {**follow, "smoothing": -1}]})
+        assert "Scene.Component.Camera2DInvalid" in codes(
+            {"components": [transform, {**follow, "bounds": {"min": [5, 0], "max": [1, 20]}}]})
+        assert "Scene.Component.ParallaxInvalid" not in codes(
+            {"components": [transform, {"type": "Parallax", "factor": [0.2, 0.5]}]})
+        assert "Scene.Component.ParallaxInvalid" in codes(
+            {"components": [transform, {"type": "Parallax", "factor": [3, 0.5]}]})
+
         collider = {"type": "Collider", "shape": "Polygon", "size": [1, 1, 1], "center": [0, 0, 0],
                     "friction": 0.5, "restitution": 0, "isTrigger": False, "layer": 0,
                     "points": [[-0.5, -0.5], [0.5, -0.5], [0, 0.5]]}

@@ -9,6 +9,7 @@
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeAudioSessionTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimePlayWarningsTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeSpriteAnimatorTests.cpp
+        ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeCamera2DTests.cpp
     )
     target_link_libraries(SagaRuntimeVisibleSliceTests PRIVATE
         SagaEngine

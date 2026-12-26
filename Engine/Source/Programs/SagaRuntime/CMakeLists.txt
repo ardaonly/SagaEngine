@@ -22,6 +22,8 @@ saga_add_program(SagaRuntime
         Private/RuntimeNetSession.cpp
         Private/RuntimeNetSession.h
         Private/RuntimeArtifactSession.cpp
+        Private/RuntimeCamera2D.cpp
+        Private/RuntimeCamera2D.h
         Private/RuntimeArtifactSession.h
         Private/RuntimeAudioSession.cpp
         Private/RuntimeAudioSession.h

@@ -354,6 +354,37 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                         [](const Json& other) { return other.is_object() && other.value("type", std::string{}) == "MeshRenderer"; }))
                     return {{"Scene.SpriteInvalid", ObjectLabel(entity) + "An object shows a Sprite or a Shape, not both."}};
             }
+            // A 2D camera that follows, eases, keeps to bounds and to whole pixels.
+            else if (type == "Camera2D" && schemaVersion >= 2)
+            {
+                const auto smoothing = NumberAt(component, "smoothing");
+                const auto pixels = NumberAt(component, "pixelsPerUnit");
+                bool valid = ContainsOnly(component, {"type", "followEntityId", "smoothing", "offset", "deadZone",
+                                                      "pixelsPerUnit", "bounds"}) &&
+                    component.contains("followEntityId") && component["followEntityId"].is_string() &&
+                    smoothing >= 0 && smoothing <= 10 && pixels >= 0 && pixels <= 10000 &&
+                    FiniteArrayAt(component, "offset", 2) && FiniteArrayAt(component, "deadZone", 2) &&
+                    component["deadZone"][0].get<double>() >= 0 && component["deadZone"][1].get<double>() >= 0;
+                if (valid && component.contains("bounds"))
+                {
+                    const auto& bounds = component["bounds"];
+                    valid = bounds.is_object() && ContainsOnly(bounds, {"min", "max"}) &&
+                        FiniteArrayAt(bounds, "min", 2) && FiniteArrayAt(bounds, "max", 2) &&
+                        bounds["min"][0].get<double>() < bounds["max"][0].get<double>() &&
+                        bounds["min"][1].get<double>() < bounds["max"][1].get<double>();
+                }
+                if (!valid)
+                    return {{"Scene.Camera2DInvalid", ObjectLabel(entity) +
+                        "2D camera needs who it follows, smoothing from 0 to 10, an offset, a dead zone of at least 0, "
+                        "pixels per meter of at least 0 and, with bounds, a lowest corner below the highest."}};
+            }
+            else if (type == "Parallax" && schemaVersion >= 2)
+            {
+                if (!ContainsOnly(component, {"type", "factor"}) || !FiniteArrayAt(component, "factor", 2) ||
+                    !std::all_of(component["factor"].begin(), component["factor"].end(), [](const Json& value)
+                        { return value.get<double>() >= 0 && value.get<double>() <= 2; }))
+                    return {{"Scene.ParallaxInvalid", ObjectLabel(entity) + "Parallax needs how much it moves across and up, each from 0 to 2."}};
+            }
             // A flipbook of the sprite's pictures.
             else if (type == "SpriteAnimation" && schemaVersion >= 2)
             {
@@ -920,7 +951,7 @@ void RaiseSchemaForTiles(Json& next, const Json& components)
 {
     if (next.value("schemaVersion", 1) != 1) return;
     static constexpr std::string_view kSchemaTwoTypes[] = {"Tilemap", "Collider", "RigidBody", "TriggerVolume",
-        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding", "Sprite", "SpriteAnimation"};
+        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding", "Sprite", "SpriteAnimation", "Camera2D", "Parallax"};
     for (const auto& component : components)
     {
         if (!component.is_object()) continue;

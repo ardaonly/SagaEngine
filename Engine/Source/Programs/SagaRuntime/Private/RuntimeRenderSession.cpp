@@ -5,6 +5,7 @@
 #include "RuntimeEvidenceSession.h"
 #include "RuntimeLaunchSession.h"
 #include "RuntimePlayWarnings.h"
+#include "RuntimeCamera2D.h"
 #include "RuntimeScriptSession.h"
 #include "RuntimeSpriteAnimator.h"
 #include "RuntimeUiSession.h"
@@ -72,6 +73,8 @@ struct RuntimeRenderSession::Impl
     std::optional<std::chrono::steady_clock::time_point> lastFrame;
     /// Each entity's place in its sprite flipbook, by entity index.
     std::vector<SagaRuntime::Play::RuntimeSpriteAnimatorState> spriteAnimations;
+    /// Where each 2D camera looks from, by entity index.
+    std::vector<SagaRuntime::Play::RuntimeCamera2DState> cameras2D;
     /// The entity whose camera drew the previous frame: a switch to another
     /// one is a cut, so nothing of the old view lingers in the new one.
     std::optional<std::size_t> lastCamera;
@@ -129,6 +132,7 @@ struct RuntimeRenderSession::Impl
     bool UploadResources()
     {
         spriteAnimations.assign(world->Definitions().size(), {});
+        cameras2D.assign(world->Definitions().size(), {});
         std::vector<const SagaRuntime::Play::RuntimeMeshRenderer*> pictures;
         for (const auto& entity : world->Definitions())
         {
@@ -493,6 +497,10 @@ bool RuntimeRenderSession::RenderFrame(
     const auto& entities = world.Definitions();
     // Copies made while playing get their own place in their flipbook.
     if (impl_->spriteAnimations.size() < entities.size()) impl_->spriteAnimations.resize(entities.size());
+    if (impl_->cameras2D.size() < entities.size()) impl_->cameras2D.resize(entities.size());
+    // Draws that move less than the world with the camera, as far away
+    // things do, by their place in the view's draws.
+    std::vector<std::pair<std::size_t, std::array<double, 2>>> parallaxDraws;
     const RuntimeEntityDefinition* cameraEntity = nullptr;
     std::size_t cameraIndex = 0;
     std::size_t lightIndex = 0;
@@ -546,6 +554,7 @@ bool RuntimeRenderSession::RenderFrame(
             item.sortLayer = sprite->layer;
             item.sortOrder = sprite->order;
         }
+        if (entity.parallax) parallaxDraws.emplace_back(view.drawItems.size(), *entity.parallax);
         view.drawItems.push_back(item);
     }
     // A scene with no camera is still shown, from above and behind the middle
@@ -572,15 +581,43 @@ bool RuntimeRenderSession::RenderFrame(
     const auto& transform = standIn ? standInView : transforms[cameraIndex];
     SagaEngine::Render::Scene::Camera camera;
     camera.position = transform.position;
+    const float aspect = Height() ? static_cast<float>(Width()) / Height() : 1.0f;
+    // A 2D camera follows what it is told to, eases, stays in its bounds and
+    // keeps pixel art sharp; its height may change for that.
+    double halfHeight2D = cameraEntity->orthographicSize;
+    if (!standIn && cameraEntity->camera2D && cameraEntity->orthographicSize > 0.0)
+    {
+        const auto& settings = *cameraEntity->camera2D;
+        std::optional<std::array<double, 2>> target;
+        if (!settings.followEntityId.empty())
+            for (std::size_t index = 0; index < entities.size(); ++index)
+                if (entities[index].entityId == settings.followEntityId && !world.IsDestroyed(index))
+                {
+                    target = std::array<double, 2>{transforms[index].position.x, transforms[index].position.y};
+                    break;
+                }
+        const auto looked = SagaRuntime::Play::AdvanceCamera2D(settings, impl_->cameras2D[cameraIndex], target,
+            transform.position.x, transform.position.y, cameraEntity->orthographicSize, aspect,
+            static_cast<int>(Height()), view.frameSeconds);
+        camera.position.x = static_cast<float>(looked.x);
+        camera.position.y = static_cast<float>(looked.y);
+        halfHeight2D = looked.halfHeight;
+    }
+    for (const auto& [draw, factor] : parallaxDraws)
+    {
+        auto& item = view.drawItems[draw];
+        item.model = SagaEngine::Math::Mat4::FromTranslation(
+            {camera.position.x * static_cast<float>(1.0 - factor[0]),
+             camera.position.y * static_cast<float>(1.0 - factor[1]), 0.0f}) * item.model;
+    }
     const auto forward = transform.rotation.Rotate({0.0f, 0.0f, -1.0f});
     const auto up = transform.rotation.Rotate({0.0f, 1.0f, 0.0f});
     camera.view = SagaEngine::Math::Mat4::LookAtRH(camera.position, camera.position + forward, up);
     constexpr float pi = 3.14159265358979323846f;
-    const float aspect = Height() ? static_cast<float>(Width()) / Height() : 1.0f;
     if (cameraEntity->orthographicSize > 0.0)
     {
         // A 2D camera shows a fixed height; the width follows the window.
-        const auto halfHeight = static_cast<float>(cameraEntity->orthographicSize);
+        const auto halfHeight = static_cast<float>(halfHeight2D);
         camera.projection = SagaEngine::Math::Mat4::OrthoRH_ZO(
             -halfHeight * aspect, halfHeight * aspect, -halfHeight, halfHeight,
             static_cast<float>(cameraEntity->nearClip), static_cast<float>(cameraEntity->farClip));
@@ -603,7 +640,7 @@ bool RuntimeRenderSession::RenderFrame(
         aim.nearClip = static_cast<float>(cameraEntity->nearClip);
         aim.farClip = static_cast<float>(cameraEntity->farClip);
         if (cameraEntity->orthographicSize > 0.0)
-            aim.orthoHalfHeight = static_cast<float>(cameraEntity->orthographicSize);
+            aim.orthoHalfHeight = static_cast<float>(halfHeight2D);
         else
             aim.tanHalfFov = std::tan(static_cast<float>(cameraEntity->verticalFovDegrees) * pi / 360.0f);
         impl_->clickCamera = aim;

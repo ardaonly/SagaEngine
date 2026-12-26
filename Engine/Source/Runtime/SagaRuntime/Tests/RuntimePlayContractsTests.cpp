@@ -1098,6 +1098,29 @@ TEST(RuntimeSceneArtifactLoaderTests, ReadsSpritesAndTwoDimensionalColliderShape
     auto noFrames = animated;
     noFrames["entities"][0]["components"][5]["clips"][1]["frames"] = Json::array();
     EXPECT_TRUE(HasDiagnostic(load(noFrames), "Runtime.Scene.SpriteAnimationInvalid"));
+
+    // A 2D camera's following and a far layer's parallax.
+    auto camera = payload;
+    camera["entities"][0]["components"].push_back({{"type", "Camera2D"}, {"followEntityId", "hero"},
+        {"smoothing", 0.25}, {"offset", {0, 1}}, {"deadZone", {2, 1}}, {"pixelsPerUnit", 16},
+        {"bounds", {{"min", {0, 0}}, {"max", {40, 12}}}}});
+    camera["entities"][0]["components"].push_back({{"type", "Parallax"}, {"factor", {0.3, 1}}});
+    const auto followed = load(camera);
+    ASSERT_TRUE(followed.Succeeded()) << followed.diagnostics.front().code;
+    const auto& lens = followed.value->entities.front().camera2D;
+    ASSERT_TRUE(lens);
+    EXPECT_EQ(lens->followEntityId, "hero");
+    EXPECT_DOUBLE_EQ(lens->pixelsPerUnit, 16.0);
+    EXPECT_TRUE(lens->bounded);
+    EXPECT_DOUBLE_EQ(lens->boundsMax[0], 40.0);
+    ASSERT_TRUE(followed.value->entities.front().parallax);
+    EXPECT_DOUBLE_EQ((*followed.value->entities.front().parallax)[0], 0.3);
+    auto badBounds = camera;
+    badBounds["entities"][0]["components"][5]["bounds"]["min"] = {50, 0};
+    EXPECT_TRUE(HasDiagnostic(load(badBounds), "Runtime.Scene.Camera2DInvalid"));
+    auto badFactor = camera;
+    badFactor["entities"][0]["components"][6]["factor"] = {-1, 1};
+    EXPECT_TRUE(HasDiagnostic(load(badFactor), "Runtime.Scene.ParallaxInvalid"));
     std::error_code ignored;
     std::filesystem::remove_all(root, ignored);
 }

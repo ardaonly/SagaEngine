@@ -293,6 +293,30 @@ struct RuntimeSpriteAnimation
     bool operator==(const RuntimeSpriteAnimation&) const = default;
 };
 
+/// How a 2D camera moves and shows its picture.
+struct RuntimeCamera2D
+{
+    /// The object it follows; empty to stay where it was put.
+    std::string followEntityId;
+    /// Seconds it takes to catch up most of the way; 0 follows at once.
+    double smoothing = 0.0;
+    /// Where it looks from the followed object, in meters.
+    std::array<double, 2> offset{0.0, 0.0};
+    /// A box around the middle of the view the object moves in freely
+    /// before the camera follows, in meters across and up.
+    std::array<double, 2> deadZone{0.0, 0.0};
+    /// Pixel art's pixels in one meter: the picture is enlarged by a whole
+    /// number and the camera moves by whole pixels, so every pixel stays
+    /// square and sharp. 0 shows the camera's size as it is.
+    double pixelsPerUnit = 0.0;
+    /// When it has bounds, the view never shows past them.
+    bool bounded = false;
+    std::array<double, 2> boundsMin{0.0, 0.0};
+    std::array<double, 2> boundsMax{0.0, 0.0};
+
+    bool operator==(const RuntimeCamera2D&) const = default;
+};
+
 struct RuntimeScriptBehavior
 {
     std::string attachmentId;
@@ -411,6 +435,10 @@ struct RuntimeSceneEntity
     std::optional<RuntimeMeshRenderer> meshRenderer;
     std::optional<RuntimeSprite> sprite;
     std::optional<RuntimeSpriteAnimation> spriteAnimation;
+    std::optional<RuntimeCamera2D> camera2D;
+    /// How much the object moves with the camera, across and up: 1 is as
+    /// the world does, 0 stays with the view, as a far sky does.
+    std::optional<std::array<double, 2>> parallax;
     /// Every behavior attached to the entity, in scene order. One entity holds
     /// each behavior module at most once.
     std::vector<RuntimeScriptBehavior> scriptBehaviors;

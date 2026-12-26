@@ -824,6 +824,47 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                         entity.entityId));
                 else entity.spriteAnimation = std::move(animation);
             }
+            else if (type == "Camera2D" && sceneSchema >= 2)
+            {
+                RuntimeCamera2D camera;
+                const auto smoothing = FiniteNumberOr(component, "smoothing", -1.0);
+                const auto pixels = FiniteNumberOr(component, "pixelsPerUnit", -1.0);
+                bool valid = ExactFields(component, {"bounds", "deadZone", "followEntityId", "offset",
+                                                     "pixelsPerUnit", "smoothing", "type"}) &&
+                    component.contains("followEntityId") && component["followEntityId"].is_string() &&
+                    smoothing >= 0.0 && smoothing <= 10.0 && pixels >= 0.0 && pixels <= 10000.0 &&
+                    NumberArray(component, "offset", camera.offset) &&
+                    NumberArray(component, "deadZone", camera.deadZone) &&
+                    camera.deadZone[0] >= 0.0 && camera.deadZone[1] >= 0.0;
+                if (valid && component.contains("bounds"))
+                {
+                    const auto& bounds = component["bounds"];
+                    valid = ExactFields(bounds, {"max", "min"}) && NumberArray(bounds, "min", camera.boundsMin) &&
+                        NumberArray(bounds, "max", camera.boundsMax) &&
+                        camera.boundsMin[0] < camera.boundsMax[0] && camera.boundsMin[1] < camera.boundsMax[1];
+                    camera.bounded = valid;
+                }
+                if (!valid)
+                    result.diagnostics.push_back(Error("Runtime.Scene.Camera2DInvalid",
+                        "Camera2D needs who it follows, smoothing from 0 to 10, offset[2], a dead zone of at least 0, "
+                        "pixels per meter of at least 0 and, when bounded, min below max.", entity.entityId));
+                else
+                {
+                    camera.followEntityId = component["followEntityId"].get<std::string>();
+                    camera.smoothing = smoothing;
+                    camera.pixelsPerUnit = pixels;
+                    entity.camera2D = std::move(camera);
+                }
+            }
+            else if (type == "Parallax" && sceneSchema >= 2)
+            {
+                std::array<double, 2> factor{1.0, 1.0};
+                if (!ExactFields(component, {"factor", "type"}) || !NumberArray(component, "factor", factor) ||
+                    factor[0] < 0.0 || factor[0] > 2.0 || factor[1] < 0.0 || factor[1] > 2.0)
+                    result.diagnostics.push_back(Error("Runtime.Scene.ParallaxInvalid",
+                        "Parallax needs factor[2], each from 0 to 2.", entity.entityId));
+                else entity.parallax = factor;
+            }
             else if (type == "BehaviorAttachment")
             {
                 if (!ExactFields(component, {"attachmentId", "behaviorModuleId", "enabled",

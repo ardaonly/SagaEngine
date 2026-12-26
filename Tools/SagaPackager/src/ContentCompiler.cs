@@ -760,6 +760,14 @@ internal static partial class ContentCompiler
                             components.Add(compiledSprite.Sprite);
                         }
                         break;
+                    case "Camera2D" when sceneSchema >= 2:
+                        if (CheckCamera2D(component, entityId, diagnostics))
+                            components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
+                        break;
+                    case "Parallax" when sceneSchema >= 2:
+                        if (CheckParallax(component, entityId, diagnostics))
+                            components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
+                        break;
                     case "SpriteAnimation" when sceneSchema >= 2:
                         if (!componentArray.EnumerateArray().Any(other =>
                                 other.ValueKind == JsonValueKind.Object &&
