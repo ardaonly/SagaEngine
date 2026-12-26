@@ -604,90 +604,128 @@ std::string EditorDocumentWorkspace::UnregisterStaticModel(const std::string& id
     return {};
 }
 
+bool EditorDocumentWorkspace::IsStaticModelId(std::string_view id)
+{
+    return !id.empty() && id.front() != '.' && id.back() != '.' && !id.starts_with("saga.primitive.") &&
+           id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") ==
+               std::string_view::npos;
+}
+
 std::string EditorDocumentWorkspace::RegisterStaticModel(const std::string& id, const std::string& bytes)
 {
+    return RegisterStaticModels({{id, bytes}});
+}
+
+std::string EditorDocumentWorkspace::RegisterStaticModels(const std::map<std::string, std::string_view>& sources)
+{
     namespace fs = std::filesystem;
+    if (sources.empty()) return {};
     if (!IsOpen() || !projectSource_) return "Open a project first.";
     if (projectSource_->Snapshot().dirty) return "Save the project before adding a model.";
-    if (id.empty() || id.front() == '.' || id.back() == '.' || id.starts_with("saga.primitive.") ||
-        id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") !=
-            std::string::npos || bytes.empty())
-        return "Invalid model source.";
+    if (projectSource_->CheckExternalChange() != DocumentExternalChangeState::Unchanged)
+        return "Reload the project before adding a model.";
 
     Json manifest = Json::parse(projectSource_->Text(), nullptr, false);
     if (!manifest.is_object() || (manifest.contains("assets") && !manifest["assets"].is_array()))
         return "The project file could not be read.";
-    const auto relative = fs::path("Content") / "Models" / id / "model.asset.json";
-    const Json reference = {{"id", id}, {"kind", "static-model"}, {"path", relative.generic_string()}};
-    bool registered = false;
-    for (const auto& [key, value] : manifest.items())
-    {
-        if (!value.is_array()) continue;
-        for (const auto& item : value)
-        {
-            if (!item.is_object()) continue;
-            if (item.contains("id") && item["id"] == id)
-            {
-                if (key != "assets" || registered || item != reference)
-                    return "The project already uses the id " + id + ".";
-                registered = true;
-            }
-            else if (item.contains("path") && item["path"] == relative.generic_string())
-                return "Another source uses " + relative.generic_string() + ".";
-        }
-    }
-
     std::error_code error;
     const auto root = fs::canonical(Project()->rootPath, error);
     if (error) return "The project folder could not be opened.";
-    const auto path = root / relative;
-    auto folder = root;
-    for (const auto& component : relative.parent_path())
+
+    // Verify the complete set before creating files. Only a matching registration
+    // AND matching bytes allow reuse. A scene or script can also own an id.
+    struct Pending
     {
-        folder /= component;
-        const bool create = !registered && folder == path.parent_path();
+        std::string id;
+        fs::path relative;
+        std::string_view bytes;
+    };
+    std::vector<Pending> pending;
+    for (const auto& [id, bytes] : sources)
+    {
+        if (!IsStaticModelId(id) || bytes.empty()) return "Invalid model source.";
+
+        const auto relative = fs::path("Content") / "Models" / id / "model.asset.json";
+        const Json reference = {{"id", id}, {"kind", "static-model"}, {"path", relative.generic_string()}};
+        bool registered = false;
+        for (const auto& [key, value] : manifest.items())
+        {
+            if (!value.is_array()) continue;
+            for (const auto& item : value)
+            {
+                if (!item.is_object()) continue;
+                if (item.contains("id") && item["id"] == id)
+                {
+                    if (key != "assets" || registered || item != reference)
+                        return "The project already uses the id " + id + ".";
+                    registered = true;
+                }
+                else if (item.contains("path") && item["path"] == relative.generic_string())
+                    return "Another source uses " + relative.generic_string() + ".";
+            }
+        }
         if (!registered)
         {
-            const bool made = fs::create_directory(folder, error);
-            if (error || (create && !made))
-                return "Cannot create " + relative.generic_string() + " without replacing files.";
+            pending.push_back({id, relative, bytes});
+            manifest["assets"].push_back(reference);
+            continue;
         }
-        if (fs::is_symlink(folder, error) || error || fs::canonical(folder, error) != folder || error)
-            return "The model folder must be inside the project and cannot be a link.";
+        auto path = root;
+        for (const auto& component : relative)
+        {
+            path /= component;
+            if (fs::is_symlink(path, error) || error || fs::canonical(path, error) != path || error)
+                return "Cannot use " + id + ". Check its model file and folder.";
+        }
+        if (!fs::is_regular_file(path, error) || error || fs::file_size(path, error) != bytes.size() || error ||
+            ReadDocumentBytes(path, error) != bytes || error)
+            return "The model source for " + id + " is missing or has changed. No files were replaced.";
     }
-    if (registered)
-    {
-        if (!fs::is_symlink(path, error) && !error && fs::is_regular_file(path, error) && !error &&
-            fs::file_size(path, error) == bytes.size() && !error &&
-            ReadDocumentBytes(path, error) == bytes && !error)
-            return {};
-        return "The model source is missing or has changed. No files were replaced.";
-    }
+    if (pending.empty()) return {};
 
-    // This call alone created the leaf folder. Roll back only our own file.
-    const auto rollback = [&]
+    // Publish the manifest once. Never remove a pre-existing file or directory.
+    std::vector<fs::path> created;
+    const auto rollback = [&](std::string problem)
     {
-        fs::remove(path, error);
-        fs::remove(path.parent_path(), error);
+        for (auto it = created.rbegin(); it != created.rend(); ++it)
+        {
+            std::error_code cleanup;
+            fs::remove(*it, cleanup);
+            if (cleanup) problem += " Couldn't remove " + it->generic_string() + ".";
+        }
+        return problem;
     };
-    std::ofstream output(path, std::ios::binary);
-    output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    output.close();
-    if (!output)
+    for (const auto& model : pending)
     {
-        rollback();
-        return "Couldn't write " + relative.generic_string() + ".";
+        const auto path = root / model.relative;
+        auto folder = root;
+        for (const auto& component : model.relative.parent_path())
+        {
+            folder /= component;
+            const bool made = fs::create_directory(folder, error);
+            if (error || (!made && folder == path.parent_path()))
+                return rollback("Cannot create " + model.relative.generic_string() + " without replacing files.");
+            if (made) created.push_back(folder);
+            if (fs::is_symlink(folder, error) || error || fs::canonical(folder, error) != folder || error)
+                return rollback("The model folder must be inside the project and cannot be a link.");
+        }
+        std::ofstream output(path, std::ios::binary);
+        if (output) created.push_back(path);
+        output.write(model.bytes.data(), static_cast<std::streamsize>(model.bytes.size()));
+        output.close();
+        if (!output) return rollback("Couldn't write " + model.relative.generic_string() + ".");
     }
-    manifest["assets"].push_back(reference);
     if (!projectSource_->ReplaceText(manifest.dump(2) + "\n") ||
         projectSource_->Save() != DocumentSaveStatus::Saved)
     {
         if (projectSource_->Snapshot().dirty) (void)projectSource_->Reload();
-        rollback();
-        return "Couldn't add the model to the project file.";
+        return rollback("Couldn't add the models to the project file.");
     }
-    manager_->RecordAssetSource(id, relative);
-    listing_.push_back({id, "static-model", relative, ProjectSourceClassification::SourceTruth});
+    for (const auto& model : pending)
+    {
+        manager_->RecordAssetSource(model.id, model.relative);
+        listing_.push_back({model.id, "static-model", model.relative, ProjectSourceClassification::SourceTruth});
+    }
     std::sort(listing_.begin(), listing_.end(), [](const auto& left, const auto& right)
     {
         return left.relativePath.generic_string() < right.relativePath.generic_string();

@@ -111,7 +111,57 @@ bool WriteText(const fs::path& path, const std::string& text)
 {
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     file << text;
+    file.close();
     return static_cast<bool>(file);
+}
+
+// The packager checks geometry. Here the part, its source and the target
+// registration must agree on which model the bytes belong to.
+bool MatchesModel(const std::string& id, const std::string& bytes)
+{
+    const auto model = Json::parse(bytes, nullptr, false);
+    return model.is_object() && model.contains("assetId") && model["assetId"] == id &&
+           model.contains("kind") && model["kind"] == "static-model" &&
+           model.contains("geometry") && model["geometry"].is_object() &&
+           model.contains("schemaVersion") && (model["schemaVersion"] == 1 ||
+               (model["schemaVersion"] == 2 && model["geometry"].contains("profile") &&
+                model["geometry"]["profile"].is_object()));
+}
+
+std::string CheckPartModels(const Json& item, const auto& checkSource)
+{
+    std::set<std::string> ids;
+    if (item.contains("models"))
+    {
+        if (!item["models"].is_array()) return "Expected a list of models.";
+        for (const auto& value : item["models"])
+        {
+            if (!value.is_string()) return "Expected a model id.";
+            const auto& id = value.get_ref<const std::string&>();
+            if (!EditorDocumentWorkspace::IsStaticModelId(id) || !ids.insert(id).second) return "Invalid or duplicate model id.";
+            if (!checkSource(id)) return "Missing or mismatched model source for " + id + ".";
+        }
+    }
+    // A drawing belongs to the project, so an omitted declaration must not
+    // silently bind to a different drawing already in the destination.
+    for (const auto& object : item.at("objects"))
+    {
+        if (!object.is_object() || !object.contains("components") || !object["components"].is_array())
+            return "An object has no components.";
+        for (const auto& component : object["components"])
+        {
+            if (!component.contains("type") || component["type"] != "MeshRenderer") continue;
+            for (const auto* field : {"meshAssetId", "materialAssetId"})
+            {
+                if (!component.contains(field) || !component[field].is_string()) continue;
+                const auto& ref = component[field].get_ref<const std::string&>();
+                if (!ref.starts_with("drawing.")) continue;
+                const auto id = ref.substr(0, ref.rfind('.'));
+                if (!ids.contains(id)) return "The part needs a source for " + id + ".";
+            }
+        }
+    }
+    return {};
 }
 
 std::optional<KitItem> ReadSavedItem(const fs::path& folder, std::string& problem)
@@ -160,14 +210,18 @@ std::optional<KitItem> ReadSavedItem(const fs::path& folder, std::string& proble
             }
             item.scripts.push_back({fileName, *source});
         }
-    if (json.contains("models") && json["models"].is_array())
-        for (const auto& id : json["models"])
-        {
-            if (!id.is_string()) continue;
-            const auto name = fs::path(id.get<std::string>()).filename().string();
-            if (const auto model = ReadText(folder / kModelFolder / (name + ".asset.json")))
-                item.models.push_back({name, *model});
-        }
+    const auto failure = CheckPartModels(json, [&](const std::string& id)
+    {
+        auto model = ReadText(folder / kModelFolder / (id + ".asset.json"));
+        if (!model || !MatchesModel(id, *model)) return false;
+        item.models.push_back({id, std::move(*model)});
+        return true;
+    });
+    if (!failure.empty())
+    {
+        problem = folder.filename().string() + ": " + failure;
+        return std::nullopt;
+    }
     if (json.contains("controls") && json["controls"].is_array())
         for (const auto& action : json["controls"])
             if (action.is_object() && action.contains("actionId")) item.controlActions.push_back(action.dump());
@@ -399,11 +453,11 @@ std::vector<std::string> AddCarriedControls(EditorDocumentWorkspace& workspace, 
 /// success, otherwise why one could not be kept.
 std::string BringModels(EditorDocumentWorkspace& workspace, const KitItem& item)
 {
+    std::map<std::string, std::string_view> sources;
     for (const auto& model : item.models)
-        if (auto problem = workspace.RegisterStaticModel(model.id, model.assetJson);
-            !problem.empty() && problem.find("already uses") == std::string::npos)
-            return "Couldn't keep its " + model.id + " model in this project: " + problem;
-    return {};
+        if (!sources.emplace(model.id, model.assetJson).second)
+            return "The part repeats the model " + model.id + ".";
+    return workspace.RegisterStaticModels(sources);
 }
 
 std::string ControlsNote(EditorDocumentWorkspace& workspace, const KitItem& item, bool sayWhenMissing = true)
@@ -784,7 +838,7 @@ std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::
 
     Json objects = Json::array();
     std::map<std::string, const CSharpSourceDocument*> scripts;
-    std::set<std::string> meshes;
+    std::set<std::string> modelIds;
     for (std::size_t index = 0; index < order.size(); ++index)
     {
         const auto& entity = *order[index];
@@ -809,7 +863,9 @@ std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::
             else if (component.type == "MeshRenderer")
             {
                 const auto mesh = value.value("meshAssetId", std::string{});
-                if (mesh.size() > 5 && mesh.ends_with(".mesh")) meshes.insert(mesh.substr(0, mesh.size() - 5));
+                if (mesh.size() > 5 && mesh.ends_with(".mesh")) modelIds.insert(mesh.substr(0, mesh.size() - 5));
+                const auto material = value.value("materialAssetId", std::string{});
+                if (material.ends_with(".material")) modelIds.insert(material.substr(0, material.size() - 9));
             }
             components.push_back(std::move(value));
         }
@@ -828,11 +884,18 @@ std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::
             {
                 if (!asset.is_object() || asset.value("kind", std::string{}) != "static-model") continue;
                 const auto id = asset.value("id", std::string{});
-                if (!meshes.contains(id)) continue;
+                if (!modelIds.contains(id)) continue;
                 const auto file = fs::path(workspace.Project()->rootPath) / asset.value("path", std::string{});
-                if (auto text = ReadText(file)) models.emplace(id, std::move(*text));
+                auto text = ReadText(file);
+                if (!EditorDocumentWorkspace::IsStaticModelId(id) || !text || !MatchesModel(id, *text))
+                    return "Missing or mismatched model source for " + id + ".";
+                if (!models.emplace(id, std::move(*text)).second)
+                    return "The project repeats the model " + id + ".";
             }
     }
+    for (const auto& id : modelIds)
+        if (id.starts_with("drawing.") && !models.contains(id))
+            return "The part needs a source for " + id + ".";
     // The controls its C# reads, as the project defines them.
     std::set<std::string> read;
     for (const auto& [fileName, source] : scripts)
@@ -1028,7 +1091,15 @@ std::string ExportSavedPart(const KitItem& part, const fs::path& file)
     Json bundle = {{"format", kPartFileFormat}, {"schemaVersion", 1}, {"item", item},
                    {"scripts", Json::object()}, {"models", Json::object()}};
     for (const auto& script : part.scripts) bundle["scripts"][script.fileName] = script.source;
-    for (const auto& model : part.models) bundle["models"][model.id] = model.assetJson;
+    if (!item.contains("objects") || !item["objects"].is_array()) return "The part has no objects.";
+    const auto failure = CheckPartModels(item, [&](const std::string& id)
+    {
+        auto model = ReadText(part.folder / kModelFolder / (id + ".asset.json"));
+        if (!model || !MatchesModel(id, *model)) return false;
+        bundle["models"][id] = std::move(*model);
+        return true;
+    });
+    if (!failure.empty()) return failure;
     if (const auto picture = ReadText(part.folder / kKitItemPictureFile)) bundle["picture"] = Base64Encode(*picture);
     if (!WriteText(file, bundle.dump() + "\n")) return "Couldn't write " + file.string() + ".";
     return {};
@@ -1046,6 +1117,17 @@ std::string ImportPartFile(const fs::path& file, const fs::path& backpack, const
     auto item = bundle["item"];
     if (!item.contains("objects") || !item["objects"].is_array() || item["objects"].empty())
         return file.filename().string() + " has no objects.";
+    // Validate the complete inventory before creating even the destination folder.
+    const auto models = bundle.find("models");
+    if (models != bundle.end() && !models->is_object()) return "Expected a set of model sources.";
+    const auto failure = CheckPartModels(item, [&](const std::string& id)
+    {
+        return models != bundle.end() && models->contains(id) && models->at(id).is_string() &&
+               MatchesModel(id, models->at(id).get_ref<const std::string&>());
+    });
+    if (!failure.empty()) return failure;
+    if (models != bundle.end() && models->size() != (item.contains("models") ? item["models"].size() : 0))
+        return "The file contains a model the part does not list.";
     const auto base = item.value("name", file.stem().string());
     const auto group = CleanFolder(folder);
     const auto parent = group.empty() ? backpack : backpack / group;
@@ -1073,18 +1155,14 @@ std::string ImportPartFile(const fs::path& file, const fs::path& backpack, const
             if (!WriteText(target / kScriptFolder / clean, source.get<std::string>())) return "Couldn't write " + clean + ".";
             item["scripts"].push_back(clean);
         }
-    item.erase("models");
-    if (bundle.contains("models") && bundle["models"].is_object())
-        for (const auto& [id, model] : bundle["models"].items())
-        {
-            const auto clean = fs::path(id).filename().string();
-            if (clean.empty() || clean != id || clean.front() == '.' || !model.is_string()) continue;
-            fs::create_directories(target / kModelFolder, error);
-            if (!WriteText(target / kModelFolder / (clean + ".asset.json"), model.get<std::string>()))
-                return "Couldn't write the " + clean + " model.";
-            if (!item.contains("models")) item["models"] = Json::array();
-            item["models"].push_back(clean);
-        }
+    if (models != bundle.end() && !models->empty())
+    {
+        fs::create_directories(target / kModelFolder, error);
+        if (error) return "Couldn't create the model folder.";
+        for (const auto& [id, model] : models->items())
+            if (!WriteText(target / kModelFolder / (id + ".asset.json"), model.get_ref<const std::string&>()))
+                return "Couldn't write the " + id + " model.";
+    }
     if (bundle.contains("picture") && bundle["picture"].is_string())
         if (const auto picture = Base64Decode(bundle["picture"].get<std::string>()))
             (void)WriteText(target / kKitItemPictureFile, *picture);

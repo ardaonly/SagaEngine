@@ -240,6 +240,191 @@ TEST(EditorDocumentWorkspaceTests, ModelRegistrationProtectsProjectSourcesAndRej
     fs::remove_all(root);
 }
 
+namespace
+{
+std::string WithModelId(std::string source, const std::string& id)
+{
+    source.replace(source.find("drawing.star"), std::string("drawing.star").size(), id);
+    return source;
+}
+
+TEST_F(ProjectDrawingTest, MyKitDoesNotTreatASceneIdAsAnInstalledModel)
+{
+    const auto manifest = Read(root / "Project.sagaproj");
+    const auto count = workspace.ActiveScene()->Entities().size();
+    SagaEditor::KitItem part;
+    part.models.push_back({"main", WithModelId(source, "main")});
+    part.objects.push_back({"Sign",
+        R"([{"type":"Transform","position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},)"
+        R"({"type":"MeshRenderer","meshAssetId":"main.mesh","materialAssetId":"main.material"}])", {}});
+    SagaEditor::UndoRedoStack journal;
+    const auto placed = SagaEditor::PlaceKitItem(workspace, journal, part, std::nullopt);
+    EXPECT_FALSE(placed.entityId);
+    EXPECT_NE(placed.failure.find("main"), std::string::npos);
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(workspace.ActiveScene()->Entities().size(), count);
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+    EXPECT_FALSE(fs::exists(root / "Content/Models/main"));
+}
+
+TEST_F(ProjectDrawingTest, MyKitChecksTheWholeSetBeforeRegisteringAnyModel)
+{
+    const auto manifest = Read(root / "Project.sagaproj");
+    const auto count = workspace.SourceListing().size();
+    SagaEditor::KitItem part;
+    part.models.push_back({"drawing.arrow", WithModelId(source, "drawing.arrow")});
+    part.models.push_back({id, source + "\n"});
+    EXPECT_FALSE(SagaEditor::PrepareKitItem(workspace, part).empty());
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+    EXPECT_EQ(workspace.ProjectSource()->Text(), manifest);
+    EXPECT_EQ(workspace.SourceListing().size(), count);
+    EXPECT_FALSE(fs::exists(root / "Content/Models/drawing.arrow"));
+    EXPECT_EQ(Read(file), source);
+
+    part.models.back().assetJson = source;
+    ASSERT_TRUE(SagaEditor::PrepareKitItem(workspace, part).empty());
+    const auto registered = Read(root / "Project.sagaproj");
+    EXPECT_TRUE(SagaEditor::PrepareKitItem(workspace, part).empty());
+    EXPECT_EQ(Read(root / "Project.sagaproj"), registered);
+    EXPECT_EQ(workspace.SourceListing().size(), count + 1);
+    EXPECT_TRUE(workspace.OpenDrawing("drawing.arrow"));
+}
+
+TEST_F(ProjectDrawingTest, MyKitKeepsForeignFilesAndRollsBackNewModelsOnFailure)
+{
+    const auto manifest = Read(root / "Project.sagaproj");
+    const auto folder = root / "Content/Models";
+    Write(folder / "drawing.z" / "note.txt", "mine");
+    SagaEditor::KitItem part;
+    for (const std::string name : {"drawing.a", "drawing.z"})
+        part.models.push_back({name, WithModelId(source, name)});
+    EXPECT_FALSE(SagaEditor::PrepareKitItem(workspace, part).empty());
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+    EXPECT_FALSE(fs::exists(folder / "drawing.a"));
+    EXPECT_EQ(Read(folder / "drawing.z" / "note.txt"), "mine");
+    EXPECT_EQ(Read(file), source);
+}
+
+TEST_F(ProjectDrawingTest, MyKitPreservesExternalProjectChanges)
+{
+    const auto manifest = root / "Project.sagaproj";
+    const auto other = Read(manifest) + "\n";
+    Write(manifest, other);
+    SagaEditor::KitItem part;
+    part.models.push_back({"drawing.sign", WithModelId(source, "drawing.sign")});
+    EXPECT_FALSE(SagaEditor::PrepareKitItem(workspace, part).empty());
+    EXPECT_FALSE(fs::exists(root / "Content/Models/drawing.sign"));
+    EXPECT_EQ(Read(manifest), other);
+}
+
+TEST_F(ProjectDrawingTest, MyKitRejectsMissingOrMismatchedModelSources)
+{
+    const auto kit = root / "Backpack";
+    const auto shared = root / "Star.sagapart";
+    const auto folder = kit / "Star.sagaitem";
+    SagaEditor::UndoRedoStack journal;
+    const auto placed = SagaEditor::PlaceKitDrawing(workspace, journal, id);
+    ASSERT_TRUE(placed.entityId);
+    ASSERT_TRUE(SagaEditor::SaveToBackpack(workspace, *placed.entityId, "Star", kit).empty());
+    const auto saved = SagaEditor::LoadBackpack(kit);
+    ASSERT_EQ(saved.size(), 1u);
+
+    const auto model = folder / "models/drawing.star.asset.json";
+    fs::remove(file);
+    EXPECT_FALSE(SagaEditor::SaveToBackpack(workspace, *placed.entityId, "Star", kit).empty());
+    EXPECT_EQ(Read(model), source);
+    Write(model, WithModelId(source, "drawing.other"));
+    std::vector<std::string> problems;
+    EXPECT_TRUE(SagaEditor::LoadBackpack(kit, &problems).empty());
+    EXPECT_FALSE(problems.empty());
+    fs::remove(model);
+    EXPECT_TRUE(SagaEditor::LoadBackpack(kit).empty());
+    EXPECT_FALSE(SagaEditor::ExportSavedPart(saved.front(), shared).empty());
+    EXPECT_FALSE(fs::exists(shared));
+
+    const auto item = Read(folder / "item.json");
+    Write(shared, R"({"format":"saga-part","schemaVersion":1,"item":)" + item + R"(,"models":{}})");
+    EXPECT_FALSE(SagaEditor::ImportPartFile(shared, root / "Imported").empty());
+    EXPECT_FALSE(fs::exists(root / "Imported"));
+
+    Write(shared, R"({"format":"saga-part","schemaVersion":1,"item":{"objects":[{"components":[)"
+                  R"({"type":"MeshRenderer","meshAssetId":"drawing.star.mesh"}]}]}})");
+    EXPECT_FALSE(SagaEditor::ImportPartFile(shared, root / "Imported").empty());
+    EXPECT_FALSE(fs::exists(root / "Imported"));
+}
+
+TEST_F(ProjectDrawingTest, MyKitTransfersAnEditableSignAndKeepsItsEarlierVersion)
+{
+    const auto kit = root / "FirstKit";
+    const auto shared = root / "Sign.sagapart";
+    auto sign = source;
+    const auto points = sign.find("\"points\"");
+    sign.replace(points, sign.find("]}}", points) - points + 1, R"("thickness":0.22,"points":[
+        {"id":"a","position":[-2,-0.3]},{"id":"b","position":[0,-0.3]},
+        {"id":"c","position":[0,-1]},{"id":"d","position":[2,0]},
+        {"id":"e","position":[0,1]},{"id":"f","position":[0,0.3]},{"id":"g","position":[-2,0.3]}])");
+    ASSERT_TRUE(workspace.SaveDrawing(id, source, sign).empty());
+    SagaEditor::UndoRedoStack journal;
+    const auto placed = SagaEditor::PlaceKitDrawing(workspace, journal, id);
+    ASSERT_TRUE(placed.entityId);
+    ASSERT_TRUE(SagaEditor::SaveToBackpack(workspace, *placed.entityId, "Sign", kit).empty());
+    const auto saved = SagaEditor::LoadBackpack(kit);
+    ASSERT_EQ(saved.size(), 1u);
+    ASSERT_TRUE(SagaEditor::ExportSavedPart(saved.front(), shared).empty());
+    const auto other = root / "Second";
+    const auto target = root / "OtherKit";
+    ASSERT_TRUE(SagaEditor::ImportPartFile(shared, target).empty());
+    auto imported = SagaEditor::LoadBackpack(target);
+    ASSERT_EQ(imported.size(), 1u);
+    Write(other / "Project.sagaproj", "{}");
+    Write(other / "Scenes/Main.sagascene", Read(root / "Scenes/Main.sagascene"));
+    Write(other / "Input/Input.saga.json", Read(root / "Input/Input.saga.json"));
+    Write(other / "Scripts/Door.cs", Read(root / "Scripts/Door.cs"));
+    Write(other / "Assets/Ground.asset.json", "{}");
+    auto second = std::make_shared<FakeProjectClient>();
+    second->result = ProjectResult(other);
+    SagaEditor::EditorDocumentWorkspace project(second);
+    ASSERT_TRUE(project.OpenProject(other));
+    SagaEditor::UndoRedoStack edits;
+    const auto added = SagaEditor::PlaceKitItem(project, edits, imported.front(), std::nullopt);
+    ASSERT_TRUE(added.entityId) << added.failure;
+    const auto drawing = project.OpenDrawing(id);
+    ASSERT_TRUE(drawing);
+    EXPECT_EQ(drawing->source, sign);
+    EXPECT_TRUE(drawing->copyOnly);
+    auto copy = WithModelId(drawing->source, "drawing.copy");
+    copy.replace(copy.find("0.22"), 4, "0.40");
+    ASSERT_TRUE(project.SaveDrawing("drawing.copy", {}, copy).empty());
+    const auto changed = SagaEditor::PlaceKitDrawing(project, edits, "drawing.copy");
+    ASSERT_TRUE(changed.entityId);
+    const SagaEditor::KitSaveOptions options{"Sign", {}, {}};
+    ASSERT_TRUE(SagaEditor::SaveToBackpack(project, *changed.entityId, options, target, true).empty());
+    imported = SagaEditor::LoadBackpack(target);
+    ASSERT_EQ(imported.size(), 1u);
+    ASSERT_EQ(imported.front().models.size(), 1u);
+    EXPECT_EQ(imported.front().models.front().assetJson, copy);
+    ASSERT_TRUE(SagaEditor::RestoreSavedVersion(imported.front(), 1).empty());
+    const auto restored = SagaEditor::LoadBackpack(target);
+    ASSERT_EQ(restored.size(), 1u);
+    ASSERT_EQ(restored.front().models.size(), 1u);
+    EXPECT_EQ(restored.front().models.front().assetJson, sign);
+    ASSERT_TRUE(project.SaveAll());
+    for (const auto& name : {id, std::string("drawing.copy")})
+    {
+        const auto relative = "Content/Models/" + name + "/model.asset.json";
+        second->result.project.sources.push_back({"asset", name, "static-model", relative, other / relative});
+    }
+    SagaEditor::EditorDocumentWorkspace reopened(second);
+    ASSERT_TRUE(reopened.OpenProject(other));
+    const auto edited = reopened.OpenDrawing("drawing.copy");
+    ASSERT_TRUE(edited);
+    EXPECT_EQ(edited->source, copy);
+    EXPECT_EQ(Read(other / "Content/Models/drawing.copy/model.asset.json"), copy);
+    EXPECT_EQ(Read(other / "Content/Models/drawing.star/model.asset.json"), sign);
+    EXPECT_EQ(Read(file), sign);
+}
+} // namespace
+
 TEST(EditorDocumentWorkspaceTests, FailedOpenPreservesCurrentWorkspace)
 {
     const auto root = FixtureRoot();

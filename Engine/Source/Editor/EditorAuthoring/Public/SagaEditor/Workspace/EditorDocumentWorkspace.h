@@ -73,9 +73,13 @@ public:
         std::string problem;
     };
     [[nodiscard]] SceneCreation CreateScene(const std::string& name, SceneDimension dimension);
+    /// A project model id must also be a single portable folder name.
+    [[nodiscard]] static bool IsStaticModelId(std::string_view id);
     /// Register a self-contained static model once, before placing instances.
     /// Returns an empty string on success. Never replace existing content.
     [[nodiscard]] std::string RegisterStaticModel(const std::string& id, const std::string& bytes);
+    /// Register a part's models together. Matching sources are reused, never overwritten.
+    [[nodiscard]] std::string RegisterStaticModels(const std::map<std::string, std::string_view>& sources);
     struct Drawing
     {
         std::string source;
