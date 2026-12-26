@@ -6,6 +6,7 @@
 #include "RuntimeLaunchSession.h"
 #include "RuntimePlayWarnings.h"
 #include "RuntimeScriptSession.h"
+#include "RuntimeSpriteAnimator.h"
 #include "RuntimeUiSession.h"
 
 #include <SagaEngine/ECS/Components/LightComponents.h>
@@ -69,6 +70,8 @@ struct RuntimeRenderSession::Impl
     std::optional<RuntimeGraphicsChoice> graphics;
     /// When the previous frame was drawn, for auto exposure's easing.
     std::optional<std::chrono::steady_clock::time_point> lastFrame;
+    /// Each entity's place in its sprite flipbook, by entity index.
+    std::vector<SagaRuntime::Play::RuntimeSpriteAnimatorState> spriteAnimations;
     /// The entity whose camera drew the previous frame: a switch to another
     /// one is a cut, so nothing of the old view lingers in the new one.
     std::optional<std::size_t> lastCamera;
@@ -125,10 +128,20 @@ struct RuntimeRenderSession::Impl
 
     bool UploadResources()
     {
+        spriteAnimations.assign(world->Definitions().size(), {});
+        std::vector<const SagaRuntime::Play::RuntimeMeshRenderer*> pictures;
         for (const auto& entity : world->Definitions())
         {
-            if (!entity.meshRenderer) continue;
-            const auto& renderer = *entity.meshRenderer;
+            if (entity.meshRenderer) pictures.push_back(&*entity.meshRenderer);
+            // A flipbook's frames are uploaded with the scene, so a frame
+            // never waits for its picture.
+            if (entity.meshRenderer && entity.spriteAnimation)
+                for (const auto& clip : entity.spriteAnimation->clips)
+                    for (const auto& frame : clip.frames) pictures.push_back(&frame);
+        }
+        for (const auto* picture : pictures)
+        {
+            const auto& renderer = *picture;
             for (const auto& identity : {renderer.mesh, renderer.material})
             {
                 const auto found = artifacts.find(identity.logicalId);
@@ -478,6 +491,8 @@ bool RuntimeRenderSession::RenderFrame(
     const auto transforms = world.WorldTransforms();
     const auto states = world.WorldStates();
     const auto& entities = world.Definitions();
+    // Copies made while playing get their own place in their flipbook.
+    if (impl_->spriteAnimations.size() < entities.size()) impl_->spriteAnimations.resize(entities.size());
     const RuntimeEntityDefinition* cameraEntity = nullptr;
     std::size_t cameraIndex = 0;
     std::size_t lightIndex = 0;
@@ -502,8 +517,18 @@ bool RuntimeRenderSession::RenderFrame(
         if (!entity.meshRenderer) continue;
         SagaEngine::Render::Scene::DrawItem item;
         item.entity = static_cast<SagaEngine::Render::World::RenderEntityId>(nextEntity++);
-        item.mesh = impl_->meshes.at(entity.meshRenderer->mesh.logicalId);
-        item.material = impl_->materials.at(entity.meshRenderer->material.logicalId);
+        const auto* picture = &*entity.meshRenderer;
+        bool faceLeft = false;
+        if (entity.sprite && entity.spriteAnimation)
+        {
+            const auto& at = transforms[index].position;
+            const auto frame = SagaRuntime::Play::AdvanceSpriteAnimation(*entity.spriteAnimation,
+                impl_->spriteAnimations[index], at.x, at.y, view.frameSeconds);
+            if (frame.picture) picture = frame.picture;
+            faceLeft = frame.faceLeft;
+        }
+        item.mesh = impl_->meshes.at(picture->mesh.logicalId);
+        item.material = impl_->materials.at(picture->material.logicalId);
         item.model = SagaEngine::Math::Mat4::FromAffine(transforms[index]);
         const auto tint = world.Tint(index);
         for (std::size_t channel = 0; channel < 4; ++channel)
@@ -512,9 +537,10 @@ bool RuntimeRenderSession::RenderFrame(
         {
             // A flipped sprite is its quad mirrored in place; the quad is
             // drawn from both sides.
-            if (sprite->flipX || sprite->flipY)
+            const bool flipX = sprite->flipX != faceLeft;
+            if (flipX || sprite->flipY)
                 item.model = item.model * SagaEngine::Math::Mat4::FromScale(
-                    {sprite->flipX ? -1.0f : 1.0f, sprite->flipY ? -1.0f : 1.0f, 1.0f});
+                    {flipX ? -1.0f : 1.0f, sprite->flipY ? -1.0f : 1.0f, 1.0f});
             for (std::size_t channel = 0; channel < 4; ++channel)
                 item.tint[channel] *= static_cast<float>(sprite->color[channel]);
             item.sortLayer = sprite->layer;

@@ -354,6 +354,39 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                         [](const Json& other) { return other.is_object() && other.value("type", std::string{}) == "MeshRenderer"; }))
                     return {{"Scene.SpriteInvalid", ObjectLabel(entity) + "An object shows a Sprite or a Shape, not both."}};
             }
+            // A flipbook of the sprite's pictures.
+            else if (type == "SpriteAnimation" && schemaVersion >= 2)
+            {
+                const auto invalid = [&]
+                {
+                    return std::vector<DocumentDiagnostic>{{"Scene.SpriteAnimationInvalid", ObjectLabel(entity) +
+                        "Animation needs 1 to 64 clips, each with its own name, 1 to 256 pictures, 0 to 120 frames a "
+                        "second and loop, and plays one of them."}};
+                };
+                if (!ContainsOnly(component, {"type", "clips", "playing", "followMotion", "faceMovement"}) ||
+                    !component.contains("clips") || !component["clips"].is_array() ||
+                    component["clips"].empty() || component["clips"].size() > 64 ||
+                    !NonEmptyString(component, "playing") ||
+                    !BooleanAt(component, "followMotion") || !BooleanAt(component, "faceMovement"))
+                    return invalid();
+                std::set<std::string> names;
+                for (const auto& clip : component["clips"])
+                {
+                    const auto fps = NumberAt(clip, "framesPerSecond");
+                    if (!clip.is_object() || !ContainsOnly(clip, {"name", "frames", "framesPerSecond", "loop"}) ||
+                        !NonEmptyString(clip, "name") || !names.insert(clip["name"].get<std::string>()).second ||
+                        !(fps > 0 && fps <= 120) || !BooleanAt(clip, "loop") ||
+                        !clip.contains("frames") || !clip["frames"].is_array() ||
+                        clip["frames"].empty() || clip["frames"].size() > 256 ||
+                        !std::all_of(clip["frames"].begin(), clip["frames"].end(), [](const Json& frame)
+                            { return frame.is_string() && !frame.get_ref<const std::string&>().empty(); }))
+                        return invalid();
+                }
+                if (!names.contains(component["playing"].get<std::string>())) return invalid();
+                if (!std::any_of(entity["components"].begin(), entity["components"].end(),
+                        [](const Json& other) { return other.is_object() && other.value("type", std::string{}) == "Sprite"; }))
+                    return {{"Scene.SpriteAnimationInvalid", ObjectLabel(entity) + "An animation plays on a Sprite; add a Sprite first."}};
+            }
             // A grid of tiles; the packager turns its cells into objects.
             else if (type == "Tilemap" && schemaVersion >= 2)
             {
@@ -887,7 +920,7 @@ void RaiseSchemaForTiles(Json& next, const Json& components)
 {
     if (next.value("schemaVersion", 1) != 1) return;
     static constexpr std::string_view kSchemaTwoTypes[] = {"Tilemap", "Collider", "RigidBody", "TriggerVolume",
-        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding", "Sprite"};
+        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding", "Sprite", "SpriteAnimation"};
     for (const auto& component : components)
     {
         if (!component.is_object()) continue;

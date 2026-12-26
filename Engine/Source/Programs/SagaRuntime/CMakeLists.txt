@@ -31,6 +31,8 @@ saga_add_program(SagaRuntime
         Private/RuntimePhysicsSession.h
         Private/RuntimeRenderSession.cpp
         Private/RuntimeRenderSession.h
+        Private/RuntimeSpriteAnimator.cpp
+        Private/RuntimeSpriteAnimator.h
         Private/RuntimeInputProfiles.cpp
         Private/RuntimeScriptSession.cpp
         Private/RuntimeScriptSession.h

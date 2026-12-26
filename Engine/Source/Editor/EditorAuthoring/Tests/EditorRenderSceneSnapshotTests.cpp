@@ -260,4 +260,18 @@ TEST(EditorRenderSceneSnapshotTests, SpritesDrawTheirPictureInTheirLayerWithThei
         [&](const auto& entity) { return entity.sceneEntityId == *id; });
     ASSERT_NE(again, rebuilt.snapshot.entities.end());
     EXPECT_EQ(again->sortLayer, 0);
+
+    // A flipbook plays on the sprite; it names a clip it has.
+    EXPECT_FALSE(scene.AddComponent(*id,
+        R"({"type":"SpriteAnimation","playing":"run","followMotion":true,"faceMovement":true,)"
+        R"("clips":[{"name":"idle","frames":["saga.primitive.sprite-circle"],"framesPerSecond":8,"loop":true}]})"));
+    EXPECT_TRUE(scene.AddComponent(*id,
+        R"({"type":"SpriteAnimation","playing":"idle","followMotion":true,"faceMovement":true,)"
+        R"("clips":[{"name":"idle","frames":["saga.primitive.sprite-circle","saga.primitive.sprite-square"],)"
+        R"("framesPerSecond":8,"loop":true}]})"));
+    EXPECT_FALSE(scene.SetComponentProperty(*id, "SpriteAnimation", "clips", "[]"));
+    // And never on an object with no sprite.
+    EXPECT_FALSE(scene.AddComponent("main-camera",
+        R"({"type":"SpriteAnimation","playing":"idle","followMotion":false,"faceMovement":false,)"
+        R"("clips":[{"name":"idle","frames":["saga.primitive.sprite-circle"],"framesPerSecond":8,"loop":true}]})"));
 }

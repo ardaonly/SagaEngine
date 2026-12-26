@@ -102,7 +102,6 @@ const std::vector<SceneComponentPreset>& BuiltinComponentPresets()
 {
     static const std::vector<SceneComponentPreset> presets{
         {"MeshRenderer", "Shape", kCube},
-        {"Sprite", "Sprite", kSprite},
         {"Camera", "Camera", kCamera},
         {"DirectionalLight", "Light", kLight},
     };
@@ -143,6 +142,7 @@ std::string ComponentDisplayName(std::string_view type)
         {"RigidBody", "Physics body"},
         {"ReplicatedBody", "Networked body"},
         {"Tilemap", "Tiles"},
+        {"SpriteAnimation", "Animation"},
     };
     for (const auto& [engineName, shownName] : names)
         if (engineName == type) return std::string(shownName);
@@ -159,6 +159,10 @@ std::string ComponentFieldDisplayName(std::string_view type, std::string_view ke
         {"spriteAssetId", "Picture"},
         {"flipX", "Flip across"},
         {"flipY", "Flip up and down"},
+        {"clips", "Animations"},
+        {"playing", "Plays"},
+        {"followMotion", "Follows movement"},
+        {"faceMovement", "Faces movement"},
         {"materialAssetId", "Material"},
         {"primary", "Main camera"},
         {"verticalFovDegrees", "Field of view"},

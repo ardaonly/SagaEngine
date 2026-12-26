@@ -66,6 +66,8 @@ struct RuntimeEntityDefinition
     SagaRuntime::Play::RuntimeScenePlace place = SagaRuntime::Play::RuntimeScenePlace::World;
     /// How its MeshRenderer is drawn when it is a sprite.
     std::optional<SagaRuntime::Play::RuntimeSprite> sprite;
+    /// The sprite's flipbook, when it has one.
+    std::optional<SagaRuntime::Play::RuntimeSpriteAnimation> spriteAnimation;
 };
 
 /// A copy made of a stored object: the object copied and the copy's

@@ -484,10 +484,28 @@ TEST(SagaAssetsTests, APictureBecomesSpritesFrameByFrameWithItsPixelsKeptSharp)
     ASSERT_EQ(part->objects.size(), 1u);
     EXPECT_EQ(part->objects.front().kind, "Sprite");
     const auto components = nlohmann::json::parse(part->objects.front().componentsJson);
-    ASSERT_EQ(components.size(), 2u);
+    ASSERT_EQ(components.size(), 3u);
     EXPECT_EQ(components[1]["type"], "Sprite");
     EXPECT_EQ(components[1]["spriteAssetId"], part->models[0].id);
     EXPECT_EQ(components[1]["layer"], "Middle");
+    // The frames play in order as its first animation.
+    EXPECT_EQ(components[2]["type"], "SpriteAnimation");
+    EXPECT_EQ(components[2]["playing"], "idle");
+    ASSERT_EQ(components[2]["clips"][0]["frames"].size(), 2u);
+    EXPECT_EQ(components[2]["clips"][0]["frames"][1], part->models[1].id);
+
+    // A strip of square frames is cut on its own.
+    SagaEditor::SpriteImportOptions strip;
+    strip.columns = 0;
+    const auto cut = SagaEditor::ImportSpritePartBytes("Hero.png", png, decode, strip, problem);
+    ASSERT_TRUE(cut) << problem;
+    EXPECT_EQ(cut->models.size(), 2u);
+    const auto single = [](const std::vector<std::uint8_t>&) -> std::optional<SagaEditor::SagaModelImage>
+    { return SagaEditor::SagaModelImage{3, 2, std::vector<std::uint8_t>(24, 255)}; };
+    const auto whole = SagaEditor::ImportSpritePartBytes("Wide.png", png, single, strip, problem);
+    ASSERT_TRUE(whole) << problem;
+    EXPECT_EQ(whole->models.size(), 1u);
+    EXPECT_EQ(nlohmann::json::parse(whole->objects.front().componentsJson).size(), 2u);
 
     // The same picture cut the same way is the same sprite; cut another way,
     // another one.

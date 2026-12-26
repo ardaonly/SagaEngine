@@ -267,6 +267,32 @@ struct RuntimeSprite
     bool operator==(const RuntimeSprite&) const = default;
 };
 
+/// A sprite's flipbook: named clips of pictures shown one after another.
+struct RuntimeSpriteClip
+{
+    std::string name;
+    double framesPerSecond = 8.0;
+    bool loop = true;
+    /// Each frame's picture, as a MeshRenderer would draw it.
+    std::vector<RuntimeMeshRenderer> frames;
+
+    bool operator==(const RuntimeSpriteClip&) const = default;
+};
+
+struct RuntimeSpriteAnimation
+{
+    std::vector<RuntimeSpriteClip> clips;
+    /// The clip shown when nothing else is chosen.
+    std::string playing;
+    /// Shows the clip named "idle", "run", "jump" or "fall" that matches how
+    /// the object moves, when the sprite has one.
+    bool followMotion = false;
+    /// Flips the sprite to face the way it moves across.
+    bool faceMovement = false;
+
+    bool operator==(const RuntimeSpriteAnimation&) const = default;
+};
+
 struct RuntimeScriptBehavior
 {
     std::string attachmentId;
@@ -384,6 +410,7 @@ struct RuntimeSceneEntity
     RuntimeTransform transform;
     std::optional<RuntimeMeshRenderer> meshRenderer;
     std::optional<RuntimeSprite> sprite;
+    std::optional<RuntimeSpriteAnimation> spriteAnimation;
     /// Every behavior attached to the entity, in scene order. One entity holds
     /// each behavior module at most once.
     std::vector<RuntimeScriptBehavior> scriptBehaviors;

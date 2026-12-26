@@ -193,4 +193,90 @@ internal static partial class ContentCompiler
         };
         return (renderer, sprite);
     }
+
+    /// A sprite's flipbook: named clips of pictures, each frame resolved as
+    /// a MeshRenderer would be. Null when it is invalid.
+    private static JsonObject? CompileSpriteAnimation(JsonElement component, string entityId,
+        List<(JsonObject Document, ContentCompileArtifact Entry)> artifacts, Dictionary<string, string> hashes,
+        List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
+    {
+        RejectUnknown(component, entityId + "#SpriteAnimation",
+            ["type", "clips", "playing", "followMotion", "faceMovement"], diagnostics);
+        var playing = String(component, "playing", entityId, diagnostics);
+        var valid = component.TryGetProperty("clips", out var clips) && clips.ValueKind == JsonValueKind.Array &&
+            clips.GetArrayLength() is >= 1 and <= 64 &&
+            component.TryGetProperty("followMotion", out var follow) && follow.ValueKind is JsonValueKind.True or JsonValueKind.False &&
+            component.TryGetProperty("faceMovement", out var face) && face.ValueKind is JsonValueKind.True or JsonValueKind.False;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var compiledClips = new JsonArray();
+        if (valid)
+        {
+            foreach (var clip in component.GetProperty("clips").EnumerateArray())
+            {
+                RejectUnknown(clip, entityId + "#SpriteAnimation.clip", ["name", "frames", "framesPerSecond", "loop"],
+                    diagnostics);
+                if (clip.ValueKind != JsonValueKind.Object ||
+                    !clip.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String ||
+                    string.IsNullOrWhiteSpace(name.GetString()) || !names.Add(name.GetString()!) ||
+                    !clip.TryGetProperty("framesPerSecond", out var fps) || fps.ValueKind != JsonValueKind.Number ||
+                    fps.GetDouble() is not (> 0 and <= 120) ||
+                    !clip.TryGetProperty("loop", out var loop) || loop.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+                    !clip.TryGetProperty("frames", out var frames) || frames.ValueKind != JsonValueKind.Array ||
+                    frames.GetArrayLength() is < 1 or > 256)
+                {
+                    valid = false;
+                    break;
+                }
+                var compiledFrames = new JsonArray();
+                foreach (var frame in frames.EnumerateArray())
+                {
+                    if (frame.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(frame.GetString()))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    var meshId = frame.GetString() + ".mesh";
+                    var materialId = frame.GetString() + ".material";
+                    ResolveBuiltinPrimitive(meshId, artifacts, hashes);
+                    ResolveBuiltinPrimitive(materialId, artifacts, hashes);
+                    if (!hashes.TryGetValue(meshId, out var meshHash) || !hashes.TryGetValue(materialId, out var materialHash))
+                    {
+                        diagnostics.Add(Error("Scene.Asset.Unresolved", entityId,
+                            $"SpriteAnimation clip '{name.GetString()}' shows a picture that did not compile: {frame.GetString()}."));
+                        return null;
+                    }
+                    compiledFrames.Add(new JsonObject
+                    {
+                        ["materialAssetId"] = materialId,
+                        ["materialHash"] = materialHash,
+                        ["meshAssetId"] = meshId,
+                        ["meshHash"] = meshHash,
+                    });
+                }
+                if (!valid) break;
+                compiledClips.Add(new JsonObject
+                {
+                    ["frames"] = compiledFrames,
+                    ["framesPerSecond"] = fps.GetDouble(),
+                    ["loop"] = loop.GetBoolean(),
+                    ["name"] = name.GetString(),
+                });
+            }
+        }
+        if (!valid || !names.Contains(playing))
+        {
+            diagnostics.Add(Error("Scene.Component.SpriteAnimationInvalid", entityId,
+                "SpriteAnimation needs 1 to 64 clips, each with a name of its own, 1 to 256 pictures, " +
+                "0 to 120 frames a second and loop, and plays one of them; followMotion and faceMovement are true or false."));
+            return null;
+        }
+        return new JsonObject
+        {
+            ["clips"] = compiledClips,
+            ["faceMovement"] = component.GetProperty("faceMovement").GetBoolean(),
+            ["followMotion"] = component.GetProperty("followMotion").GetBoolean(),
+            ["playing"] = playing,
+            ["type"] = "SpriteAnimation",
+        };
+    }
 }

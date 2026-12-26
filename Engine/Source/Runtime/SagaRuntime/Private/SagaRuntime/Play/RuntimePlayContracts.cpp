@@ -775,6 +775,55 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     entity.sprite = sprite;
                 }
             }
+            else if (type == "SpriteAnimation" && sceneSchema >= 2)
+            {
+                RuntimeSpriteAnimation animation;
+                bool valid = ExactFields(component, {"clips", "faceMovement", "followMotion", "playing", "type"}) &&
+                    component.contains("clips") && component["clips"].is_array() &&
+                    !component["clips"].empty() && component["clips"].size() <= 64 &&
+                    NonEmptyString(component, "playing") &&
+                    component.contains("followMotion") && component["followMotion"].is_boolean() &&
+                    component.contains("faceMovement") && component["faceMovement"].is_boolean();
+                std::set<std::string> names;
+                for (const auto& clip : valid ? component["clips"] : Json::array())
+                {
+                    RuntimeSpriteClip parsed;
+                    const auto fps = FiniteNumberOr(clip, "framesPerSecond", -1.0);
+                    if (!ExactFields(clip, {"frames", "framesPerSecond", "loop", "name"}) || !NonEmptyString(clip, "name") ||
+                        !(fps > 0.0 && fps <= 120.0) || !clip.contains("loop") || !clip["loop"].is_boolean() ||
+                        !clip.contains("frames") || !clip["frames"].is_array() || clip["frames"].empty() ||
+                        clip["frames"].size() > 256)
+                    { valid = false; break; }
+                    parsed.name = clip["name"].get<std::string>();
+                    parsed.framesPerSecond = fps;
+                    parsed.loop = clip["loop"].get<bool>();
+                    for (const auto& frame : clip["frames"])
+                    {
+                        if (!ExactFields(frame, {"materialAssetId", "materialHash", "meshAssetId", "meshHash"}) ||
+                            !NonEmptyString(frame, "meshAssetId") || !NonEmptyString(frame, "materialAssetId") ||
+                            !IsSha256(frame.value("meshHash", std::string{})) ||
+                            !IsSha256(frame.value("materialHash", std::string{})))
+                        { valid = false; break; }
+                        parsed.frames.push_back(RuntimeMeshRenderer{
+                            {frame["meshAssetId"].get<std::string>(), frame["meshHash"].get<std::string>()},
+                            {frame["materialAssetId"].get<std::string>(), frame["materialHash"].get<std::string>()}});
+                    }
+                    if (!valid || !names.insert(parsed.name).second) { valid = false; break; }
+                    animation.clips.push_back(std::move(parsed));
+                }
+                if (valid)
+                {
+                    animation.playing = component["playing"].get<std::string>();
+                    animation.followMotion = component["followMotion"].get<bool>();
+                    animation.faceMovement = component["faceMovement"].get<bool>();
+                    valid = names.contains(animation.playing);
+                }
+                if (!valid)
+                    result.diagnostics.push_back(Error("Runtime.Scene.SpriteAnimationInvalid",
+                        "SpriteAnimation needs named clips of 1 to 256 frames at 0 to 120 frames a second, and plays one of them.",
+                        entity.entityId));
+                else entity.spriteAnimation = std::move(animation);
+            }
             else if (type == "BehaviorAttachment")
             {
                 if (!ExactFields(component, {"attachmentId", "behaviorModuleId", "enabled",

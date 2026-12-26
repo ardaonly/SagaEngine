@@ -1067,6 +1067,37 @@ TEST(RuntimeSceneArtifactLoaderTests, ReadsSpritesAndTwoDimensionalColliderShape
     auto boxWithPoints = payload;
     boxWithPoints["entities"][0]["components"][2]["shape"] = "Box";
     EXPECT_TRUE(HasDiagnostic(load(boxWithPoints), "Runtime.Scene.ColliderInvalid"));
+
+    // A flipbook: each frame is a picture, as a MeshRenderer names one.
+    const auto hash = "sha256:" + std::string(64, 'a');
+    const Json frame = {{"materialAssetId", "hero-1.material"}, {"materialHash", hash},
+                        {"meshAssetId", "hero-1.mesh"}, {"meshHash", hash}};
+    auto animated = payload;
+    animated["entities"][0]["components"].push_back({{"type", "SpriteAnimation"}, {"playing", "idle"},
+        {"followMotion", true}, {"faceMovement", true},
+        {"clips", Json::array({{{"name", "idle"}, {"framesPerSecond", 8}, {"loop", true},
+                                {"frames", Json::array({frame, frame})}},
+                               {{"name", "run"}, {"framesPerSecond", 12}, {"loop", false},
+                                {"frames", Json::array({frame})}}})}});
+    const auto withClips = load(animated);
+    ASSERT_TRUE(withClips.Succeeded()) << withClips.diagnostics.front().code;
+    const auto& clips = withClips.value->entities.front().spriteAnimation;
+    ASSERT_TRUE(clips);
+    ASSERT_EQ(clips->clips.size(), 2u);
+    EXPECT_EQ(clips->playing, "idle");
+    EXPECT_TRUE(clips->followMotion);
+    EXPECT_EQ(clips->clips[0].frames.size(), 2u);
+    EXPECT_EQ(clips->clips[0].frames[1].mesh.logicalId, "hero-1.mesh");
+    EXPECT_FALSE(clips->clips[1].loop);
+    auto unknownClip = animated;
+    unknownClip["entities"][0]["components"][5]["playing"] = "swim";
+    EXPECT_TRUE(HasDiagnostic(load(unknownClip), "Runtime.Scene.SpriteAnimationInvalid"));
+    auto sameName = animated;
+    sameName["entities"][0]["components"][5]["clips"][1]["name"] = "idle";
+    EXPECT_TRUE(HasDiagnostic(load(sameName), "Runtime.Scene.SpriteAnimationInvalid"));
+    auto noFrames = animated;
+    noFrames["entities"][0]["components"][5]["clips"][1]["frames"] = Json::array();
+    EXPECT_TRUE(HasDiagnostic(load(noFrames), "Runtime.Scene.SpriteAnimationInvalid"));
     std::error_code ignored;
     std::filesystem::remove_all(root, ignored);
 }

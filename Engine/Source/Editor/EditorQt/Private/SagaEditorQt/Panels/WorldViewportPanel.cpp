@@ -982,10 +982,13 @@ public:
             {
                 // A picture of 64 pixels or less reads as pixel art; 100
                 // pixels make a meter, like a 2D camera of size 5 showing
-                // ten meters top to bottom.
+                // ten meters top to bottom. A strip of square frames side by
+                // side becomes an animation.
+                SpriteImportOptions options;
+                options.columns = 0;
                 ModelImportResult result;
                 result.part = ImportLocalSpritePart(QFileInfo(file).filesystemFilePath(), DecodeModelPng,
-                                                    SpriteImportOptions{}, result.problem);
+                                                    options, result.problem);
                 if (!promise.isCanceled()) promise.addResult(std::move(result));
                 return;
             }

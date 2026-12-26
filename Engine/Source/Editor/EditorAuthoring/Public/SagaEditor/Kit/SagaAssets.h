@@ -153,15 +153,17 @@ struct SpriteImportOptions
     /// less on its longer side counts as pixel art.
     std::optional<bool> pixelArt;
     /// A sheet of equal frames, read left to right and top to bottom. Frames
-    /// with no visible pixel are left out.
+    /// with no visible pixel are left out. 0 columns reads a strip of square
+    /// frames side by side, as wide as it is tall times the frame count, and
+    /// any other picture as one frame.
     std::uint32_t columns = 1;
     std::uint32_t rows = 1;
 };
 
 /// Prepare sprites from a PNG without changing the project: one static
 /// model per frame, each a flat quad with the picture as a see-through
-/// material. The part places the first frame as a Sprite object; the
-/// others come into the project with it, for animation.
+/// material. The part places the first frame as a Sprite object; with more
+/// than one frame, it also plays them all as its "idle" animation.
 [[nodiscard]] std::optional<KitItem> ImportSpritePartBytes(const std::filesystem::path& name,
                                                           const std::vector<std::uint8_t>& png,
                                                           SagaModelDecoder decodePng,

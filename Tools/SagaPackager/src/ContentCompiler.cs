@@ -760,6 +760,21 @@ internal static partial class ContentCompiler
                             components.Add(compiledSprite.Sprite);
                         }
                         break;
+                    case "SpriteAnimation" when sceneSchema >= 2:
+                        if (!componentArray.EnumerateArray().Any(other =>
+                                other.ValueKind == JsonValueKind.Object &&
+                                other.TryGetProperty("type", out var otherType) &&
+                                otherType.ValueKind == JsonValueKind.String && otherType.GetString() == "Sprite"))
+                        {
+                            diagnostics.Add(Error("Scene.Component.SpriteAnimationNeedsSprite", entityId,
+                                "A SpriteAnimation plays on the object's Sprite; add a Sprite first."));
+                            break;
+                        }
+                        if (CompileSpriteAnimation(component, entityId, artifacts, assetHashes, diagnostics) is { } animation)
+                        {
+                            components.Add(animation);
+                        }
+                        break;
                     case "Tilemap" when sceneSchema >= 2:
                         tileEntities.AddRange(CompileTilemap(component, entityId, artifacts, assetHashes, diagnostics));
                         break;

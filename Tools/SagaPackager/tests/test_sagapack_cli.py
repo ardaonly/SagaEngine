@@ -1699,6 +1699,21 @@ def test_sprites_draw_a_picture_and_2d_colliders_take_points() -> None:
             "type": "MeshRenderer", "meshAssetId": "saga.primitive.cube.mesh",
             "materialAssetId": "saga.primitive.cube.material"}]})
 
+        # A flipbook plays the sprite's pictures; each frame must compile.
+        animation = {"type": "SpriteAnimation", "playing": "idle", "followMotion": True, "faceMovement": True,
+                     "clips": [{"name": "idle", "framesPerSecond": 8, "loop": True,
+                                "frames": ["saga.primitive.sprite-square", "saga.primitive.sprite-circle"]}]}
+        codes_with_clips, built = compile_with({"kind": "Sprite", "components": [transform, sprite, animation]})
+        assert not rejected & set(codes_with_clips)
+        assert "Scene.Component.SpriteAnimationInvalid" not in codes_with_clips
+        assert "Scene.Component.SpriteAnimationNeedsSprite" in codes({"components": [transform, animation]})
+        assert "Scene.Component.SpriteAnimationInvalid" in codes(
+            {"components": [transform, sprite, {**animation, "playing": "swim"}]})
+        assert "Scene.Component.SpriteAnimationInvalid" in codes(
+            {"components": [transform, sprite, {**animation, "clips": [{**animation["clips"][0], "framesPerSecond": 0}]}]})
+        assert "Scene.Asset.Unresolved" in codes({"components": [transform, sprite, {
+            **animation, "clips": [{**animation["clips"][0], "frames": ["saga.primitive.sprite-star"]}]}]})
+
         collider = {"type": "Collider", "shape": "Polygon", "size": [1, 1, 1], "center": [0, 0, 0],
                     "friction": 0.5, "restitution": 0, "isTrigger": False, "layer": 0,
                     "points": [[-0.5, -0.5], [0.5, -0.5], [0, 0.5]]}

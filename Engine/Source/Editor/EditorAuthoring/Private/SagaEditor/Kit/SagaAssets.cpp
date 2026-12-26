@@ -654,7 +654,7 @@ std::optional<KitItem> ImportSpritePartBytes(const fs::path& name, const std::ve
     }
     if (!(options.pixelsPerUnit >= 1.0 && options.pixelsPerUnit <= 10000.0) ||
         !(options.pivotX >= 0.0 && options.pivotX <= 1.0) || !(options.pivotY >= 0.0 && options.pivotY <= 1.0) ||
-        options.columns < 1 || options.rows < 1 || options.columns * options.rows > 256)
+        options.rows < 1 || options.columns > 256 || options.rows > 256)
     {
         problem = "Expected 1 to 10000 pixels per meter, a pivot from 0 to 1 and at most 256 frames.";
         return {};
@@ -666,14 +666,23 @@ std::optional<KitItem> ImportSpritePartBytes(const fs::path& name, const std::ve
         problem = "Expected a PNG picture up to 2048 by 2048 pixels.";
         return {};
     }
-    if (image->width % options.columns || image->height % options.rows)
+    auto cut = options;
+    if (cut.columns == 0)
+        cut.columns = cut.rows == 1 && image->width % image->height == 0 && image->width / image->height >= 2
+            ? image->width / image->height : 1;
+    if (cut.columns * cut.rows > 256)
     {
-        problem = "The picture does not split evenly into " + std::to_string(options.columns) + " by " +
-            std::to_string(options.rows) + " frames.";
+        problem = "Expected at most 256 frames.";
         return {};
     }
-    const auto frameWidth = image->width / options.columns;
-    const auto frameHeight = image->height / options.rows;
+    if (image->width % cut.columns || image->height % cut.rows)
+    {
+        problem = "The picture does not split evenly into " + std::to_string(cut.columns) + " by " +
+            std::to_string(cut.rows) + " frames.";
+        return {};
+    }
+    const auto frameWidth = image->width / cut.columns;
+    const auto frameHeight = image->height / cut.rows;
     const bool pixelArt = options.pixelArt.value_or(std::max(frameWidth, frameHeight) <= 64);
     // Hard pixels stay hard when the renderer smooths the enlarged picture.
     const auto longer = std::max(frameWidth, frameHeight);
@@ -685,7 +694,7 @@ std::optional<KitItem> ImportSpritePartBytes(const fs::path& name, const std::ve
     // another way is another sprite.
     std::ostringstream settings;
     settings << options.pixelsPerUnit << ' ' << options.pivotX << ' ' << options.pivotY << ' '
-             << pixelArt << ' ' << options.columns << ' ' << options.rows;
+             << pixelArt << ' ' << cut.columns << ' ' << cut.rows;
     const auto id = "sprite." + Sha256Hex(hash + settings.str()).substr(0, 32);
     const auto stem = name.stem().u8string();
     const std::string title(stem.begin(), stem.end());
@@ -695,8 +704,8 @@ std::optional<KitItem> ImportSpritePartBytes(const fs::path& name, const std::ve
     part.fits2D = true;
     std::string firstFrame;
     std::size_t frameNumber = 0;
-    for (std::uint32_t row = 0; row < options.rows; ++row)
-        for (std::uint32_t column = 0; column < options.columns; ++column)
+    for (std::uint32_t row = 0; row < cut.rows; ++row)
+        for (std::uint32_t column = 0; column < cut.columns; ++column)
         {
             ++frameNumber;
             std::vector<std::uint8_t> pixels;
@@ -713,7 +722,7 @@ std::optional<KitItem> ImportSpritePartBytes(const fs::path& name, const std::ve
                     visible = visible || image->rgba8[at + 3] != 0;
                 }
             if (!visible) continue;
-            const auto frameId = options.columns * options.rows == 1 ? id : id + "-" + std::to_string(frameNumber);
+            const auto frameId = cut.columns * cut.rows == 1 ? id : id + "-" + std::to_string(frameNumber);
             Json material = {{"shaderDependency", "renderer.solid"}, {"baseColor", {1, 1, 1, 1}},
                 {"surface", "sprite"},
                 {"albedo", {{"width", frameWidth * scale}, {"height", frameHeight * scale},
@@ -732,10 +741,20 @@ std::optional<KitItem> ImportSpritePartBytes(const fs::path& name, const std::ve
         problem = "The picture has no visible pixels.";
         return {};
     }
-    const auto components = Json::array({
+    auto components = Json::array({
         {{"type", "Transform"}, {"position", {0, 0, 0}}, {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}},
         {{"type", "Sprite"}, {"spriteAssetId", firstFrame}, {"color", {1, 1, 1, 1}},
          {"flipX", false}, {"flipY", false}, {"layer", "Middle"}, {"order", 0}}});
+    // A sheet plays its frames, in order, as the sprite's first animation.
+    if (part.models.size() > 1)
+    {
+        Json frames = Json::array();
+        for (const auto& model : part.models) frames.push_back(model.id);
+        components.push_back({{"type", "SpriteAnimation"},
+            {"clips", Json::array({{{"name", "idle"}, {"frames", std::move(frames)},
+                                    {"framesPerSecond", 10}, {"loop", true}}})},
+            {"playing", "idle"}, {"followMotion", false}, {"faceMovement", false}});
+    }
     part.objects.push_back({title, components.dump(), std::nullopt, "Sprite", "World"});
     return part;
 }
