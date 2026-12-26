@@ -75,6 +75,9 @@ public:
     [[nodiscard]] SceneCreation CreateScene(const std::string& name, SceneDimension dimension);
     /// A project model id must also be a single portable folder name.
     [[nodiscard]] static bool IsStaticModelId(std::string_view id);
+    [[nodiscard]] static bool IsImportedModelId(std::string_view id);
+    /// The project still owns the converted mesh and material for this local import.
+    [[nodiscard]] bool HasImportedModel(const std::string& id) const;
     /// Register a self-contained static model once, before placing instances.
     /// Returns an empty string on success. Never replace existing content.
     [[nodiscard]] std::string RegisterStaticModel(const std::string& id, const std::string& bytes);
@@ -139,6 +142,7 @@ public:
     void UnsubscribeChanges(ChangeSubscription subscription);
 
 private:
+    [[nodiscard]] std::string ReadRegisteredModel(const std::string& id, std::size_t limit) const;
     [[nodiscard]] bool OpenValidated(std::unique_ptr<ProjectManager> manager);
     void MarkChanged();
 

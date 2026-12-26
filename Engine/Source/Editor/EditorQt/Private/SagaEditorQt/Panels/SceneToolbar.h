@@ -33,6 +33,7 @@ struct SceneToolbarState
     float snapStep = 0.5f;
     ViewportMode view = ViewportMode::Perspective;
     bool hasScene = false;
+    bool importingModel = false;
 };
 
 /// One tile under Paint's arrow.
@@ -61,6 +62,7 @@ public:
 
     std::function<void(SceneToolbarState::Tool)> onTool;
     std::function<void(bool twoDimensional)> onDimension;
+    std::function<void()> onImportModel;
     /// Snap every drag (on) or only while Ctrl is held (off).
     std::function<void(bool snap)> onSnap;
     /// Adds the snapping and placement choices under Snap's arrow.
@@ -79,6 +81,7 @@ private:
     SceneToolbarState state_;
     QToolButton* objects_ = nullptr;
     QToolButton* dimension_ = nullptr;
+    QToolButton* importModel_ = nullptr;
     static constexpr int kTools = 6;
     QToolButton* tools_[kTools] = {};
     QToolButton* snap_ = nullptr;

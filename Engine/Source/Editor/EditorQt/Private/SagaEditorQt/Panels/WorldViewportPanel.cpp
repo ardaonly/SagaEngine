@@ -50,6 +50,8 @@
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDragLeaveEvent>
+#include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QUrl>
 #include <QDropEvent>
@@ -201,7 +203,7 @@ public:
         flightTimer.setInterval(16);
         QObject::connect(&flightTimer, &QTimer::timeout, this, [this] { TickFlight(); });
         setStatusTip(statusTip() + tr(" | Ctrl+drag box | +Shift add | +Alt remove"));
-        setStatusTip(statusTip() + tr(" | 0 views | Ctrl+4-9 save | 4-9 recall | Drop a .glb file in 3D"));
+        setStatusTip(statusTip() + tr(" | 0 views | Ctrl+4-9 save | 4-9 recall | Drop a GLB or OBJ in 3D"));
         setAttribute(Qt::WA_NativeWindow);
         setAttribute(Qt::WA_OpaquePaintEvent);
         setAttribute(Qt::WA_NoSystemBackground);
@@ -547,29 +549,74 @@ public:
 
     // A file drag only previews the placement point. The source is read on drop,
     // and only a copy action is ever accepted from the file manager.
-    std::optional<SagaEngine::Math::Vec3> glbPoint;
-    bool importingGlb = false;
+    std::optional<SagaEngine::Math::Vec3> modelPoint;
+    bool importingModel = false;
     std::function<void(const std::string&)> runCommand;
 
-    bool CanDropGlb() const
+    bool CanImportModel() const
     {
-        return !shuttingDown && !importingGlb && workspace && journal && observedScene &&
+        return !shuttingDown && !importingModel && workspace && journal && observedScene &&
             observedScene == workspace->ActiveScene() && !TwoDimensionalScene() &&
             !placing && !paint && !tiles && !transformDrag && !previousTool;
     }
 
-    QString GlbFile(const QDropEvent& event) const
+    static bool IsLocalModelFile(const QString& file)
     {
-        if (!CanDropGlb() || !event.possibleActions().testFlag(Qt::CopyAction)) return {};
+        return (file.endsWith(QStringLiteral(".glb"), Qt::CaseInsensitive) ||
+                file.endsWith(QStringLiteral(".obj"), Qt::CaseInsensitive)) &&
+               !QDir::fromNativeSeparators(file).startsWith(QStringLiteral("//")) && QFileInfo(file).isAbsolute();
+    }
+
+    QString DroppedModelFile(const QDropEvent& event) const
+    {
+        if (!CanImportModel() || !event.possibleActions().testFlag(Qt::CopyAction)) return {};
         const auto urls = event.mimeData()->urls();
         if (urls.size() != 1 || !urls.front().isLocalFile() || !urls.front().host().isEmpty()) return {};
         const auto file = urls.front().toLocalFile();
-        if (!file.endsWith(QStringLiteral(".glb"), Qt::CaseInsensitive) ||
-            file.startsWith(QStringLiteral("//")) || !QFileInfo(file).isAbsolute()) return {};
-        return file;
+        return IsLocalModelFile(file) ? file : QString{};
     }
 
-    void DropGlb(const QString& file, const QPointF& position, const SagaEngine::Math::Vec3& point)
+    void ChooseModel()
+    {
+        if (!CanImportModel())
+        {
+            QToolTip::showText(mapToGlobal(rect().center()), tr("Finish the current edit before importing a model."), this);
+            return;
+        }
+        auto* dialog = new QFileDialog(this, tr("Import a 3D model"));
+        dialog->setObjectName(QStringLiteral("SagaModelFileDialog"));
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setFileMode(QFileDialog::ExistingFile);
+        dialog->setNameFilters({tr("3D models (*.glb *.obj *.GLB *.OBJ)"), tr("GLB models (*.glb *.GLB)"),
+                                tr("OBJ geometry only (*.obj *.OBJ)")});
+        dialog->setSupportedSchemes({QStringLiteral("file")});
+        QObject::connect(dialog, &QFileDialog::fileSelected, this,
+            [this, revision = workspace->RevisionFence(), expected = workspace->Generation()](const QString& file)
+        {
+            if (shuttingDown) return;
+            const auto centre = rect().center();
+            if (!CanImportModel() || workspace->RevisionFence() != revision || workspace->Generation() != expected)
+            {
+                QToolTip::showText(mapToGlobal(centre), tr("The scene changed. Import the model again."), this);
+                return;
+            }
+            if (!IsLocalModelFile(file))
+            {
+                QToolTip::showText(mapToGlobal(centre), tr("Choose one local GLB or OBJ file."), this);
+                return;
+            }
+            const auto point = PlacementPoint(centre);
+            if (!point)
+            {
+                QToolTip::showText(mapToGlobal(centre), tr("Point the view at a surface or the ground and try again."), this);
+                return;
+            }
+            ImportModel(file, centre, *point);
+        });
+        dialog->open();
+    }
+
+    void ImportModel(const QString& file, const QPointF& position, const SagaEngine::Math::Vec3& point)
     {
         const KitPlacementAt at{{point.x, point.y, point.z}, 0.0f, false};
         const auto revision = workspace->RevisionFence();
@@ -577,32 +624,34 @@ public:
         const auto target = observedScene;
         const auto history = journal;
         const auto cursor = mapToGlobal(position.toPoint());
-        QToolTip::showText(cursor, tr("Importing GLB..."), this);
+        QToolTip::showText(cursor, tr("Importing 3D model..."), this);
 
         struct Result
         {
             std::optional<KitItem> part;
             std::string problem;
         };
-        importingGlb = true;
+        importingModel = true;
+        NotifyViewChanged();
         auto* job = new QFutureWatcher<Result>(this);
-        job->setObjectName(QStringLiteral("SagaGlbImport"));
+        job->setObjectName(QStringLiteral("SagaModelImport"));
         QObject::connect(job, &QFutureWatcher<Result>::finished, this,
             [this, job, revision, expected, target, history, at, cursor]
         {
             job->deleteLater();
-            importingGlb = false;
+            importingModel = false;
             if (shuttingDown) return;
-            if (!CanDropGlb() || observedScene != target || journal != history ||
+            NotifyViewChanged();
+            if (!CanImportModel() || observedScene != target || journal != history ||
                 workspace->RevisionFence() != revision || workspace->Generation() != expected)
             {
-                QToolTip::showText(cursor, tr("The scene changed. Drop the model again."), this);
+                QToolTip::showText(cursor, tr("The scene changed. Import the model again."), this);
                 return;
             }
             auto result = job->future().takeResult();
             if (!result.part)
             {
-                QToolTip::showText(cursor, tr("GLB import failed. %1").arg(QString::fromStdString(result.problem)), this);
+                QToolTip::showText(cursor, tr("Model import failed. %1").arg(QString::fromStdString(result.problem)), this);
                 return;
             }
             const auto placed = PlaceKitItem(*workspace, *journal, *result.part, std::nullopt, at);
@@ -611,7 +660,10 @@ public:
                 QToolTip::showText(cursor, QString::fromStdString(placed.failure), this);
                 return;
             }
-            QToolTip::hideText();
+            if (result.part->models.front().id.starts_with("obj."))
+                QToolTip::showText(cursor, tr("OBJ geometry added. For textures, use a GLB with an embedded PNG."), this);
+            else
+                QToolTip::hideText();
             if (selection && observedScene == target && workspace && workspace->ActiveScene() == target)
                 selection->SetSelection(SceneSelectionId(target->SceneId(), *placed.entityId));
             RequestFrame();
@@ -621,7 +673,7 @@ public:
         job->setFuture(QtConcurrent::run([path = QFileInfo(file).filesystemFilePath()]
         {
             Result result;
-            try { result.part = ImportGlbPart(path, DecodeModelPng, result.problem); }
+            try { result.part = ImportLocalModelPart(path, DecodeModelPng, result.problem); }
             catch (const std::exception&) { result.problem = "Could not read this model."; }
             return result;
         }));
@@ -629,7 +681,7 @@ public:
 
     void dragLeaveEvent(QDragLeaveEvent* event) override
     {
-        glbPoint.reset();
+        modelPoint.reset();
         RequestFrame();
         QWidget::dragLeaveEvent(event);
     }
@@ -638,9 +690,9 @@ public:
     // A card dragged from the Kit: the mark follows it, a drop places it.
     void dragEnterEvent(QDragEnterEvent* event) override
     {
-        if (!GlbFile(*event).isEmpty())
+        if (!DroppedModelFile(*event).isEmpty())
         {
-            glbPoint = PlacementPoint(event->position());
+            modelPoint = PlacementPoint(event->position());
             RequestFrame();
             event->setDropAction(Qt::CopyAction);
             event->accept();
@@ -658,11 +710,11 @@ public:
 
     void dragMoveEvent(QDragMoveEvent* event) override
     {
-        if (!GlbFile(*event).isEmpty())
+        if (!DroppedModelFile(*event).isEmpty())
         {
-            glbPoint = PlacementPoint(event->position());
+            modelPoint = PlacementPoint(event->position());
             RequestFrame();
-            if (!glbPoint) { event->ignore(); return; }
+            if (!modelPoint) { event->ignore(); return; }
             event->setDropAction(Qt::CopyAction);
             event->accept();
             return;
@@ -679,15 +731,15 @@ public:
 
     void dropEvent(QDropEvent* event) override
     {
-        if (glbPoint) { glbPoint.reset(); RequestFrame(); }
-        const auto file = GlbFile(*event);
+        if (modelPoint) { modelPoint.reset(); RequestFrame(); }
+        const auto file = DroppedModelFile(*event);
         if (!file.isEmpty())
         {
             const auto point = PlacementPoint(event->position());
             if (!point) { event->ignore(); return; }
             event->setDropAction(Qt::CopyAction);
             event->accept();
-            DropGlb(file, event->position(), *point);
+            ImportModel(file, event->position(), *point);
             return;
         }
         if (!placing || !event->mimeData()->hasFormat(QString::fromLatin1(kKitCardMime)))
@@ -715,8 +767,8 @@ public:
 
     std::vector<TransformGizmoLine> PlacingLines() const
     {
-        if (glbPoint)
-            return PlacementMarkerOverlay(camera, *glbPoint, 0.0f, false, 1.0f,
+        if (modelPoint)
+            return PlacementMarkerOverlay(camera, *modelPoint, 0.0f, false, 1.0f,
                 static_cast<float>(PhysicalWidth()), static_cast<float>(PhysicalHeight()),
                 static_cast<float>(devicePixelRatioF()));
         if (!placing || !placing->at) return {};
@@ -1728,7 +1780,7 @@ private:
         const bool switched = observedScene != nextScene;
         if (switched)
         {
-            glbPoint.reset();
+            modelPoint.reset();
             CancelBox();
             StopPainting();
             StopTiles(false);
@@ -1911,7 +1963,7 @@ private:
                 static_cast<float>(PhysicalHeight()), static_cast<float>(devicePixelRatioF())));
             return;
         }
-        if (placing || glbPoint)
+        if (placing || modelPoint)
         {
             auto lines = RangeLines();
             const auto marker = PlacingLines();
@@ -2463,7 +2515,7 @@ private:
 
     void DetachWorkspace()
     {
-        glbPoint.reset();
+        modelPoint.reset();
         StopPainting();
         CancelBox();
         StopFlight();
@@ -2562,6 +2614,7 @@ struct WorldViewportPanel::Impl
         SceneToolbarState state;
         const SceneDocument* scene = surface->Scene();
         state.hasScene = scene != nullptr;
+        state.importingModel = surface->importingModel;
         state.twoDimensional = scene && scene->Dimension() == SceneDimension::TwoD;
         state.snap = surface->snapAlways;
         state.snapStep = surface->SnapStep();
@@ -2595,6 +2648,7 @@ struct WorldViewportPanel::Impl
         column->setContentsMargins(0, 0, 0, 0);
         column->setSpacing(0);
         toolbar = new SceneToolbar(frame);
+        toolbar->onImportModel = [this] { surface->ChooseModel(); };
         column->addWidget(toolbar);
         // Why the game did not start sits right under the bar, above the scene.
         playProblem = new PlayProblemStrip(frame);

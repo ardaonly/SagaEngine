@@ -408,17 +408,14 @@ std::vector<const SagaAssetItem*> SearchSagaAssets(const SagaAssetCatalog& catal
 namespace
 {
 // Catalog items and user files produce the same self-contained project model.
-std::string EncodeModel(const std::vector<std::uint8_t>& bytes, const std::string& id,
+std::string EncodeModel(const SagaEngine::Resources::StaticModel& model, const std::string& id,
                         SagaModelDecoder decodePng, Json provenance, std::string& output)
 {
-    std::string problem;
-    const auto model = SagaEngine::Resources::ImportStaticModel(bytes, problem);
-    if (!model) return problem;
-    Json material = {{"shaderDependency", "renderer.solid"}, {"baseColor", model->baseColor},
-                     {"metallic", model->metallic}, {"roughness", model->roughness}};
-    if (!model->albedoPng.empty())
+    Json material = {{"shaderDependency", "renderer.solid"}, {"baseColor", model.baseColor},
+                     {"metallic", model.metallic}, {"roughness", model.roughness}};
+    if (!model.albedoPng.empty())
     {
-        const auto image = decodePng ? decodePng(model->albedoPng) : std::nullopt;
+        const auto image = decodePng ? decodePng(model.albedoPng) : std::nullopt;
         if (!image || !image->width || !image->height || image->width > 2048 || image->height > 2048 ||
             image->rgba8.size() != image->width * image->height * 4U)
             return "Expected a PNG texture up to 2048 by 2048 pixels.";
@@ -426,7 +423,7 @@ std::string EncodeModel(const std::vector<std::uint8_t>& bytes, const std::strin
                               {"rgba8", Base64(image->rgba8)}};
     }
     const Json asset = {{"schemaVersion", 1}, {"assetId", id}, {"kind", "static-model"},
-        {"geometry", ModelGeometry(*model)}, {"material", std::move(material)},
+        {"geometry", ModelGeometry(model)}, {"material", std::move(material)},
         {"provenance", std::move(provenance)}};
     output = asset.dump();
     return {};
@@ -465,7 +462,10 @@ std::string RegisterSagaModel(EditorDocumentWorkspace& workspace, const SagaAsse
         return "The model does not match its catalog hash.";
 
     std::string data;
-    const auto problem = EncodeModel({bytes->begin(), bytes->end()}, item.id, decodePng,
+    std::string problem;
+    const auto model = SagaEngine::Resources::ImportStaticModel({bytes->begin(), bytes->end()}, problem);
+    if (!model) return problem;
+    problem = EncodeModel(*model, item.id, decodePng,
         {{"license", source->license}, {"author", source->attribution},
          {"origin", item.source + "/" + entry.file + " sha256:" + entry.sha256}}, data);
     if (!problem.empty()) return problem;
@@ -475,18 +475,30 @@ std::string RegisterSagaModel(EditorDocumentWorkspace& workspace, const SagaAsse
 
 std::optional<KitItem> ImportGlbPart(const fs::path& file, SagaModelDecoder decodePng, std::string& problem)
 {
+    const auto ext = file.extension().u8string();
+    if (Lower(std::string(ext.begin(), ext.end())) != ".glb")
+    {
+        problem = "Choose one local .glb file.";
+        return {};
+    }
+    return ImportLocalModelPart(file, decodePng, problem);
+}
+
+std::optional<KitItem> ImportLocalModelPart(const fs::path& file, SagaModelDecoder decodePng, std::string& problem)
+{
     problem.clear();
     std::error_code error;
     const auto ext = file.extension().u8string();
-    if (Lower(std::string(ext.begin(), ext.end())) != ".glb" || !fs::is_regular_file(file, error))
+    const auto format = Lower(std::string(ext.begin(), ext.end()));
+    if ((format != ".glb" && format != ".obj") || !fs::is_regular_file(file, error))
     {
-        problem = "Choose one local .glb file.";
+        problem = "Choose one local .glb or .obj file.";
         return {};
     }
     const auto size = fs::file_size(file, error);
     if (error || !size || size > 32U * 1024U * 1024U)
     {
-        problem = "Expected a non-empty GLB file up to 32 MiB.";
+        problem = "Expected a non-empty model file up to 32 MiB.";
         return {};
     }
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
@@ -494,23 +506,40 @@ std::optional<KitItem> ImportGlbPart(const fs::path& file, SagaModelDecoder deco
     if (!input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())) ||
         input.peek() != std::char_traits<char>::eof() || input.bad())
     {
-        problem = "Could not read the GLB file. Check that it is available and has finished saving.";
+        problem = "Could not read the model. Check that it is available and has finished saving.";
         return {};
     }
 
     // Reuse identical drops across folders. Different revisions of the same file
     // remain independent. Keep the full digest in the source, never a local path.
-    const auto hash = Sha256Hex({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
-    const auto id = "glb." + hash.substr(0, 32);
+    const std::string_view raw{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+    const bool obj = format == ".obj";
+    const auto model = obj ? SagaEngine::Resources::ImportObjModel(raw, problem)
+                           : SagaEngine::Resources::ImportStaticModel(bytes, problem);
+    if (!model) return {};
+    const auto hash = Sha256Hex(raw);
+    const auto id = (obj ? "obj." : "glb.") + hash.substr(0, 32);
     std::string data;
-    problem = EncodeModel(bytes, id, decodePng,
-        {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"}, {"origin", "GLB sha256:" + hash}}, data);
+    problem = EncodeModel(*model, id, decodePng,
+        {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"},
+         {"origin", (obj ? "OBJ sha256:" : "GLB sha256:") + hash}}, data);
     if (!problem.empty()) return {};
     const auto stem = file.stem().u8string();
     auto part = ModelPart(id, std::string(stem.begin(), stem.end()));
     part.models.push_back({id, std::move(data)});
     part.fits2D = false;
     return part;
+}
+
+KitPlacement PlaceImportedModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                const std::string& id, const std::string& title, std::optional<KitPlacementAt> at)
+{
+    const auto* scene = workspace.ActiveScene();
+    if (!scene || scene->Dimension() != SceneDimension::ThreeD)
+        return {{}, {}, "Open a 3D scene to place a model."};
+    if (!workspace.HasImportedModel(id))
+        return {{}, {}, "The imported model is missing or its project source is invalid."};
+    return PlaceKitItem(workspace, journal, ModelPart(id, title.empty() ? id : title), std::nullopt, at);
 }
 
 KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,

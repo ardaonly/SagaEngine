@@ -148,6 +148,63 @@ TEST(SagaAssetsTests, DroppedGlbRejectsMissingEmptyOversizedAndMalformedFiles)
     fs::remove_all(root);
 }
 
+TEST(SagaAssetsTests, ObjImportsQuadsRelativeIndicesAndUvSeamsWithoutReadingSidecars)
+{
+    const std::string quad =
+        "# Exported quad\r\nmtllib ../outside.mtl\nusemtl Blue\n"
+        "v 0 0 0\nv +1 0 0\nv 1 1 0\nv 0 1 0\n"
+        "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 2\n"
+        "f -4/1/1 -3/2/1 -2/3/1 -1/4/1 # same normal\n"
+        "f 1/4/1 2/2/1 3/3/1";
+    std::string problem;
+    const auto mesh = SagaEngine::Resources::ImportObjModel(quad, problem);
+    ASSERT_TRUE(mesh) << problem;
+    ASSERT_EQ(mesh->vertices.size(), 5u);
+    EXPECT_EQ(mesh->indices, (std::vector<std::uint32_t>{0,1,2,0,2,3,4,1,2}));
+    EXPECT_FLOAT_EQ(mesh->vertices[0][5], 1);
+    EXPECT_FLOAT_EQ(mesh->vertices[0][7], 1);
+    EXPECT_FLOAT_EQ(mesh->vertices[4][7], 0);
+    EXPECT_TRUE(mesh->albedoPng.empty());
+    const auto root = TempFolder("obj");
+    const auto file = root / "Roof.OBJ";
+    std::ofstream(file, std::ios::binary) << quad;
+    auto part = SagaEditor::ImportLocalModelPart(file, nullptr, problem);
+    ASSERT_TRUE(part) << problem;
+    ASSERT_EQ(part->models.size(), 1u);
+    EXPECT_EQ(part->displayName, "Roof");
+    EXPECT_TRUE(part->models.front().id.starts_with("obj."));
+    const auto source = nlohmann::json::parse(part->models.front().assetJson);
+    EXPECT_EQ(source["geometry"]["indicesU32"].get<std::string>().size(), 48u);
+    EXPECT_EQ(source["material"]["metallic"], 0);
+    EXPECT_EQ(part->models.front().assetJson.find("outside.mtl"), std::string::npos);
+    EXPECT_FALSE(SagaEditor::ImportGlbPart(file, nullptr, problem));
+    const auto renamed = root / "Copy.obj";
+    fs::rename(file, renamed);
+    const auto copy = SagaEditor::ImportLocalModelPart(renamed, nullptr, problem);
+    ASSERT_TRUE(copy) << problem;
+    EXPECT_EQ(copy->models.front().assetJson, part->models.front().assetJson);
+    fs::remove_all(root);
+}
+
+TEST(SagaAssetsTests, ObjGeneratesFlatNormalsAndRejectsDamagedFacesWithoutPartialMeshes)
+{
+    const std::string base = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    std::string problem;
+    const auto mesh = SagaEngine::Resources::ImportObjModel(base, problem);
+    ASSERT_TRUE(mesh) << problem;
+    ASSERT_EQ(mesh->vertices.size(), 3u);
+    EXPECT_FLOAT_EQ(mesh->vertices[2][5], 1);
+    for (const auto* bad : {"f 0 2 3", "f 1 2 4", "f 1 1 1", "f -4 2 3", "v nan 0 0", "v 1e100 0 0",
+                            "f 1//1 2//1 3//1", "f 1/1 2/1 3/1", "f 1/ 2 3", "f 1 2 3 1 2", "f 1 2",
+                            "f 1 2 3 2", "f 1 2 3x", "vn 0 0 0", "v +-1 0 0", "l 1 2"})
+    {
+        EXPECT_FALSE(SagaEngine::Resources::ImportObjModel(base + bad, problem)) << bad;
+        EXPECT_TRUE(problem.starts_with("OBJ line 5")) << problem;
+    }
+    EXPECT_FALSE(SagaEngine::Resources::ImportObjModel("v 0 0 0\n", problem));
+    EXPECT_FALSE(SagaEngine::Resources::ImportObjModel(base + '\0', problem));
+}
+
 TEST(SagaAssetsTests, TheCatalogThatShipsListsEveryAssetInEnglishWithItsFiles)
 {
     std::string problem;

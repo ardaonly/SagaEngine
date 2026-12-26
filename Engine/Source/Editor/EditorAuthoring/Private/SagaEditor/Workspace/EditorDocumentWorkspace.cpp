@@ -479,8 +479,7 @@ bool IsProfileModel(const std::string& id, const std::string& source, bool* stud
 }
 } // namespace
 
-std::optional<EditorDocumentWorkspace::Drawing>
-EditorDocumentWorkspace::OpenDrawing(const std::string& id) const
+std::string EditorDocumentWorkspace::ReadRegisteredModel(const std::string& id, std::size_t limit) const
 {
     namespace fs = std::filesystem;
     if (!Project() || !projectSource_ || id.empty() || id.front() == '.' || id.back() == '.' ||
@@ -500,11 +499,39 @@ EditorDocumentWorkspace::OpenDrawing(const std::string& id) const
         path /= component;
         if (fs::is_symlink(path, error) || error || fs::canonical(path, error) != path || error) return {};
     }
-    if (!fs::is_regular_file(path, error) || error || fs::file_size(path, error) > 1024 * 1024 || error) return {};
+    if (!fs::is_regular_file(path, error) || error || fs::file_size(path, error) > limit || error) return {};
+    auto source = ReadDocumentBytes(path, error);
+    if (error) return {};
+    return source;
+}
+
+bool EditorDocumentWorkspace::IsImportedModelId(std::string_view id)
+{
+    return id.size() == 36 && (id.starts_with("glb.") || id.starts_with("obj.")) &&
+           id.find_first_not_of("0123456789abcdef", 4) == std::string_view::npos;
+}
+
+bool EditorDocumentWorkspace::HasImportedModel(const std::string& id) const
+{
+    if (!IsImportedModelId(id)) return false;
+    // Decoded RGBA, vertices and indices can exceed the size of the original file.
+    const auto model = Json::parse(ReadRegisteredModel(id, 48U * 1024U * 1024U), nullptr, false);
+    if (!model.is_object() || !model.contains("assetId") || model["assetId"] != id ||
+        !model.contains("kind") || model["kind"] != "static-model" ||
+        !model.contains("schemaVersion") || model["schemaVersion"] != 1 ||
+        !model.contains("material") || !model["material"].is_object() || !model.contains("geometry")) return false;
+    const auto& mesh = model["geometry"];
+    return mesh.contains("verticesF32") && mesh["verticesF32"].is_string() &&
+           mesh.contains("indicesU32") && mesh["indicesU32"].is_string();
+}
+
+std::optional<EditorDocumentWorkspace::Drawing>
+EditorDocumentWorkspace::OpenDrawing(const std::string& id) const
+{
     Drawing drawing;
-    drawing.source = ReadDocumentBytes(path, error);
+    drawing.source = ReadRegisteredModel(id, 1024U * 1024U);
     bool studio = false;
-    if (error || !IsProfileModel(id, drawing.source, &studio)) return {};
+    if (drawing.source.empty() || !IsProfileModel(id, drawing.source, &studio)) return {};
     if (!studio)
     {
         drawing.copyOnly = true;
@@ -518,6 +545,7 @@ EditorDocumentWorkspace::OpenDrawing(const std::string& id) const
         return text.find("\"" + id + ".mesh\"") != std::string::npos ||
                text.find("\"" + id + ".material\"") != std::string::npos;
     };
+    std::error_code error;
     for (const auto& scene : scenes_)
     {
         if (scene->CheckExternalChange() != DocumentExternalChangeState::Unchanged)

@@ -35,6 +35,7 @@ struct KitModelUse
 {
     std::string id;
     std::size_t objects = 0;
+    std::string instanceName; ///< First named instance, for models without a catalog title.
 };
 
 struct KitProjectUses

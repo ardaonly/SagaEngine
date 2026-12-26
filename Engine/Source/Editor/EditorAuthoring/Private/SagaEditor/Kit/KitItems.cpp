@@ -142,8 +142,7 @@ std::string CheckPartModels(const Json& item, const auto& checkSource)
             if (!checkSource(id)) return "Missing or mismatched model source for " + id + ".";
         }
     }
-    // A drawing belongs to the project, so an omitted declaration must not
-    // silently bind to a different drawing already in the destination.
+    // Project drawings and imported models must travel with the part.
     for (const auto& object : item.at("objects"))
     {
         if (!object.is_object() || !object.contains("components") || !object["components"].is_array())
@@ -155,8 +154,8 @@ std::string CheckPartModels(const Json& item, const auto& checkSource)
             {
                 if (!component.contains(field) || !component[field].is_string()) continue;
                 const auto& ref = component[field].template get_ref<const std::string&>();
-                if (!ref.starts_with("drawing.")) continue;
                 const auto id = ref.substr(0, ref.rfind('.'));
+                if (!ref.starts_with("drawing.") && !EditorDocumentWorkspace::IsImportedModelId(id)) continue;
                 if (!ids.contains(id)) return "The part needs a source for " + id + ".";
             }
         }
@@ -894,7 +893,7 @@ std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::
             }
     }
     for (const auto& id : modelIds)
-        if (id.starts_with("drawing.") && !models.contains(id))
+        if ((id.starts_with("drawing.") || EditorDocumentWorkspace::IsImportedModelId(id)) && !models.contains(id))
             return "The part needs a source for " + id + ".";
     // The controls its C# reads, as the project defines them.
     std::set<std::string> read;

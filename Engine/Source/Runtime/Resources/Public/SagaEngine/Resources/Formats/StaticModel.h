@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace SagaEngine::Resources
@@ -26,4 +27,8 @@ struct StaticModel
 /// importing just their first mesh. No files or external URLs are resolved.
 [[nodiscard]] std::optional<StaticModel>
 ImportStaticModel(const std::vector<std::uint8_t>& glb, std::string& problem);
+
+/// Static OBJ geometry only. Never open sidecars named by the input.
+[[nodiscard]] std::optional<StaticModel>
+ImportObjModel(std::string_view text, std::string& problem);
 } // namespace SagaEngine::Resources

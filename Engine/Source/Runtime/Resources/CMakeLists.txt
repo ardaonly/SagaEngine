@@ -13,6 +13,7 @@ saga_add_runtime_module(Resources
         Private/SagaEngine/Resources/FileAssetSource.cpp
         Private/SagaEngine/Resources/Formats/GltfMeshImporter.cpp
         Private/SagaEngine/Resources/Formats/GltfMeshImporter.h
+        Private/SagaEngine/Resources/Formats/ObjMeshImporter.cpp
         Private/SagaEngine/Resources/Formats/TextureImporter.cpp
         Private/SagaEngine/Resources/ResourceManager.cpp
         Private/SagaEngine/Resources/RuntimeAssetRegistryBootstrapper.cpp

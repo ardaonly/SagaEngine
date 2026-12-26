@@ -1727,6 +1727,33 @@ struct KitPanel::Impl
         ShowNotice(placed.note);
     }
 
+    static std::string ImportedModelTitle(const KitModelUse& model)
+    {
+        if (!model.instanceName.empty()) return model.instanceName;
+        return (model.id.starts_with("obj.") ? "OBJ " : "GLB ") + model.id.substr(4, 8);
+    }
+
+    void AddImportedModel(const std::string& id)
+    {
+        if (!workspace || !journal) { ShowNotice("Open a project with a 3D scene first."); return; }
+        StopPointing();
+        std::optional<KitPlacementAt> at;
+        if (viewCentre)
+            if (const auto centre = viewCentre()) at = KitPlacementAt{*centre, 0.0f, false};
+        const auto uses = ProjectUses();
+        for (const auto& model : uses.models)
+        {
+            if (model.id != id) continue;
+            const auto placed = PlaceImportedModel(*workspace, *journal, id, ImportedModelTitle(model), at);
+            if (!placed.entityId) { ShowNotice(placed.failure); return; }
+            if (selection && workspace->ActiveScene())
+                selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
+            ShowNotice(placed.note);
+            return;
+        }
+        ShowNotice("This model is no longer in the project.");
+    }
+
     void Use(const std::string& key)
     {
         if (key.empty()) return; // a shelf's heading
@@ -1735,6 +1762,7 @@ struct KitPanel::Impl
         if (key.rfind("model/", 0) == 0)
         {
             if (key.starts_with("model/drawing.")) EditDrawing(key.substr(6));
+            else if (EditorDocumentWorkspace::IsImportedModelId(key.substr(6))) AddImportedModel(key.substr(6));
             return;
         }
         StopPointing();
@@ -2229,17 +2257,21 @@ struct KitPanel::Impl
         }
         std::vector<const KitModelUse*> models;
         for (const auto& model : uses.models)
-            if (matches(model.id)) models.push_back(&model);
+            if (matches(model.id) || (EditorDocumentWorkspace::IsImportedModelId(model.id) &&
+                                     matches(ImportedModelTitle(model)))) models.push_back(&model);
         if (!models.empty()) AddHeader("Models kept in this project", models.size());
         for (const auto* model : models)
         {
             const auto* item = assets ? assets->Find(model->id) : nullptr;
             const bool isDrawing = model->id.starts_with("drawing.");
-            const std::string title = isDrawing ? model->id.substr(8) : item ? item->title : model->id;
+            const bool imported = EditorDocumentWorkspace::IsImportedModelId(model->id);
+            const std::string title = imported ? ImportedModelTitle(*model)
+                : isDrawing ? model->id.substr(8) : item ? item->title : model->id;
             const std::string tagline = model->objects == 0 ? std::string("Not used")
                 : "On " + std::to_string(model->objects) + (model->objects == 1 ? " object" : " objects");
             QString tip = "<b>" + Q(title).toHtmlEscaped() + "</b><br>" + Q(tagline).toHtmlEscaped();
             if (isDrawing) tip += "<br><i>Double-click to edit. Right-click to add to the scene.</i>";
+            else if (imported) tip += "<br><i>Double-click to place another copy in a 3D scene.</i>";
             else if (model->objects == 0) tip += "<br><i>Right-click to take it out of the project.</i>";
             AddCard(ProjectModelIcon(model->id), title, "model/" + model->id, tip, tagline,
                     model->objects == 0 ? QStringLiteral("UNUSED") : QString());
@@ -2322,6 +2354,11 @@ struct KitPanel::Impl
                     ->setObjectName("SagaKitEditDrawing");
                 menu.addAction("Add to scene", [this, id] { AddDrawing(id); })
                     ->setObjectName("SagaKitAddDrawing");
+            }
+            else if (EditorDocumentWorkspace::IsImportedModelId(id))
+            {
+                menu.addAction("Add to scene", [this, id] { AddImportedModel(id); })
+                    ->setObjectName("SagaKitAddImportedModel");
             }
             else if (workspace && workspace->OpenDrawing(id))
             {

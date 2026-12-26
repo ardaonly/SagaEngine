@@ -192,7 +192,7 @@ KitProjectUses FindKitUses(const EditorDocumentWorkspace& workspace, const std::
         if (manifest.is_object() && manifest.contains("assets") && manifest["assets"].is_array())
             for (const auto& asset : manifest["assets"])
                 if (asset.is_object() && asset.value("kind", std::string{}) == "static-model")
-                    result.models.push_back({asset.value("id", std::string{}), 0});
+                    result.models.push_back({asset.value("id", std::string{}), 0, {}});
     }
     for (auto& model : result.models)
         for (const auto& document : workspace.Scenes())
@@ -200,7 +200,10 @@ KitProjectUses FindKitUses(const EditorDocumentWorkspace& workspace, const std::
                 for (const auto& component : entity.components)
                     if (component.type == "MeshRenderer" &&
                         component.canonicalProperties.find("\"" + model.id + ".mesh\"") != std::string::npos)
+                    {
                         ++model.objects;
+                        if (model.instanceName.empty()) model.instanceName = entity.name;
+                    }
     std::stable_sort(result.models.begin(), result.models.end(), [](const KitModelUse& a, const KitModelUse& b)
         { return (a.objects > 0) > (b.objects > 0); });
     return result;

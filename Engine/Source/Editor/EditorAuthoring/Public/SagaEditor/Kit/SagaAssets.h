@@ -122,6 +122,15 @@ using SagaModelDecoder = std::optional<SagaModelImage> (*)(const std::vector<std
 [[nodiscard]] std::optional<KitItem> ImportGlbPart(const std::filesystem::path& file, SagaModelDecoder decodePng,
                                                   std::string& problem);
 
+/// Read a local GLB or OBJ on a worker. OBJ imports geometry without external materials.
+[[nodiscard]] std::optional<KitItem> ImportLocalModelPart(const std::filesystem::path& file,
+                                                         SagaModelDecoder decodePng, std::string& problem);
+
+/// Use the converted project source even when the original file is gone.
+[[nodiscard]] KitPlacement PlaceImportedModel(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                              const std::string& id, const std::string& title,
+                                              std::optional<KitPlacementAt> at = std::nullopt);
+
 /// Register the source once and add an undoable instance to a 3D scene.
 /// Undo removes the instance, keeping the source for other scenes and redo.
 /// With `at`, the model stands there, turned; otherwise at the origin.

@@ -200,6 +200,13 @@ SceneToolbar::SceneToolbar(QWidget* parent) : QFrame(parent)
     { if (onSnap) onSnap(!state_.snap); });
     row->addWidget(snap_);
 
+    importModel_ = MakeButton(this, "SagaSceneImportModel", tr("Import 3D"),
+        tr("Choose a GLB or OBJ to place in the centre of the view. You can also drop a file on the scene."));
+    Icon(importModel_, EditorIcon::Import);
+    QObject::connect(importModel_, &QToolButton::clicked, this, [this]
+    { if (onImportModel) onImportModel(); });
+    row->addWidget(importModel_);
+
     row->addStretch(1);
 
     view_ = MakeButton(this, "SagaSceneView", QStringLiteral("Perspective  \u25BE"),
@@ -240,6 +247,9 @@ void SceneToolbar::Show(const SceneToolbarState& state)
         QStringLiteral("Paint %1 tiles: click or drag on the scene. The arrow picks another tile. "
                        "Esc goes back to Select.").arg(QString::fromStdString(state.brushTileName)));
     objects_->setEnabled(state.hasScene);
+    importModel_->setVisible(!state.twoDimensional);
+    importModel_->setEnabled(state.hasScene && !state.importingModel);
+    importModel_->setText(state.importingModel ? tr("Importing...") : tr("Import 3D"));
     dimension_->setEnabled(state.hasScene);
     dimension_->setText((state.twoDimensional ? QStringLiteral("2D") : QStringLiteral("3D")) +
                         QStringLiteral("  \u25BE"));

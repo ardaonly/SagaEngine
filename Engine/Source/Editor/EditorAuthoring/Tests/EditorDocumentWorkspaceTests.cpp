@@ -147,6 +147,60 @@ TEST_F(ProjectDrawingTest, CatalogVariantsPlaceTheDefaultShownOnTheCard)
     EXPECT_EQ(workspace.ActiveScene()->FindEntity(*placed.entityId), nullptr);
 }
 
+TEST_F(ProjectDrawingTest, LocalModelCanBeReusedAfterReopeningWithoutTheOriginal)
+{
+    const auto fileToImport = root / "Bridge.obj";
+    Write(fileToImport, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+    std::string problem;
+    const auto part = SagaEditor::ImportLocalModelPart(fileToImport, nullptr, problem);
+    ASSERT_TRUE(part) << problem;
+    const auto modelId = part->models.front().id;
+    const auto relative = fs::path("Content/Models") / modelId / "model.asset.json";
+    SagaEditor::UndoRedoStack journal;
+    const auto placed = SagaEditor::PlaceKitItem(workspace, journal, *part, std::nullopt);
+    ASSERT_TRUE(placed.entityId) << placed.failure;
+    ASSERT_TRUE(workspace.SaveAll());
+    ASSERT_TRUE(fs::remove(fileToImport));
+    const auto manifest = Read(root / "Project.sagaproj");
+    EXPECT_NE(manifest.find(relative.generic_string()), std::string::npos);
+    EXPECT_EQ(Read(root / relative), part->models.front().assetJson);
+    client->result.project.sources.push_back({"asset", modelId, "static-model", relative, root / relative});
+    SagaEditor::EditorDocumentWorkspace reopened(client);
+    ASSERT_TRUE(reopened.OpenProject(root));
+    ASSERT_TRUE(reopened.ActiveScene()->FindEntity(*placed.entityId));
+    SagaEditor::UndoRedoStack edits;
+    const auto copy = SagaEditor::PlaceImportedModel(reopened, edits, modelId, "Bridge");
+    ASSERT_TRUE(copy.entityId) << copy.failure;
+    EXPECT_NE(copy.entityId, placed.entityId);
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+    edits.Undo();
+    EXPECT_FALSE(reopened.ActiveScene()->FindEntity(*copy.entityId));
+    edits.Redo();
+    EXPECT_TRUE(reopened.ActiveScene()->FindEntity(*copy.entityId));
+    ASSERT_TRUE(reopened.ActiveScene()->SetDimension(SagaEditor::SceneDimension::TwoD));
+    EXPECT_FALSE(SagaEditor::PlaceImportedModel(reopened, edits, modelId, "Bridge").entityId);
+    ASSERT_TRUE(reopened.ActiveScene()->SetDimension(SagaEditor::SceneDimension::ThreeD));
+    Write(root / relative, "{}");
+    EXPECT_FALSE(SagaEditor::PlaceImportedModel(reopened, edits, modelId, "Bridge").entityId);
+    EXPECT_EQ(Read(root / relative), "{}");
+}
+
+TEST_F(ProjectDrawingTest, SharedPartsMustDeclareBothHalvesOfAnImportedAppearance)
+{
+    const auto file = root / "Orphan.sagapart";
+    for (const auto* format : {"glb.", "obj."})
+        for (const auto* field : {"meshAssetId", "materialAssetId"})
+        {
+            const auto ref = std::string(format) + "0123456789abcdef0123456789abcdef" +
+                (std::string_view(field) == "meshAssetId" ? ".mesh" : ".material");
+            Write(file, std::string(R"({"format":"saga-part","schemaVersion":1,"item":{"objects":[{"components":[)") +
+                R"({"type":"MeshRenderer",")" + field + R"(":")" + ref + R"("}]}]}})");
+            const auto problem = SagaEditor::ImportPartFile(file, root / "Shared");
+            EXPECT_NE(problem.find("needs a source"), std::string::npos) << problem;
+            EXPECT_FALSE(fs::exists(root / "Shared"));
+        }
+}
+
 TEST_F(ProjectDrawingTest, ReopenAndEditPreservesRegistrationAndRejectsStaleWrites)
 {
     const auto manifest = Read(root / "Project.sagaproj");

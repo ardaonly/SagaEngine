@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/Panels/KitPanel.h"
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
@@ -13,10 +14,15 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QEventLoop>
+#include <QFileDialog>
 #include <QFutureWatcher>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMimeData>
+#include <QTabBar>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QUrl>
 #include <QWidget>
 
@@ -105,7 +111,7 @@ TEST(GlbDropTests, LocalFilesCopyToThePointerAndReuseTheirSource)
     };
     const auto wait = [&]
     {
-        auto* job = surface->findChild<QFutureWatcherBase*>("SagaGlbImport");
+        auto* job = surface->findChild<QFutureWatcherBase*>("SagaModelImport");
         if (!job) return false;
         QEventLoop loop;
         QObject::connect(job, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
@@ -161,8 +167,64 @@ TEST(GlbDropTests, LocalFilesCopyToThePointerAndReuseTheirSource)
     EXPECT_FALSE(drop());
     data.setUrls({QUrl(QStringLiteral("https://example.invalid/model.glb"))});
     EXPECT_FALSE(drop());
-    data.setUrls({QUrl::fromLocalFile(QStringLiteral("/tmp/another.obj"))});
+    data.setUrls({QUrl::fromLocalFile(QStringLiteral("/tmp/another.fbx"))});
     EXPECT_FALSE(drop());
+
+    const auto obj = root / "Roof.OBJ";
+    std::ofstream(obj) << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    const auto path = QString::fromStdU16String(obj.u16string());
+    data.setUrls({QUrl::fromLocalFile(path)});
+    ASSERT_TRUE(drop());
+    ASSERT_TRUE(wait());
+    ASSERT_EQ(scene->Entities().size(), before + 3);
+    EXPECT_EQ(scene->Entities().back().name, "Roof");
+    EXPECT_EQ(workspace.Project()->sources.size(), sources + 2);
+
+    auto* frame = viewport.DockWidget();
+    frame->setParent(&dock);
+    surface->resize(800, 600);
+    auto* importButton = frame->findChild<QToolButton*>("SagaSceneImportModel");
+    ASSERT_NE(importButton, nullptr);
+    ASSERT_TRUE(importButton->isEnabled());
+    importButton->click();
+    auto* dialog = surface->findChild<QFileDialog*>("SagaModelFileDialog");
+    ASSERT_NE(dialog, nullptr);
+    dialog->selectFile(path);
+    static_cast<QDialog*>(dialog)->accept();
+    EXPECT_FALSE(importButton->isEnabled());
+    ASSERT_TRUE(wait());
+    EXPECT_TRUE(importButton->isEnabled());
+    ASSERT_EQ(scene->Entities().size(), before + 4);
+    EXPECT_EQ(workspace.Project()->sources.size(), sources + 2);
+    EXPECT_EQ(refreshed, 4);
+    EXPECT_TRUE(fs::is_regular_file(obj));
+
+    // Project cards refer to the converted model, even after the original moves.
+    ASSERT_TRUE(fs::remove(obj));
+    SagaEditor::KitPanel kit;
+    kit.Widget()->setParent(&dock);
+    kit.SetBackpackFolder(root / "Backpack");
+    kit.SetDocumentWorkspace(&workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.OnInit();
+    auto* sections = kit.Widget()->findChild<QTabBar*>("SagaKitSections");
+    auto* search = kit.Widget()->findChild<QLineEdit*>("SagaKitSearch");
+    auto* cards = kit.Widget()->findChild<QListWidget*>("SagaKitCards");
+    ASSERT_TRUE(sections && search && cards);
+    sections->setCurrentIndex(3);
+    search->setText(QStringLiteral("roof"));
+    const auto matches = cards->findItems(QStringLiteral("Roof"), Qt::MatchExactly);
+    ASSERT_EQ(matches.size(), 1);
+    Q_EMIT cards->itemActivated(matches.front());
+    ASSERT_EQ(scene->Entities().size(), before + 5);
+    EXPECT_EQ(workspace.Project()->sources.size(), sources + 2);
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId(scene->SceneId(), scene->Entities().back().entityId));
+    journal.Undo();
+    EXPECT_EQ(scene->Entities().size(), before + 4);
+    kit.OnShutdown();
+    ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::TwoD));
+    EXPECT_TRUE(importButton->isHidden());
     viewport.OnShutdown();
 }
 } // namespace
