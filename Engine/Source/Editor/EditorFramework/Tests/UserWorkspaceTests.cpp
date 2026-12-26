@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-#include "SagaEditor/Authoring/AuthoringMode.h"
+#include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Settings/MemoryEditorSettingsStore.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
 
@@ -28,14 +28,11 @@ struct Fixture
     Fixture()
     {
         root = TemporaryRoot("saga-user-workspaces");
-        EXPECT_TRUE(modes.Init(settings));
-        EXPECT_TRUE(service.Init(settings, root, modes.Modes()));
-        EXPECT_TRUE(service.ActivateMode(modes.Active()));
+        EXPECT_TRUE(service.Init(settings, root, SagaStudioLayout()));
     }
     ~Fixture() { std::filesystem::remove_all(root); }
 
     MemoryEditorSettingsStore settings;
-    EditorWorkModeService modes;
     UserWorkspaceService service;
     std::filesystem::path root;
 };
@@ -45,8 +42,8 @@ TEST(UserWorkspaceTests, ResolvesOfficialDefaultsNamedWorkspaceAndUserOverlay)
 {
     Fixture fixture;
     auto defaults = fixture.service.Effective();
-    EXPECT_EQ(defaults.identity, "mode:balanced");
-    EXPECT_EQ(defaults.modeId, "balanced");
+    EXPECT_EQ(defaults.identity, "layout:studio");
+    EXPECT_EQ(defaults.layoutId, "studio");
     ASSERT_TRUE(fixture.service.SaveAs("Gameplay Focus", {0x12, 0xab}));
     auto named = fixture.service.Effective();
     EXPECT_EQ(named.identity, "gameplay-focus");
@@ -58,7 +55,7 @@ TEST(UserWorkspaceTests, ResolvesOfficialDefaultsNamedWorkspaceAndUserOverlay)
     EXPECT_FALSE(fixture.service.State().dirty);
 }
 
-TEST(UserWorkspaceTests, CrudAndModeFallbackAreDeterministic)
+TEST(UserWorkspaceTests, CrudAndLayoutFallbackAreDeterministic)
 {
     Fixture fixture;
     ASSERT_TRUE(fixture.service.SaveAs("One", {1}));
@@ -67,10 +64,7 @@ TEST(UserWorkspaceTests, CrudAndModeFallbackAreDeterministic)
         "Renamed One");
     ASSERT_TRUE(fixture.service.Delete("one"));
     EXPECT_TRUE(fixture.service.State().currentWorkspaceId.empty());
-    EXPECT_EQ(fixture.service.Effective().identity, "mode:balanced");
-    ASSERT_TRUE(fixture.modes.SetActive("full-control"));
-    ASSERT_TRUE(fixture.service.ActivateMode(fixture.modes.Active()));
-    EXPECT_EQ(fixture.service.Effective().identity, "mode:full-control");
+    EXPECT_EQ(fixture.service.Effective().identity, "layout:studio");
     EXPECT_GE(fixture.service.Effective().docks.size(), 6u);
 }
 
@@ -83,41 +77,30 @@ TEST(UserWorkspaceTests, VersionedJsonRoundTripsAndLeavesNoWriteResidue)
         fixture.service.StoragePath().string() + ".tmp"));
     UserWorkspaceService loaded;
     ASSERT_TRUE(loaded.Init(fixture.settings, fixture.root,
-        fixture.modes.Modes()));
-    ASSERT_TRUE(loaded.ActivateMode(fixture.modes.Active()));
+        SagaStudioLayout()));
     EXPECT_EQ(loaded.State().currentWorkspaceId, "round-trip");
     EXPECT_EQ(loaded.Effective().machinePlacementState, "dead");
 }
 
-TEST(UserWorkspaceTests, ImportsLegacyLayoutsWithStableIdsAndExactBytes)
+TEST(UserWorkspaceTests, ImportsTheLegacyStudioLayoutWithExactBytes)
 {
     const auto root = TemporaryRoot("saga-legacy-workspace-migration");
     MemoryEditorSettingsStore settings;
-    EditorWorkModeService modes;
-    ASSERT_TRUE(modes.Init(settings, "balanced"));
     settings.SetString("Editor/Layout/v2/level1", std::string("\0\xff\x01", 3));
     settings.SetString("Editor/Layout/v2/level2", std::string("\x10\0", 2));
     settings.SetString("Editor/Layout/v2/level3", std::string("\x7f\x80", 2));
     settings.SetString("user.workspace.default", std::string("\xde\xad\0\xbe", 4));
 
     UserWorkspaceService service;
-    ASSERT_TRUE(service.Init(settings, root, modes.Modes()));
+    ASSERT_TRUE(service.Init(settings, root, SagaStudioLayout()));
     EXPECT_EQ(service.Migration().status, WorkspaceMigrationStatus::Migrated);
-    EXPECT_EQ(service.Migration().removedLegacyKeys.size(), 4U);
+    EXPECT_EQ(service.Migration().removedLegacyKeys.size(), 2U);
     ASSERT_EQ(service.State().namedWorkspaces.size(), 1U);
     EXPECT_EQ(service.State().namedWorkspaces.front().id, "legacy-default");
-    EXPECT_EQ(service.State().namedWorkspaces.front().modeId, "balanced");
+    EXPECT_EQ(service.State().namedWorkspaces.front().layoutId, "studio");
     EXPECT_EQ(service.State().namedWorkspaces.front().machinePlacementState, "dead00be");
-    for (const auto& [modeId, expected] : std::vector<std::pair<std::string, std::string>>{
-             {"quick-production", "00ff01"}, {"balanced", "1000"},
-             {"full-control", "7f80"}})
-    {
-        const auto mode = std::find_if(modes.Modes().begin(), modes.Modes().end(),
-            [&modeId](const EditorWorkMode& value) { return value.id == modeId; });
-        ASSERT_NE(mode, modes.Modes().end());
-        ASSERT_TRUE(service.ActivateMode(*mode));
-        EXPECT_EQ(service.Effective().machinePlacementState, expected);
-    }
+    // The middle layout had Saga Studio's panels; the other two are gone.
+    EXPECT_EQ(service.Effective().machinePlacementState, "1000");
     EXPECT_EQ(settings.GetString(UserWorkspaceService::MigrationVersionKey, {}), "1");
     EXPECT_FALSE(settings.Has("Editor/Layout/v2/level1"));
     EXPECT_FALSE(settings.Has("Editor/Layout/v2/level2"));
@@ -125,7 +108,7 @@ TEST(UserWorkspaceTests, ImportsLegacyLayoutsWithStableIdsAndExactBytes)
     EXPECT_FALSE(settings.Has("user.workspace.default"));
 
     UserWorkspaceService reentered;
-    ASSERT_TRUE(reentered.Init(settings, root, modes.Modes()));
+    ASSERT_TRUE(reentered.Init(settings, root, SagaStudioLayout()));
     EXPECT_EQ(reentered.State().namedWorkspaces.size(), 1U);
     std::filesystem::remove_all(root);
 }
@@ -134,15 +117,13 @@ TEST(UserWorkspaceTests, InvalidLegacyWorkspaceIsRetainedForReview)
 {
     const auto root = TemporaryRoot("saga-invalid-legacy-workspace");
     MemoryEditorSettingsStore settings;
-    EditorWorkModeService modes;
-    ASSERT_TRUE(modes.Init(settings));
-    settings.SetString("Editor/Layout/v2/level1", "");
+    settings.SetString("Editor/Layout/v2/level2", "");
     UserWorkspaceService service;
-    ASSERT_TRUE(service.Init(settings, root, modes.Modes()));
+    ASSERT_TRUE(service.Init(settings, root, SagaStudioLayout()));
     EXPECT_EQ(service.Migration().status, WorkspaceMigrationStatus::Pending);
     EXPECT_EQ(service.Migration().retainedLegacyKeys,
-        (std::vector<std::string>{"Editor/Layout/v2/level1"}));
-    EXPECT_TRUE(settings.Has("Editor/Layout/v2/level1"));
+        (std::vector<std::string>{"Editor/Layout/v2/level2"}));
+    EXPECT_TRUE(settings.Has("Editor/Layout/v2/level2"));
     EXPECT_TRUE(service.State().diagnostic.starts_with("Workspace.MigrationPending"));
     EXPECT_TRUE(settings.GetString(UserWorkspaceService::MigrationVersionKey, {}).empty());
     std::filesystem::remove_all(root);
@@ -152,18 +133,16 @@ TEST(UserWorkspaceTests, MixedMigrationDeletesOnlyVerifiedKeysAndRetainsInvalidB
 {
     const auto root = TemporaryRoot("saga-mixed-legacy-workspace");
     MemoryEditorSettingsStore settings;
-    EditorWorkModeService modes;
-    ASSERT_TRUE(modes.Init(settings));
-    settings.SetString("Editor/Layout/v2/level1", std::string("\x01\x02", 2));
     settings.SetString("Editor/Layout/v2/level2", "");
+    settings.SetString("user.workspace.default", std::string("\x01\x02", 2));
     UserWorkspaceService service;
-    ASSERT_TRUE(service.Init(settings, root, modes.Modes()));
+    ASSERT_TRUE(service.Init(settings, root, SagaStudioLayout()));
     EXPECT_EQ(service.Migration().status, WorkspaceMigrationStatus::Pending);
-    EXPECT_FALSE(settings.Has("Editor/Layout/v2/level1"));
+    EXPECT_FALSE(settings.Has("user.workspace.default"));
     EXPECT_TRUE(settings.Has("Editor/Layout/v2/level2"));
     EXPECT_EQ(settings.GetString(UserWorkspaceService::MigrationVersionKey, {}), "1");
     EXPECT_EQ(service.Migration().removedLegacyKeys,
-        (std::vector<std::string>{"Editor/Layout/v2/level1"}));
+        (std::vector<std::string>{"user.workspace.default"}));
     EXPECT_EQ(service.Migration().retainedLegacyKeys,
         (std::vector<std::string>{"Editor/Layout/v2/level2"}));
     std::filesystem::remove_all(root);
@@ -173,23 +152,39 @@ TEST(UserWorkspaceTests, MarkerReentryRetainsLegacyBytesThatNoLongerMatchCanonic
 {
     const auto root = TemporaryRoot("saga-legacy-workspace-reentry");
     MemoryEditorSettingsStore settings;
-    EditorWorkModeService modes;
-    ASSERT_TRUE(modes.Init(settings));
-    settings.SetString("Editor/Layout/v2/level1", std::string("\x01\x02", 2));
+    settings.SetString("Editor/Layout/v2/level2", std::string("\x01\x02", 2));
     UserWorkspaceService migrated;
-    ASSERT_TRUE(migrated.Init(settings, root, modes.Modes()));
+    ASSERT_TRUE(migrated.Init(settings, root, SagaStudioLayout()));
     ASSERT_EQ(settings.GetString(UserWorkspaceService::MigrationVersionKey, {}), "1");
-    settings.SetString("Editor/Layout/v2/level1", std::string("\x03\x04", 2));
+    settings.SetString("Editor/Layout/v2/level2", std::string("\x03\x04", 2));
 
     UserWorkspaceService reentered;
-    ASSERT_TRUE(reentered.Init(settings, root, modes.Modes()));
+    ASSERT_TRUE(reentered.Init(settings, root, SagaStudioLayout()));
     EXPECT_EQ(reentered.Migration().status, WorkspaceMigrationStatus::Pending);
-    EXPECT_TRUE(settings.Has("Editor/Layout/v2/level1"));
-    const auto mode = std::find_if(modes.Modes().begin(), modes.Modes().end(),
-        [](const EditorWorkMode& value) { return value.id == "quick-production"; });
-    ASSERT_NE(mode, modes.Modes().end());
-    ASSERT_TRUE(reentered.ActivateMode(*mode));
+    EXPECT_TRUE(settings.Has("Editor/Layout/v2/level2"));
     EXPECT_EQ(reentered.Effective().machinePlacementState, "0102");
+    std::filesystem::remove_all(root);
+}
+
+TEST(UserWorkspaceTests, OlderWorkModeFilesStillLoadAsSagaStudio)
+{
+    const auto root = TemporaryRoot("saga-workmode-file");
+    {
+        std::ofstream output(root / "workspaces-v1.json");
+        output << R"({"schemaVersion":1,"workspaces":[{"id":"mine","displayName":"Mine",)"
+                  R"("modeId":"full-control","docks":[],"splitters":[],)"
+                  R"("activeAuthoringSurface":"","machinePlacementState":"0a"}],)"
+                  R"("overlays":[{"workspaceId":"mode:balanced","dockOverrides":[],)"
+                  R"("activeAuthoringSurface":"","machinePlacementState":"0b"}]})";
+    }
+    MemoryEditorSettingsStore settings;
+    UserWorkspaceService service;
+    ASSERT_TRUE(service.Init(settings, root, SagaStudioLayout()));
+    EXPECT_FALSE(service.State().recoveredFromCorruption);
+    ASSERT_EQ(service.State().namedWorkspaces.size(), 1U);
+    EXPECT_EQ(service.State().namedWorkspaces.front().layoutId, "studio");
+    // The old mode's own placement is not carried into Saga Studio.
+    EXPECT_TRUE(service.Effective().machinePlacementState.empty());
     std::filesystem::remove_all(root);
 }
 
@@ -202,12 +197,11 @@ TEST(UserWorkspaceTests, CorruptionIsQuarantinedAndDefaultsRecover)
     }
     UserWorkspaceService recovered;
     ASSERT_TRUE(recovered.Init(fixture.settings, fixture.root,
-        fixture.modes.Modes()));
-    ASSERT_TRUE(recovered.ActivateMode(fixture.modes.Active()));
+        SagaStudioLayout()));
     EXPECT_TRUE(recovered.State().recoveredFromCorruption);
     EXPECT_TRUE(std::filesystem::is_regular_file(
         fixture.service.StoragePath().string() + ".corrupt"));
-    EXPECT_EQ(recovered.Effective().identity, "mode:balanced");
+    EXPECT_EQ(recovered.Effective().identity, "layout:studio");
 }
 
 TEST(UserWorkspaceTests, FailedAtomicWriteRollsBackMemoryAndLeavesNoResidue)
@@ -219,11 +213,8 @@ TEST(UserWorkspaceTests, FailedAtomicWriteRollsBackMemoryAndLeavesNoResidue)
         output << "blocked\n";
     }
     MemoryEditorSettingsStore settings;
-    EditorWorkModeService modes;
-    ASSERT_TRUE(modes.Init(settings));
     UserWorkspaceService service;
-    ASSERT_TRUE(service.Init(settings, blockedRoot, modes.Modes()));
-    ASSERT_TRUE(service.ActivateMode(modes.Active()));
+    ASSERT_TRUE(service.Init(settings, blockedRoot, SagaStudioLayout()));
     EXPECT_FALSE(service.SaveAs("Must Roll Back", {1, 2, 3}));
     EXPECT_TRUE(service.State().namedWorkspaces.empty());
     EXPECT_TRUE(service.State().currentWorkspaceId.empty());
@@ -246,7 +237,7 @@ TEST(UserWorkspaceTests, AppearanceDoesNotChangeWorkspaceIdentity)
     EXPECT_EQ(fixture.service.Effective().appearance.theme, "Nord");
     UserWorkspaceService loaded;
     ASSERT_TRUE(loaded.Init(fixture.settings, fixture.root,
-        fixture.modes.Modes()));
+        SagaStudioLayout()));
     EXPECT_EQ(loaded.Appearance().density, "compact");
     EXPECT_EQ(loaded.Appearance().accent, "blue");
 }
@@ -267,15 +258,14 @@ TEST(UserWorkspaceTests, PanelDeviationIsScopedPersistedAndReset)
 
     UserWorkspaceService loaded;
     ASSERT_TRUE(loaded.Init(fixture.settings, fixture.root,
-        fixture.modes.Modes()));
-    ASSERT_TRUE(loaded.ActivateMode(fixture.modes.Active()));
+        SagaStudioLayout()));
     const auto persisted = loaded.Effective();
     const auto persistedPackages = std::find_if(persisted.docks.begin(),
         persisted.docks.end(), [](const WorkspaceDockDefinition& dock)
         { return dock.panelId == "saga.panel.packages"; });
     ASSERT_NE(persistedPackages, persisted.docks.end());
     EXPECT_TRUE(persistedPackages->visible);
-    ASSERT_TRUE(loaded.ResetModeDefaults());
+    ASSERT_TRUE(loaded.ResetLayoutDefaults());
     const auto reset = loaded.Effective();
     const auto resetPackages = std::find_if(reset.docks.begin(), reset.docks.end(),
         [](const WorkspaceDockDefinition& dock)

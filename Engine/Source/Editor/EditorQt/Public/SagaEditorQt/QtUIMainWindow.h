@@ -55,9 +55,7 @@ public:
     std::optional<std::string> AskText(const std::string& title, const std::string& question,
         const std::string& suggestion) override;
     void ResetWorkspaceLayout() override;
-    void ApplyWorkModeLayout(const WorkModeLayout& layout) override;
-    void SetWorkModes(const std::vector<EditorWorkMode>& modes,
-                      const std::string& activeModeId) override;
+    void ApplyStudioLayout(const StudioDockLayout& layout) override;
     void ShowToast(const std::string& message) override;
     void DockPanel(QWidget*           widget,
                    const std::string& panelId,
@@ -65,9 +63,6 @@ public:
                    UIDockArea         area)            override;
     void UndockPanel(const std::string& panelId)      override;
     void FocusPanel (const std::string& panelId)      override;
-    void ShowPanelAsPage(const std::string& panelId)  override;
-    void ShowScene()                                  override;
-    [[nodiscard]] std::string PagePanel() const       override;
     void SetPanelVisible(const std::string& panelId,
                          bool               visible)  override;
 

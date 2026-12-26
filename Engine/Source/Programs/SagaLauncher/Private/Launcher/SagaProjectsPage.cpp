@@ -7,7 +7,6 @@
 #include "Launcher/SagaNewProjectDialog.h"
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
-#include "SagaEditorQt/WorkModeWidgets.h"
 
 #include <QButtonGroup>
 #include <QComboBox>
@@ -112,8 +111,8 @@ QString ProjectPlace(const std::filesystem::path& manifest, const std::filesyste
     return parts.join(QStringLiteral(" / "));
 }
 
-SagaProjectsPage::SagaProjectsPage(const std::vector<SagaEditor::EditorWorkMode>& modes, QWidget* parent)
-    : QWidget(parent), modes_(modes), folder_(SagaNewProjectDialog::DefaultLocation())
+SagaProjectsPage::SagaProjectsPage(QWidget* parent)
+    : QWidget(parent), folder_(SagaNewProjectDialog::DefaultLocation())
 {
     setObjectName(QStringLiteral("SagaProjectsPage"));
     SagaEditor::SetStyleRole(this, "page");
@@ -151,7 +150,7 @@ SagaProjectsPage::SagaProjectsPage(const std::vector<SagaEditor::EditorWorkMode>
     column->addWidget(recentsEmpty_);
     column->addSpacing(32);
 
-    // New project: a template, a name, the mode it opens in.
+    // New project: a template, a name and where it goes.
     auto* newTitle = RoleText(QStringLiteral("New project"), "pageTitle", this);
     newTitle->setObjectName(QStringLiteral("SagaHomeNewProjectTitle"));
     column->addWidget(newTitle);
@@ -176,7 +175,7 @@ SagaProjectsPage::SagaProjectsPage(const std::vector<SagaEditor::EditorWorkMode>
         tile->setAccessibleDescription(QString::fromLatin1(choice.description));
         tile->setMinimumSize(210, 200);
         tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        SagaEditor::SetButtonKind(tile, "modeCard");
+        SagaEditor::SetButtonKind(tile, "templateCard");
         auto* layout = new QVBoxLayout(tile);
         // Inside the card's border, which turns blue when it is picked.
         layout->setContentsMargins(2, 2, 2, 12);
@@ -211,24 +210,6 @@ SagaProjectsPage::SagaProjectsPage(const std::vector<SagaEditor::EditorWorkMode>
     name_->setAccessibleName(QStringLiteral("Project name"));
     form->addWidget(name_);
     form->addSpacing(8);
-    auto* modeRow = new QHBoxLayout();
-    modeRow->addWidget(RoleText(QStringLiteral("Open in"), "sectionTitle", card));
-    openIn_ = new QComboBox(card);
-    openIn_->setObjectName(QStringLiteral("SagaHomeOpenIn"));
-    openIn_->setAccessibleName(QStringLiteral("Open in"));
-    for (const auto& mode : modes_)
-    {
-        openIn_->addItem(SagaEditor::MakeEditorIcon(SagaEditor::WorkModeIcon(mode.iconRole)),
-                         QString::fromStdString(mode.shortName.empty() ? mode.displayName : mode.shortName),
-                         QString::fromStdString(mode.id));
-        openIn_->setItemData(openIn_->count() - 1, QString::fromStdString(mode.tagline), Qt::ToolTipRole);
-    }
-    modeRow->addWidget(openIn_, 1);
-    form->addLayout(modeRow);
-    auto* modeNote = RoleText(QStringLiteral("You can switch modes at any time."), "muted", card);
-    modeNote->setObjectName(QStringLiteral("SagaHomeModeDescription"));
-    modeNote->setWordWrap(true);
-    form->addWidget(modeNote);
     auto* placeRow = new QHBoxLayout();
     location_ = RoleText({}, "faint", card);
     location_->setObjectName(QStringLiteral("SagaHomeProjectLocation"));
@@ -264,10 +245,6 @@ SagaProjectsPage::SagaProjectsPage(const std::vector<SagaEditor::EditorWorkMode>
         const std::filesystem::path manifest(item->data(Qt::UserRole).toString().toStdWString());
         if (item->data(Qt::UserRole + 1).toBool()) { if (onOpen) onOpen(manifest); }
         else if (onLocate) onLocate(manifest);
-    });
-    QObject::connect(openIn_, &QComboBox::activated, this, [this](int index)
-    {
-        if (onModeChosen) onModeChosen(openIn_->itemData(index).toString().toStdString());
     });
     QObject::connect(name_, &QLineEdit::textChanged, this, [this] { Validate(); });
     QObject::connect(name_, &QLineEdit::returnPressed, create_, &QPushButton::click);
@@ -359,17 +336,6 @@ void SagaProjectsPage::SetRecents(const std::vector<SagaProjectsPageRecent>& rec
     int height = 0;
     for (int row = 0; row < recents_->count(); ++row) height += recents_->sizeHintForRow(row);
     recents_->setFixedHeight(std::min(height, 5 * 72) + 2);
-}
-
-void SagaProjectsPage::ShowMode(const std::string& modeId)
-{
-    const int index = openIn_->findData(QString::fromStdString(modeId));
-    if (index >= 0) openIn_->setCurrentIndex(index);
-}
-
-std::string SagaProjectsPage::ChosenMode() const
-{
-    return openIn_->currentData().toString().toStdString();
 }
 
 void SagaProjectsPage::SetLocation(const std::filesystem::path& location)

@@ -6,7 +6,6 @@
 #include "SagaEditor/Shell/ShellLayout.h"
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
-#include "SagaEditorQt/WorkModeWidgets.h"
 
 #include <QDesktopServices>
 #include <QMainWindow>
@@ -86,7 +85,7 @@ std::optional<ToolbarIcon> ToolbarIconFor(const std::string& commandId)
 constexpr const char* kPrimaryToolbarCommand = "saga.command.world.play";
 constexpr const char* kRestartCommand = "saga.command.world.restart";
 
-/// The work mode switcher sits just before this toolbar command.
+/// The header's settings button, the last command on the right.
 constexpr const char* kCustomizeEditorCommand = "saga.command.editor.customize";
 
 constexpr int kToastMilliseconds = 4000;
@@ -159,7 +158,7 @@ private:
     std::function<void()> onChange_;
 };
 
-Qt::DockWidgetArea WorkModeDockArea(const std::string& area)
+Qt::DockWidgetArea StudioDockArea(const std::string& area)
 {
     if (area == "left") return Qt::LeftDockWidgetArea;
     if (area == "right" || area == "right_below") return Qt::RightDockWidgetArea;
@@ -287,30 +286,11 @@ struct QtUIMainWindow::Impl
     CommandCallback                               onCommand;
     WorkflowStateCallback                         onWorkflowStatePoll;
     QToolBar*                                     mainToolbar = nullptr;
-    QToolBar*                                     modeToolbar = nullptr;
-    /// Full Control's second row: its pages as tabs, Go to symbol and Build.
-    QToolBar*                                     fullControlBar = nullptr;
     QObject*                                      editorContext = nullptr;
     QObject*                                      commandContext = nullptr;
-    std::vector<EditorWorkMode>                   workModes;
-    std::string                                   activeWorkMode;
-    /// The switcher's buttons, so a check follows the mode even while a
-    /// replaced toolbar still waits to be deleted.
-    std::vector<QPointer<QToolButton>>            modeButtons;
     QTimer*                                       dockChromeTimer = nullptr;
     QFrame*                                       toast = nullptr;
     QLabel*                                       toastText = nullptr;
-    /// A panel shown as the whole page, as Quick's Blocks page: the host it
-    /// sits in, its content while it is there, and the docks it hid with
-    /// whether each showed, so the scene comes back as it was.
-    QWidget*                                      pageHost = nullptr;
-    std::string                                   pagePanelId;
-    QPointer<QWidget>                             pageContent;
-    std::vector<std::pair<QPointer<QDockWidget>, bool>> pageDocks;
-    /// Full Control's Code Box page puts the code in the middle and keeps
-    /// the docks around it: Problems and Console under it, the selection
-    /// beside it. Only the Code Box's own dock waits for the scene.
-    bool                                          pageKeepsDocks = false;
     QTimer*                                       toastTimer = nullptr;
     std::unordered_map<std::string, std::vector<QAction*>> commandActions;
     QAction* playAction = nullptr; ///< The primary toolbar button: Play, or Stop while playing.
@@ -318,7 +298,7 @@ struct QtUIMainWindow::Impl
     QIcon stopIcon;
     bool playActive = false;
     /// The header's parts: the project button, the Saved state, the arrow
-    /// beside Play, and the point the mode tabs are inserted before.
+    /// beside Play, and the point where the commands start.
     QPointer<QToolButton> projectButton;
     QPointer<QToolButton> saveButton;
     QPointer<QToolButton> playOptionsButton;
@@ -618,96 +598,8 @@ struct QtUIMainWindow::Impl
         }
     }
 
-    void ShowPage(const std::string& panelId, bool keepDocks = false)
-    {
-        if (pagePanelId == panelId && pageKeepsDocks == keepDocks) return;
-        LeavePage();
-        const auto dock = dockMap.find(panelId);
-        if (dock == dockMap.end() || !dock->second->widget()) return;
-        if (!pageHost)
-        {
-            pageHost = new QWidget();
-            pageHost->setObjectName(QStringLiteral("SagaEditorPage"));
-            auto* layout = new QVBoxLayout(pageHost);
-            layout->setContentsMargins(0, 0, 0, 0);
-            layout->setSpacing(0);
-        }
-        pagePanelId = panelId;
-        pageKeepsDocks = keepDocks;
-        pageDocks.clear();
-        for (const auto& [id, other] : dockMap)
-        {
-            if (keepDocks && other != dock->second) continue;
-            pageDocks.emplace_back(other, other->isVisible());
-            other->hide();
-        }
-        pageContent = dock->second->widget();
-        pageHost->layout()->addWidget(pageContent);
-        pageContent->show();
-        if (centralStack)
-        {
-            if (centralStack->indexOf(pageHost) < 0) centralStack->addWidget(pageHost);
-            centralStack->setCurrentWidget(pageHost);
-        }
-        else
-        {
-            if (QWidget* scene = window->takeCentralWidget()) scene->hide();
-            window->setCentralWidget(pageHost);
-            pageHost->show();
-        }
-        SyncFullControlTabs();
-    }
-
-    void LeavePage()
-    {
-        if (pagePanelId.empty()) return;
-        const auto dock = dockMap.find(pagePanelId);
-        if (pageContent && dock != dockMap.end()) dock->second->setWidget(pageContent);
-        if (centralStack)
-        {
-            if (centralWidget) centralStack->setCurrentWidget(centralWidget);
-        }
-        else if (window->centralWidget() == pageHost)
-        {
-            // The window keeps the page host, unshown, for the next page.
-            (void)window->takeCentralWidget();
-            pageHost->hide();
-            if (centralWidget)
-            {
-                window->setCentralWidget(centralWidget);
-                centralWidget->show();
-            }
-        }
-        for (auto& [other, shown] : pageDocks)
-            if (other) other->setVisible(shown);
-        pageDocks.clear();
-        pageContent = nullptr;
-        pagePanelId.clear();
-        pageKeepsDocks = false;
-        if (dockChromeTimer) ScheduleDockChrome();
-        SyncFullControlTabs();
-    }
-
-    /// The second row's tab follows what the middle shows: the code once it
-    /// is there, the scene once it is back.
-    void SyncFullControlTabs()
-    {
-        if (!fullControlBar) return;
-        const bool code = pageKeepsDocks && pagePanelId == "saga.panel.code_box";
-        const char* tab = code ? "SagaFullControlPageCodeBox" : pagePanelId.empty() ? "SagaFullControlPageScene" : nullptr;
-        if (auto* button = tab ? fullControlBar->findChild<QToolButton*>(QString::fromLatin1(tab)) : nullptr)
-            button->setChecked(true);
-    }
-
     ~Impl()
     {
-        LeavePage();
-        if (pageHost)
-        {
-            if (centralStack) centralStack->removeWidget(pageHost);
-            delete pageHost;
-            pageHost = nullptr;
-        }
         // The product window survives ReturnHome. Disconnect the editor before
         // restoring its menu bar or removing docks that can still emit signals.
         delete editorContext;
@@ -727,12 +619,6 @@ struct QtUIMainWindow::Impl
         statusControls = nullptr;
         delete toast;
         toast = nullptr;
-        if (modeToolbar)
-        {
-            window->removeToolBar(modeToolbar);
-            delete modeToolbar;
-            modeToolbar = nullptr;
-        }
         if (mainToolbar)
         {
             window->removeToolBar(mainToolbar);
@@ -766,190 +652,6 @@ struct QtUIMainWindow::Impl
         toolbar->setObjectName({});
         toolbar->deleteLater();
         toolbar = nullptr;
-    }
-
-    /// Full Control's second row, as in the editor design: the pages a
-    /// programmer moves between (Project, Code Box, Scene, Packages and
-    /// Performance), then Go to symbol and Build on the right. Only Full
-    /// Control shows it; each tab opens its panel the way View does.
-    void SyncFullControlBar()
-    {
-        const bool wanted = activeWorkMode == "full-control";
-        if (!wanted)
-        {
-            // The code goes back under the scene with the mode that put it there.
-            if (pageKeepsDocks) LeavePage();
-            if (fullControlBar) fullControlBar->hide();
-            return;
-        }
-        if (fullControlBar)
-        {
-            fullControlBar->show();
-            return;
-        }
-        window->addToolBarBreak(Qt::TopToolBarArea);
-        fullControlBar = new QToolBar(QStringLiteral("Full Control"), window);
-        fullControlBar->setObjectName(QStringLiteral("SagaFullControlBar"));
-        fullControlBar->setMovable(false);
-        fullControlBar->setFloatable(false);
-        window->addToolBar(Qt::TopToolBarArea, fullControlBar);
-
-        auto* tabs = new QWidget(fullControlBar);
-        tabs->setObjectName(QStringLiteral("SagaFullControlPages"));
-        auto* row = new QHBoxLayout(tabs);
-        row->setContentsMargins(8, 0, 8, 0);
-        row->setSpacing(20);
-        auto* group = new QButtonGroup(tabs);
-        group->setExclusive(true);
-        struct Page { const char* name; const char* label; const char* command; };
-        static constexpr Page kPages[] = {
-            {"Project", "Project", "saga.command.view.project_sources"},
-            {"CodeBox", "Code Box", ""},
-            {"Scene", "Scene", ""},
-            {"Packages", "Packages", "saga.command.view.packages"},
-            {"Performance", "Performance", "saga.command.view.performance_transition"},
-        };
-        for (const auto& page : kPages)
-        {
-            auto* tab = new QToolButton(tabs);
-            tab->setObjectName(QStringLiteral("SagaFullControlPage") + QString::fromLatin1(page.name));
-            tab->setText(QString::fromLatin1(page.label));
-            tab->setCheckable(true);
-            tab->setAutoRaise(true);
-            SetButtonKind(tab, "inspectorTab");
-            group->addButton(tab);
-            row->addWidget(tab);
-            const std::string command = page.command;
-            const bool code = std::string_view(page.name) == "CodeBox";
-            QObject::connect(tab, &QToolButton::clicked, tab, [this, command, code]
-            {
-                // The scene is the window's middle: showing it closes a page.
-                // Code Box puts the code there instead, as in the editor
-                // design, with the docks kept around it.
-                if (code) ShowPage("saga.panel.code_box", true);
-                else if (command.empty()) LeavePage();
-                else if (onCommand) onCommand(command);
-            });
-            if (std::string_view(page.name) == "Scene") tab->setChecked(true);
-        }
-        fullControlBar->addWidget(tabs);
-
-        auto* spacer = new QWidget(fullControlBar);
-        spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        fullControlBar->addWidget(spacer);
-
-        auto* symbol = new QToolButton(fullControlBar);
-        symbol->setObjectName(QStringLiteral("SagaFullControlGoToSymbol"));
-        symbol->setText(QStringLiteral("Go to symbol"));
-        symbol->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        symbol->setAutoRaise(true);
-        symbol->setToolTip(QStringLiteral("Find a type, field or method of the open script. "
-                                          "Ctrl+T does the same in the Code Box."));
-        BindThemedIcon(symbol, [symbol](const QIcon& icon) { symbol->setIcon(icon); }, EditorIcon::Search,
-                       EditorIconSurface::Theme, EditorIconColor::Mono);
-        QObject::connect(symbol, &QToolButton::clicked, symbol, [this]
-        { if (onCommand) onCommand("saga.command.script.symbols"); });
-        fullControlBar->addWidget(symbol);
-        auto* keys = new QLabel(QStringLiteral("Ctrl + T"), fullControlBar);
-        keys->setObjectName(QStringLiteral("SagaFullControlKeys"));
-        SetStyleRole(keys, "muted");
-        fullControlBar->addWidget(keys);
-        fullControlBar->addSeparator();
-
-        auto* build = new QToolButton(fullControlBar);
-        build->setObjectName(QStringLiteral("SagaFullControlBuild"));
-        build->setText(QStringLiteral("Build"));
-        build->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        build->setAutoRaise(true);
-        build->setToolTip(QStringLiteral("Export the game to a folder you can share"));
-        BindThemedIcon(build, [build](const QIcon& icon) { build->setIcon(icon); }, EditorIcon::Export,
-                       EditorIconSurface::Theme, EditorIconColor::Mono);
-        QObject::connect(build, &QToolButton::clicked, build, [this]
-        { if (onCommand) onCommand("saga.command.file.export_game"); });
-        fullControlBar->addWidget(build);
-    }
-
-    /// The mode switcher: one large button per work mode, in the middle of
-    /// the workspace toolbar, rebuilt whenever that toolbar is.
-    void RebuildWorkModeSwitcher()
-    {
-        RetireToolbar(modeToolbar);
-        if (workModes.empty())
-            return;
-        QToolBar* host = mainToolbar;
-        if (!host)
-        {
-            modeToolbar = new QToolBar(QStringLiteral("Work Mode"), window);
-            modeToolbar->setObjectName(QStringLiteral("SagaWorkModeToolbar"));
-            modeToolbar->setMovable(false);
-            window->addToolBar(Qt::TopToolBarArea, modeToolbar);
-            host = modeToolbar;
-        }
-        for (QAction* action : host->actions())
-            if (action->property("sagaWorkModeSwitcher").toBool())
-            {
-                host->removeAction(action);
-                delete action;
-            }
-
-        auto* container = new QWidget(host);
-        container->setObjectName(QStringLiteral("SagaWorkModeSwitcher"));
-        container->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        auto* row = new QHBoxLayout(container);
-        row->setContentsMargins(12, 0, 12, 0);
-        row->setSpacing(headerRightMarker && host == mainToolbar ? 0 : 4);
-        row->addStretch(1);
-        auto* group = new QButtonGroup(container);
-        group->setExclusive(true);
-        modeButtons.clear();
-        // One editor offers no modes to switch between, so the header keeps
-        // its room and shows no switch.
-        if (workModes.size() > 1)
-        for (const EditorWorkMode& mode : workModes)
-        {
-            auto* button = new QToolButton(container);
-            button->setObjectName(QStringLiteral("SagaWorkModeSwitcher.%1")
-                                      .arg(QString::fromStdString(mode.id)));
-            button->setProperty("modeId", QString::fromStdString(mode.id));
-            button->setText(QString::fromStdString(
-                mode.shortName.empty() ? mode.displayName : mode.shortName));
-            button->setToolTip(QString::fromStdString(
-                mode.displayName + (mode.tagline.empty() ? "" : "\n" + mode.tagline)));
-            button->setCheckable(true);
-            button->setChecked(mode.id == activeWorkMode);
-            button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            // In the header the modes are tabs, as in the design: the open
-            // one is underlined in Saga blue.
-            const bool tab = host == mainToolbar && headerRightMarker != nullptr;
-            const int iconSize = tab ? 16 : 20;
-            button->setIconSize(QSize(iconSize, iconSize));
-            button->setCursor(Qt::PointingHandCursor);
-            SetButtonKind(button, tab ? "modeTab" : "mode");
-            BindThemedIcon(button, [button](const QIcon& icon) { button->setIcon(icon); },
-                           WorkModeIcon(mode.iconRole), EditorIconSurface::Theme,
-                           EditorIconColor::Category, iconSize);
-            group->addButton(button);
-            row->addWidget(button);
-            modeButtons.emplace_back(button);
-            QObject::connect(button, &QToolButton::clicked, commandContext,
-                [this, id = mode.id]
-                {
-                    if (id == activeWorkMode)
-                        return;
-                    if (onCommand)
-                        onCommand("saga.command.authoring." + id);
-                });
-        }
-        row->addStretch(1);
-
-        QAction* before = host == mainToolbar ? headerRightMarker : nullptr;
-        if (!before)
-            for (QAction* action : host->actions())
-                if (action->data().toString() == QLatin1String(kCustomizeEditorCommand))
-                    before = action;
-        QAction* inserted = before ? host->insertWidget(before, container)
-                                   : host->addWidget(container);
-        inserted->setProperty("sagaWorkModeSwitcher", true);
     }
 
     void PlaceToast()
@@ -1027,7 +729,7 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
     impl.RetireToolbar(impl.mainToolbar);
 
     // With toolbar commands the editor gets one header row, as in the design:
-    // the brand, the project, the menus, the mode tabs and the commands.
+    // the brand, the project, the menus and the commands.
     // Without them the menus keep the window's own menu bar.
     const bool header = !layout.mainToolbarItems.empty();
     QMenuBar* windowBar = impl.window->menuBar();
@@ -1044,7 +746,6 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
             QObject::connect(impl.commandContext, &QObject::destroyed, menu, &QObject::deleteLater);
             impl.FillMenu(menu, menuDesc.items);
         }
-        impl.RebuildWorkModeSwitcher();
         return;
     }
 
@@ -1076,12 +777,12 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
 
     // ── Project ──────────────────────────────────────────────────────────────
     const MenuDescriptor* playMenu = nullptr;
-    const MenuDescriptor* modeMenu = nullptr;
+    const MenuDescriptor* layoutMenu = nullptr;
     std::vector<MenuItemDescriptor> projectItems;
     for (const MenuDescriptor& menuDesc : layout.menus)
     {
         if (menuDesc.title == "Play") playMenu = &menuDesc;
-        if (menuDesc.title == "Layout") modeMenu = &menuDesc;
+        if (menuDesc.title == "Layout") layoutMenu = &menuDesc;
         if (menuDesc.title == "File")
             for (const MenuItemDescriptor& item : menuDesc.items)
                 if (IsProjectCommand(item.commandId))
@@ -1124,27 +825,27 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
         menuColumn->addWidget(menus, 0, Qt::AlignVCenter);
         menus->setObjectName(QStringLiteral("SagaHeaderMenus"));
         menus->setNativeMenuBar(false);
-        bool modePlaced = false;
+        bool layoutPlaced = false;
         for (const MenuDescriptor& menuDesc : layout.menus)
         {
-            if (&menuDesc == playMenu || &menuDesc == modeMenu)
+            if (&menuDesc == playMenu || &menuDesc == layoutMenu)
                 continue;
             QMenu* menu = menus->addMenu(QString::fromStdString(menuDesc.title));
             impl.FillMenu(menu, menuDesc.items);
-            if (menuDesc.title == "View" && modeMenu)
+            if (menuDesc.title == "View" && layoutMenu)
             {
                 menu->addSeparator();
-                impl.FillMenu(menu->addMenu(QStringLiteral("Layout")), modeMenu->items);
-                modePlaced = true;
+                impl.FillMenu(menu->addMenu(QStringLiteral("Layout")), layoutMenu->items);
+                layoutPlaced = true;
             }
         }
-        if (modeMenu && !modePlaced)
-            impl.FillMenu(menus->addMenu(QString::fromStdString(modeMenu->title)),
-                          modeMenu->items);
+        if (layoutMenu && !layoutPlaced)
+            impl.FillMenu(menus->addMenu(QString::fromStdString(layoutMenu->title)),
+                          layoutMenu->items);
         bar->addWidget(menuBox);
     }
 
-    // The mode tabs go between the menus and the commands.
+    // Where the commands start, after the menus.
     auto* marker = new QWidget(bar);
     marker->setFixedWidth(0);
     impl.headerRightMarker = bar->addWidget(marker);
@@ -1315,7 +1016,6 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
 
     impl.window->addToolBar(Qt::TopToolBarArea, bar);
     impl.ShowPlayState();
-    impl.RebuildWorkModeSwitcher();
 }
 
 void QtUIMainWindow::SetStatusMessage(const std::string& message)
@@ -1447,7 +1147,6 @@ void QtUIMainWindow::SetCommandChecked(const std::string& commandId, bool checke
 
 void QtUIMainWindow::ResetWorkspaceLayout()
 {
-    m_impl->LeavePage();
     const auto place = [this](const char* id, Qt::DockWidgetArea area)
     {
         const auto it = m_impl->dockMap.find(id);
@@ -1470,9 +1169,8 @@ void QtUIMainWindow::ResetWorkspaceLayout()
         m_impl->window->tabifyDockWidget(codeBox->second, problems->second);
 }
 
-void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
+void QtUIMainWindow::ApplyStudioLayout(const StudioDockLayout& layout)
 {
-    m_impl->LeavePage();
     if (layout.groups.empty())
     {
         ResetWorkspaceLayout();
@@ -1500,13 +1198,13 @@ void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
 
     // The group under the scene is placed before the strip below it, and the
     // right column before the panels stacked under it.
-    std::vector<const WorkModeDockGroup*> ordered;
+    std::vector<const StudioDockGroup*> ordered;
     for (const char* area : {"left", "right", "right_below", "bottom", "bottom_strip"})
-        for (const WorkModeDockGroup& group : layout.groups)
+        for (const StudioDockGroup& group : layout.groups)
             if (group.area == area)
                 ordered.push_back(&group);
 
-    for (const WorkModeDockGroup* group : ordered)
+    for (const StudioDockGroup* group : ordered)
     {
         QDockWidget* first = nullptr;
         for (const std::string& panelId : group->panels)
@@ -1529,12 +1227,12 @@ void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
                 }
                 else
                 {
-                    window->addDockWidget(WorkModeDockArea(group->area), dock);
+                    window->addDockWidget(StudioDockArea(group->area), dock);
                 }
                 first = dock;
                 continue;
             }
-            window->addDockWidget(WorkModeDockArea(group->area), dock);
+            window->addDockWidget(StudioDockArea(group->area), dock);
             window->tabifyDockWidget(first, dock);
         }
         if (!first)
@@ -1574,12 +1272,12 @@ void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
     }
 
     // Visibility is applied after the layout, so sizes and open tabs are set
-    // once the panels of this mode are shown.
+    // once Saga Studio's panels are shown.
     QTimer::singleShot(0, m_impl->editorContext,
         [window, horizontalDocks, horizontalSizes, verticalDocks, verticalSizes, firstTabs]
         {
-            // Panels shown for this mode settle their own minimum sizes first,
-            // so a Code Box that now opens on C# can be given its mode's height.
+            // Shown panels settle their own minimum sizes first, so a Code
+            // Box that now opens on C# can be given its zone's height.
             QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
             const auto shown = [](const QList<QPointer<QDockWidget>>& docks,
                                   const QList<int>& sizes,
@@ -1607,27 +1305,6 @@ void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
                     dock->raise();
         });
     m_impl->ScheduleDockChrome();
-}
-
-void QtUIMainWindow::SetWorkModes(const std::vector<EditorWorkMode>& modes,
-                                  const std::string& activeModeId)
-{
-    const bool sameModes = modes.size() == m_impl->workModes.size() &&
-        std::equal(modes.begin(), modes.end(), m_impl->workModes.begin(),
-                   [](const EditorWorkMode& a, const EditorWorkMode& b) { return a.id == b.id; });
-    m_impl->activeWorkMode = activeModeId;
-    m_impl->SyncFullControlBar();
-    if (!sameModes)
-    {
-        m_impl->workModes = modes;
-        m_impl->RebuildWorkModeSwitcher();
-        return;
-    }
-    // Same modes: only the checked button changes.
-    for (const QPointer<QToolButton>& button : m_impl->modeButtons)
-        if (button)
-            button->setChecked(button->property("modeId").toString().toStdString() ==
-                               activeModeId);
 }
 
 void QtUIMainWindow::ShowToast(const std::string& message)
@@ -1736,16 +1413,6 @@ void QtUIMainWindow::UndockPanel(const std::string& panelId)
 
 void QtUIMainWindow::FocusPanel(const std::string& panelId)
 {
-    // Another panel brings the scene back; the page's own panel is already in
-    // view. Beside the code in the middle, a dock opens where it is.
-    if (!m_impl->pagePanelId.empty() && panelId != m_impl->pagePanelId &&
-        !(m_impl->pageKeepsDocks && m_impl->dockMap.count(panelId)))
-        m_impl->LeavePage();
-    if (panelId == m_impl->pagePanelId)
-    {
-        if (m_impl->pageContent) m_impl->pageContent->setFocus();
-        return;
-    }
     auto it = m_impl->dockMap.find(panelId);
     if (it != m_impl->dockMap.end())
     {
@@ -1764,21 +1431,6 @@ void QtUIMainWindow::FocusPanel(const std::string& panelId)
 
 void QtUIMainWindow::SetPanelVisible(const std::string& panelId, bool visible)
 {
-    // Over a page, a dock is shown or hidden once the scene is back.
-    if (!m_impl->pagePanelId.empty())
-    {
-        if (panelId == m_impl->pagePanelId)
-        {
-            if (!visible) m_impl->LeavePage();
-            else return;
-        }
-        else
-        {
-            for (auto& [dock, shown] : m_impl->pageDocks)
-                if (dock && dock->objectName().toStdString() == panelId) shown = visible;
-            if (m_impl->dockMap.count(panelId) && !m_impl->pageKeepsDocks) return;
-        }
-    }
     auto dockIt = m_impl->dockMap.find(panelId);
     if (dockIt != m_impl->dockMap.end())
     {
@@ -1795,23 +1447,14 @@ void QtUIMainWindow::SetPanelVisible(const std::string& panelId, bool visible)
 
 // ─── Layout Persistence ───────────────────────────────────────────────────────
 
-void QtUIMainWindow::ShowPanelAsPage(const std::string& panelId) { m_impl->ShowPage(panelId); }
-
-void QtUIMainWindow::ShowScene() { m_impl->LeavePage(); }
-
-std::string QtUIMainWindow::PagePanel() const { return m_impl->pagePanelId; }
-
 std::vector<uint8_t> QtUIMainWindow::SaveState() const
 {
-    // A page is a moment, not a layout: the saved layout is the scene's.
-    m_impl->LeavePage();
     const QByteArray raw = m_impl->window->saveState();
     return std::vector<uint8_t>(raw.begin(), raw.end());
 }
 
 bool QtUIMainWindow::RestoreState(const std::vector<uint8_t>& state)
 {
-    m_impl->LeavePage();
     const QByteArray raw(reinterpret_cast<const char*>(state.data()),
                          static_cast<qsizetype>(state.size()));
     if (!m_impl->window->restoreState(raw)) return false;

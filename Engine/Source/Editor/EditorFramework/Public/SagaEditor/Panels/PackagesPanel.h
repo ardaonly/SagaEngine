@@ -46,8 +46,8 @@ public:
     /// still uses it, where, and Keep package. A blocked review from the
     /// workflow lands here too.
     void ShowRemovalReview(const PackageTransactionReview& review);
-    /// Full Control adds the technical table and transaction history actions
-    /// below the searchable catalog shared by all modes.
+    /// Technical details add the technical table and transaction history
+    /// actions below the searchable catalog.
     void SetTechnicalDetails(bool technicalDetails);
 
 private:

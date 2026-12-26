@@ -3,7 +3,7 @@
 /// @brief Unit tests for the mountable SagaEditor mode facade.
 
 #include "SagaEditor/Host/EditorHost.h"
-#include "SagaEditor/Authoring/AuthoringMode.h"
+#include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/Settings/MemoryEditorSettingsStore.h"
 #include "SagaEditor/Shell/EditorWorkspaceSession.h"
 #include "SagaEditor/Shell/EditorShell.h"
@@ -171,7 +171,7 @@ TEST(EditorWorkspaceSessionTest, RejectsInvalidInputsAndDoubleMount)
                             config));
 }
 
-TEST(EditorWorkspaceSessionTest, AuthoringModeSwitchPreservesCanonicalProjectSource)
+TEST(EditorWorkspaceSessionTest, PresentationChoicesPreserveCanonicalProjectSource)
 {
     const std::filesystem::path root = TestSourceRoot() / "Samples/StarterArena";
     const std::vector<std::filesystem::path> canonical = {
@@ -193,10 +193,11 @@ TEST(EditorWorkspaceSessionTest, AuthoringModeSwitchPreservesCanonicalProjectSou
     config.showOnMount = false;
     ASSERT_TRUE(session.Mount(std::make_unique<FakeMainWindow>(),
                               MakeSettingsStore(), config));
-    ASSERT_TRUE(session.GetHost()->GetEditorWorkModeService().SetActive("balanced"));
-    ASSERT_TRUE(session.GetHost()->GetEditorWorkModeService().SetActive("full-control"));
-    ASSERT_TRUE(session.GetHost()->GetEditorWorkModeService().SetActive(
-        "quick-production"));
+    auto& preferences = session.GetHost()->GetEditorPreferences();
+    ASSERT_TRUE(preferences.SetTechnicalDetails(true));
+    ASSERT_TRUE(preferences.SetCodeBoxView("code"));
+    ASSERT_TRUE(preferences.SetBlockDepth("low"));
+    preferences.ResetCodeAndBlocks();
     session.Unmount();
 
     for (std::size_t index = 0; index < canonical.size(); ++index)

@@ -61,12 +61,12 @@ public:
     /// asks the code help where it is used. False, with a word on the strip,
     /// while the code help is not ready.
     bool FindReferences(const std::string& symbol);
-    /// Presentation of the active work mode. view is "blocks", "split" or
-    /// "code"; blockDepth is "high", "mixed" or "low"; technicalDetails shows
-    /// the advanced C# tool buttons. None of these change the script.
-    void SetWorkModePresentation(const std::string& view,
-                                 const std::string& blockDepth,
-                                 bool technicalDetails);
+    /// How the Code Box starts. view is "blocks", "split" or "code";
+    /// blockDepth is "high", "mixed" or "low"; technicalDetails shows the
+    /// advanced C# tool buttons. None of these change the script.
+    void SetPresentation(const std::string& view,
+                         const std::string& blockDepth,
+                         bool technicalDetails);
     /// Called with true when the Code Box comes into view and false when it
     /// goes, as its dock opens and closes.
     void SetOnShownChanged(std::function<void(bool shown)> changed);
@@ -74,24 +74,16 @@ public:
     /// creator presses that view on the strip.
     void ChooseView(const std::string& view);
     /// Called with "high", "mixed" or "low" when the creator picks a block
-    /// level on the Code Box; the shell keeps it as this mode's choice.
+    /// level on the Code Box; the shell keeps it as the person's choice.
     void SetOnBlockDepthChosen(std::function<void(const std::string&)> chosen);
     /// How blocks are drawn: "" follows the editor theme, or "swiss",
     /// "code" or "puzzle".
     void SetBlockLook(const std::string& look);
-    /// Quick's Blocks page: a header names the object, with Back to scene,
-    /// Settings, Blocks and View related code; the palette lists its
-    /// categories beside the blocks. Back to scene and Settings call
-    /// `backToScene`.
-    void PresentAsPage(const std::string& objectName, std::function<void()> backToScene);
-    /// Back to the Code Box's own strip, as a panel under the scene.
-    void PresentInDock();
-    [[nodiscard]] bool PresentedAsPage() const noexcept;
     /// Where the creator is in the code while the Code Box has the keyboard:
     /// "Door.cs / OnUpdate / Line 7" for a chosen block, "Door.cs / Line 12"
     /// in the C#. Empty otherwise.
     [[nodiscard]] std::string CodePlace() const;
-    /// Opens the packages from "Add package" under the page's palette.
+    /// Opens the packages from "Add package" under the palette's list.
     void SetOpenPackages(std::function<void()> open);
     /// What the blocks' "+ New script" does: gives the selected object
     /// another script and opens it. Returns why it could not, or empty.

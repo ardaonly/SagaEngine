@@ -30,19 +30,14 @@ class EditorDocumentWorkspace;
 class UndoRedoStack;
 class CSharpSourceDocument;
 
-/// How much of an entity the inspector shows. Essential keeps to what a
-/// first-time creator edits: name, transform and which components it has.
-/// Standard adds identifiers; Complete adds every stored property.
+/// How much of an entity the inspector shows. Standard speaks of objects:
+/// names, settings and values in words. Complete, with technical details on,
+/// adds the entity id and every stored property as it is.
 enum class InspectorDetail : std::uint8_t
 {
-    Essential,
     Standard,
     Complete,
 };
-
-/// The detail level for an editor work mode: Quick shows Essential,
-/// Balanced Standard, Full Control (and anything unknown) Complete.
-[[nodiscard]] InspectorDetail InspectorDetailForWorkMode(std::string_view workModeId) noexcept;
 
 // ─── Inspector Panel ──────────────────────────────────────────────────────────
 
@@ -96,7 +91,7 @@ public:
                            const std::string& depth)> choose);
     /// Opens a behavior's C# at a line, from the link under its settings.
     void SetOpenScriptLineHandler(std::function<void(CSharpSourceDocument&, std::uint32_t)> handler);
-    /// Full Control's Find references under a behavior: the script and the
+    /// Find references under a behavior (technical details): the script and the
     /// name of the type it declares.
     void SetFindReferencesHandler(std::function<void(CSharpSourceDocument&, const std::string&)> handler);
     /// Called with the selected object and the distance its "Show range in

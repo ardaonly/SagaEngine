@@ -3,7 +3,6 @@
 /// @brief Qt backend implementation for the production dashboard.
 
 #include "SagaEditor/Panels/ProductionDashboardPanel.h"
-#include "SagaEditor/Authoring/AuthoringMode.h"
 #include "SagaEditor/Customization/EditorCustomizationCatalog.h"
 #include "SagaEditor/Host/EditorHost.h"
 #include "SagaEditor/Runtime/IEditorEngineBridge.h"
@@ -58,7 +57,6 @@ struct ProductionDashboardPanel::Impl
         engineRole = AddRow(form, "Runtime Role");
         engineVersion = AddRow(form, "Engine Version");
         engineCommit = AddRow(form, "Commit");
-        authoringMode = AddRow(form, "Authoring Mode");
         customization = AddRow(form, "Project Customization");
         customizationSource = AddRow(form, "Customization Source");
 
@@ -85,10 +83,6 @@ struct ProductionDashboardPanel::Impl
         engineVersion->setText(ValueText(bridge.engineVersion));
         engineCommit->setText(ValueText(bridge.gitCommit));
 
-        const AuthoringMode& active = host.GetAuthoringModeService().Active();
-        authoringMode->setText(QStringLiteral("%1 (%2)")
-            .arg(ValueText(active.displayName), ValueText(active.id)));
-
         const EditorCustomizationStatus& status =
             host.GetCustomizationCatalog().Status();
         customization->setText(QStringLiteral("%1 - %2")
@@ -104,7 +98,6 @@ struct ProductionDashboardPanel::Impl
     QLabel* engineRole = nullptr;
     QLabel* engineVersion = nullptr;
     QLabel* engineCommit = nullptr;
-    QLabel* authoringMode = nullptr;
     QLabel* customization = nullptr;
     QLabel* customizationSource = nullptr;
 };

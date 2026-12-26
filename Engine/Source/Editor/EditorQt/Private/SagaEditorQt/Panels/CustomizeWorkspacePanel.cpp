@@ -6,7 +6,7 @@
 
 #include "SagaEditor/Customization/WorkspaceCustomizationFeedback.h"
 #include "SagaEditor/Customization/WorkspaceCustomizationPanelViewModel.h"
-#include "SagaEditor/Authoring/AuthoringMode.h"
+#include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Commands/CommandDispatcher.h"
 #include "SagaEditor/Host/EditorHost.h"
 #include "SagaEditor/Notifications/EditorNotificationCenter.h"
@@ -81,18 +81,11 @@ struct CustomizeWorkspacePanel::Impl
         root->setSpacing(6);
 
         auto* workspaceRow = new QHBoxLayout();
-        modeCombo = new QComboBox(widget);
-        modeCombo->setObjectName(QStringLiteral("SagaWorkspaceWorkMode"));
-        for (const auto& mode : host.GetEditorWorkModeService().Modes())
-            modeCombo->addItem(QString::fromStdString(mode.displayName),
-                QString::fromStdString(mode.id));
         workspaceCombo = new QComboBox(widget);
         workspaceCombo->setObjectName(QStringLiteral("SagaWorkspaceSelection"));
         workspaceName = new QLineEdit(widget);
         workspaceName->setObjectName(QStringLiteral("SagaWorkspaceName"));
         workspaceName->setPlaceholderText(QStringLiteral("Workspace name"));
-        workspaceRow->addWidget(new QLabel(QStringLiteral("Mode:"), widget));
-        workspaceRow->addWidget(modeCombo);
         workspaceRow->addWidget(new QLabel(QStringLiteral("Workspace:"), widget));
         workspaceRow->addWidget(workspaceCombo);
         workspaceRow->addWidget(workspaceName);
@@ -109,8 +102,8 @@ struct CustomizeWorkspacePanel::Impl
         deleteWorkspaceButton->setObjectName(QStringLiteral("SagaWorkspaceDelete"));
         resetCurrentButton = new QPushButton(QStringLiteral("Reset Current Workspace"), widget);
         resetCurrentButton->setObjectName(QStringLiteral("SagaWorkspaceResetCurrent"));
-        resetModeButton = new QPushButton(QStringLiteral("Reset Mode Defaults"), widget);
-        resetModeButton->setObjectName(QStringLiteral("SagaWorkspaceResetMode"));
+        resetLayoutButton = new QPushButton(QStringLiteral("Reset Saga Studio Layout"), widget);
+        resetLayoutButton->setObjectName(QStringLiteral("SagaWorkspaceResetLayout"));
         appearanceCombo = new QComboBox(widget);
         appearanceCombo->setObjectName(QStringLiteral("SagaWorkspaceAppearance"));
         appearanceCombo->addItem(QStringLiteral("System"),
@@ -124,7 +117,7 @@ struct CustomizeWorkspacePanel::Impl
         workspaceButtons->addWidget(renameWorkspaceButton);
         workspaceButtons->addWidget(deleteWorkspaceButton);
         workspaceButtons->addWidget(resetCurrentButton);
-        workspaceButtons->addWidget(resetModeButton);
+        workspaceButtons->addWidget(resetLayoutButton);
         workspaceButtons->addStretch();
         workspaceButtons->addWidget(new QLabel(QStringLiteral("Appearance:"), widget));
         workspaceButtons->addWidget(appearanceCombo);
@@ -176,13 +169,6 @@ struct CustomizeWorkspacePanel::Impl
         buttons->addWidget(saveButton);
         root->addLayout(buttons);
 
-        QObject::connect(modeCombo, &QComboBox::currentIndexChanged,
-            [this]
-            {
-                const auto id = modeCombo->currentData().toString().toStdString();
-                (void)host.GetEditorWorkModeService().SetActive(id);
-                RefreshPersonalWorkspaces();
-            });
         QObject::connect(saveAsButton, &QPushButton::clicked,
             [this]
             {
@@ -228,10 +214,10 @@ struct CustomizeWorkspacePanel::Impl
                 (void)host.GetCommandDispatcher().Dispatch("saga.command.workspace.apply");
                 RefreshPersonalWorkspaces();
             });
-        QObject::connect(resetModeButton, &QPushButton::clicked,
+        QObject::connect(resetLayoutButton, &QPushButton::clicked,
             [this]
             {
-                (void)host.GetUserWorkspaceService().ResetModeDefaults();
+                (void)host.GetUserWorkspaceService().ResetLayoutDefaults();
                 (void)host.GetCommandDispatcher().Dispatch("saga.command.workspace.apply");
                 RefreshPersonalWorkspaces();
             });
@@ -324,18 +310,15 @@ struct CustomizeWorkspacePanel::Impl
 
     void RefreshPersonalWorkspaces()
     {
-        const QSignalBlocker modeBlocker(modeCombo);
         const QSignalBlocker workspaceBlocker(workspaceCombo);
         const QSignalBlocker appearanceBlocker(appearanceCombo);
-        const auto& modes = host.GetEditorWorkModeService();
-        modeCombo->setCurrentIndex(modeCombo->findData(
-            QString::fromStdString(modes.Active().id)));
+        const StudioLayout& studio = SagaStudioLayout();
         workspaceCombo->clear();
         workspaceCombo->addItem(QString::fromStdString(
-            modes.Active().displayName + " Defaults"), QString());
+            studio.displayName + " Defaults"), QString());
         const auto& state = host.GetUserWorkspaceService().State();
         for (const auto& workspace : state.namedWorkspaces)
-            if (workspace.modeId == modes.Active().id)
+            if (workspace.layoutId == studio.id)
                 workspaceCombo->addItem(QString::fromStdString(workspace.displayName),
                     QString::fromStdString(workspace.id));
         const int selected = workspaceCombo->findData(
@@ -449,7 +432,6 @@ struct CustomizeWorkspacePanel::Impl
     QPushButton* saveButton = nullptr;
     QPushButton* resetButton = nullptr;
     QPushButton* reloadButton = nullptr;
-    QComboBox* modeCombo = nullptr;
     QComboBox* workspaceCombo = nullptr;
     QComboBox* appearanceCombo = nullptr;
     QLineEdit* workspaceName = nullptr;
@@ -458,7 +440,7 @@ struct CustomizeWorkspacePanel::Impl
     QPushButton* renameWorkspaceButton = nullptr;
     QPushButton* deleteWorkspaceButton = nullptr;
     QPushButton* resetCurrentButton = nullptr;
-    QPushButton* resetModeButton = nullptr;
+    QPushButton* resetLayoutButton = nullptr;
 };
 
 CustomizeWorkspacePanel::CustomizeWorkspacePanel(EditorHost& host)

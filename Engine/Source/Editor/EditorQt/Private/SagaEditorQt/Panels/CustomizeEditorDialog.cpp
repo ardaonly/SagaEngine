@@ -4,16 +4,15 @@
 
 #include "SagaEditorQt/CustomizeEditorDialog.h"
 
-#include "SagaEditor/Authoring/AuthoringMode.h"
 #include "SagaEditor/Commands/CommandDispatcher.h"
 #include "SagaEditor/Host/EditorHost.h"
 #include "SagaEditor/Panels/ShortcutPreferencesPanel.h"
 #include "SagaEditor/Preferences/EditorPreferences.h"
+#include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Themes/BuiltinThemes.h"
 #include "SagaEditor/Themes/ThemeRegistry.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
 #include "SagaEditorQt/EditorStyle.h"
-#include "SagaEditorQt/WorkModeWidgets.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -116,11 +115,6 @@ QVBoxLayout* MakePage(QStackedWidget* stack, const char* id, const QString& titl
     return column;
 }
 
-QString ModeShortName(const EditorWorkMode& mode)
-{
-    return QString::fromStdString(mode.shortName.empty() ? mode.displayName
-                                                         : mode.shortName);
-}
 } // namespace
 
 struct CustomizeEditorDialog::Impl
@@ -139,10 +133,7 @@ struct CustomizeEditorDialog::Impl
     QComboBox* blockLook = nullptr;
     QCheckBox* blockValuePanel = nullptr;
 
-    // Work modes
-    std::string editedMode;
-    QButtonGroup* modeButtons = nullptr;
-    QLabel* modeScope = nullptr;
+    // Code and blocks
     QButtonGroup* codeBoxViews = nullptr;
     QButtonGroup* blockDepths = nullptr;
     QLabel* blockDepthDefault = nullptr;
@@ -164,14 +155,6 @@ struct CustomizeEditorDialog::Impl
         pageIds.push_back(QString::fromLatin1(id));
         auto* item = new QListWidgetItem(label, navigation);
         item->setData(Qt::UserRole, QString::fromLatin1(id));
-    }
-
-    const EditorWorkMode* FindMode(const std::string& id) const
-    {
-        for (const EditorWorkMode& mode : host.GetEditorWorkModeService().Modes())
-            if (mode.id == id)
-                return &mode;
-        return nullptr;
     }
 
     // ── Appearance ──────────────────────────────────────────────────────────
@@ -221,57 +204,36 @@ struct CustomizeEditorDialog::Impl
         }
     }
 
-    // ── Work modes ──────────────────────────────────────────────────────────
+    // ── Code and blocks ─────────────────────────────────────────────────────
 
-    void RefreshWorkMode()
+    void RefreshCodeAndBlocks()
     {
-        const EditorWorkMode* mode = FindMode(editedMode);
-        if (!mode)
-        {
-            editedMode = host.GetEditorWorkModeService().Active().id;
-            mode = FindMode(editedMode);
-            if (!mode)
-                return;
-        }
-        for (QAbstractButton* button : modeButtons->buttons())
-        {
-            const QSignalBlocker block(button);
-            button->setChecked(button->property("modeId").toString().toStdString() == editedMode);
-        }
-        const bool active = host.GetEditorWorkModeService().Active().id == editedMode;
-        modeScope->setText(active
-            ? QStringLiteral("%1 is on now, so you see each change straight away.")
-                  .arg(ModeShortName(*mode))
-            : QStringLiteral("These choices apply the next time you switch to %1.")
-                  .arg(ModeShortName(*mode)));
-
-        const EffectiveWorkModePresentation effective =
-            host.GetEditorPreferences().Effective(*mode);
+        const StudioLayout& studio = SagaStudioLayout();
+        const EffectivePresentation effective = host.GetEditorPreferences().Effective(studio);
         for (QAbstractButton* button : codeBoxViews->buttons())
         {
             const QSignalBlocker block(button);
             button->setChecked(button->property("view").toString().toStdString() ==
                                effective.codeBoxView);
         }
-        QString defaultView = QString::fromStdString(mode->codeBoxView);
+        QString defaultView = QString::fromStdString(studio.codeBoxView);
         for (const ViewChoice& view : kCodeBoxViews)
-            if (mode->codeBoxView == view.value)
+            if (studio.codeBoxView == view.value)
                 defaultView = QString::fromLatin1(view.label);
-        codeBoxDefault->setText(QStringLiteral("%1 starts on %2.")
-                                    .arg(ModeShortName(*mode), defaultView));
+        codeBoxDefault->setText(QStringLiteral("Saga Studio starts on %1.").arg(defaultView));
         for (QAbstractButton* button : blockDepths->buttons())
         {
             const QSignalBlocker block(button);
             button->setChecked(button->property("depth").toString().toStdString() ==
                                effective.blockDepth);
         }
-        QString defaultDepth = QString::fromStdString(mode->blockDepth);
+        QString defaultDepth = QString::fromStdString(studio.blockDepth);
         for (const ViewChoice& depth : kBlockDepths)
-            if (mode->blockDepth == depth.value)
+            if (studio.blockDepth == depth.value)
                 defaultDepth = QString::fromLatin1(depth.label).section(QLatin1Char(':'), 0, 0);
         blockDepthDefault->setText(QStringLiteral(
-            "%1 starts on %2. The Code Box can switch level at any time.")
-                                       .arg(ModeShortName(*mode), defaultDepth));
+            "Saga Studio starts on %1. The Code Box can switch level at any time.")
+                                       .arg(defaultDepth));
         {
             const QSignalBlocker block(technicalDetails);
             technicalDetails->setChecked(effective.technicalDetails);
@@ -299,17 +261,15 @@ struct CustomizeEditorDialog::Impl
             if (found != toolbarChecks.end() && found->second->isChecked())
                 commands.push_back(command);
         }
-        (void)host.GetEditorPreferences().SetToolbarCommands(editedMode, commands);
+        (void)host.GetEditorPreferences().SetToolbarCommands(commands);
     }
 
     // ── Panels ──────────────────────────────────────────────────────────────
 
     void RefreshPanels()
     {
-        const EditorWorkMode& active = host.GetEditorWorkModeService().Active();
         panelsScope->setText(QStringLiteral(
-            "Panels shown in %1. Hide what you don't use; the mode itself stays the same.")
-                .arg(ModeShortName(active)));
+            "Panels shown in Saga Studio. Hide what you don't use; you can put them back at any time."));
         while (QLayoutItem* item = panelRows->takeAt(0))
         {
             delete item->widget();
@@ -323,7 +283,7 @@ struct CustomizeEditorDialog::Impl
                 dock.panelId == "saga.panel.customize_workspace")
                 continue;
             auto* check = new QCheckBox(
-                QString::fromStdString(WorkModePanelDisplayName(dock.panelId)), panelList);
+                QString::fromStdString(PanelDisplayName(dock.panelId)), panelList);
             check->setObjectName(QStringLiteral("SagaCustomizePanel.%1")
                                      .arg(QString::fromStdString(dock.panelId)));
             check->setChecked(dock.visible);
@@ -418,7 +378,7 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
         d.blockValuePanel->setObjectName(QStringLiteral("SagaCustomizeBlockValuePanel"));
         column->addWidget(d.blockValuePanel, 0, Qt::AlignLeft);
         column->addWidget(Note(QStringLiteral(
-            "In Quick's blocks, choosing such a number opens a panel beside it. "
+            "In the blocks, choosing such a number opens a panel beside it. "
             "Off, every number is typed where it stands."),
             "faint", page));
         column->addStretch(1);
@@ -438,42 +398,13 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
                          [this](int) { m_impl->ApplyAppearance(); });
     }
 
-    // ── Work modes ──────────────────────────────────────────────────────────
-    d.AddPage(kWorkModesPage, QStringLiteral("Work modes"));
+    // ── Code and blocks ─────────────────────────────────────────────────────
+    d.AddPage(kCodePage, QStringLiteral("Code and blocks"));
     {
-        QVBoxLayout* column = MakePage(d.pages, kWorkModesPage, QStringLiteral("Work modes"),
-            QStringLiteral("Tune what each mode shows. Quick, Balanced and Full Control "
-                           "keep their own blocks and tools; this only changes what you see."));
+        QVBoxLayout* column = MakePage(d.pages, kCodePage, QStringLiteral("Code and blocks"),
+            QStringLiteral("Choose how the Code Box starts and how much of the engine you see. "
+                           "Each change shows straight away; none of them changes your game."));
         QWidget* page = column->parentWidget();
-        auto* modeRow = new QHBoxLayout();
-        modeRow->setSpacing(8);
-        d.modeButtons = new QButtonGroup(this);
-        d.modeButtons->setExclusive(true);
-        for (const EditorWorkMode& mode : host.GetEditorWorkModeService().Modes())
-        {
-            auto* button = new QToolButton(page);
-            button->setObjectName(QStringLiteral("SagaCustomizeMode.%1")
-                                      .arg(QString::fromStdString(mode.id)));
-            button->setProperty("modeId", QString::fromStdString(mode.id));
-            button->setText(ModeShortName(mode));
-            button->setToolTip(QString::fromStdString(mode.tagline));
-            button->setCheckable(true);
-            button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            button->setIconSize(QSize(20, 20));
-            SetButtonKind(button, "mode");
-            BindThemedIcon(button, [button](const QIcon& icon) { button->setIcon(icon); },
-                           WorkModeIcon(mode.iconRole), EditorIconSurface::Theme,
-                           EditorIconColor::Category, 20);
-            d.modeButtons->addButton(button);
-            modeRow->addWidget(button);
-        }
-        modeRow->addStretch(1);
-        column->addLayout(modeRow);
-        d.modeScope = Note({}, "faint", page);
-        d.modeScope->setObjectName(QStringLiteral("SagaCustomizeModeScope"));
-        column->addWidget(d.modeScope);
-        column->addSpacing(12);
-
         column->addWidget(MakeKickerLabel(QStringLiteral("Code Box opens on"), page));
         d.codeBoxViews = new QButtonGroup(this);
         d.codeBoxViews->setExclusive(true);
@@ -507,11 +438,14 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
         column->addSpacing(12);
 
         column->addWidget(MakeKickerLabel(QStringLiteral("Technical details"), page));
-        d.technicalDetails = new QCheckBox(QStringLiteral(
-            "Show code navigation tools in the Code Box (definition, references, symbols)"),
-            page);
+        d.technicalDetails = new QCheckBox(QStringLiteral("Show technical details"), page);
         d.technicalDetails->setObjectName(QStringLiteral("SagaCustomizeTechnicalDetails"));
         column->addWidget(d.technicalDetails);
+        column->addWidget(Note(QStringLiteral(
+            "Adds what the engine works with: object ids and stored values in Properties, a "
+            "package's modules, usage and history, the Run tab in Problems, Console and GPU "
+            "Timings in View, and the code tools on the Code Box (definition, references, symbols)."),
+            "faint", page));
         column->addSpacing(12);
 
         // Real numbers from the running game, never a guess, so a creator
@@ -550,46 +484,39 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
                              [this](bool) { m_impl->ApplyToolbar(); });
         }
         column->addSpacing(12);
-        auto* resetMode = new QPushButton(QStringLiteral("Use this mode's defaults"), page);
-        resetMode->setObjectName(QStringLiteral("SagaCustomizeResetMode"));
-        column->addWidget(resetMode, 0, Qt::AlignLeft);
+        auto* resetCode = new QPushButton(QStringLiteral("Use Saga Studio's defaults"), page);
+        resetCode->setObjectName(QStringLiteral("SagaCustomizeResetCode"));
+        column->addWidget(resetCode, 0, Qt::AlignLeft);
         column->addStretch(1);
 
-        QObject::connect(d.modeButtons, &QButtonGroup::buttonClicked, this,
-            [this](QAbstractButton* button)
-            {
-                m_impl->editedMode = button->property("modeId").toString().toStdString();
-                m_impl->RefreshWorkMode();
-            });
         QObject::connect(d.codeBoxViews, &QButtonGroup::buttonClicked, this,
             [this](QAbstractButton* button)
             {
                 (void)m_impl->host.GetEditorPreferences().SetCodeBoxView(
-                    m_impl->editedMode, button->property("view").toString().toStdString());
+                    button->property("view").toString().toStdString());
             });
         QObject::connect(d.blockDepths, &QButtonGroup::buttonClicked, this,
             [this](QAbstractButton* button)
             {
                 (void)m_impl->host.GetEditorPreferences().SetBlockDepth(
-                    m_impl->editedMode, button->property("depth").toString().toStdString());
+                    button->property("depth").toString().toStdString());
             });
         QObject::connect(d.technicalDetails, &QCheckBox::toggled, this,
             [this](bool visible)
             {
-                (void)m_impl->host.GetEditorPreferences().SetTechnicalDetails(
-                    m_impl->editedMode, visible);
+                (void)m_impl->host.GetEditorPreferences().SetTechnicalDetails(visible);
                 // Network cost follows technical details until chosen.
-                m_impl->RefreshWorkMode();
+                m_impl->RefreshCodeAndBlocks();
             });
         QObject::connect(d.networkCost, &QComboBox::currentIndexChanged, this, [this](int)
         {
             (void)m_impl->host.GetEditorPreferences().SetNetworkCost(
-                m_impl->editedMode, m_impl->networkCost->currentData().toString().toStdString());
+                m_impl->networkCost->currentData().toString().toStdString());
         });
-        QObject::connect(resetMode, &QPushButton::clicked, this, [this]
+        QObject::connect(resetCode, &QPushButton::clicked, this, [this]
         {
-            m_impl->host.GetEditorPreferences().ResetMode(m_impl->editedMode);
-            m_impl->RefreshWorkMode();
+            m_impl->host.GetEditorPreferences().ResetCodeAndBlocks();
+            m_impl->RefreshCodeAndBlocks();
         });
     }
 
@@ -605,14 +532,14 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
         d.panelRows->setContentsMargins(0, 4, 0, 4);
         column->addWidget(d.panelList);
         column->addSpacing(12);
-        auto* resetPanels = new QPushButton(QStringLiteral("Put panels back where the mode has them"),
+        auto* resetPanels = new QPushButton(QStringLiteral("Put panels back where Saga Studio has them"),
                                             page);
         resetPanels->setObjectName(QStringLiteral("SagaCustomizeResetPanels"));
         column->addWidget(resetPanels, 0, Qt::AlignLeft);
         column->addStretch(1);
         QObject::connect(resetPanels, &QPushButton::clicked, this, [this]
         {
-            (void)m_impl->host.GetUserWorkspaceService().ResetModeDefaults();
+            (void)m_impl->host.GetUserWorkspaceService().ResetLayoutDefaults();
             (void)m_impl->host.GetCommandDispatcher().Dispatch(kApplyWorkspaceCommand);
             m_impl->RefreshPanels();
         });
@@ -657,7 +584,7 @@ void CustomizeEditorDialog::ShowPage(const QString& pageId)
 void CustomizeEditorDialog::Refresh()
 {
     m_impl->RefreshAppearance();
-    m_impl->RefreshWorkMode();
+    m_impl->RefreshCodeAndBlocks();
     m_impl->RefreshPanels();
 }
 

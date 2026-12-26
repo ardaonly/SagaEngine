@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file UserWorkspace.h
-/// @brief Qt-free official work-mode and personal workspace persistence.
+/// @brief Qt-free Saga Studio layout and personal workspace persistence.
 
 #pragma once
 
+#include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Themes/BuiltinThemes.h"
 
 #include <cstdint>
@@ -15,7 +16,6 @@
 namespace SagaEditor
 {
 class IEditorSettingsStore;
-struct EditorWorkMode;
 
 struct WorkspaceDockDefinition
 {
@@ -29,7 +29,7 @@ struct WorkspaceDefinition
 {
     std::string id;
     std::string displayName;
-    std::string modeId;
+    std::string layoutId;
     std::vector<WorkspaceDockDefinition> docks;
     std::vector<double> splitters;
     std::string activeAuthoringSurface;
@@ -54,7 +54,7 @@ struct AppearanceSettings
 struct EffectiveWorkspacePresentation
 {
     std::string identity;
-    std::string modeId;
+    std::string layoutId;
     std::vector<WorkspaceDockDefinition> docks;
     std::vector<double> splitters;
     std::string activeAuthoringSurface;
@@ -107,8 +107,7 @@ public:
 
     [[nodiscard]] bool Init(IEditorSettingsStore& settings,
         std::filesystem::path configurationRoot,
-        const std::vector<EditorWorkMode>& modes);
-    [[nodiscard]] bool ActivateMode(const EditorWorkMode& mode);
+        const StudioLayout& layout);
     [[nodiscard]] bool CaptureUserOverlay(std::vector<std::uint8_t> state);
     [[nodiscard]] bool SetPanelVisible(const std::string& panelId, bool visible);
     [[nodiscard]] bool SaveCurrent();
@@ -120,7 +119,7 @@ public:
         const std::string& displayName);
     [[nodiscard]] bool Delete(const std::string& id);
     [[nodiscard]] bool ResetCurrentWorkspace();
-    [[nodiscard]] bool ResetModeDefaults();
+    [[nodiscard]] bool ResetLayoutDefaults();
     [[nodiscard]] bool SetAppearance(AppearanceSettings appearance);
 
     [[nodiscard]] const UserWorkspaceState& State() const noexcept;
@@ -133,9 +132,11 @@ private:
     [[nodiscard]] bool Read();
     [[nodiscard]] bool Write();
     [[nodiscard]] bool MigrateLegacyWorkspaces();
-    [[nodiscard]] bool SelectModeDefault();
-    [[nodiscard]] const EditorWorkMode* FindMode(const std::string& id) const;
-    [[nodiscard]] WorkspaceDefinition ModeDefault(const EditorWorkMode& mode) const;
+    [[nodiscard]] bool SelectLayoutDefault();
+    /// Saga Studio's id for a stored layout id, or empty if it is unknown.
+    [[nodiscard]] std::string KnownLayoutId(const std::string& id) const;
+    [[nodiscard]] std::string LayoutIdentity() const;
+    [[nodiscard]] WorkspaceDefinition LayoutDefault() const;
     [[nodiscard]] WorkspaceDefinition* FindWorkspace(const std::string& id);
     [[nodiscard]] const WorkspaceDefinition* FindWorkspace(const std::string& id) const;
     [[nodiscard]] std::string CurrentIdentity() const;
@@ -147,8 +148,7 @@ private:
 
     IEditorSettingsStore* settings_ = nullptr;
     std::filesystem::path storagePath_;
-    std::vector<EditorWorkMode> modes_;
-    std::string activeModeId_;
+    StudioLayout layout_;
     UserWorkspaceState state_;
     std::vector<UserWorkspaceOverlay> overlays_;
     AppearanceSettings appearance_;

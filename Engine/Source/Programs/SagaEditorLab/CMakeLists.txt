@@ -9,7 +9,7 @@ saga_add_program(SagaEditorLab
         Private/include/SagaEditorLab/Scenario/DeterministicScenarioRuntimeAdapter.h
         Private/include/SagaEditorLab/Scenario/EditorHostScenarioRuntimeAdapter.h
         Private/include/SagaEditorLab/Scenario/EditorShellScenarioRuntimeAdapter.h
-        Private/include/SagaEditorLab/Scenario/AuthoringModeScenario.h
+        Private/include/SagaEditorLab/Scenario/StudioLayoutScenario.h
         Private/include/SagaEditorLab/Scenario/SceneBatchCheck.h
         Private/include/SagaEditorLab/Scenario/ScenarioDefinition.h
         Private/include/SagaEditorLab/Scenario/ScenarioResult.h
@@ -43,7 +43,7 @@ saga_add_program(SagaEditorLab
         Private/src/SagaEditorLab/DeterministicScenarioRuntimeAdapter.cpp
         Private/src/SagaEditorLab/EditorHostScenarioRuntimeAdapter.cpp
         Private/src/SagaEditorLab/EditorShellScenarioRuntimeAdapter.cpp
-        Private/src/SagaEditorLab/AuthoringModeScenario.cpp
+        Private/src/SagaEditorLab/StudioLayoutScenario.cpp
         Private/src/SagaEditorLab/SceneBatchCheck.cpp
         Private/src/SagaEditorLab/ScenarioResult.cpp
         Private/src/SagaEditorLab/ScenarioRunner.cpp

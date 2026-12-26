@@ -286,7 +286,7 @@
         "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaLauncherLifecycleTests.cpp"
         "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaLauncherControlledBlocksTests.cpp"
         "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaLauncherThreeWayParityTests.cpp"
-        "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaWorkModesUiTests.cpp")
+        "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaStudioUiTests.cpp")
 
     file(GLOB_RECURSE REPLICATION_SOURCES CONFIGURE_DEPENDS
         "${SAGA_ROOT}/Tests/Integration/ClientServer/*.cpp"

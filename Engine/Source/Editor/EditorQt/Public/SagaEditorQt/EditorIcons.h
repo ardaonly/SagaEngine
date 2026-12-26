@@ -71,12 +71,6 @@ enum class EditorIcon
     TriggerArea,
     UserInterface,
 
-    // Work modes: one block (Quick), block and code (Balanced), code and
-    // settings (Full Control), each in its own category color.
-    ModeQuick,
-    ModeBalanced,
-    ModeFull,
-
     // Status: problems and notifications.
     Error,
     Info,

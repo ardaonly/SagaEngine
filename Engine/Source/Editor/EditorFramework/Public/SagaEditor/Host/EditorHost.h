@@ -41,7 +41,6 @@ class ProjectReadinessSession;
 class PackageStateCatalog;
 class PackageModuleWorkflow;
 class PackageWorkflowController;
-class EditorWorkModeService;
 class UserWorkspaceService;
 class EditorPreferencesService;
 
@@ -85,10 +84,8 @@ public:
 
     /// Transactional undo/redo stack shared across all editor actions.
     [[nodiscard]] UndoRedoStack&      GetUndoRedoStack()      noexcept;
-    [[nodiscard]] EditorWorkModeService& GetEditorWorkModeService() noexcept;
-    [[nodiscard]] EditorWorkModeService& GetAuthoringModeService() noexcept;
     [[nodiscard]] UserWorkspaceService& GetUserWorkspaceService() noexcept;
-    /// Personal, bounded presentation preferences on top of the work modes.
+    /// Personal, bounded presentation preferences on top of Saga Studio.
     [[nodiscard]] EditorPreferencesService& GetEditorPreferences() noexcept;
 
     // ─── Scene Services ───────────────────────────────────────────────────────
@@ -164,7 +161,6 @@ private:
     std::unique_ptr<CommandPalette>    m_commandPalette;
     std::unique_ptr<ShortcutManager>   m_shortcutManager;
     std::unique_ptr<UndoRedoStack>     m_undoRedoStack;
-    std::unique_ptr<EditorWorkModeService> m_editorWorkModeService;
     std::unique_ptr<UserWorkspaceService> m_userWorkspaceService;
     std::unique_ptr<EditorPreferencesService> m_editorPreferences;
     std::unique_ptr<SelectionManager>  m_selectionManager;

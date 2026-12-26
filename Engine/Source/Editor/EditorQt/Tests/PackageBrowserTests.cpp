@@ -266,7 +266,7 @@ TEST(PackageBrowserTests, ABlockedRemovalListsEachScriptBesideThePackage)
     panel.OnShutdown();
 }
 
-TEST(PackageBrowserTests, FullControlGroupsPackagesAndSplitsOneIntoPages)
+TEST(PackageBrowserTests, TechnicalDetailsGroupPackagesAndSplitOneIntoPages)
 {
     int argc = 1;
     char name[] = "PackageBrowserTests";
@@ -386,7 +386,7 @@ TEST(PackageBrowserTests, FullControlGroupsPackagesAndSplitsOneIntoPages)
     EXPECT_EQ(historyNote->text(), "No changes to Tween since the project opened.");
 
     panel.SetTechnicalDetails(false);
-    EXPECT_EQ(browser->count(), 3) << "Quick and Balanced keep one list";
+    EXPECT_EQ(browser->count(), 3) << "Saga Studio keeps one list";
     EXPECT_TRUE(pages->isHidden());
     EXPECT_TRUE(identity->isHidden());
     EXPECT_FALSE(overview->isHidden());

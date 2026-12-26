@@ -8,7 +8,7 @@
 #include "SagaEditor/Commands/CommandPalette.h"
 #include "SagaEditor/Commands/ShortcutManager.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
-#include "SagaEditor/Authoring/AuthoringMode.h"
+#include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Composition/EditorCompositionSession.h"
 #include "SagaEditor/Customization/EditorCustomizationCatalog.h"
 #include "SagaEditor/Customization/ShortcutCustomizationSession.h"
@@ -115,7 +115,6 @@ bool EditorHost::Init(std::unique_ptr<IEditorSettingsStore> settingsStore,
                                                             *m_commandDispatcher);
     m_shortcutManager   = std::make_unique<ShortcutManager>(*m_commandDispatcher);
     m_undoRedoStack     = std::make_unique<UndoRedoStack>();
-    m_editorWorkModeService = std::make_unique<EditorWorkModeService>();
     m_userWorkspaceService = std::make_unique<UserWorkspaceService>();
     m_editorPreferences = std::make_unique<EditorPreferencesService>();
     m_selectionManager  = std::make_unique<SelectionManager>();
@@ -129,10 +128,9 @@ bool EditorHost::Init(std::unique_ptr<IEditorSettingsStore> settingsStore,
     m_themeRegistry     = std::make_unique<ThemeRegistry>();
     m_settingsStore     = settingsStore ? std::move(settingsStore)
                                         : std::make_unique<MemoryEditorSettingsStore>();
-    if (!m_editorWorkModeService->Init(*m_settingsStore) ||
-        !m_userWorkspaceService->Init(*m_settingsStore,
-            m_settingsStore->ConfigurationRoot(), m_editorWorkModeService->Modes()) ||
-        !m_userWorkspaceService->ActivateMode(m_editorWorkModeService->Active()))
+    MigrateLegacyEditorPreferences(*m_settingsStore);
+    if (!m_userWorkspaceService->Init(*m_settingsStore,
+            m_settingsStore->ConfigurationRoot(), SagaStudioLayout()))
         return false;
     m_editorPreferences->Init(*m_settingsStore);
     m_engineBridge      = std::make_unique<LocalEditorEngineBridge>();
@@ -158,7 +156,7 @@ bool EditorHost::Init(std::unique_ptr<IEditorSettingsStore> settingsStore,
     m_themeRegistry->SetPresentation(m_editorPreferences->TextScale(),
         m_userWorkspaceService->Appearance().density);
     const std::string preferredTheme = m_settingsStore->GetString(
-        AuthoringModeService::ThemeSettingKey, {});
+        AppearanceSettingKey, {});
     if (!preferredTheme.empty())
         (void)m_themeRegistry->Apply(preferredTheme);
     m_workspaceDefinition = std::move(workspace);
@@ -250,7 +248,6 @@ void EditorHost::Shutdown()
     m_undoRedoStack.reset();
     m_editorPreferences.reset();
     m_userWorkspaceService.reset();
-    m_editorWorkModeService.reset();
     m_shortcutManager.reset();
     m_commandPalette.reset();
     m_commandDispatcher.reset();
@@ -264,12 +261,6 @@ CommandDispatcher& EditorHost::GetCommandDispatcher() noexcept { return *m_comma
 CommandPalette&    EditorHost::GetCommandPalette()    noexcept { return *m_commandPalette;    }
 ShortcutManager&   EditorHost::GetShortcutManager()   noexcept { return *m_shortcutManager;   }
 UndoRedoStack&     EditorHost::GetUndoRedoStack()     noexcept { return *m_undoRedoStack;     }
-EditorWorkModeService& EditorHost::GetEditorWorkModeService() noexcept
-{
-    return *m_editorWorkModeService;
-}
-EditorWorkModeService& EditorHost::GetAuthoringModeService() noexcept
-{ return GetEditorWorkModeService(); }
 EditorPreferencesService& EditorHost::GetEditorPreferences() noexcept
 { return *m_editorPreferences; }
 UserWorkspaceService& EditorHost::GetUserWorkspaceService() noexcept

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Preferences/EditorPreferences.h"
-#include "SagaEditor/Authoring/AuthoringMode.h"
+#include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Settings/IEditorSettingsStore.h"
 
 #include <algorithm>
@@ -119,69 +119,66 @@ bool EditorPreferencesService::IsBlockLook(const std::string& look)
     return look == "swiss" || look == "code" || look == "puzzle";
 }
 
-WorkModePreferences EditorPreferencesService::ForMode(const std::string& modeId) const
+PersonalPreferences EditorPreferencesService::Own() const
 {
-    WorkModePreferences result;
-    if (!settings_ || !IsModeId(modeId))
+    PersonalPreferences result;
+    if (!settings_)
         return result;
-    const std::string view = settings_->GetString(Key(modeId, "CodeBoxView"), {});
+    const std::string view = settings_->GetString(CodeBoxViewSettingKey, {});
     if (IsCodeBoxView(view))
         result.codeBoxView = view;
-    const std::string depth = settings_->GetString(Key(modeId, "BlockDepth"), {});
+    const std::string depth = settings_->GetString(BlockDepthSettingKey, {});
     if (IsBlockDepth(depth))
         result.blockDepth = depth;
-    const std::string details = settings_->GetString(Key(modeId, "TechnicalDetails"), {});
+    const std::string details = settings_->GetString(TechnicalDetailsSettingKey, {});
     if (details == "on") result.technicalDetails = true;
     if (details == "off") result.technicalDetails = false;
-    const std::string toolbar = settings_->GetString(Key(modeId, "Toolbar"), kMissing);
+    const std::string toolbar = settings_->GetString(ToolbarSettingKey, kMissing);
     if (toolbar != kMissing)
         result.toolbarCommands = KnownCommandsInOrder(SplitCommands(toolbar));
-    const std::string networkCost = settings_->GetString(Key(modeId, "NetworkCost"), {});
+    const std::string networkCost = settings_->GetString(NetworkCostSettingKey, {});
     if (IsNetworkCost(networkCost))
         result.networkCost = networkCost;
     return result;
 }
 
-bool EditorPreferencesService::SetCodeBoxView(const std::string& modeId,
-                                              const std::string& view)
+bool EditorPreferencesService::SetCodeBoxView(const std::string& view)
 {
-    if (!settings_ || !IsModeId(modeId) || (!view.empty() && !IsCodeBoxView(view)))
+    if (!settings_ || (!view.empty() && !IsCodeBoxView(view)))
         return false;
-    if (view.empty()) settings_->Remove(Key(modeId, "CodeBoxView"));
-    else settings_->SetString(Key(modeId, "CodeBoxView"), view);
+    if (view.empty()) settings_->Remove(CodeBoxViewSettingKey);
+    else settings_->SetString(CodeBoxViewSettingKey, view);
     settings_->Flush();
     Notify();
     return true;
 }
 
-bool EditorPreferencesService::SetBlockDepth(const std::string& modeId,
-                                             const std::string& depth)
+bool EditorPreferencesService::SetBlockDepth(const std::string& depth)
 {
-    if (!settings_ || !IsModeId(modeId) || (!depth.empty() && !IsBlockDepth(depth)))
+    if (!settings_ || (!depth.empty() && !IsBlockDepth(depth)))
         return false;
-    if (depth.empty()) settings_->Remove(Key(modeId, "BlockDepth"));
-    else settings_->SetString(Key(modeId, "BlockDepth"), depth);
+    if (depth.empty()) settings_->Remove(BlockDepthSettingKey);
+    else settings_->SetString(BlockDepthSettingKey, depth);
     settings_->Flush();
     Notify();
     return true;
 }
 
-bool EditorPreferencesService::SetTechnicalDetails(const std::string& modeId,
-                                                   std::optional<bool> visible)
+bool EditorPreferencesService::SetTechnicalDetails(std::optional<bool> visible)
 {
-    if (!settings_ || !IsModeId(modeId))
+    if (!settings_)
         return false;
-    if (!visible) settings_->Remove(Key(modeId, "TechnicalDetails"));
-    else settings_->SetString(Key(modeId, "TechnicalDetails"), *visible ? "on" : "off");
+    if (!visible) settings_->Remove(TechnicalDetailsSettingKey);
+    else settings_->SetString(TechnicalDetailsSettingKey, *visible ? "on" : "off");
     settings_->Flush();
     Notify();
     return true;
 }
 
-bool EditorPreferencesService::SetToolbarCommands(const std::string& modeId,
+bool EditorPreferencesService::SetToolbarCommands(
     std::optional<std::vector<std::string>> commands)
 {
-    if (!settings_ || !IsModeId(modeId))
+    if (!settings_)
         return false;
     if (commands)
     {
@@ -192,62 +189,60 @@ bool EditorPreferencesService::SetToolbarCommands(const std::string& modeId,
         std::string joined;
         for (const auto& command : KnownCommandsInOrder(*commands))
             joined += (joined.empty() ? "" : ",") + command;
-        settings_->SetString(Key(modeId, "Toolbar"), joined);
+        settings_->SetString(ToolbarSettingKey, joined);
     }
     else
     {
-        settings_->Remove(Key(modeId, "Toolbar"));
+        settings_->Remove(ToolbarSettingKey);
     }
     settings_->Flush();
     Notify();
     return true;
 }
 
-bool EditorPreferencesService::SetNetworkCost(const std::string& modeId, const std::string& when)
+bool EditorPreferencesService::SetNetworkCost(const std::string& when)
 {
-    if (!settings_ || !IsModeId(modeId) || (!when.empty() && !IsNetworkCost(when)))
+    if (!settings_ || (!when.empty() && !IsNetworkCost(when)))
         return false;
-    if (when.empty()) settings_->Remove(Key(modeId, "NetworkCost"));
-    else settings_->SetString(Key(modeId, "NetworkCost"), when);
+    if (when.empty()) settings_->Remove(NetworkCostSettingKey);
+    else settings_->SetString(NetworkCostSettingKey, when);
     settings_->Flush();
     Notify();
     return true;
 }
 
-void EditorPreferencesService::ResetMode(const std::string& modeId)
+void EditorPreferencesService::ResetCodeAndBlocks()
 {
-    if (!settings_ || !IsModeId(modeId))
+    if (!settings_)
         return;
-    for (const char* name : {"CodeBoxView", "BlockDepth", "TechnicalDetails", "Toolbar", "NetworkCost"})
-        settings_->Remove(Key(modeId, name));
+    for (const char* key : {CodeBoxViewSettingKey, BlockDepthSettingKey,
+             TechnicalDetailsSettingKey, ToolbarSettingKey, NetworkCostSettingKey})
+        settings_->Remove(key);
     settings_->Flush();
     Notify();
 }
 
-void EditorPreferencesService::ResetAll(const std::vector<EditorWorkMode>& modes)
+void EditorPreferencesService::ResetAll()
 {
     if (!settings_)
         return;
-    for (const auto& mode : modes)
-        for (const char* name : {"CodeBoxView", "BlockDepth", "TechnicalDetails", "Toolbar", "NetworkCost"})
-            settings_->Remove(Key(mode.id, name));
-    settings_->Remove(TextScaleSettingKey);
-    settings_->Remove(BlockLookSettingKey);
-    settings_->Remove(BlockValuePanelSettingKey);
+    for (const char* key : {CodeBoxViewSettingKey, BlockDepthSettingKey,
+             TechnicalDetailsSettingKey, ToolbarSettingKey, NetworkCostSettingKey,
+             TextScaleSettingKey, BlockLookSettingKey, BlockValuePanelSettingKey})
+        settings_->Remove(key);
     textScale_ = DefaultTextScale;
     settings_->Flush();
     Notify();
 }
 
-EffectiveWorkModePresentation EditorPreferencesService::Effective(
-    const EditorWorkMode& mode) const
+EffectivePresentation EditorPreferencesService::Effective(const StudioLayout& layout) const
 {
-    const WorkModePreferences own = ForMode(mode.id);
-    EffectiveWorkModePresentation result;
-    result.codeBoxView = own.codeBoxView.empty() ? mode.codeBoxView : own.codeBoxView;
-    result.blockDepth = own.blockDepth.empty() ? mode.blockDepth : own.blockDepth;
-    result.technicalDetails = own.technicalDetails.value_or(mode.technicalDetails);
-    result.toolbarCommands = own.toolbarCommands.value_or(mode.toolbarCommands);
+    const PersonalPreferences own = Own();
+    EffectivePresentation result;
+    result.codeBoxView = own.codeBoxView.empty() ? layout.codeBoxView : own.codeBoxView;
+    result.blockDepth = own.blockDepth.empty() ? layout.blockDepth : own.blockDepth;
+    result.technicalDetails = own.technicalDetails.value_or(layout.technicalDetails);
+    result.toolbarCommands = own.toolbarCommands.value_or(layout.toolbarCommands);
     result.blockLook = BlockLook();
     result.blockValuePanel = BlockValuePanel();
     result.networkCost = !own.networkCost.empty() ? own.networkCost
@@ -286,16 +281,6 @@ bool EditorPreferencesService::IsNetworkCost(const std::string& when)
 }
 
 void EditorPreferencesService::SetOnChanged(Changed changed) { changed_ = std::move(changed); }
-
-bool EditorPreferencesService::IsModeId(const std::string& modeId)
-{
-    return modeId == "quick-production" || modeId == "balanced" || modeId == "full-control";
-}
-
-std::string EditorPreferencesService::Key(const std::string& modeId, const char* name) const
-{
-    return std::string(ModeSettingPrefix) + modeId + "/" + name;
-}
 
 void EditorPreferencesService::Notify()
 {

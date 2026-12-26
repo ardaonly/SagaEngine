@@ -4,7 +4,7 @@
 
 #include "SagaEditorLab/Scenario/BuiltinScenarioDefinitions.h"
 #include "SagaEditorLab/Scenario/CustomizationScenario.h"
-#include "SagaEditorLab/Scenario/AuthoringModeScenario.h"
+#include "SagaEditorLab/Scenario/StudioLayoutScenario.h"
 
 namespace SagaEditorLab
 {
@@ -13,9 +13,9 @@ std::vector<ScenarioDefinition> MakeBuiltinScenarioDefinitions()
 {
     return {
         {
-            "saga.lab.authoring_mode",
-            "Authoring Mode Validation",
-            MakeAuthoringModeValidationScenario(),
+            "saga.lab.studio_layout",
+            "Saga Studio Layout",
+            MakeStudioLayoutValidationScenario(),
         },
         {
             "saga.lab.customization_precedence",

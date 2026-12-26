@@ -4,7 +4,7 @@ saga_add_editor_module(EditorFramework
     TARGET SagaEditorLib
     PRIVATE_DEPS nlohmann_json::nlohmann_json
     SOURCES
-        Private/SagaEditor/Authoring/AuthoringMode.cpp
+        Private/SagaEditor/Shell/StudioLayout.cpp
         Private/SagaEditor/Workspaces/UserWorkspace.cpp
         Private/SagaEditor/Preferences/EditorPreferences.cpp
         Private/SagaEditor/Composition/EditorCompositionArtifactLoader.cpp
@@ -37,7 +37,7 @@ saga_add_editor_module(EditorFramework
         Private/SagaEditor/Shell/ShellCommands.cpp
         Private/SagaEditor/Themes/BuiltinThemes.cpp
         Private/SagaEditor/Themes/ColorPalette.cpp
-        Public/SagaEditor/Authoring/AuthoringMode.h
+        Public/SagaEditor/Shell/StudioLayout.h
         Public/SagaEditor/Workspaces/UserWorkspace.h
         Public/SagaEditor/Preferences/EditorPreferences.h
         Public/SagaEditor/Composition/EditorCompositionArtifact.h
@@ -109,7 +109,7 @@ saga_register_module_tests(EditorFramework
     PRIVATE_DEPS nlohmann_json::nlohmann_json
     LABELS "unit;editor;framework"
     SOURCES
-        Tests/AuthoringModeTests.cpp
+        Tests/StudioLayoutTests.cpp
         Tests/EditorPreferencesTests.cpp
         Tests/BuiltinThemesTests.cpp
         Tests/UserWorkspaceTests.cpp

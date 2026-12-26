@@ -2,7 +2,7 @@
 /// @file EditorLabBuiltinScenarioTests.cpp
 /// @brief Owner-local contracts for the built-in EditorLab scenarios.
 
-#include "SagaEditorLab/Scenario/AuthoringModeScenario.h"
+#include "SagaEditorLab/Scenario/StudioLayoutScenario.h"
 #include "SagaEditorLab/Scenario/CustomizationScenario.h"
 #include "SagaEditorLab/Scenario/DeterministicScenarioRuntimeAdapter.h"
 #include "SagaEditorLab/Scenario/ScenarioRunner.h"
@@ -13,7 +13,7 @@
 namespace
 {
 
-using SagaEditorLab::MakeAuthoringModeValidationScenario;
+using SagaEditorLab::MakeStudioLayoutValidationScenario;
 using SagaEditorLab::MakeCustomizationPrecedenceScenario;
 using SagaEditorLab::DeterministicScenarioRuntimeAdapter;
 using SagaEditorLab::ScenarioDefinition;
@@ -22,20 +22,15 @@ using SagaEditorLab::ScenarioRunnerPanelViewModel;
 using SagaEditorLab::ScenarioStep;
 using SagaEditorLab::ScenarioStepKind;
 
-TEST(EditorLabAuthoringModeScenarioTest, BuiltinScenarioCapturesModePresentationDiffs)
+TEST(EditorLabStudioLayoutScenarioTest, BuiltinScenarioChecksSagaStudio)
 {
-    const auto steps = MakeAuthoringModeValidationScenario();
-    ASSERT_GE(steps.size(), 12u);
+    const auto steps = MakeStudioLayoutValidationScenario();
+    ASSERT_EQ(steps.size(), 7u);
 
     EXPECT_EQ(steps[0].panel.panelId, "saga.panel.viewport");
     EXPECT_EQ(steps[1].assertion.statePath, "editor.engine_bridge.state");
-    EXPECT_EQ(steps[3].action.commandId, "saga.command.authoring.level1");
-    EXPECT_EQ(steps[5].action.commandId, "saga.command.authoring.level3");
-    EXPECT_EQ(steps[8].action.commandId, "saga.command.authoring.level2");
-    EXPECT_EQ(steps[7].assertion.statePath,
-              "authoring.panels.diff.level1_to_level3");
-    EXPECT_EQ(steps[10].assertion.statePath,
-              "authoring.panels.diff.level3_to_level2");
+    EXPECT_EQ(steps[3].assertion.statePath, "editor.studio.layout");
+    EXPECT_EQ(steps[3].assertion.expectedValue, "studio");
     EXPECT_EQ(steps[steps.size() - 2].assertion.statePath, "editor.core.identity.stable");
     EXPECT_EQ(steps.back().assertion.statePath, "editor.engine_bridge.identity.stable");
 }
@@ -43,16 +38,12 @@ TEST(EditorLabAuthoringModeScenarioTest, BuiltinScenarioCapturesModePresentation
 TEST(EditorLabCustomizationScenarioTest, CapturesProjectAndUserPrecedence)
 {
     const auto steps = MakeCustomizationPrecedenceScenario();
-    ASSERT_GE(steps.size(), 12u);
+    ASSERT_EQ(steps.size(), 7u);
 
-    EXPECT_EQ(steps[0].assertion.statePath,
-              "editor.authoring.modes.available");
+    EXPECT_EQ(steps[0].assertion.statePath, "editor.studio.layout");
     EXPECT_EQ(steps[1].assertion.expectedValue, "builtin");
     EXPECT_EQ(steps[2].assertion.expectedValue, "~/.config/Saga");
-    EXPECT_EQ(steps[4].action.commandId, "saga.command.authoring.level1");
-    EXPECT_EQ(steps[6].action.commandId,
-              "saga.command.authoring.level3");
-    EXPECT_EQ(steps[9].assertion.statePath,
+    EXPECT_EQ(steps[4].assertion.statePath,
               "editor.customization.user.override.applied");
     EXPECT_EQ(steps.back().assertion.statePath,
               "editor.core.identity.stable");
@@ -134,7 +125,7 @@ TEST(EditorLabValidationTests, SwitchingScenarioOrModeDiscardsOnlyThePreviousRes
 {
     DeterministicScenarioRuntimeAdapter connected;
     ScenarioRunnerPanelViewModel model(connected);
-    ASSERT_TRUE(model.SelectScenario("saga.lab.authoring_mode"));
+    ASSERT_TRUE(model.SelectScenario("saga.lab.studio_layout"));
     ASSERT_TRUE(model.RunSelectedScenario());
     ASSERT_NE(model.GetLastResult(), nullptr);
     EXPECT_TRUE(model.GetLastResult()->Ok());
@@ -142,7 +133,7 @@ TEST(EditorLabValidationTests, SwitchingScenarioOrModeDiscardsOnlyThePreviousRes
 
     EXPECT_FALSE(model.SelectScenario("missing"));
     EXPECT_FALSE(model.SelectRuntimeMode("missing"));
-    ASSERT_TRUE(model.SelectScenario("saga.lab.authoring_mode"));
+    ASSERT_TRUE(model.SelectScenario("saga.lab.studio_layout"));
     ASSERT_TRUE(model.SelectRuntimeMode("deterministic"));
     ASSERT_NE(model.GetLastResult(), nullptr);
 

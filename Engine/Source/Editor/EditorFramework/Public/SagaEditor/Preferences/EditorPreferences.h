@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file EditorPreferences.h
-/// @brief Qt-free personal editor preferences layered on the official work modes.
+/// @brief Qt-free personal editor preferences layered on Saga Studio's layout.
 ///
 /// Preferences only change how the editor looks and what it shows. They never
-/// change project data, behaviour or the three official modes themselves, and
-/// every value is bounded so the editor stays recognisably Saga.
+/// change project data or behaviour, and every value is bounded so the editor
+/// stays recognisably Saga.
 
 #pragma once
 
@@ -16,35 +16,35 @@
 namespace SagaEditor
 {
 class IEditorSettingsStore;
-struct EditorWorkMode;
+struct StudioLayout;
 
-/// One person's choices for one official work mode. Empty values follow
-/// the mode's own defaults.
-struct WorkModePreferences
+/// One person's choices. Empty values follow Saga Studio's defaults.
+struct PersonalPreferences
 {
     std::string codeBoxView;                ///< "", "blocks", "split" or "code".
-    /// Which blocks the Code Box shows: "", "high", "mixed" or "low". Any
-    /// mode can show either level; the mode only picks where it starts.
+    /// Which blocks the Code Box shows: "", "high", "mixed" or "low".
     std::string blockDepth;
-    std::optional<bool> technicalDetails;   ///< Show advanced tool buttons.
+    /// Engine words, ids and tool pages (entity ids, package modules, the
+    /// Run tab, Console). Off unless the person turns them on.
+    std::optional<bool> technicalDetails;
     std::optional<std::vector<std::string>> toolbarCommands;
     /// When Play shows what each object sends over the network: "", "off",
     /// "expensive" (only where it is expensive) or "always".
     std::string networkCost;
 };
 
-/// A mode's presentation after personal preferences are applied.
-struct EffectiveWorkModePresentation
+/// Saga Studio's presentation after personal preferences are applied.
+struct EffectivePresentation
 {
     std::string codeBoxView;
     std::string blockDepth;
     bool technicalDetails = false;
     std::vector<std::string> toolbarCommands;
     /// How behavior blocks are drawn: "" follows the editor theme, or
-    /// "swiss", "code" or "puzzle". The same in every mode.
+    /// "swiss", "code" or "puzzle".
     std::string blockLook;
-    /// Whether choosing a turn, a distance or a time in Quick's blocks opens
-    /// its panel with the dial or slider. On unless the person turned it off.
+    /// Whether choosing a turn, a distance or a time in the blocks opens its
+    /// panel with the dial or slider. On unless the person turned it off.
     bool blockValuePanel = true;
     /// "off", "expensive" or "always". Follows technical details unless the
     /// person chose: with them every sending object shows its cost, without
@@ -60,7 +60,12 @@ public:
     static constexpr const char* TextScaleSettingKey = "Editor/Preferences/TextScale/v1";
     static constexpr const char* BlockLookSettingKey = "Editor/Preferences/BlockLook/v1";
     static constexpr const char* BlockValuePanelSettingKey = "Editor/Preferences/BlockValuePanel/v1";
-    static constexpr const char* ModeSettingPrefix = "Editor/Preferences/Mode/";
+    static constexpr const char* CodeBoxViewSettingKey = "Editor/Preferences/CodeBoxView/v1";
+    static constexpr const char* BlockDepthSettingKey = "Editor/Preferences/BlockDepth/v1";
+    static constexpr const char* TechnicalDetailsSettingKey =
+        "Editor/Preferences/TechnicalDetails/v1";
+    static constexpr const char* ToolbarSettingKey = "Editor/Preferences/Toolbar/v1";
+    static constexpr const char* NetworkCostSettingKey = "Editor/Preferences/NetworkCost/v1";
     static constexpr int DefaultTextScale = 100;
     static constexpr const char* RequiredToolbarCommand = "saga.command.world.play";
 
@@ -76,24 +81,26 @@ public:
     [[nodiscard]] bool SetBlockLook(const std::string& look);
     [[nodiscard]] static bool IsBlockLook(const std::string& look);
 
-    /// Whether a chosen measure in Quick's blocks opens its panel; on by default.
+    /// Whether a chosen measure in the blocks opens its panel; on by default.
     [[nodiscard]] bool BlockValuePanel() const;
     [[nodiscard]] bool SetBlockValuePanel(bool shown);
 
-    [[nodiscard]] WorkModePreferences ForMode(const std::string& modeId) const;
-    [[nodiscard]] bool SetCodeBoxView(const std::string& modeId, const std::string& view);
-    /// "" follows the mode; otherwise "high", "mixed" or "low".
-    [[nodiscard]] bool SetBlockDepth(const std::string& modeId, const std::string& depth);
-    [[nodiscard]] bool SetTechnicalDetails(const std::string& modeId,
-                                           std::optional<bool> visible);
-    [[nodiscard]] bool SetToolbarCommands(const std::string& modeId,
-        std::optional<std::vector<std::string>> commands);
-    /// "" follows the mode; otherwise "off", "expensive" or "always".
-    [[nodiscard]] bool SetNetworkCost(const std::string& modeId, const std::string& when);
-    void ResetMode(const std::string& modeId);
-    void ResetAll(const std::vector<EditorWorkMode>& modes);
+    [[nodiscard]] PersonalPreferences Own() const;
+    /// "" follows Saga Studio; otherwise "blocks", "split" or "code".
+    [[nodiscard]] bool SetCodeBoxView(const std::string& view);
+    /// "" follows Saga Studio; otherwise "high", "mixed" or "low".
+    [[nodiscard]] bool SetBlockDepth(const std::string& depth);
+    /// No value follows Saga Studio, which keeps them off.
+    [[nodiscard]] bool SetTechnicalDetails(std::optional<bool> visible);
+    [[nodiscard]] bool SetToolbarCommands(std::optional<std::vector<std::string>> commands);
+    /// "" follows technical details; otherwise "off", "expensive" or "always".
+    [[nodiscard]] bool SetNetworkCost(const std::string& when);
+    /// Forgets the Code Box, block, technical details, toolbar and network
+    /// choices; text size and block look stay.
+    void ResetCodeAndBlocks();
+    void ResetAll();
 
-    [[nodiscard]] EffectiveWorkModePresentation Effective(const EditorWorkMode& mode) const;
+    [[nodiscard]] EffectivePresentation Effective(const StudioLayout& layout) const;
 
     /// Commands a person may put on the main toolbar, in toolbar order.
     [[nodiscard]] static const std::vector<std::string>& ToolbarCandidates();
@@ -106,8 +113,6 @@ public:
     void SetOnChanged(Changed changed);
 
 private:
-    [[nodiscard]] static bool IsModeId(const std::string& modeId);
-    [[nodiscard]] std::string Key(const std::string& modeId, const char* name) const;
     void Notify();
 
     IEditorSettingsStore* settings_ = nullptr;

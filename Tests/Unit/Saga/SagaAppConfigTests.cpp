@@ -16,49 +16,40 @@ TEST(SagaAppConfigTest, DefaultConfigCanBeCreated)
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(result.config.workspaceSelector, "builtin:basic");
     EXPECT_EQ(result.config.target, SagaProductTargetKind::Editor);
-    EXPECT_TRUE(result.config.authoringMode.empty());
     EXPECT_FALSE(result.config.prepareOnly);
 }
 
-TEST(SagaAppConfigTest, ParsesCanonicalDesktopProjectAndAuthoringMode)
+TEST(SagaAppConfigTest, ParsesCanonicalDesktopProject)
 {
-    const char* argvRaw[] = {
-        "Saga", "Game.sagaproj", "--authoring-mode", "full-control"};
+    const char* argvRaw[] = {"Saga", "Game.sagaproj"};
     auto* argv = const_cast<char**>(argvRaw);
 
-    const SagaConfigResult result = ParseSagaAppConfig(4, argv);
+    const SagaConfigResult result = ParseSagaAppConfig(2, argv);
 
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(result.config.workflowProjectPath, fs::path("Game.sagaproj"));
-    EXPECT_EQ(result.config.authoringMode, "full-control");
 }
 
-TEST(SagaAppConfigTest, RejectsUnknownAuthoringMode)
+TEST(SagaAppConfigTest, AuthoringModeIsNoLongerPartOfTheProductCli)
 {
-    const char* argvRaw[] = {"Saga", "--authoring-mode", "expert"};
+    const char* argvRaw[] = {"Saga", "--authoring-mode", "full-control"};
     auto* argv = const_cast<char**>(argvRaw);
 
     const SagaConfigResult result = ParseSagaAppConfig(3, argv);
 
     EXPECT_FALSE(result.ok);
-    EXPECT_NE(result.error.find("unknown authoring mode"), std::string::npos);
+    EXPECT_NE(result.error.find("unknown argument"), std::string::npos);
 }
 
-TEST(SagaAppConfigTest, LegacyProfileMapsOnlyWhenNoExplicitAuthoringMode)
+TEST(SagaAppConfigTest, AProfileOnlyNamesTheWorkflowProfile)
 {
-    const char* legacyRaw[] = {"Saga", "--profile", "advanced_pipeline"};
-    auto* legacy = const_cast<char**>(legacyRaw);
-    const SagaConfigResult migrated = ParseSagaAppConfig(3, legacy);
-    ASSERT_TRUE(migrated.ok) << migrated.error;
-    EXPECT_EQ(migrated.config.authoringMode, "full-control");
+    const char* argvRaw[] = {"Saga", "--profile", "advanced_pipeline"};
+    auto* argv = const_cast<char**>(argvRaw);
 
-    const char* explicitRaw[] = {
-        "Saga", "--authoring-mode", "level1", "--profile", "advanced_pipeline"};
-    auto* explicitArgs = const_cast<char**>(explicitRaw);
-    const SagaConfigResult explicitResult =
-        ParseSagaAppConfig(5, explicitArgs);
-    ASSERT_TRUE(explicitResult.ok) << explicitResult.error;
-    EXPECT_EQ(explicitResult.config.authoringMode, "quick-production");
+    const SagaConfigResult result = ParseSagaAppConfig(3, argv);
+
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(result.config.workflowProfile, "advanced_pipeline");
 }
 
 TEST(SagaAppConfigTest, LauncherDistributionReportOverrideIsReadOnlyInput)

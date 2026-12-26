@@ -15,11 +15,9 @@ void PopulateDefaultState(std::unordered_map<std::string, std::string>& state)
 {
     state["editor.engine_bridge.state"] = "Ready";
     state["editor.customization.boundary"] = "editor_only";
-    state["authoring.panels.diff.level1_to_level3"] = "true";
-    state["authoring.panels.diff.level3_to_level2"] = "true";
     state["editor.core.identity.stable"] = "true";
     state["editor.engine_bridge.identity.stable"] = "true";
-    state["editor.authoring.modes.available"] = "true";
+    state["editor.studio.layout"] = "studio";
     state["editor.customization.project.source"] = "builtin";
     state["editor.customization.user.source"] = "~/.config/Saga";
     state["editor.customization.user.override.applied"] = "true";

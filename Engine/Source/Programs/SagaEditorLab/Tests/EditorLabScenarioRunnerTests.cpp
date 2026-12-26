@@ -7,7 +7,7 @@
 #include "SagaEditorLab/Scenario/DeterministicScenarioRuntimeAdapter.h"
 #include "SagaEditorLab/Scenario/EditorHostScenarioRuntimeAdapter.h"
 #include "SagaEditorLab/Scenario/EditorShellScenarioRuntimeAdapter.h"
-#include "SagaEditorLab/Scenario/AuthoringModeScenario.h"
+#include "SagaEditorLab/Scenario/StudioLayoutScenario.h"
 #include "SagaEditorLab/Scenario/ScenarioDefinition.h"
 #include "SagaEditorLab/Scenario/ScenarioRunner.h"
 #include "SagaEditorLab/UI/ScenarioRunnerDockPanel.h"
@@ -275,11 +275,9 @@ void PopulateBuiltinScenarioState(FakeScenarioRuntimeAdapter& adapter)
 {
     adapter.state["editor.engine_bridge.state"] = "Ready";
     adapter.state["editor.customization.boundary"] = "editor_only";
-    adapter.state["authoring.panels.diff.level1_to_level3"] = "true";
-    adapter.state["authoring.panels.diff.level3_to_level2"] = "true";
     adapter.state["editor.core.identity.stable"] = "true";
     adapter.state["editor.engine_bridge.identity.stable"] = "true";
-    adapter.state["editor.authoring.modes.available"] = "true";
+    adapter.state["editor.studio.layout"] = "studio";
     adapter.state["editor.customization.project.source"] = "builtin";
     adapter.state["editor.customization.user.source"] = "~/.config/Saga";
     adapter.state["editor.customization.user.override.applied"] = "true";
@@ -294,7 +292,7 @@ TEST(EditorLabScenarioRunnerTests, ValidScenarioExecutesActionsAssertionsAndSnap
     adapter.state["editor.ready"] = "true";
 
     const ScenarioDefinition scenario = MakeScenario({
-        ScenarioStep::MakeAction("saga.command.authoring.level1", "fast"),
+        ScenarioStep::MakeAction("saga.command.file.save", "fast"),
         ScenarioStep::MakeAssertion("editor.ready", "true"),
         ScenarioStep::MakeSnapshot("after-basic"),
     });
@@ -309,7 +307,7 @@ TEST(EditorLabScenarioRunnerTests, ValidScenarioExecutesActionsAssertionsAndSnap
     EXPECT_EQ(result.snapshots[0].label, "after-basic");
     EXPECT_EQ(result.snapshots[0].sha256, "sha-after-basic");
     EXPECT_EQ(result.snapshots[0].stepIndex, 2);
-    EXPECT_EQ(adapter.operations[0], "action:saga.command.authoring.level1:fast");
+    EXPECT_EQ(adapter.operations[0], "action:saga.command.file.save:fast");
     EXPECT_EQ(adapter.operations[1], "read:editor.ready");
     EXPECT_EQ(adapter.operations[2], "snapshot:after-basic");
 }
@@ -448,21 +446,21 @@ TEST(EditorLabScenarioRunnerTests, ScenarioResultCountsWarningsAndErrors)
                  "pass_with_warnings");
 }
 
-TEST(EditorLabScenarioRunnerTests, BuiltinAuthoringModeScenarioRunsThroughFakeAdapter)
+TEST(EditorLabScenarioRunnerTests, BuiltinStudioLayoutScenarioRunsThroughFakeAdapter)
 {
     FakeScenarioRuntimeAdapter adapter;
     PopulateBuiltinScenarioState(adapter);
 
     ScenarioDefinition scenario;
-    scenario.id = "saga.lab.authoring_mode";
-    scenario.name = "Authoring mode validation";
-    scenario.steps = MakeAuthoringModeValidationScenario();
+    scenario.id = "saga.lab.studio_layout";
+    scenario.name = "Saga Studio layout";
+    scenario.steps = MakeStudioLayoutValidationScenario();
 
     const ScenarioResult result = ScenarioRunner{}.Run(scenario, adapter);
 
     EXPECT_TRUE(result.Ok());
     EXPECT_EQ(result.stepsExecuted, result.stepsTotal);
-    EXPECT_EQ(result.snapshots.size(), 3u);
+    EXPECT_EQ(result.snapshots.size(), 1u);
 }
 
 TEST(EditorLabScenarioRunnerTests, BuiltinCustomizationScenarioRunsThroughFakeAdapter)
@@ -479,7 +477,7 @@ TEST(EditorLabScenarioRunnerTests, BuiltinCustomizationScenarioRunsThroughFakeAd
 
     EXPECT_TRUE(result.Ok());
     EXPECT_EQ(result.stepsExecuted, result.stepsTotal);
-    EXPECT_EQ(result.snapshots.size(), 3u);
+    EXPECT_EQ(result.snapshots.size(), 1u);
 }
 
 TEST(EditorLabScenarioRunnerTests, BuiltinScenarioDefinitionsPopulatePanelList)
@@ -489,8 +487,8 @@ TEST(EditorLabScenarioRunnerTests, BuiltinScenarioDefinitionsPopulatePanelList)
     const auto items = viewModel.GetScenarioItems();
 
     ASSERT_EQ(items.size(), 2u);
-    EXPECT_EQ(items[0].id, "saga.lab.authoring_mode");
-    EXPECT_EQ(items[0].name, "Authoring Mode Validation");
+    EXPECT_EQ(items[0].id, "saga.lab.studio_layout");
+    EXPECT_EQ(items[0].name, "Saga Studio Layout");
     EXPECT_GT(items[0].stepCount, 0u);
     EXPECT_EQ(items[1].id, "saga.lab.customization_precedence");
     EXPECT_EQ(items[1].name, "Customization Precedence");
@@ -514,7 +512,7 @@ TEST(EditorLabScenarioRunnerTests, RunningBuiltinScenarioThroughViewModelSucceed
 {
     ScenarioRunnerPanelViewModel viewModel;
 
-    ASSERT_TRUE(viewModel.SelectScenario("saga.lab.authoring_mode"));
+    ASSERT_TRUE(viewModel.SelectScenario("saga.lab.studio_layout"));
     ASSERT_TRUE(viewModel.RunSelectedScenario());
     const ScenarioRunnerResultSummary summary = viewModel.GetResultSummary();
 
@@ -639,10 +637,8 @@ TEST(EditorLabScenarioRunnerTests, ViewModelSnapshotSummaryPreservesLabels)
     ASSERT_TRUE(viewModel.RunSelectedScenario());
     const auto snapshots = viewModel.GetSnapshotRows();
 
-    ASSERT_EQ(snapshots.size(), 3u);
+    ASSERT_EQ(snapshots.size(), 1u);
     EXPECT_EQ(snapshots[0].label, "customization.builtin");
-    EXPECT_EQ(snapshots[1].label, "customization.authoring.level1");
-    EXPECT_EQ(snapshots[2].label, "customization.authoring.level3");
     EXPECT_GE(snapshots[0].stepIndex, 0);
     EXPECT_TRUE(snapshots[0].sha256.empty());
 }
@@ -652,15 +648,15 @@ TEST(EditorLabScenarioRunnerTests, DeterministicAdapterRunsBuiltinsWithoutEditor
     DeterministicScenarioRuntimeAdapter adapter;
 
     ScenarioDefinition scenario;
-    scenario.id = "saga.lab.authoring_mode";
-    scenario.name = "Authoring Mode Validation";
-    scenario.steps = MakeAuthoringModeValidationScenario();
+    scenario.id = "saga.lab.studio_layout";
+    scenario.name = "Saga Studio Layout";
+    scenario.steps = MakeStudioLayoutValidationScenario();
 
     const ScenarioResult result = ScenarioRunner{}.Run(scenario, adapter);
 
     EXPECT_TRUE(result.Ok());
     EXPECT_FALSE(adapter.GetOperations().empty());
-    EXPECT_EQ(result.snapshots.size(), 3u);
+    EXPECT_EQ(result.snapshots.size(), 1u);
 }
 
 TEST(EditorLabScenarioRunnerTests, EditorHostAdapterDispatchesRegisteredCommands)
@@ -707,11 +703,7 @@ TEST(EditorLabScenarioRunnerTests, EditorHostAdapterReadsPublicEditorState)
     EXPECT_EQ(adapter.ReadState("editor.engine_bridge.state").value, "Ready");
     EXPECT_EQ(adapter.ReadState("editor.customization.boundary").value,
               "editor_only");
-    EXPECT_EQ(adapter.ReadState("editor.authoring.modes.available").value,
-              "true");
-    EXPECT_EQ(adapter.ReadState(
-                  "authoring.panels.diff.level1_to_level3").value,
-              "true");
+    EXPECT_EQ(adapter.ReadState("editor.studio.layout").value, "studio");
     EXPECT_EQ(adapter.ReadState("editor.selection.count").value, "2");
     EXPECT_EQ(adapter.ReadState("editor.selection.primary").value, "1001");
     EXPECT_EQ(adapter.ReadState("editor.selection.ids").value, "1001,1002");

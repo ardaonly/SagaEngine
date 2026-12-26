@@ -30,7 +30,8 @@
 #include "SagaEditorQt/EditorStyle.h"
 #include "SagaEditorQt/QtUIMainWindow.h"
 #include "SagaEditorQt/CustomizeEditorDialog.h"
-#include "SagaEditor/Authoring/AuthoringMode.h"
+#include "SagaEditor/Shell/StudioLayout.h"
+#include "SagaEditor/Workspaces/UserWorkspace.h"
 #include "SagaEditor/Host/EditorHost.h"
 #include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/Settings/MemoryEditorSettingsStore.h"
@@ -829,12 +830,9 @@ TEST(QtAuthoringPanelsTests, ViewportGizmoDragIsOneUndoableMove)
     viewport.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, InspectorDetailFollowsTheWorkMode)
+TEST(QtAuthoringPanelsTests, InspectorShowsIdentifiersOnlyWithTechnicalDetails)
 {
     (void)Application();
-    EXPECT_EQ(SagaEditor::InspectorDetailForWorkMode("quick-production"), SagaEditor::InspectorDetail::Essential);
-    EXPECT_EQ(SagaEditor::InspectorDetailForWorkMode("balanced"), SagaEditor::InspectorDetail::Standard);
-    EXPECT_EQ(SagaEditor::InspectorDetailForWorkMode("full-control"), SagaEditor::InspectorDetail::Complete);
     Fixture fixture;
     SagaEditor::SelectionManager selection;
     SagaEditor::InspectorPanel inspector;
@@ -842,16 +840,13 @@ TEST(QtAuthoringPanelsTests, InspectorDetailFollowsTheWorkMode)
     inspector.SetSelectionManager(&selection);
     selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
     auto* widget = inspector.Widget();
-    EXPECT_NE(widget->findChild<QLabel*>("SagaInspectorEntityId"), nullptr);
-
-    inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
-    EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorEntityId"), nullptr) << "Quick hides identifiers";
+    EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorEntityId"), nullptr) << "Saga Studio hides identifiers";
     EXPECT_NE(widget->findChild<QDoubleSpinBox*>("SagaInspectorPositionX"), nullptr)
-        << "the transform stays editable at every depth";
-    inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
-    EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorEntityId"), nullptr) << "Balanced hides identifiers too";
+        << "the transform stays editable";
     inspector.SetDetail(SagaEditor::InspectorDetail::Complete);
-    EXPECT_NE(widget->findChild<QLabel*>("SagaInspectorEntityId"), nullptr);
+    EXPECT_NE(widget->findChild<QLabel*>("SagaInspectorEntityId"), nullptr) << "technical details show them";
+    inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
+    EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorEntityId"), nullptr);
     inspector.OnShutdown();
 }
 
@@ -890,7 +885,7 @@ TEST(QtAuthoringPanelsTests, NewScriptGivesTheObjectAnotherCSharpFileEachTime)
     inspector.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, InspectorInQuickNamesTheScriptAndShowsOnlyWords)
+TEST(QtAuthoringPanelsTests, InspectorNamesTheScriptAndShowsOnlyWords)
 {
     (void)Application();
     Fixture fixture;
@@ -908,7 +903,7 @@ TEST(QtAuthoringPanelsTests, InspectorInQuickNamesTheScriptAndShowsOnlyWords)
     ASSERT_EQ(inspector.AddBehavior("door opener"), "");
     QApplication::processEvents();
 
-    inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
+    inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
     auto* script = widget->findChild<QLabel*>("SagaInspectorTitleBehaviorAttachment");
     ASSERT_NE(script, nullptr);
     EXPECT_EQ(script->text(), QStringLiteral("Door Opener")) << "the section is titled with the script";
@@ -921,7 +916,7 @@ TEST(QtAuthoringPanelsTests, InspectorInQuickNamesTheScriptAndShowsOnlyWords)
     auto* header = widget->findChild<QWidget*>("SagaInspectorHeader");
     ASSERT_NE(header, nullptr);
     EXPECT_TRUE(header->isVisibleTo(widget));
-    EXPECT_EQ(widget->findChild<QLineEdit*>("SagaInspectorQuickName")->text(), QStringLiteral("Door"));
+    EXPECT_EQ(widget->findChild<QLineEdit*>("SagaInspectorHeaderName")->text(), QStringLiteral("Door"));
     EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorPath")->text(), QStringLiteral("Scene  /  Root  /  Door"));
     EXPECT_TRUE(widget->findChild<QToolButton*>("SagaInspectorSettingsTab")->isChecked());
     EXPECT_NE(widget->findChild<QToolButton*>("SagaInspectorBlocksTab"), nullptr);
@@ -938,16 +933,16 @@ TEST(QtAuthoringPanelsTests, InspectorInQuickNamesTheScriptAndShowsOnlyWords)
     EXPECT_EQ(shape->text(), QStringLiteral("Cube"));
     EXPECT_EQ(shape->toolTip(), QStringLiteral("saga.primitive.cube.mesh"));
     EXPECT_EQ(widget->findChild<QLineEdit*>("SagaInspectorMeshRenderer.meshAssetId"), nullptr)
-        << "Quick does not ask for an asset id";
+        << "Saga Studio does not ask for an asset id";
     EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorBehaviorAttachment.attachmentId"), nullptr)
         << "the script is named once";
     for (auto* label : widget->findChildren<QLabel*>())
         EXPECT_FALSE(label->text().contains(QStringLiteral("://")) || label->text().startsWith(QLatin1Char('[')) ||
                      label->text().startsWith(QLatin1Char('{')))
             << label->text().toStdString() << " is engine wording";
-    EXPECT_EQ(widget->findChild<QToolButton*>("SagaInspectorAddComponent")->text(), QStringLiteral("Add behavior"));
+    EXPECT_EQ(widget->findChild<QToolButton*>("SagaInspectorAddComponent")->text(), QStringLiteral("Add to Object"));
     // Renaming in the header renames the object.
-    auto* name = widget->findChild<QLineEdit*>("SagaInspectorQuickName");
+    auto* name = widget->findChild<QLineEdit*>("SagaInspectorHeaderName");
     name->setText(QStringLiteral("Front Door"));
     Q_EMIT name->editingFinished();
     EXPECT_EQ(fixture.workspace.ActiveScene()->FindEntity("door")->name, "Front Door");
@@ -960,7 +955,7 @@ TEST(QtAuthoringPanelsTests, InspectorInQuickNamesTheScriptAndShowsOnlyWords)
     inspector.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, InspectorInQuickShowsABehaviorsSettingsForThisObject)
+TEST(QtAuthoringPanelsTests, InspectorShowsABehaviorsSettingsForThisObject)
 {
     (void)Application();
     Fixture fixture;
@@ -986,7 +981,7 @@ public sealed class DoorOpener : SagaBehavior
     public float OpeningDistance = 3;
 }
 )cs"));
-    inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
+    inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
     QApplication::processEvents();
     auto* widget = inspector.Widget();
     auto* distance = widget->findChild<QDoubleSpinBox*>("SagaInspectorSetting.OpeningDistance");
@@ -1055,7 +1050,7 @@ public sealed class DoorOpener : SagaBehavior
         ASSERT_TRUE(second.has_value());
         ASSERT_TRUE(edit.RenameEntity(*second, "Door B"));
     }
-    inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
+    inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
     selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
     QApplication::processEvents();
     auto* widget = inspector.Widget();
@@ -1099,7 +1094,7 @@ public sealed class DoorOpener : SagaBehavior
     inspector.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, BalancedLinksABehaviorsSettingsToTheirLineOfCSharp)
+TEST(QtAuthoringPanelsTests, ABehaviorsSettingsLinkToTheirLineOfCSharp)
 {
     (void)Application();
     Fixture fixture;
@@ -1134,13 +1129,9 @@ public sealed class DoorOpener : SagaBehavior
     public float Speed = 3;
 }
 )cs"));
-    inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
-    QApplication::processEvents();
-    auto* widget = inspector.Widget();
-    EXPECT_EQ(widget->findChild<QWidget*>("SagaInspectorSourceLink"), nullptr) << "Quick shows no code";
-
     inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
     QApplication::processEvents();
+    auto* widget = inspector.Widget();
     auto* file = widget->findChild<QToolButton*>("SagaInspectorSourceFile");
     auto* line = widget->findChild<QToolButton*>("SagaInspectorSourceLine");
     ASSERT_NE(file, nullptr);
@@ -1166,7 +1157,7 @@ public sealed class DoorOpener : SagaBehavior
     inspector.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, FullControlListsTheScriptsSymbolsBesideItsCode)
+TEST(QtAuthoringPanelsTests, TechnicalDetailsListTheScriptsSymbolsBesideItsCode)
 {
     (void)Application();
     Fixture fixture;
@@ -1218,13 +1209,13 @@ public sealed class DoorOpener : SagaBehavior
     ASSERT_NE(filter, nullptr);
     ASSERT_NE(editor, nullptr);
 
-    codeBox.SetWorkModePresentation("code", "low", false);
+    codeBox.SetPresentation("code", "low", false);
     QApplication::processEvents();
-    EXPECT_TRUE(symbols->isHidden()) << "the simpler modes keep the code alone";
+    EXPECT_TRUE(symbols->isHidden()) << "Saga Studio keeps the code alone";
 
-    codeBox.SetWorkModePresentation("code", "low", true);
+    codeBox.SetPresentation("code", "low", true);
     QApplication::processEvents();
-    ASSERT_FALSE(symbols->isHidden()) << "Full Control lists the symbols";
+    ASSERT_FALSE(symbols->isHidden()) << "technical details list the symbols";
     QStringList rows;
     for (int row = 0; row < list->count(); ++row)
         rows << QStringLiteral("%1 %2").arg(list->item(row)->text()).arg(list->item(row)->data(Qt::UserRole + 1).toInt());
@@ -1271,7 +1262,7 @@ public sealed class DoorOpener : SagaBehavior
     inspector.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, FullControlSaysWhereABehaviorsCodeComesFrom)
+TEST(QtAuthoringPanelsTests, TechnicalDetailsSayWhereABehaviorsCodeComesFrom)
 {
     (void)Application();
     Fixture fixture;
@@ -1301,7 +1292,7 @@ TEST(QtAuthoringPanelsTests, FullControlSaysWhereABehaviorsCodeComesFrom)
 
     inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
     QApplication::processEvents();
-    EXPECT_EQ(widget->findChild<QWidget*>("SagaInspectorSource"), nullptr) << "Balanced keeps its own link";
+    EXPECT_EQ(widget->findChild<QWidget*>("SagaInspectorSource"), nullptr) << "Saga Studio keeps its own link";
 
     inspector.SetDetail(SagaEditor::InspectorDetail::Complete);
     QApplication::processEvents();
@@ -1366,7 +1357,7 @@ public sealed class DoorOpener : SagaBehavior
     public float Speed = 3;
 }
 )cs"));
-    inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
+    inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
     QApplication::processEvents();
     auto* widget = inspector.Widget();
     auto* shown = widget->findChild<QCheckBox*>("SagaInspectorSetting.OpeningDistanceRange");
@@ -1394,7 +1385,7 @@ public sealed class DoorOpener : SagaBehavior
     inspector.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, InspectorReadsAddressesAsWordsInBalanced)
+TEST(QtAuthoringPanelsTests, InspectorReadsAddressesAsWords)
 {
     (void)Application();
     Fixture fixture;
@@ -1417,10 +1408,7 @@ TEST(QtAuthoringPanelsTests, InspectorReadsAddressesAsWordsInBalanced)
     auto* widget = inspector.Widget();
 
     inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
-    auto* group = widget->findChild<QGroupBox*>();
-    ASSERT_NE(group, nullptr);
-    EXPECT_EQ(group->title(), QStringLiteral("Object"));
-    auto* script = widget->findChild<QLabel*>("SagaInspectorBehaviorAttachment.behaviorModuleId");
+    auto* script = widget->findChild<QLabel*>("SagaInspectorTitleBehaviorAttachment");
     ASSERT_NE(script, nullptr);
     EXPECT_EQ(script->text(), QStringLiteral("Door Opener"));
     EXPECT_EQ(script->toolTip(), QStringLiteral("behavior://project/door-opener"))
@@ -1437,10 +1425,8 @@ TEST(QtAuthoringPanelsTests, InspectorReadsAddressesAsWordsInBalanced)
             << label->text().toStdString() << " is engine wording";
 
     inspector.SetDetail(SagaEditor::InspectorDetail::Complete);
-    group = widget->findChild<QGroupBox*>();
-    EXPECT_EQ(group->title(), QStringLiteral("Scene Entity"));
     auto* address = widget->findChild<QLineEdit*>("SagaInspectorBehaviorAttachment.behaviorModuleId");
-    ASSERT_NE(address, nullptr) << "Full Control edits the address itself";
+    ASSERT_NE(address, nullptr) << "technical details edit the address itself";
     EXPECT_EQ(address->text(), QStringLiteral("behavior://project/door-opener"));
     inspector.OnShutdown();
 }
@@ -1806,7 +1792,7 @@ TEST(QtAuthoringPanelsTests, HierarchyCardsShowEveryObjectAndFollowTheSelection)
     hierarchy.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, BalancedGroupsTheSceneObjectsByWhatTheyAre)
+TEST(QtAuthoringPanelsTests, SagaStudioGroupsTheSceneObjectsByWhatTheyAre)
 {
     (void)Application();
     Fixture fixture;
@@ -2259,82 +2245,7 @@ TEST(QtAuthoringPanelsTests, RestoredFloatingDockIsClampedToReachableScreen)
     EXPECT_TRUE(available.intersects(dock->frameGeometry()));
 }
 
-TEST(QtAuthoringPanelsTests, APanelShownAsThePageTakesTheSceneAndGivesItBack)
-{
-    (void)Application();
-    QMainWindow owner;
-    owner.resize(1200, 800);
-    auto* stack = new QStackedWidget(&owner);
-    owner.setCentralWidget(stack);
-    SagaEditor::QtUIMainWindow window(owner, *stack);
-    auto* scene = new QLabel(QStringLiteral("Scene"));
-    auto* inspector = new QLabel(QStringLiteral("Inspector"));
-    auto* blocks = new QLabel(QStringLiteral("Blocks"));
-    window.DockPanel(scene, "saga.panel.viewport", "Scene", SagaEditor::UIDockArea::Center);
-    window.DockPanel(inspector, "saga.panel.inspector", "Inspector", SagaEditor::UIDockArea::Right);
-    window.DockPanel(blocks, "saga.panel.code_box", "Code Box", SagaEditor::UIDockArea::Bottom);
-    window.SetPanelVisible("saga.panel.code_box", false);
-    owner.show();
-    QApplication::processEvents();
-    ASSERT_TRUE(window.PagePanel().empty());
-
-    window.ShowPanelAsPage("saga.panel.code_box");
-    QApplication::processEvents();
-    EXPECT_EQ(window.PagePanel(), "saga.panel.code_box");
-    EXPECT_TRUE(blocks->isVisible()) << "the Code Box fills the page";
-    EXPECT_FALSE(scene->isVisible());
-    EXPECT_FALSE(inspector->isVisible());
-    // A panel hidden while the page shows stays hidden once the scene is back.
-    window.SetPanelVisible("saga.panel.inspector", false);
-    window.ShowScene();
-    QApplication::processEvents();
-    EXPECT_TRUE(window.PagePanel().empty());
-    EXPECT_TRUE(scene->isVisible());
-    EXPECT_FALSE(blocks->isVisible()) << "the Code Box goes back to its closed dock";
-    EXPECT_FALSE(inspector->isVisible());
-    EXPECT_EQ(owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.code_box"))->widget(), blocks);
-
-    window.SetPanelVisible("saga.panel.inspector", true);
-    window.ShowPanelAsPage("saga.panel.code_box");
-    window.FocusPanel("saga.panel.inspector");
-    QApplication::processEvents();
-    EXPECT_TRUE(window.PagePanel().empty()) << "another panel brings the scene back";
-    EXPECT_TRUE(inspector->isVisible());
-    EXPECT_TRUE(scene->isVisible());
-}
-
-TEST(QtAuthoringPanelsTests, CodeBoxAsQuicksBlocksPageNamesTheObjectAndGoesBack)
-{
-    (void)Application();
-    SagaEditor::CodeBoxPanel panel;
-    panel.OnInit();
-    QWidget* root = panel.Widget();
-    auto* header = root->findChild<QWidget*>(QStringLiteral("CodeBoxPageHeader"));
-    ASSERT_NE(header, nullptr);
-    EXPECT_FALSE(header->isVisibleTo(root)) << "a docked Code Box keeps its own strip";
-    int back = 0;
-    panel.PresentAsPage("Door", [&back] { ++back; });
-    EXPECT_TRUE(panel.PresentedAsPage());
-    EXPECT_TRUE(header->isVisibleTo(root));
-    EXPECT_FALSE(root->findChild<QWidget*>(QStringLiteral("CodeBoxStrip"))->isVisibleTo(root));
-    EXPECT_EQ(root->findChild<QLabel*>(QStringLiteral("CodeBoxPageName"))->text(), QStringLiteral("Door"));
-    EXPECT_TRUE(root->findChild<QWidget*>(QStringLiteral("SagaBlocksCategoryList"))->isVisibleTo(root))
-        << "the palette lists its categories beside the blocks";
-    auto* footer = root->findChild<QWidget*>(QStringLiteral("SagaBlocksFooter"));
-    EXPECT_FALSE(footer->isVisibleTo(root));
-    root->findChild<QToolButton*>(QStringLiteral("CodeBoxViewRelatedCode"))->click();
-    EXPECT_TRUE(footer->isVisibleTo(root)) << "View related code shows the C# beside the blocks";
-    root->findChild<QToolButton*>(QStringLiteral("CodeBoxBackToScene"))->click();
-    root->findChild<QToolButton*>(QStringLiteral("CodeBoxPageSettings"))->click();
-    EXPECT_EQ(back, 2);
-    panel.PresentInDock();
-    EXPECT_FALSE(panel.PresentedAsPage());
-    EXPECT_FALSE(header->isVisibleTo(root));
-    EXPECT_TRUE(root->findChild<QWidget*>(QStringLiteral("CodeBoxStrip"))->isVisibleTo(root));
-    EXPECT_FALSE(root->findChild<QWidget*>(QStringLiteral("SagaBlocksCategoryList"))->isVisibleTo(root));
-}
-
-TEST(QtAuthoringPanelsTests, EveryModeCanSwitchBetweenHighAndLowBlocks)
+TEST(QtAuthoringPanelsTests, TheCodeBoxSwitchesBetweenHighAndLowBlocks)
 {
     (void)Application();
     SagaEditor::CodeBoxPanel panel;
@@ -2342,7 +2253,7 @@ TEST(QtAuthoringPanelsTests, EveryModeCanSwitchBetweenHighAndLowBlocks)
     QWidget* root = panel.Widget();
     std::vector<std::string> chosen;
     panel.SetOnBlockDepthChosen([&chosen](const std::string& depth) { chosen.push_back(depth); });
-    panel.SetWorkModePresentation("blocks", "high", false);
+    panel.SetPresentation("blocks", "high", false);
     auto* level = root->findChild<QWidget*>(QStringLiteral("CodeBoxLevel"));
     ASSERT_NE(level, nullptr);
     EXPECT_FALSE(level->isVisibleTo(root)) << "blocks first keeps the level under the more menu";
@@ -2356,16 +2267,10 @@ TEST(QtAuthoringPanelsTests, EveryModeCanSwitchBetweenHighAndLowBlocks)
     EXPECT_EQ(chosen, (std::vector<std::string>{"low"}));
     EXPECT_TRUE(button("CodeBoxLevel.low")->isChecked());
     EXPECT_TRUE(menuLevel("low")->isChecked());
-    panel.PresentAsPage("Door", [] {});
-    EXPECT_TRUE(button("CodeBoxPageLevel.low")->isChecked()) << "the Blocks page shows the same level";
-    button("CodeBoxPageLevel.high")->click();
-    EXPECT_EQ(chosen.back(), "high");
-    EXPECT_TRUE(button("CodeBoxLevel.high")->isChecked());
-    panel.PresentInDock();
-    panel.SetWorkModePresentation("code", "low", true);
+    panel.SetPresentation("code", "low", true);
     EXPECT_FALSE(level->isVisibleTo(root)) << "the C# view has no block level";
     EXPECT_TRUE(button("CodeBoxLevel.low")->isChecked());
-    EXPECT_EQ(chosen.size(), 2u) << "a work mode's own level is not a choice the creator made";
+    EXPECT_EQ(chosen.size(), 1u) << "a level the editor shows is not a choice the creator made";
 }
 
 TEST(QtAuthoringPanelsTests, BlocksFirstKeepsTheBlockListOpenAndCSharpOneSwitchAway)
@@ -2376,7 +2281,7 @@ TEST(QtAuthoringPanelsTests, BlocksFirstKeepsTheBlockListOpenAndCSharpOneSwitchA
     QWidget* root = panel.Widget();
     root->resize(1000, 360);
     root->show();
-    panel.SetWorkModePresentation("blocks", "high", false);
+    panel.SetPresentation("blocks", "high", false);
     QApplication::processEvents();
     const auto view = [root](const char* name)
     { return root->findChild<QToolButton*>(QStringLiteral("CodeBoxView.%1").arg(QString::fromLatin1(name))); };
@@ -2398,7 +2303,7 @@ TEST(QtAuthoringPanelsTests, BlocksFirstKeepsTheBlockListOpenAndCSharpOneSwitchA
     ASSERT_NE(tabs, nullptr);
     EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("C#"));
     // A new look at the same presentation keeps the creator's view.
-    panel.SetWorkModePresentation("blocks", "high", false);
+    panel.SetPresentation("blocks", "high", false);
     EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("C#"));
     view("blocks")->click();
     EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("Blocks"));
@@ -2778,7 +2683,7 @@ TEST(QtAuthoringPanelsTests, GpuTimingsPanelShowsEachPassAndTheFrame)
     panel.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, PerformanceTransitionPanelExposesExplicitFullControlWorkflow)
+TEST(QtAuthoringPanelsTests, PerformanceTransitionPanelExposesAnExplicitWorkflow)
 {
     (void)Application();
     SagaEditor::PerformanceTransitionPanel panel;
@@ -2856,133 +2761,7 @@ TEST(QtAuthoringPanelsTests, RecoveryButtonsForwardExplicitDocumentGestures)
     }
 }
 
-TEST(QtAuthoringPanelsTests, FullControlHasASecondRowForItsPages)
-{
-    (void)Application();
-    QMainWindow owner;
-    owner.resize(1280, 800);
-    auto* stack = new QStackedWidget(&owner);
-    owner.setCentralWidget(stack);
-    SagaEditor::QtUIMainWindow window(owner, *stack);
-    std::vector<std::string> commands;
-    window.SetOnCommand([&](const std::string& command) { commands.push_back(command); });
-    std::vector<SagaEditor::EditorWorkMode> modes(2);
-    modes[0].id = "balanced";
-    modes[0].displayName = "Balanced";
-    modes[1].id = "full-control";
-    modes[1].displayName = "Full Control";
-    window.SetWorkModes(modes, "balanced");
-    owner.show();
-    QApplication::processEvents();
-    EXPECT_EQ(owner.findChild<QToolBar*>(QStringLiteral("SagaFullControlBar")), nullptr)
-        << "Balanced keeps one row";
-
-    window.SetWorkModes(modes, "full-control");
-    QApplication::processEvents();
-    auto* bar = owner.findChild<QToolBar*>(QStringLiteral("SagaFullControlBar"));
-    ASSERT_NE(bar, nullptr);
-    EXPECT_TRUE(bar->isVisible());
-    EXPECT_EQ(owner.toolBarArea(bar), Qt::TopToolBarArea);
-    QStringList pages;
-    for (auto* tab : bar->findChild<QWidget*>(QStringLiteral("SagaFullControlPages"))->findChildren<QToolButton*>())
-        pages << tab->text();
-    EXPECT_EQ(pages.join(", "), QStringLiteral("Project, Code Box, Scene, Packages, Performance"));
-    auto* scene = bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlPageScene"));
-    auto* code = bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlPageCodeBox"));
-    ASSERT_TRUE(scene && code);
-    EXPECT_TRUE(scene->isChecked()) << "the scene is the window's middle";
-    code->click();
-    EXPECT_TRUE(code->isChecked());
-    EXPECT_FALSE(scene->isChecked());
-    bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlPageProject"))->click();
-    bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlGoToSymbol"))->click();
-    bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlBuild"))->click();
-    scene->click();
-    const std::vector<std::string> expected{"saga.command.view.project_sources",
-                                            "saga.command.script.symbols", "saga.command.file.export_game"};
-    EXPECT_EQ(commands, expected) << "Code Box and Scene choose the middle without a command";
-
-    window.SetWorkModes(modes, "balanced");
-    QApplication::processEvents();
-    EXPECT_FALSE(bar->isVisible()) << "leaving Full Control hides its row";
-    window.SetWorkModes(modes, "full-control");
-    EXPECT_EQ(owner.findChildren<QToolBar*>(QStringLiteral("SagaFullControlBar")).size(), 1)
-        << "coming back shows the same row";
-}
-
-TEST(QtAuthoringPanelsTests, FullControlsCodeBoxTabPutsTheCodeInTheMiddle)
-{
-    (void)Application();
-    QMainWindow owner;
-    owner.resize(1280, 800);
-    auto* stack = new QStackedWidget(&owner);
-    owner.setCentralWidget(stack);
-    SagaEditor::QtUIMainWindow window(owner, *stack);
-    auto* scene = new QLabel(QStringLiteral("Scene"));
-    auto* inspector = new QLabel(QStringLiteral("Inspector"));
-    auto* code = new QLabel(QStringLiteral("Code"));
-    auto* problems = new QLabel(QStringLiteral("Problems"));
-    window.DockPanel(scene, "saga.panel.viewport", "Scene", SagaEditor::UIDockArea::Center);
-    window.DockPanel(inspector, "saga.panel.inspector", "Inspector", SagaEditor::UIDockArea::Right);
-    window.DockPanel(code, "saga.panel.code_box", "Code Box", SagaEditor::UIDockArea::Bottom);
-    window.DockPanel(problems, "saga.panel.problems", "Problems", SagaEditor::UIDockArea::Bottom);
-    std::vector<SagaEditor::EditorWorkMode> modes(2);
-    modes[0].id = "balanced";
-    modes[1].id = "full-control";
-    window.SetWorkModes(modes, "full-control");
-    owner.show();
-    QApplication::processEvents();
-    auto* bar = owner.findChild<QToolBar*>(QStringLiteral("SagaFullControlBar"));
-    ASSERT_NE(bar, nullptr);
-    auto* sceneTab = bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlPageScene"));
-    auto* codeTab = bar->findChild<QToolButton*>(QStringLiteral("SagaFullControlPageCodeBox"));
-    ASSERT_TRUE(sceneTab && codeTab);
-    auto* codeDock = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.code_box"));
-    ASSERT_NE(codeDock, nullptr);
-
-    codeTab->click();
-    QApplication::processEvents();
-    EXPECT_EQ(window.PagePanel(), "saga.panel.code_box");
-    EXPECT_TRUE(code->isVisible()) << "the code fills the middle";
-    EXPECT_FALSE(scene->isVisible());
-    EXPECT_FALSE(codeDock->isVisible()) << "its empty dock waits for the scene";
-    EXPECT_TRUE(inspector->isVisible()) << "the docks stay around the code";
-    EXPECT_TRUE(problems->isVisible());
-
-    // A dock beside the code opens and closes where it is.
-    window.FocusPanel("saga.panel.problems");
-    window.SetPanelVisible("saga.panel.inspector", false);
-    QApplication::processEvents();
-    EXPECT_EQ(window.PagePanel(), "saga.panel.code_box");
-    EXPECT_FALSE(inspector->isVisible());
-    window.SetPanelVisible("saga.panel.inspector", true);
-    window.SetPanelVisible("saga.panel.code_box", true);
-    QApplication::processEvents();
-    EXPECT_TRUE(inspector->isVisible());
-    EXPECT_EQ(window.PagePanel(), "saga.panel.code_box") << "showing the Code Box keeps it in the middle";
-
-    sceneTab->click();
-    QApplication::processEvents();
-    EXPECT_TRUE(window.PagePanel().empty());
-    EXPECT_TRUE(scene->isVisible());
-    EXPECT_EQ(codeDock->widget(), code);
-    EXPECT_TRUE(code->isVisible()) << "the code goes back under the scene";
-
-    codeTab->click();
-    window.FocusPanel("saga.panel.viewport");
-    QApplication::processEvents();
-    EXPECT_TRUE(window.PagePanel().empty()) << "the scene's own panel brings it back";
-    EXPECT_TRUE(sceneTab->isChecked()) << "the row follows what the middle shows";
-
-    codeTab->click();
-    window.SetWorkModes(modes, "balanced");
-    QApplication::processEvents();
-    EXPECT_TRUE(window.PagePanel().empty()) << "Balanced keeps the code under the scene";
-    EXPECT_TRUE(scene->isVisible());
-    EXPECT_EQ(codeDock->widget(), code);
-}
-
-TEST(QtAuthoringPanelsTests, StudioStacksThePropertiesUnderTheObjectsAndOffersNoModeSwitch)
+TEST(QtAuthoringPanelsTests, StudioStacksThePropertiesUnderTheObjects)
 {
     (void)Application();
     QMainWindow owner;
@@ -2995,17 +2774,10 @@ TEST(QtAuthoringPanelsTests, StudioStacksThePropertiesUnderTheObjectsAndOffersNo
     window.DockPanel(new QLabel(QStringLiteral("Objects")), "saga.panel.hierarchy", "Objects", SagaEditor::UIDockArea::Left);
     window.DockPanel(new QLabel(QStringLiteral("Properties")), "saga.panel.inspector", "Properties", SagaEditor::UIDockArea::Right);
     window.DockPanel(new QLabel(QStringLiteral("Code")), "saga.panel.code_box", "Code Box", SagaEditor::UIDockArea::Bottom);
-    SagaEditor::MemoryEditorSettingsStore settings;
-    SagaEditor::EditorWorkModeService modes;
-    ASSERT_TRUE(modes.Init(settings));
-    window.SetWorkModes({modes.Active()}, modes.Active().id);
-    window.ApplyWorkModeLayout(modes.Active().layout);
+    window.ApplyStudioLayout(SagaEditor::SagaStudioLayout().docks);
     owner.show();
     for (int i = 0; i < 4; ++i) QApplication::processEvents();
 
-    EXPECT_EQ(owner.findChild<QToolButton*>(
-                  QStringLiteral("SagaWorkModeSwitcher.%1").arg(QString::fromStdString(modes.Active().id))), nullptr)
-        << "one mode offers no switch";
     const auto dock = [&owner](const char* id) { return owner.findChild<QDockWidget*>(QString::fromLatin1(id)); };
     auto* kit = dock("saga.panel.kit");
     auto* objects = dock("saga.panel.hierarchy");
@@ -3069,7 +2841,7 @@ TEST(QtAuthoringPanelsTests, TheKitFitsAColumnBesideTheScene)
     kit.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, FullControlsSourceCardCountsTheObjectsThatRunTheScript)
+TEST(QtAuthoringPanelsTests, TechnicalDetailsSourceCardCountsTheObjectsThatRunTheScript)
 {
     (void)Application();
     Fixture fixture;
@@ -3098,7 +2870,7 @@ TEST(QtAuthoringPanelsTests, FullControlsSourceCardCountsTheObjectsThatRunTheScr
     SagaEditor::CodeBoxPanel codeBox;
     codeBox.SetDocumentWorkspace(&fixture.workspace);
     codeBox.OnInit();
-    codeBox.SetWorkModePresentation("code", "low", true);
+    codeBox.SetPresentation("code", "low", true);
     codeBox.OpenScript(*fixture.workspace.Scripts().front());
     auto* widget = codeBox.Widget();
     widget->resize(900, 480);
@@ -3110,7 +2882,7 @@ TEST(QtAuthoringPanelsTests, FullControlsSourceCardCountsTheObjectsThatRunTheScr
     auto* references = widget->findChild<QPushButton*>(QStringLiteral("CodeBoxSourceFindReferences"));
     auto* editor = widget->findChild<QPlainTextEdit*>(QStringLiteral("CodeBoxCSharpEditor"));
     ASSERT_TRUE(card && kind && users && references && editor);
-    EXPECT_TRUE(card->isVisible()) << "Full Control shows it under the Symbols";
+    EXPECT_TRUE(card->isVisible()) << "technical details show it under the Symbols";
     EXPECT_EQ(kind->text(), QStringLiteral("C#  /  Project"));
     EXPECT_EQ(users->text(), QStringLiteral("Attached to 2 objects"));
     EXPECT_TRUE(users->toolTip().contains(QStringLiteral("Door")));
@@ -3124,7 +2896,7 @@ TEST(QtAuthoringPanelsTests, FullControlsSourceCardCountsTheObjectsThatRunTheScr
     codeBox.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, StudioOpensWithoutAModeSwitchAndCustomizeEditorFollowsTheMode)
+TEST(QtAuthoringPanelsTests, StudioOpensAsOneEditorAndTechnicalDetailsAddTheCodeTools)
 {
     (void)Application();
     SagaEditor::EditorHost host;
@@ -3140,13 +2912,9 @@ TEST(QtAuthoringPanelsTests, StudioOpensWithoutAModeSwitchAndCustomizeEditorFoll
     owner.show();
     QApplication::processEvents();
 
-    auto& modes = host.GetEditorWorkModeService();
-    ASSERT_EQ(modes.Active().id, "balanced") << "the editor opens as Saga Studio";
     // Saga Studio is one editor: how deep a behavior goes is chosen per
     // behavior, so the header has no mode switch.
-    EXPECT_EQ(owner.findChild<QToolButton*>(QStringLiteral("SagaWorkModeSwitcher.quick-production")), nullptr);
-    EXPECT_EQ(owner.findChild<QToolButton*>(QStringLiteral("SagaWorkModeSwitcher.balanced")), nullptr);
-    EXPECT_EQ(owner.findChild<QToolButton*>(QStringLiteral("SagaWorkModeSwitcher.full-control")), nullptr);
+    EXPECT_EQ(host.GetUserWorkspaceService().Effective().layoutId, "studio") << "the editor opens as Saga Studio";
     // One header row, as in the design: the menus move into it, Saved is a
     // state, and the arrow beside Play holds the other ways to play.
     EXPECT_FALSE(owner.menuBar()->isVisible()) << "the menus sit in the header row";
@@ -3205,44 +2973,38 @@ TEST(QtAuthoringPanelsTests, StudioOpensWithoutAModeSwitchAndCustomizeEditorFoll
     ASSERT_NE(closedCode, nullptr);
     EXPECT_FALSE(closedCode->isVisible()) << "the scene has the room until a behavior is opened";
 
-    // Until Quick and Full Control are taken out, their commands still work.
-    ASSERT_TRUE(host.GetCommandDispatcher().Dispatch("saga.command.authoring.full-control"));
+    // Technical details bring the code tools along without moving a panel.
+    ASSERT_TRUE(host.GetEditorPreferences().SetTechnicalDetails(true));
     QApplication::processEvents();
-    EXPECT_EQ(modes.Active().id, "full-control");
-    auto* fullBar = owner.findChild<QToolBar*>(QStringLiteral("SagaFullControlBar"));
-    ASSERT_NE(fullBar, nullptr) << "Full Control has a second row for its pages";
-    EXPECT_TRUE(fullBar->isVisible());
-    auto* toast = owner.findChild<QLabel*>(QStringLiteral("SagaToastText"));
-    ASSERT_NE(toast, nullptr) << "a switch says what changed";
-    EXPECT_TRUE(toast->text().contains(QStringLiteral("Full Control")));
-    auto* codeDock = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.code_box"));
-    ASSERT_NE(codeDock, nullptr);
-    EXPECT_TRUE(codeDock->isVisible()) << "Full Control opens the Code Box under the scene";
+    auto* codeDock = closedCode;
+    EXPECT_FALSE(codeDock->isVisible()) << "technical details change what shows, not where panels sit";
     EXPECT_EQ(owner.dockWidgetArea(codeDock), Qt::BottomDockWidgetArea);
+    EXPECT_EQ(owner.dockWidgetArea(objectsDock), Qt::RightDockWidgetArea) << "the objects stay on the right";
     auto* tabs = codeDock->findChild<QTabWidget*>();
     ASSERT_NE(tabs, nullptr);
     ASSERT_EQ(tabs->count(), 3);
-    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("C#"))
-        << "Full Control starts the Code Box on C#";
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("Blocks"))
+        << "the Code Box still starts on the blocks";
     auto* save = codeDock->findChild<QPushButton*>(QStringLiteral("CodeBoxSaveButton"));
     ASSERT_NE(save, nullptr);
-    EXPECT_TRUE(save->isVisibleTo(codeDock)) << "Full Control keeps an explicit Save";
+    EXPECT_TRUE(save->isVisibleTo(codeDock)) << "technical details put Save on the strip";
     EXPECT_NE(codeDock->findChild<QAction*>(QStringLiteral("CodeBoxDefinitionAction")), nullptr)
         << "code navigation lives in the right-click menu and F12";
     auto* technicalTools = codeDock->findChild<QWidget*>(QStringLiteral("CodeBoxTechnicalTools"));
     ASSERT_NE(technicalTools, nullptr);
-    EXPECT_TRUE(technicalTools->isVisibleTo(codeDock)) << "Full Control keeps the code tools on the strip";
+    EXPECT_TRUE(technicalTools->isVisibleTo(codeDock)) << "technical details keep the code tools on the strip";
     EXPECT_FALSE(tabs->tabBar()->isVisibleTo(codeDock)) << "the strip's view switch replaces the page tabs";
     auto* codeButton = codeDock->findChild<QToolButton*>(QStringLiteral("CodeBoxView.code"));
     auto* splitButton = codeDock->findChild<QToolButton*>(QStringLiteral("CodeBoxView.split"));
     ASSERT_NE(codeButton, nullptr);
     ASSERT_NE(splitButton, nullptr);
+    EXPECT_TRUE(splitButton->isVisibleTo(codeDock)) << "technical details offer Split";
+    codeButton->click();
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("C#"));
     EXPECT_TRUE(codeButton->isChecked());
     splitButton->click();
     EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("Blocks")) << "Split shows the blocks";
     EXPECT_TRUE(splitButton->isChecked());
-    codeButton->click();
-    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("C#"));
     auto* more = codeDock->findChild<QToolButton*>(QStringLiteral("CodeBoxMoreButton"));
     ASSERT_NE(more, nullptr);
     ASSERT_NE(more->menu(), nullptr);
@@ -3254,45 +3016,43 @@ TEST(QtAuthoringPanelsTests, StudioOpensWithoutAModeSwitchAndCustomizeEditorFoll
             EXPECT_FALSE(dock->isVisible()) << tool << " stays closed until asked for";
             EXPECT_TRUE(dock->isFloating()) << tool << " opens in its own window";
         }
-    EXPECT_EQ(owner.tabPosition(Qt::LeftDockWidgetArea), QTabWidget::North)
-        << "panels that share a side are named by tabs on top";
-    EXPECT_EQ(owner.dockWidgetArea(objectsDock), Qt::LeftDockWidgetArea) << "Full Control keeps the tree on the left";
     EXPECT_TRUE(objectTree->isVisibleTo(objectsDock));
     EXPECT_FALSE(objectsDock->findChild<QListWidget*>(QStringLiteral("SagaHierarchyCards"))->isVisibleTo(objectsDock));
     EXPECT_NE(owner.findChild<QToolButton*>(QStringLiteral("SagaHierarchyAddButton")), nullptr);
 
     {
         SagaEditor::CustomizeEditorDialog dialog(host, &owner);
-        dialog.ShowPage(QStringLiteral("modes"));
+        dialog.ShowPage(QStringLiteral("code"));
         auto* details = dialog.findChild<QCheckBox*>(QStringLiteral("SagaCustomizeTechnicalDetails"));
         ASSERT_NE(details, nullptr);
-        EXPECT_TRUE(details->isChecked()) << "Full Control shows technical details";
+        EXPECT_TRUE(details->isChecked()) << "the switch shows technical details are on";
         auto* networkCost = dialog.findChild<QComboBox*>(QStringLiteral("SagaCustomizeNetworkCost"));
         ASSERT_NE(networkCost, nullptr);
         EXPECT_EQ(networkCost->currentData().toString(), QStringLiteral("always"))
-            << "Full Control shows what every object sends in Play";
+            << "technical details show what every object sends in Play";
         networkCost->setCurrentIndex(networkCost->findData(QStringLiteral("expensive")));
-        EXPECT_EQ(host.GetEditorPreferences().Effective(modes.Active()).networkCost, "expensive");
-        auto* codeView = dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeCodeBoxView.code"));
-        ASSERT_NE(codeView, nullptr);
-        EXPECT_TRUE(codeView->isChecked());
+        EXPECT_EQ(host.GetEditorPreferences().Effective(SagaEditor::SagaStudioLayout()).networkCost, "expensive");
         auto* blocksView = dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeCodeBoxView.blocks"));
         ASSERT_NE(blocksView, nullptr);
-        blocksView->click();
+        EXPECT_TRUE(blocksView->isChecked()) << "Saga Studio starts on the blocks";
+        auto* codeView = dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeCodeBoxView.code"));
+        ASSERT_NE(codeView, nullptr);
+        codeView->click();
         QApplication::processEvents();
-        EXPECT_EQ(host.GetEditorPreferences().Effective(modes.Active()).codeBoxView, "blocks")
-            << "the personal choice is kept for this mode";
-        EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("Blocks"));
-        auto* lowBlocks = dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeBlockDepth.low"));
-        ASSERT_NE(lowBlocks, nullptr);
-        EXPECT_TRUE(lowBlocks->isChecked()) << "Full Control starts on low blocks";
-        dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeBlockDepth.high"))->click();
+        EXPECT_EQ(host.GetEditorPreferences().Effective(SagaEditor::SagaStudioLayout()).codeBoxView, "code")
+            << "the personal choice is kept";
+        EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("C#"));
+        auto* highBlocks = dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeBlockDepth.high"));
+        ASSERT_NE(highBlocks, nullptr);
+        EXPECT_TRUE(highBlocks->isChecked()) << "Saga Studio starts on high blocks";
+        dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeBlockDepth.low"))->click();
         QApplication::processEvents();
-        EXPECT_EQ(host.GetEditorPreferences().Effective(modes.Active()).blockDepth, "high")
-            << "Full Control can show high blocks too";
-        EXPECT_TRUE(codeDock->findChild<QToolButton*>(QStringLiteral("CodeBoxLevel.high"))->isChecked());
+        EXPECT_EQ(host.GetEditorPreferences().Effective(SagaEditor::SagaStudioLayout()).blockDepth, "low");
+        EXPECT_TRUE(codeDock->findChild<QToolButton*>(QStringLiteral("CodeBoxLevel.low"))->isChecked());
         EXPECT_EQ(dialog.findChild<QWidget*>(QStringLiteral("SagaCustomizeEditorPage.layouts")), nullptr)
             << "there are no saved layouts to manage";
+        EXPECT_EQ(dialog.findChild<QWidget*>(QStringLiteral("SagaCustomizeEditorPage.modes")), nullptr)
+            << "there are no work modes to choose";
         EXPECT_NE(dialog.findChild<QComboBox*>(QStringLiteral("SagaCustomizeTextSize")), nullptr);
         auto* look = dialog.findChild<QComboBox*>(QStringLiteral("SagaCustomizeBlockLook"));
         ASSERT_NE(look, nullptr) << "the block look is chosen with the rest of the appearance";
@@ -3309,14 +3069,16 @@ TEST(QtAuthoringPanelsTests, StudioOpensWithoutAModeSwitchAndCustomizeEditorFoll
         EXPECT_FALSE(host.GetEditorPreferences().BlockValuePanel());
         valuePanel->click();
         EXPECT_TRUE(host.GetEditorPreferences().BlockValuePanel());
+        details->click();
+        QApplication::processEvents();
+        EXPECT_FALSE(host.GetEditorPreferences().Effective(SagaEditor::SagaStudioLayout()).technicalDetails)
+            << "the switch turns technical details off again";
     }
 
-    ASSERT_TRUE(host.GetCommandDispatcher().Dispatch("saga.command.authoring.quick-production"));
+    EXPECT_FALSE(save->isVisibleTo(codeDock)) << "Saga Studio saves without a Save button";
+    EXPECT_FALSE(technicalTools->isVisibleTo(codeDock)) << "the code tools wait under the more menu";
+    ASSERT_TRUE(host.GetEditorPreferences().SetCodeBoxView("blocks"));
     QApplication::processEvents();
-    EXPECT_EQ(modes.Active().id, "quick-production");
-    EXPECT_FALSE(codeDock->isVisible()) << "Quick keeps the Code Box closed";
-    EXPECT_FALSE(save->isVisibleTo(codeDock)) << "Quick saves without a Save button";
-    EXPECT_FALSE(technicalTools->isVisibleTo(codeDock)) << "Quick finds the code tools under the more menu";
     EXPECT_TRUE(tabs->isTabVisible(0)) << "blocks first keeps their C# one switch away";
     EXPECT_FALSE(splitButton->isVisibleTo(codeDock)) << "blocks first has Blocks and C# only";
 
@@ -3388,7 +3150,7 @@ TEST(QtAuthoringPanelsTests, ProblemsSayWhatIsWrongWithoutEngineCodes)
     ASSERT_NE(summary, nullptr);
     EXPECT_EQ(summary->text(), QStringLiteral("2 errors"));
 
-    // The code column is for Full Control only.
+    // The code column comes with technical details.
     EXPECT_TRUE(tree->isColumnHidden(4));
     panel.SetTechnicalDetails(true);
     EXPECT_FALSE(tree->isColumnHidden(4));
@@ -3400,7 +3162,7 @@ TEST(QtAuthoringPanelsTests, ProblemsSayWhatIsWrongWithoutEngineCodes)
     EXPECT_EQ(summary->text(), QStringLiteral("No problems"));
 }
 
-TEST(QtAuthoringPanelsTests, FullControlSplitsProblemsIntoRunAndCodeChecks)
+TEST(QtAuthoringPanelsTests, TechnicalDetailsSplitProblemsIntoRunAndCodeChecks)
 {
     (void)Application();
     using SagaEditor::EditorDiagnostic;
@@ -3451,7 +3213,7 @@ TEST(QtAuthoringPanelsTests, FullControlSplitsProblemsIntoRunAndCodeChecks)
     auto* retry = widget->findChild<QToolButton*>(QStringLiteral("SagaProblemsRetry"));
     auto* log = widget->findChild<QToolButton*>(QStringLiteral("SagaProblemsOpenLog"));
     ASSERT_TRUE(tree && groups && run && code && other && card && heading && note && retry && log);
-    EXPECT_TRUE(groups->isHidden()) << "the simpler modes keep one list";
+    EXPECT_TRUE(groups->isHidden()) << "Saga Studio keeps one list";
     EXPECT_TRUE(card->isHidden());
     EXPECT_FALSE(tree->topLevelItem(0)->isHidden());
 
@@ -3526,7 +3288,7 @@ TEST(QtAuthoringPanelsTests, ProjectPanelListsTheProjectsFilesAndOpensThem)
     ASSERT_EQ(scripts->childCount(), 1);
     EXPECT_EQ(scripts->child(0)->text(0), QStringLiteral("Door.cs"));
     auto* assets = tree->topLevelItem(2);
-    EXPECT_FALSE(assets->isExpanded()) << "Assets starts closed, as on Full Control's page";
+    EXPECT_FALSE(assets->isExpanded()) << "Assets starts closed";
     ASSERT_EQ(assets->childCount(), 2);
     EXPECT_EQ(assets->child(0)->text(0), QStringLiteral("Models"));
     EXPECT_EQ(assets->child(0)->child(0)->text(0), QStringLiteral("crate.glb"));
@@ -3606,7 +3368,7 @@ TEST(QtAuthoringPanelsTests, HierarchyShowsWhatEachObjectReallySendsInPlay)
     report.lines = {door, root};
     hierarchy.ShowNetworkCost(SagaEditor::DescribeNetworkCost({report}), true);
 
-    // Quick and Balanced: only the expensive one is marked.
+    // Saga Studio: only the expensive one is marked.
     ASSERT_NE(row("Door"), nullptr);
     EXPECT_FALSE(tree->isColumnHidden(1));
     EXPECT_EQ(row("Door")->text(1), QStringLiteral("1.5 KB/s"));
@@ -3626,7 +3388,7 @@ TEST(QtAuthoringPanelsTests, HierarchyShowsWhatEachObjectReallySendsInPlay)
     EXPECT_TRUE(warning->child(1)->text(0).contains(QStringLiteral("less often")));
     EXPECT_TRUE(warning->child(2)->text(0).contains(QStringLiteral("low level")));
 
-    // Full Control: every sender, with its cost.
+    // Technical details: every sender, with its cost.
     hierarchy.SetNetworkCostVisibility(SagaEditor::NetworkCostVisibility::Always);
     EXPECT_EQ(row("Root")->text(1), QStringLiteral("200 B/s"));
     EXPECT_EQ(list->topLevelItemCount(), 2);
@@ -4052,7 +3814,7 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     EXPECT_EQ(cards->findItems(QStringLiteral("Door 2"), Qt::MatchExactly).size(), 1)
         << "a second save keeps the first";
 
-    // Quick: the scene's objects are the strip's first tab, so Objects,
+    // With the objects tab, the scene's objects are the strip's first tab, so Objects,
     // Kit, Assets and My Kit are one row. The Kit stays the tab shown.
     sections->setCurrentIndex(0);
     search->clear();

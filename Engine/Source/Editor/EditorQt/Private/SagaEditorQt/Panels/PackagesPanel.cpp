@@ -142,7 +142,7 @@ constexpr int kTintRole = Qt::UserRole + 4;   ///< The colour behind a card's pi
 constexpr int kActionRole = Qt::UserRole + 5; ///< 0 nothing, 1 can be added, 2 in the project.
 constexpr int kFlavourRole = Qt::UserRole + 6; ///< "Advanced" under a lower-level module.
 
-/// Where a package comes from, as Full Control names its group.
+/// Where a package comes from, as technical details name its group.
 bool BuiltIn(const PackagesPanelRow& row) { return row.trust == "TrustedEngineDistribution"; }
 
 QString OriginName(const PackagesPanelRow& row)
@@ -526,7 +526,7 @@ struct PackagesPanel::Impl
     QListWidget* kinds = nullptr; ///< All packages, block libraries or local data.
     QLineEdit* search = nullptr;
     QListWidget* browser = nullptr;
-    QStyledItemDelegate* rowDelegate = nullptr;  ///< Full Control's one row per package.
+    QStyledItemDelegate* rowDelegate = nullptr;  ///< One row per package, with technical details.
     QStyledItemDelegate* cardDelegate = nullptr; ///< The library's picture cards.
     QSplitter* columns = nullptr;
     QLabel* count = nullptr;
@@ -535,8 +535,8 @@ struct PackagesPanel::Impl
     QLabel* detailIcon = nullptr;
     QLabel* heading = nullptr;
     QLabel* version = nullptr;
-    QLabel* identity = nullptr; ///< Full Control: "com.saga.physics  /  Built in".
-    // Full Control's pages: Overview, Modules, Usage and History.
+    QLabel* identity = nullptr; ///< Technical details: "com.saga.physics  /  Built in".
+    // The pages technical details add: Overview, Modules, Usage and History.
     QTabBar* detailTabs = nullptr;
     QWidget* overviewPage = nullptr;
     QWidget* modulesPage = nullptr;
@@ -699,7 +699,7 @@ struct PackagesPanel::Impl
         browser->setObjectName(QStringLiteral("PackageBrowser"));
         browser->setAccessibleName(QStringLiteral("Package modules"));
         browser->setIconSize(QSize(22, 22));
-        // Full Control puts a short title row above each group.
+        // Technical details put a short title row above each group.
         browser->setUniformItemSizes(false);
         browser->setFrameShape(QFrame::NoFrame);
         rowDelegate = new PackageRowDelegate(browser);
@@ -762,7 +762,7 @@ struct PackagesPanel::Impl
             line->setFixedHeight(1);
             into->addWidget(line);
         };
-        // Full Control splits the details into pages, as in the editor design.
+        // Technical details split the details into pages, as in the editor design.
         detailTabs = new QTabBar(preview);
         detailTabs->setObjectName(QStringLiteral("PackageDetailTabs"));
         detailTabs->setAccessibleName(QStringLiteral("Package pages"));
@@ -790,7 +790,7 @@ struct PackagesPanel::Impl
         blockRows->setSpacing(6);
         overview->addWidget(blocks);
         blocksNote = new QLabel(QStringLiteral("Each one is C# you can call from a script, "
-                                               "and a block in Quick and Balanced."), preview);
+                                               "and a block in the Code Box."), preview);
         blocksNote->setObjectName(QStringLiteral("PackageBlocksNote"));
         SetStyleRole(blocksNote, "muted");
         blocksNote->setWordWrap(true);
@@ -848,7 +848,7 @@ struct PackagesPanel::Impl
         split->addWidget(scroll);
         columns = split;
         ApplyBrowserMode();
-        // The pages keep most of the height above Full Control's module table.
+        // The pages keep most of the height above the module table.
         layout->addWidget(split, 3);
         QObject::connect(tabs, &QTabBar::currentChanged, widget, [this] { RebuildBrowser(); });
         QObject::connect(kinds, &QListWidget::currentRowChanged, widget, [this] { RebuildBrowser(); });
@@ -1189,8 +1189,8 @@ struct PackagesPanel::Impl
         QObject::connect(detailTabs, &QTabBar::currentChanged, preview, [this] { ShowPage(); });
     }
 
-    /// Shows the page Full Control's tabs pick; Quick and Balanced show the
-    /// overview alone.
+    /// Shows the page the tabs pick; without technical details only the
+    /// overview shows.
     void ShowPage()
     {
         const auto* row = BrowsedRow();
@@ -1202,7 +1202,7 @@ struct PackagesPanel::Impl
         usagePage->setVisible(page == 2);
         historyPage->setVisible(page == 3);
         const bool blocked = row && !removalFor.packageId.empty() && browsing == removalFor;
-        // Full Control lists a blocked removal's scripts on Usage, above it.
+        // With technical details, a blocked removal's scripts are on Usage, above it.
         removal->setVisible(blocked && (!technicalDetails || page == 2));
         usageTable->setVisible(!technicalDetails);
         if (!row) return;
@@ -1496,7 +1496,7 @@ struct PackagesPanel::Impl
                 continue;
             shown.push_back(i);
         }
-        // Full Control groups what ships with Saga apart from the project's own.
+        // Technical details group what ships with Saga apart from the project's own.
         if (technicalDetails)
             std::stable_partition(shown.begin(), shown.end(),
                                   [this](std::size_t i) { return BuiltIn(model.Rows()[i]); });
@@ -1609,21 +1609,21 @@ struct PackagesPanel::Impl
         // Adding is the page's one main action; removal waits behind a review.
         SetButtonKind(change, adds ? "accent" : "");
         description->setText(look.description);
-        // A package Saga doesn't describe has only its id, which Full Control
-        // already shows above.
+        // A package Saga doesn't describe has only its id, which technical
+        // details already show above.
         description->setVisible(!technicalDetails || look.description != QString::fromStdString(row->packageId));
 
         const auto kind = KindOf(*row, look);
         const auto& apiIds = row->previewBlockApiIds;
         blocksKicker->setVisible(!apiIds.empty());
-        // A package adds C# methods; blocks are how Quick and Balanced show them.
+        // A package adds C# methods; the Code Box shows them as blocks too.
         blocksKicker->setText(((apiIds.size() == 1 ? QStringLiteral("1 new method")
                                                    : QStringLiteral("%1 new methods").arg(apiIds.size())) +
                                QStringLiteral("  /  ") + kind).toUpper());
         blocksNote->setVisible(!apiIds.empty());
         blocksNote->setText(apiIds.size() == 1
-            ? QStringLiteral("It is C# you can call from a script, and a block in Quick and Balanced.")
-            : QStringLiteral("Each one is C# you can call from a script, and a block in Quick and Balanced."));
+            ? QStringLiteral("It is C# you can call from a script, and a block in the Code Box.")
+            : QStringLiteral("Each one is C# you can call from a script, and a block in the Code Box."));
         ShowBlocks(apiIds);
         afterBox->setVisible(!apiIds.empty() && !localData);
         afterPath->setText(QStringLiteral("Blocks  /  ") + kind + QStringLiteral("  /  ") + look.name);
@@ -1673,8 +1673,8 @@ struct PackagesPanel::Impl
         ShowPage();
     }
 
-    /// The library shows packages as picture cards; Full Control keeps the
-    /// denser one-row list beside its module table.
+    /// The library shows packages as picture cards; technical details keep
+    /// the denser one-row list beside the module table.
     void ApplyBrowserMode()
     {
         if (technicalDetails)
@@ -1698,7 +1698,7 @@ struct PackagesPanel::Impl
             browser->setItemDelegate(cardDelegate);
         }
         browser->setMouseTracking(true);
-        // The cards take the room; Full Control gives it to the details.
+        // The cards take the room; technical details give it to the details.
         if (columns && columns->count() == 3)
         {
             columns->setStretchFactor(0, 0);

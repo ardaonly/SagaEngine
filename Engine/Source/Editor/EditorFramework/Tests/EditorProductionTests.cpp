@@ -7,7 +7,8 @@
 #include "SagaEditor/Customization/WorkspaceCustomizationSession.h"
 #include "SagaEditor/Diagnostics/IEditorDiagnosticsService.h"
 #include "SagaEditor/Host/EditorHost.h"
-#include "SagaEditor/Authoring/AuthoringMode.h"
+#include "SagaEditor/Shell/StudioLayout.h"
+#include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/Runtime/IEditorEngineBridge.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Settings/MemoryEditorSettingsStore.h"
@@ -271,7 +272,7 @@ TEST(EditorProductionHostTest, AppliesSafeCompositionOverlayAtStartup)
     host.Shutdown();
 }
 
-TEST(EditorProductionHostTest, LegacyWorkspaceOverlayDoesNotOverrideWorkMode)
+TEST(EditorProductionHostTest, LegacyWorkspaceOverlayDoesNotOverrideTheLayout)
 {
     const fs::path compositionRoot =
         fs::temp_directory_path() / "saga_editor_host_composition_auto_overlay";
@@ -375,7 +376,7 @@ TEST(EditorProductionHostTest, RequireCompositionFailsWithoutManifest)
     host.Shutdown();
 }
 
-TEST(EditorProductionHostTest, AuthoringModeSwitchDoesNotReplaceCoreOrEngineBridge)
+TEST(EditorProductionHostTest, TechnicalDetailsDoNotReplaceCoreOrEngineBridge)
 {
     EditorHost host;
     ASSERT_TRUE(host.Init(std::make_unique<MemoryEditorSettingsStore>()));
@@ -384,8 +385,8 @@ TEST(EditorProductionHostTest, AuthoringModeSwitchDoesNotReplaceCoreOrEngineBrid
     const std::string bridgeIdentityBefore =
         host.GetEngineBridge().StableIdentity();
 
-    ASSERT_TRUE(host.GetEditorWorkModeService().SetActive("full-control"));
-    ASSERT_TRUE(host.GetEditorWorkModeService().SetActive("balanced"));
+    ASSERT_TRUE(host.GetEditorPreferences().SetTechnicalDetails(true));
+    ASSERT_TRUE(host.GetEditorPreferences().SetTechnicalDetails(false));
 
     EXPECT_EQ(selectionBefore, &host.GetSelectionManager());
     EXPECT_EQ(bridgeIdentityBefore, host.GetEngineBridge().StableIdentity());
@@ -395,17 +396,10 @@ TEST(EditorProductionHostTest, AuthoringModeSwitchDoesNotReplaceCoreOrEngineBrid
     host.Shutdown();
 }
 
-TEST(EditorProductionHostTest, BuiltinModesExcludeProductionDashboard)
+TEST(EditorProductionHostTest, SagaStudioExcludesProductionDashboard)
 {
-    MemoryEditorSettingsStore settings;
-    AuthoringModeService modes;
-    ASSERT_TRUE(modes.Init(settings));
-    for (const AuthoringMode& mode : modes.Modes())
-    {
-        EXPECT_FALSE(Contains(mode.defaultVisiblePanels,
-                              "saga.panel.production_dashboard"))
-            << mode.id;
-    }
+    EXPECT_FALSE(Contains(SagaStudioLayout().defaultVisiblePanels,
+                          "saga.panel.production_dashboard"));
 }
 
 TEST(EditorProductionHostTest, ReconstructsMigratedBuiltinPersonaThemes)
@@ -419,7 +413,7 @@ TEST(EditorProductionHostTest, ReconstructsMigratedBuiltinPersonaThemes)
     {
         auto settings = std::make_unique<MemoryEditorSettingsStore>();
         settings->SetString(
-            AuthoringModeService::MigrationVersionKey, "1");
+            PreferenceMigrationVersionKey, "1");
         settings->SetString("persona.activeId", persona);
 
         EditorHost host;
@@ -432,7 +426,7 @@ TEST(EditorProductionHostTest, ReconstructsMigratedBuiltinPersonaThemes)
 TEST(EditorProductionHostTest, InvalidIndependentThemeFallsBackWithoutOverwrite)
 {
     auto settings = std::make_unique<MemoryEditorSettingsStore>();
-    settings->SetString(AuthoringModeService::ThemeSettingKey,
+    settings->SetString(AppearanceSettingKey,
                         "extension.theme.unavailable");
     settings->SetString("persona.activeId", "saga.persona.beginner");
 
@@ -441,7 +435,7 @@ TEST(EditorProductionHostTest, InvalidIndependentThemeFallsBackWithoutOverwrite)
 
     EXPECT_EQ(host.GetThemeRegistry().GetActiveName(), "SwissLight");
     EXPECT_EQ(host.GetSettingsStore().GetString(
-        AuthoringModeService::ThemeSettingKey, {}),
+        AppearanceSettingKey, {}),
         "extension.theme.unavailable");
     host.Shutdown();
 }

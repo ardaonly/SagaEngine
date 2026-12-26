@@ -104,10 +104,8 @@ testing::AssertionResult RenameInEditor(QWidget& window, const QString& from, co
     QLineEdit* name = nullptr;
     if (!WaitUntil([&]
         {
-            // Quick names the object in the Inspector's header; the other
-            // modes keep a Name field.
-            name = window.findChild<QLineEdit*>("SagaInspectorName");
-            if (!name) name = window.findChild<QLineEdit*>("SagaInspectorQuickName");
+            // The Inspector names the object in its header.
+            name = window.findChild<QLineEdit*>("SagaInspectorHeaderName");
             return name && name->text() == from;
         }, 10000))
         return testing::AssertionFailure() << "inspector did not show " << from.toStdString();
@@ -124,10 +122,7 @@ SagaEditor::ProjectToolResult CreateEmptyProject(SagaProduct::SagaMainWindow& wi
     return window.CreateProject(root, "Roundtrip", SagaEditor::ProjectTemplateId::Empty);
 }
 
-// Home picks the mode a new project opens in from a list.
-#include <QComboBox>
-
-TEST(SagaHomeUiTest, PermanentHomeActionsAndModesExist)
+TEST(SagaHomeUiTest, PermanentHomeActionsExist)
 {
     SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
     QApplication::processEvents();
@@ -137,57 +132,11 @@ TEST(SagaHomeUiTest, PermanentHomeActionsAndModesExist)
     EXPECT_NE(window.findChild<QPushButton*>("SagaHomeNewProject"), nullptr);
     EXPECT_NE(window.findChild<QPushButton*>("SagaHomeOpenProject"), nullptr);
     EXPECT_NE(window.findChild<QListWidget*>("SagaHomeRecentProjects"), nullptr);
-    // New project opens in one of the three modes, picked under its name.
-    auto* openIn = window.findChild<QComboBox*>("SagaHomeOpenIn");
-    ASSERT_NE(openIn, nullptr);
-    ASSERT_EQ(openIn->count(), 3);
-    QStringList ids;
-    for (int index = 0; index < openIn->count(); ++index) ids << openIn->itemData(index).toString();
-    EXPECT_EQ(ids, (QStringList{"quick-production", "balanced", "full-control"}));
-    EXPECT_GE(openIn->currentIndex(), 0);
-}
-
-TEST(SagaHomeUiTest, OpenInStoresTheSelectedWorkMode)
-{
-    SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
-    auto* openIn = window.findChild<QComboBox*>("SagaHomeOpenIn");
-    ASSERT_NE(openIn, nullptr);
-    const int original = openIn->currentIndex();
-    const int full = openIn->findData(QStringLiteral("full-control"));
-    ASSERT_GE(full, 0);
-    openIn->setCurrentIndex(full);
-    Q_EMIT openIn->activated(full);
-    QApplication::processEvents();
-    {
-        SagaProduct::SagaMainWindow reopened(QApplication::applicationFilePath().toStdString());
-        auto* restored = reopened.findChild<QComboBox*>("SagaHomeOpenIn");
-        ASSERT_NE(restored, nullptr);
-        EXPECT_EQ(restored->currentData().toString(), QStringLiteral("full-control"));
-    }
-    // Leave the stored work mode as the test found it.
-    openIn->setCurrentIndex(original);
-    Q_EMIT openIn->activated(original);
-    QApplication::processEvents();
-}
-
-TEST(SagaHomeUiTest, OpenInShowsEachModeWithItsIconAndWhatItGives)
-{
-    SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
-    QApplication::processEvents();
-    auto* openIn = window.findChild<QComboBox*>("SagaHomeOpenIn");
-    ASSERT_NE(openIn, nullptr);
-    for (int index = 0; index < openIn->count(); ++index)
-    {
-        EXPECT_FALSE(openIn->itemIcon(index).isNull()) << index;
-        EXPECT_FALSE(openIn->itemData(index, Qt::ToolTipRole).toString().isEmpty())
-            << "the tagline says what the mode gives";
-    }
-    EXPECT_EQ(openIn->itemText(openIn->findData(QStringLiteral("full-control"))), QStringLiteral("Full Control"));
-    auto* note = window.findChild<QLabel*>("SagaHomeModeDescription");
-    ASSERT_NE(note, nullptr);
-    EXPECT_EQ(note->text(), QStringLiteral("You can switch modes at any time."));
+    // Every project opens in Saga Studio, so Home asks for no mode.
+    EXPECT_EQ(window.findChild<QWidget*>("SagaHomeOpenIn"), nullptr);
+    EXPECT_EQ(window.findChild<QWidget*>("SagaHomeModeDescription"), nullptr);
     EXPECT_EQ(window.findChild<QFrame*>(QStringLiteral("SagaHomeMyLayouts")), nullptr)
-        << "Home offers the three modes and nothing beside them";
+        << "Home offers no saved layouts either";
 }
 
 TEST(SagaHomeUiTest, HomeOffersTemplatesAndANameForANewProject)

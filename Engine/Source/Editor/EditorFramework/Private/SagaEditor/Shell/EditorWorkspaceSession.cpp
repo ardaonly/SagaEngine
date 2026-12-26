@@ -4,7 +4,6 @@
 
 #include "SagaEditor/Shell/EditorWorkspaceSession.h"
 #include "SagaEditor/Host/EditorHost.h"
-#include "SagaEditor/Authoring/AuthoringMode.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditor/Settings/IEditorSettingsStore.h"
 #include "SagaEditor/Shell/EditorShell.h"
@@ -58,13 +57,6 @@ bool EditorWorkspaceSession::Mount(std::unique_ptr<IUIMainWindow> window,
                     "Editor services could not start for this workspace.",
                     config.workspacePath);
 
-    if (!config.authoringModeId.empty() &&
-        !host->GetAuthoringModeService().SetActive(config.authoringModeId))
-    {
-        host->Shutdown();
-        return fail("Editor.Mount.UnknownWorkMode",
-                    "Unknown work mode: " + config.authoringModeId);
-    }
     if (!config.projectPath.empty() &&
         !host->GetDocumentWorkspace().OpenProject(config.projectPath))
     {

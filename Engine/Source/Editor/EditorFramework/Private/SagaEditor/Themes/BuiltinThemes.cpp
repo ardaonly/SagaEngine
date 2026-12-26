@@ -183,10 +183,6 @@ QToolButton[kind="project"] { color: {text}; font-weight: 600; padding: 4px 8px;
 QToolButton[kind="project"]::menu-indicator { image: none; width: 0; }
 QMenuBar#SagaHeaderMenus { background: transparent; border: 0; }
 QMenuBar#SagaHeaderMenus::item { padding: 6px 10px; color: {text}; }
-QToolButton[kind="modeTab"] { color: {muted}; border: 0; border-bottom: 2px solid transparent;
-    padding: 0 16px; min-height: 44px; font-weight: 500; }
-QToolButton[kind="modeTab"]:hover { color: {text}; background: {background}; }
-QToolButton[kind="modeTab"]:checked { color: {text}; background: {accentSoft}; border-bottom-color: {accent}; font-weight: 600; }
 QToolButton[kind="saveState"] { color: {text}; border: 0; padding: 4px 8px; }
 QToolButton[kind="saveState"][dirty="true"] { font-weight: 600; }
 QToolButton[kind="saveState"][dirty="true"]:hover { border: 1px solid {line}; padding: 3px 7px; }
@@ -196,7 +192,6 @@ QToolButton[kind="primaryArrow"]:hover { background: {muted}; }
 QToolButton[kind="primaryArrow"]:disabled { background: {line}; }
 QToolButton[kind="primaryArrow"]::menu-indicator { image: none; width: 0; }
 QFrame[role="kitDivider"] { background: {line}; border: 0; }
-QWidget#CodeBoxPageHeader { background: {surface}; }
 QWidget#CodeBoxSymbols { background: {surface}; border-right: 1px solid {line}; }
 QWidget#SagaProjectPanel { background: {surface}; }
 QLabel#SagaHomeProjectsTitle { font-size: 30px; font-weight: 600; }
@@ -210,10 +205,6 @@ QListWidget#CodeBoxSymbolList { border: 0; background: {surface}; outline: 0; }
 QListWidget#CodeBoxSymbolList::item { border: 0; }
 QListWidget#CodeBoxSymbolList::item:hover, QListWidget#CodeBoxSymbolList::item:selected { background: transparent; color: {text}; }
 QLabel[role="pageTitle"] { color: {text}; font-size: 16px; font-weight: 600; }
-QToolButton#CodeBoxBackToScene { color: {text}; border: 1px solid {line}; padding: 4px 8px; }
-QToolButton#CodeBoxBackToScene:hover { border-color: {lineStrong}; }
-QToolButton#CodeBoxViewRelatedCode { color: {text}; border: 1px solid {line}; padding: 5px 10px; background: {surface}; }
-QToolButton#CodeBoxViewRelatedCode:hover, QToolButton#CodeBoxViewRelatedCode:checked { border-color: {text}; }
 QWidget#SagaKit QListWidget#SagaKitCards { background: {surface}; border: 0; }
 QToolButton#SagaKitPackages { color: {text}; }
 QLabel#SagaHierarchySessionName { font-weight: 600; }
@@ -226,9 +217,6 @@ QTreeWidget#SagaLocalSessionEvents, QTreeWidget#SagaLocalSessionNetwork { border
 QTreeWidget#SagaLocalSessionEvents QHeaderView::section,
 QTreeWidget#SagaLocalSessionNetwork QHeaderView::section { border-right: 0; padding: 6px 12px; }
 QLabel#SagaLocalSessionEventsNote, QLabel#SagaLocalSessionNetworkNote { padding: 4px 10px; }
-QToolBar#SagaFullControlBar { padding: 0 8px 0 4px; spacing: 4px; min-height: 38px; }
-QToolBar#SagaFullControlBar::separator { margin: 10px 8px; }
-QLabel#SagaFullControlKeys { font-family: "JetBrains Mono"; font-size: 12px; padding-right: 6px; }
 QWidget#PackageHeader { border-bottom: 1px solid {line}; }
 QLabel#PackageTitle, QLabel#PackageHeading { font-size: 20px; font-weight: 600; }
 QSplitter#PackageColumns::handle { background: {line}; }
@@ -288,14 +276,9 @@ QToolButton[kind="sceneTool"]:checked { background: {accentSoft}; color: {accent
 QToolButton[kind="sceneTool"]:disabled { color: {faint}; }
 QToolButton[kind="sceneTool"][dropdown="true"]::menu-indicator { image: none; width: 0; }
 QToolButton[kind="sceneTool"]::menu-button { border: 0; border-left: 1px solid {line}; width: 16px; }
-QToolButton[kind="mode"] { color: {text}; border: 1px solid {line}; padding: 5px 12px; font-weight: 500; }
-QToolButton[kind="mode"]:hover { border-color: {lineStrong}; }
-QToolButton[kind="mode"]:checked { background: {accentSoft}; border-color: {accent}; font-weight: 600; }
-QPushButton[kind="modeCard"] { background: {surface}; border: 1px solid {line}; padding: 16px; text-align: left; }
-QPushButton[kind="modeCard"]:hover { border-color: {lineStrong}; }
-QPushButton[kind="modeCard"]:checked { border: 2px solid {accent}; padding: 15px; }
-QLabel[role="modeName"] { font-size: 16px; font-weight: 600; }
-QLabel[role="modeBullet"] { color: {muted}; font-size: 12px; }
+QPushButton[kind="templateCard"] { background: {surface}; border: 1px solid {line}; padding: 16px; text-align: left; }
+QPushButton[kind="templateCard"]:hover { border-color: {lineStrong}; }
+QPushButton[kind="templateCard"]:checked { border: 2px solid {accent}; padding: 15px; }
 QLabel[role="badge"] { color: {muted}; border: 1px solid {line}; padding: 1px 6px; font-size: 11px; }
 QFrame[role="toast"] { background: {text}; border: 0; }
 QFrame[role="toast"] QLabel { color: {onText}; font-size: 13px; }

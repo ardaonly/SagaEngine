@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-/// @file SagaWorkModesUiTests.cpp
-/// @brief Rendered product workflow for switching between the official modes.
+/// @file SagaStudioUiTests.cpp
+/// @brief Rendered product workflow in Saga Studio, the editor's one layout.
 
 #include "SagaLauncherUiTestSupport.h"
 
@@ -25,14 +25,14 @@
 
 namespace
 {
-std::string ReadWorkModeFile(const std::filesystem::path& path)
+std::string ReadProjectFile(const std::filesystem::path& path)
 {
     std::ifstream input(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(input), {}};
 }
 
-TEST(SagaWorkModesUiTest,
-     XcbModeSwitchesPreserveArenaRushAndUnsavedCode)
+TEST(SagaStudioUiTest,
+     XcbPerformanceToolsKeepArenaRushAndUnsavedCode)
 {
     if (QApplication::platformName() != QStringLiteral("xcb"))
         GTEST_SKIP() << "This rendered product integration requires Qt xcb.";
@@ -49,32 +49,15 @@ TEST(SagaWorkModesUiTest,
     const auto projectPath = projectRoot / "ArenaRush.sagaproj";
     const auto lockPath = projectRoot / "SagaPackage.lock";
     const auto sourcePath = projectRoot / "Scripts/ArenaRushGameMode.cs";
-    const std::string projectBefore = ReadWorkModeFile(projectPath);
-    const std::string lockBefore = ReadWorkModeFile(lockPath);
-    const std::string sourceBefore = ReadWorkModeFile(sourcePath);
+    const std::string projectBefore = ReadProjectFile(projectPath);
+    const std::string lockBefore = ReadProjectFile(lockPath);
+    const std::string sourceBefore = ReadProjectFile(sourcePath);
 
     SagaProduct::SagaMainWindow window(
-        QApplication::applicationFilePath().toStdString(), {},
-        "quick-production");
+        QApplication::applicationFilePath().toStdString(), {});
     ASSERT_TRUE(window.OpenProject(projectPath));
     window.show();
     QApplication::processEvents();
-
-    const auto switchTo = [&window](const char* modeId)
-    {
-        auto* button = window.findChild<QToolButton*>(
-            QStringLiteral("SagaWorkModeSwitcher.%1").arg(QString::fromLatin1(modeId)));
-        if (button)
-            button->click();
-        QApplication::processEvents();
-        button = window.findChild<QToolButton*>(
-            QStringLiteral("SagaWorkModeSwitcher.%1").arg(QString::fromLatin1(modeId)));
-        return button != nullptr && button->isChecked();
-    };
-    auto* quick = window.findChild<QToolButton*>(
-        QStringLiteral("SagaWorkModeSwitcher.quick-production"));
-    ASSERT_NE(quick, nullptr);
-    EXPECT_TRUE(quick->isChecked());
 
     auto* codeDock = window.findChild<QDockWidget*>("saga.panel.code_box");
     ASSERT_NE(codeDock, nullptr);
@@ -91,7 +74,7 @@ TEST(SagaWorkModesUiTest,
     ASSERT_FALSE(selectedPath.isEmpty());
     auto* editor = codeDock->findChild<QPlainTextEdit*>("CodeBoxCSharpEditor");
     ASSERT_NE(editor, nullptr);
-    const QString unsavedMarker = QStringLiteral("\n// unsaved-work-mode-proof");
+    const QString unsavedMarker = QStringLiteral("\n// unsaved-studio-proof");
     editor->moveCursor(QTextCursor::End);
     editor->insertPlainText(unsavedMarker);
     const int cursorBefore = editor->textCursor().position();
@@ -109,9 +92,6 @@ TEST(SagaWorkModesUiTest,
         EXPECT_EQ(current->textCursor().position(), cursorBefore);
     };
 
-    EXPECT_TRUE(switchTo("balanced"));
-    checkSource();
-    EXPECT_TRUE(switchTo("full-control"));
     checkSource();
 
     auto* performanceDock =
@@ -156,19 +136,16 @@ TEST(SagaWorkModesUiTest,
     EXPECT_EQ(performanceStatus->text(),
         QStringLiteral("Play.Prepare.UnsavedDocuments"));
     ASSERT_TRUE(performanceDock->grab().save(QString::fromStdString(
-        (evidence / "performance-transition-full-control.png").string())));
+        (evidence / "performance-transition.png").string())));
 
     EXPECT_TRUE(performanceDock->isFloating())
         << "Performance opens in its own window, not under the scene";
-    EXPECT_TRUE(switchTo("quick-production"));
-    checkSource();
-    EXPECT_TRUE(switchTo("full-control"));
 
-    EXPECT_EQ(ReadWorkModeFile(projectPath), projectBefore);
-    EXPECT_EQ(ReadWorkModeFile(lockPath), lockBefore);
-    EXPECT_EQ(ReadWorkModeFile(sourcePath), sourceBefore);
+    EXPECT_EQ(ReadProjectFile(projectPath), projectBefore);
+    EXPECT_EQ(ReadProjectFile(lockPath), lockBefore);
+    EXPECT_EQ(ReadProjectFile(sourcePath), sourceBefore);
     checkSource();
     ASSERT_TRUE(window.grab().save(QString::fromStdString(
-        (evidence / "work-modes-full-control.png").string())));
+        (evidence / "saga-studio.png").string())));
 }
 } // namespace

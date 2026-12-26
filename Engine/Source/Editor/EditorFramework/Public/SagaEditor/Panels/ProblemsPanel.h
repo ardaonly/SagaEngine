@@ -39,7 +39,7 @@ struct ProblemRowText
 
 // ─── Problem Groups ──────────────────────────────────────────────────────────
 
-/// Where Full Control lists a problem: Run for why the game did not start or
+/// Where technical details list a problem: Run for why the game did not start or
 /// stopped, Code checks for the C#, Other for packages, layout and the rest.
 enum class ProblemGroup
 {
@@ -59,7 +59,7 @@ struct ProblemCounts
 
 [[nodiscard]] ProblemCounts CountProblems(const std::vector<EditorDiagnostic>& diagnostics);
 
-/// The status bar's summary in Full Control: "Code checks passed",
+/// The status bar's summary with technical details on: "Code checks passed",
 /// "2 code problems", with " · 1 run error" after it when the game did not
 /// run. `codeChecked` says the code checks have read the code; until then
 /// only the run part is given, and nothing when there is none.
@@ -96,19 +96,19 @@ public:
     /// Clear diagnostics through the service when attached, or clear local rows.
     void Clear();
 
-    /// Full Control shows each problem's code in its own column; the other
-    /// modes keep it in the tooltip.
+    /// Technical details show each problem's code in its own column;
+    /// otherwise it stays in the tooltip.
     void SetTechnicalDetails(bool technicalDetails);
     [[nodiscard]] bool TechnicalDetails() const noexcept;
 
     /// The counts by group of the problems shown now.
     [[nodiscard]] ProblemCounts Counts() const;
 
-    /// Full Control's Run tab: why the last run failed, with Open runtime
+    /// The Run tab (technical details): why the last run failed, with Open runtime
     /// log (when the log is on disk) and Retry, which calls `retry`.
     void SetRunLog(const std::filesystem::path& log);
     void SetRetry(std::function<void()> retry);
-    /// Brings the Run tab forward (Full Control).
+    /// Brings the Run tab forward (technical details).
     void ShowRun();
 
 private:

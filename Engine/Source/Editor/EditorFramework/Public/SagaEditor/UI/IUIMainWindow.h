@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "SagaEditor/Authoring/AuthoringMode.h"
+#include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Shell/ShellLayout.h"
 #include <cstdint>
 #include <filesystem>
@@ -104,16 +104,12 @@ public:
     /// Restore the backend's canonical dock placement.
     virtual void ResetWorkspaceLayout() {}
 
-    /// Arrange docks the way an official work mode describes: tabbed groups
-    /// left, right and under the scene. Backends without zones fall back to
-    /// their canonical placement.
-    virtual void ApplyWorkModeLayout(const WorkModeLayout&) { ResetWorkspaceLayout(); }
+    /// Arrange docks the way Saga Studio describes: tabbed groups left,
+    /// right and under the scene. Backends without zones fall back to their
+    /// canonical placement.
+    virtual void ApplyStudioLayout(const StudioDockLayout&) { ResetWorkspaceLayout(); }
 
-    /// Show the always-visible work mode switcher in the window header.
-    virtual void SetWorkModes(const std::vector<EditorWorkMode>&,
-                              const std::string& /*activeModeId*/) {}
-
-    /// A short, self-dismissing message such as what a mode switch opened.
+    /// A short, self-dismissing message such as what a reset put back.
     virtual void ShowToast(const std::string& message) { SetStatusMessage(message); }
 
     // ─── Panel Docking ────────────────────────────────────────────────────────
@@ -135,13 +131,6 @@ public:
     virtual void SetPanelVisible(const std::string& panelId,
                                  bool               visible) = 0;
 
-    /// Shows a docked panel as the whole page under the toolbar, in place of
-    /// the scene and the panels around it, as Quick's Blocks page does.
-    virtual void ShowPanelAsPage(const std::string& /*panelId*/) {}
-    /// Puts the scene and the panels around it back after a page.
-    virtual void ShowScene() {}
-    /// The panel shown as the page, or empty while the scene shows.
-    [[nodiscard]] virtual std::string PagePanel() const { return {}; }
 
     // ─── Layout Persistence ───────────────────────────────────────────────────
 

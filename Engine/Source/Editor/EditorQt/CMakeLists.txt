@@ -52,14 +52,12 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Style/CSharpHighlighter.h
         Private/SagaEditorQt/Style/EditorIcons.cpp
         Private/SagaEditorQt/Style/EditorStyle.cpp
-        Private/SagaEditorQt/Style/WorkModeWidgets.cpp
         Private/SagaEditorQt/Themes/ThemeRegistry.cpp
         Public/SagaEditorQt/CustomizeEditorDialog.h
         Public/SagaEditorQt/EditorIcons.h
         Public/SagaEditorQt/EditorStyle.h
         Public/SagaEditorQt/QtSettingsStore.h
         Public/SagaEditorQt/QtUIMainWindow.h
-        Public/SagaEditorQt/WorkModeWidgets.h
 )
 
 saga_register_module_tests(EditorQt

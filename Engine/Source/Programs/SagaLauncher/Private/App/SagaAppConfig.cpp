@@ -108,7 +108,6 @@ std::string SagaUsageText()
     return
         "Usage: Saga [<project.sagaproj>] [options]\n"
         "  --project <path>                  Open a project in the Saga workspace\n"
-        "  --authoring-mode <quick-production|balanced|full-control> Work mode\n"
         "  --workspace <path|builtin:basic>  Product workspace root\n"
         "  --target <runtime|server>         Developer target preparation (server unsupported)\n"
         "  --package-manifest <path>         Startup package manifest for runtime targets\n"
@@ -154,7 +153,6 @@ SagaConfigResult ParseSagaAppConfig(int argc, char* argv[])
 {
     SagaConfigResult result;
     result.ok = true;
-    bool explicitAuthoringMode = false;
 
     if (argc > 0 && argv != nullptr && argv[0] != nullptr)
     {
@@ -277,32 +275,6 @@ SagaConfigResult ParseSagaAppConfig(int argc, char* argv[])
             }
             result.config.workflowProjectPath = std::filesystem::path(argv[++i]);
         }
-        else if (arg == "--authoring-mode")
-        {
-            if (!HasValue(i, argc))
-            {
-                result.ok = false;
-                result.error = "Saga: --authoring-mode requires a work mode id";
-                return result;
-            }
-            result.config.authoringMode = argv[++i];
-            explicitAuthoringMode = true;
-            if (result.config.authoringMode == "level1")
-                result.config.authoringMode = "quick-production";
-            else if (result.config.authoringMode == "level2")
-                result.config.authoringMode = "balanced";
-            else if (result.config.authoringMode == "level3")
-                result.config.authoringMode = "full-control";
-            if (result.config.authoringMode != "quick-production" &&
-                result.config.authoringMode != "balanced" &&
-                result.config.authoringMode != "full-control")
-            {
-                result.ok = false;
-                result.error = "Saga: unknown authoring mode '" +
-                    result.config.authoringMode + "'";
-                return result;
-            }
-        }
         else if (arg == "--profile")
         {
             if (!HasValue(i, argc))
@@ -312,22 +284,6 @@ SagaConfigResult ParseSagaAppConfig(int argc, char* argv[])
                 return result;
             }
             result.config.workflowProfile = argv[++i];
-            if (!explicitAuthoringMode)
-            {
-                const std::string& legacy = result.config.workflowProfile;
-                if (legacy == "advanced" || legacy == "studio" ||
-                    legacy == "pro" || legacy == "technical" ||
-                    legacy.find("advanced") != std::string::npos ||
-                    legacy.find("studio") != std::string::npos)
-                    result.config.authoringMode = "full-control";
-                else if (legacy == "basic" || legacy == "creator" ||
-                         legacy == "beginner" ||
-                         legacy.find("basic") != std::string::npos ||
-                         legacy.find("beginner") != std::string::npos)
-                    result.config.authoringMode = "quick-production";
-                else
-                    result.config.authoringMode = "balanced";
-            }
         }
         else if (arg == "--workflow-report-out")
         {

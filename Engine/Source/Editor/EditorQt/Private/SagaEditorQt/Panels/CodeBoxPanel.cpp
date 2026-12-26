@@ -78,7 +78,7 @@ public:
     explicit LanguageCodeEditor(QWidget* parent = nullptr) : QPlainTextEdit(parent), gutter_(new Gutter(this))
     {
         // Line numbers down the left and the caret's line marked, as the
-        // C# beside the blocks and Full Control's code page show them.
+        // C# beside the blocks and the C# view show them.
         gutter_->setObjectName(QStringLiteral("CodeBoxLineNumbers"));
         QObject::connect(this, &QPlainTextEdit::blockCountChanged, this, [this](int) { FitGutter(); });
         QObject::connect(this, &QPlainTextEdit::updateRequest, this, [this](const QRect& rect, int dy)
@@ -364,19 +364,9 @@ struct CodeBoxPanel::Impl
 {
     QWidget* widget = nullptr;
     QWidget* strip = nullptr;
-    /// Quick's Blocks page: the header that takes the strip's place.
-    QWidget* pageHeader = nullptr;
-    QLabel* pageName = nullptr;
-    QToolButton* pageBack = nullptr;
-    QToolButton* pageSettings = nullptr;
-    QToolButton* pageBlocks = nullptr;
-    QToolButton* pageViewCode = nullptr;
-    std::function<void()> backToScene;
-    bool asPage = false;
     /// Blocks first, as in Saga Studio: the blocks with their list always
     /// open beside them, and C# one switch away.
     bool presentedBlocksOnly = false;
-    QMargins dockMargins;
     QLabel* identity = nullptr;
     QLabel* state = nullptr;
     /// One tab per C# script of the project; a dot on the tab marks unsaved changes.
@@ -385,29 +375,25 @@ struct CodeBoxPanel::Impl
     /// only Blocks | C#.
     QWidget* viewSwitch = nullptr;
     QButtonGroup* viewButtons = nullptr;
-    /// The view the creator picked last, or the work mode's when it changed.
+    /// The view the creator picked last, or Saga Studio's when it changed.
     std::string chosenView = "code";
-    /// High | Mixed | Low: which blocks show. Every mode can show any level;
-    /// the mode only picks where it starts. One switch on the strip, one on
-    /// Quick's Blocks page.
+    /// High | Mixed | Low: which blocks show, a personal choice.
     QWidget* levelSwitch = nullptr;
     QButtonGroup* levelButtons = nullptr;
-    QWidget* pageLevelSwitch = nullptr;
-    QButtonGroup* pageLevelButtons = nullptr;
     std::string blockDepth = "mixed";
     std::function<void(const std::string&)> depthChosen;
     /// The same levels under "⋯", where blocks first keeps them.
     QActionGroup* levelActions = nullptr;
-    /// Check, Definition, References and Symbols as buttons: Full Control only.
+    /// Check, Definition, References and Symbols as buttons: technical details only.
     QWidget* technicalTools = nullptr;
-    /// Everything else (and the same tools in the simpler modes) under "⋯".
+    /// Everything else (and the same tools without technical details) under "⋯".
     QToolButton* moreButton = nullptr;
     QAction* valuesAction = nullptr;
     QAction* saveAction = nullptr;
     QAction* restartAction = nullptr;
     LanguageCodeEditor* editor = nullptr;
     CSharpCodeHighlighter* highlighter = nullptr;
-    /// Full Control's Symbols list beside the C#: the file's types and
+    /// With technical details, the Symbols list beside the C#: the file's types and
     /// members with their lines, read from the text as it is.
     QWidget* symbols = nullptr;
     QLineEdit* symbolFilter = nullptr;
@@ -527,7 +513,6 @@ struct CodeBoxPanel::Impl
         layout->setSpacing(0);
         // One thin strip: the scripts as tabs, the state, then the view switch
         // and the "⋯" menu on the right.
-        BuildPageHeader(layout);
         strip = new QWidget(widget);
         strip->setObjectName(QStringLiteral("CodeBoxStrip"));
         auto* toolbar = new QHBoxLayout(strip);
@@ -1007,91 +992,8 @@ struct CodeBoxPanel::Impl
         });
     }
 
-    // Blocks need room to read. A docked Code box that is shorter than a few
-    // rows of blocks grows when the Blocks tab opens; a floating one is the
-    // user's size and stays as it is.
-    void BuildPageHeader(QVBoxLayout* layout)
-    {
-        pageHeader = new QWidget(widget);
-        pageHeader->setObjectName(QStringLiteral("CodeBoxPageHeader"));
-        auto* column = new QVBoxLayout(pageHeader);
-        column->setContentsMargins(0, 0, 0, 0);
-        column->setSpacing(0);
-        auto* row = new QHBoxLayout;
-        row->setContentsMargins(10, 6, 12, 0);
-        row->setSpacing(12);
-        pageBack = new QToolButton(pageHeader);
-        pageBack->setObjectName(QStringLiteral("CodeBoxBackToScene"));
-        pageBack->setText(QStringLiteral("Back to scene"));
-        pageBack->setToolTip(QStringLiteral("Show the scene again"));
-        pageBack->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        pageBack->setAutoRaise(true);
-        BindThemedIcon(pageBack, [button = pageBack](const QIcon& icon) { button->setIcon(icon); },
-                       EditorIcon::Visible, EditorIconSurface::Theme, EditorIconColor::Mono);
-        row->addWidget(pageBack);
-        auto* divider = new QFrame(pageHeader);
-        SetStyleRole(divider, "kitDivider");
-        divider->setFixedSize(1, 18);
-        row->addWidget(divider);
-        auto* icon = new QLabel(pageHeader);
-        icon->setPixmap(MakeEditorIcon(EditorIcon::BlockBehavior, EditorIconSurface::Theme,
-                                       EditorIconColor::Category, 24).pixmap(24, 24));
-        row->addWidget(icon);
-        pageName = new QLabel(pageHeader);
-        pageName->setObjectName(QStringLiteral("CodeBoxPageName"));
-        SetStyleRole(pageName, "pageTitle");
-        row->addWidget(pageName);
-        row->addSpacing(24);
-        pageSettings = new QToolButton(pageHeader);
-        pageSettings->setObjectName(QStringLiteral("CodeBoxPageSettings"));
-        pageSettings->setText(QStringLiteral("Settings"));
-        pageSettings->setToolTip(QStringLiteral("Back to the scene, with this object's settings"));
-        SetButtonKind(pageSettings, "inspectorTab");
-        row->addWidget(pageSettings);
-        pageBlocks = new QToolButton(pageHeader);
-        pageBlocks->setObjectName(QStringLiteral("CodeBoxPageBlocks"));
-        pageBlocks->setText(QStringLiteral("Blocks"));
-        pageBlocks->setCheckable(true);
-        pageBlocks->setChecked(true);
-        pageBlocks->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        SetButtonKind(pageBlocks, "inspectorTab");
-        BindThemedIcon(pageBlocks, [button = pageBlocks](const QIcon& icon) { button->setIcon(icon); },
-                       EditorIcon::BlockBehavior, EditorIconSurface::Theme, EditorIconColor::Category);
-        row->addWidget(pageBlocks);
-        row->addStretch(1);
-        pageLevelSwitch = MakeLevelSwitch(pageHeader, QStringLiteral("CodeBoxPageLevel"), pageLevelButtons);
-        row->addWidget(pageLevelSwitch, 0, Qt::AlignVCenter);
-        row->addSpacing(12);
-        pageViewCode = new QToolButton(pageHeader);
-        pageViewCode->setObjectName(QStringLiteral("CodeBoxViewRelatedCode"));
-        pageViewCode->setText(QStringLiteral("View related code"));
-        pageViewCode->setToolTip(QStringLiteral("Show the C# these blocks write beside them"));
-        pageViewCode->setCheckable(true);
-        pageViewCode->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        BindThemedIcon(pageViewCode, [button = pageViewCode](const QIcon& icon) { button->setIcon(icon); },
-                       EditorIcon::ScriptCSharp, EditorIconSurface::Theme, EditorIconColor::Category);
-        row->addWidget(pageViewCode, 0, Qt::AlignVCenter);
-        column->addLayout(row);
-        auto* rule = new QFrame(pageHeader);
-        SetStyleRole(rule, "inspectorRule");
-        rule->setFixedHeight(1);
-        column->addWidget(rule);
-        pageHeader->setVisible(false);
-        layout->addWidget(pageHeader);
-        const auto back = [this] { if (backToScene) backToScene(); };
-        QObject::connect(pageBack, &QToolButton::clicked, widget, back);
-        QObject::connect(pageSettings, &QToolButton::clicked, widget, back);
-        // Blocks is the page itself; pressing it again keeps it chosen.
-        QObject::connect(pageBlocks, &QToolButton::clicked, widget, [this] { pageBlocks->setChecked(true); });
-        QObject::connect(pageViewCode, &QToolButton::toggled, widget, [this](bool shown)
-        {
-            blockCanvas->SetCodePlacement(shown ? BlockCodePlacement::Beside : BlockCodePlacement::Hidden);
-            pageViewCode->setText(shown ? QStringLiteral("Hide code") : QStringLiteral("View related code"));
-        });
-    }
-
     /// High, Mixed and Low as one row of buttons; a press shows that level
-    /// at once and keeps it for this work mode.
+    /// at once and keeps it as the person's choice.
     QWidget* MakeLevelSwitch(QWidget* parent, const QString& objectName, QButtonGroup*& group)
     {
         auto* box = new QWidget(parent);
@@ -1121,7 +1023,7 @@ struct CodeBoxPanel::Impl
         {
             const std::string depth = button->property("depth").toString().toStdString();
             ShowDepth(depth);
-            // The level is a personal choice for this mode, never a change to the script.
+            // The level is a personal choice, never a change to the script.
             if (depthChosen) depthChosen(depth);
         });
         return box;
@@ -1133,11 +1035,10 @@ struct CodeBoxPanel::Impl
         blockCanvas->SetDepth(depth == "high" ? BlockDepth::High
                               : depth == "low" ? BlockDepth::Low
                                                : BlockDepth::Mixed);
-        for (QButtonGroup* group : {levelButtons, pageLevelButtons})
+        if (levelButtons)
         {
-            if (!group) continue;
-            const QSignalBlocker blocker(group);
-            for (auto* button : group->buttons())
+            const QSignalBlocker blocker(levelButtons);
+            for (auto* button : levelButtons->buttons())
                 button->setChecked(button->property("depth").toString().toStdString() == depth);
         }
         if (levelActions)
@@ -1148,53 +1049,22 @@ struct CodeBoxPanel::Impl
         }
     }
 
-    void PresentAsPage(const std::string& objectName, std::function<void()> back)
-    {
-        backToScene = std::move(back);
-        pageName->setText(QString::fromStdString(objectName));
-        if (asPage) return;
-        asPage = true;
-        // The page runs edge to edge under the toolbar.
-        dockMargins = widget->layout()->contentsMargins();
-        widget->layout()->setContentsMargins(0, 0, 0, 0);
-        strip->setVisible(false);
-        pageHeader->setVisible(true);
-        {
-            const QSignalBlocker blocker(pageViewCode);
-            pageViewCode->setChecked(false);
-            pageViewCode->setText(QStringLiteral("View related code"));
-        }
-        blockCanvas->SetPaletteSideList(true);
-        ShowView("blocks");
-    }
-
-    void PresentInDock()
-    {
-        if (!asPage) return;
-        asPage = false;
-        backToScene = nullptr;
-        widget->layout()->setContentsMargins(dockMargins);
-        pageHeader->setVisible(false);
-        strip->setVisible(true);
-        blockCanvas->SetPaletteSideList(presentedBlocksOnly);
-        ShowView(PresentedView());
-    }
-
     /// The view to show: blocks first never opens on Split.
     [[nodiscard]] std::string PresentedView() const
     {
         return presentedBlocksOnly && chosenView == "split" ? std::string("blocks") : chosenView;
     }
 
-    void PresentWorkMode(const std::string& view, const std::string& blockDepth,
-                         bool technicalDetails)
+    void Present(const std::string& view, const std::string& blockDepth,
+                 bool technicalDetails)
     {
         technical = technicalDetails;
-        // Saving is automatic in the simpler modes; Ctrl+S still saves.
+        // Saving is automatic; Ctrl+S still saves, and technical details
+        // put a Save button on the strip.
         save->setVisible(technicalDetails);
         // Blocks first, as in Saga Studio: the blocks with their list always
         // open beside them, and their C# one switch away. Split, the values
-        // and the block level on the strip stay Full Control's.
+        // and the block level on the strip come with technical details.
         const bool blocksOnly = view == "blocks" && !technicalDetails;
         presentedBlocksOnly = blocksOnly;
         tabs->setTabVisible(tabs->indexOf(blocks), !blocksOnly);
@@ -1202,26 +1072,24 @@ struct CodeBoxPanel::Impl
             if (button->property("view").toString() == QLatin1String("split"))
                 button->setVisible(!blocksOnly);
         valuesAction->setVisible(!blocksOnly);
-        if (!asPage) blockCanvas->SetPaletteSideList(blocksOnly);
-        // Full Control keeps the code tools on the strip; the simpler modes
-        // find them under "⋯" and in the editor's right-click menu.
+        blockCanvas->SetPaletteSideList(blocksOnly);
+        // Technical details keep the code tools on the strip; otherwise they
+        // are under "⋯" and in the editor's right-click menu.
         technicalTools->setVisible(technicalDetails);
         saveAction->setVisible(!technicalDetails);
         if (!stateText.isEmpty()) SetState(stateText);
         ShowSymbolColumn();
         ShowDepth(blockDepth);
-        // The view follows a new work mode only, so a view the creator picked stays.
+        // The view follows a new default only, so a view the creator picked stays.
         if (view != presentedView)
         {
             presentedView = view;
             chosenView = view == "blocks" || view == "split" ? view : std::string("code");
         }
-        // The Blocks page stays on its blocks, with its code shown as the creator left it.
-        if (asPage) return;
         ShowView(PresentedView());
     }
 
-    /// Full Control shows the Symbols list beside an open script's C#.
+    /// Technical details show the Symbols list beside an open script's C#.
     void ShowSymbolColumn()
     {
         const bool shown = technical && document != nullptr;
@@ -1630,7 +1498,7 @@ struct CodeBoxPanel::Impl
 
     QString stateText;
 
-    /// Every mode reads what a state means for the creator; Full Control
+    /// The strip reads what a state means for the creator; technical details
     /// keeps the engine's own words one hover away in the tooltip, where a
     /// developer looking into the tools can find them.
     void SetState(const QString& text)
@@ -2038,11 +1906,11 @@ void CodeBoxPanel::RevealLine(std::uint32_t line)
 }
 void CodeBoxPanel::Analyze() { impl_->StartAnalysis(); }
 void CodeBoxPanel::CancelAnalysis() { impl_->Cancel(); }
-void CodeBoxPanel::SetWorkModePresentation(const std::string& view,
-                                           const std::string& blockDepth,
-                                           bool technicalDetails)
+void CodeBoxPanel::SetPresentation(const std::string& view,
+                                   const std::string& blockDepth,
+                                   bool technicalDetails)
 {
-    impl_->PresentWorkMode(view, blockDepth, technicalDetails);
+    impl_->Present(view, blockDepth, technicalDetails);
 }
 
 void CodeBoxPanel::SetOnShownChanged(std::function<void(bool)> changed)
@@ -2070,7 +1938,7 @@ void CodeBoxPanel::ChooseView(const std::string& view)
 {
     if (view != "blocks" && view != "split" && view != "code") return;
     impl_->chosenView = view;
-    if (!impl_->asPage) impl_->ShowView(impl_->PresentedView());
+    impl_->ShowView(impl_->PresentedView());
 }
 
 void CodeBoxPanel::SetBlockLook(const std::string& look)
@@ -2081,14 +1949,6 @@ void CodeBoxPanel::SetBlockLook(const std::string& look)
     else impl_->blockCanvas->FollowEditorTheme();
 }
 
-void CodeBoxPanel::PresentAsPage(const std::string& objectName, std::function<void()> backToScene)
-{
-    impl_->PresentAsPage(objectName, std::move(backToScene));
-}
-
-void CodeBoxPanel::PresentInDock() { impl_->PresentInDock(); }
-
-bool CodeBoxPanel::PresentedAsPage() const noexcept { return impl_->asPage; }
 std::string CodeBoxPanel::CodePlace() const
 {
     auto* focus = QApplication::focusWidget();
@@ -2159,7 +2019,7 @@ bool CodeBoxPanel::FindReferences(const std::string& symbol)
 
 void CodeBoxPanel::RequestSymbols()
 {
-    // Full Control's Symbols list answers at once; elsewhere the language
+    // The Symbols list answers at once; elsewhere the language
     // service lists them.
     if (!impl_->FocusSymbols()) impl_->StartLanguageRequest("symbols", false);
 }

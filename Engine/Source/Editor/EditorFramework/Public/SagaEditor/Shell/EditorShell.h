@@ -30,7 +30,6 @@ class EditorHost;
 class IPanel;
 class ProductionDashboardPanel;
 class RuntimeProcessController;
-struct EditorWorkMode;
 enum class SceneDimension;
 enum class RuntimePlayState;
 class SceneDocument;
@@ -134,9 +133,6 @@ private:
     void SyncStatusBar(RuntimePlayState runtimeState, const SceneDocument* scene);
     /// Shows why the last Play failed, once per Play session.
     void ReportPlayFailure();
-    /// Quick's Blocks page: the Code Box in place of the scene.
-    void ShowBlocksPage();
-    void LeaveBlocksPage();
     /// The line under the scene while the Code Box is closed: what the
     /// selected object runs, and a button that opens it as blocks.
     void SyncBehaviorLine();
@@ -157,11 +153,13 @@ private:
                       std::string_view headline);
     /// Opens the C# file of a problem at its line, on whichever Code box tab is open.
     bool ShowSourceLocation(const EditorDiagnosticLocation& location);
-    void RegisterAuthoringModeCommands();
-    void ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLayout);
+    void RegisterLayoutCommands();
+    /// Puts Saga Studio's panels in place and applies the person's choices.
+    void ApplyStudioLayout(bool restoreLayout);
     void ApplyUserWorkspace(bool restoreLayout);
-    void ApplyModePresentation(const EditorWorkMode& mode);
-    void SaveAuthoringModeLayout();
+    /// Applies the person's Code Box, blocks and technical details choices.
+    void ApplyPresentation();
+    void SaveLayout();
 
     EditorHost*                          m_host = nullptr; ///< Non-owning.
     std::unique_ptr<IUIMainWindow>       m_window;
@@ -175,7 +173,7 @@ private:
         kInvalidEditorNotificationSubscription;
     std::unique_ptr<RuntimeProcessController> m_runtimeProcessController;
     std::unique_ptr<EditorProjectWorkflowController> m_projectWorkflowController;
-    std::string m_activeAuthoringModeId;
+    bool m_technicalDetails = false; ///< Customize Editor's Technical details.
     bool m_compositionOwnsToolbar = false; ///< A composition artifact set the toolbar.
     bool m_canReturnHome = false;
     std::function<void()> m_workspaceChanged;

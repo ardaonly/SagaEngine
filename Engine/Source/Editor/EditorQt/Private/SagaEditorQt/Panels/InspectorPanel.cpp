@@ -75,9 +75,6 @@ namespace
 {
 const QString kNothingSelected =
     QStringLiteral("Select an object in the scene or in Objects, or add one with + Add.");
-/// Quick has no Hierarchy: the objects are cards under the scene.
-const QString kNothingSelectedQuick =
-    QStringLiteral("Select an object in the scene or under Objects, or add a part from the Kit.");
 
 /// An on/off switch as in the editor design: a box in Saga blue with the
 /// knob on the right when on, an outline with the knob on the left when off.
@@ -287,33 +284,19 @@ QString ReadableAsset(const QString& id)
 }
 
 /// A word the creator typed or picked, such as Interact or Player.
-bool IsPlainWord(const QString& text)
+/// A value that only the engine reads, in words: a shape or material by its
+/// name, a reference by its name, permissions as what they allow, and a
+/// group of settings by its size. Empty text means there is nothing to show,
+/// such as empty settings. Without a reading the value keeps its usual editor.
+std::optional<QString> ReadableValue(const std::string& key, const QJsonValue& value)
 {
-    if (text.isEmpty() || !text[0].isLetter()) return false;
-    return std::all_of(text.begin(), text.end(),
-        [](QChar character) { return character.isLetterOrNumber() || character == QLatin1Char(' '); });
-}
-
-/// Quick and Balanced show a value that only the engine reads in words: a
-/// shape or material by its name, a reference by its name, permissions as
-/// what they allow, and a group of settings by its size. Quick names only
-/// the script, shows plain words, such as the input that runs an action,
-/// and leaves out what it has no words for. Empty text means there is nothing to show, such as
-/// empty settings. Without a reading the value keeps its usual editor in
-/// Balanced, and Quick leaves it out.
-std::optional<QString> ReadableValue(const std::string& key, const QJsonValue& value,
-                                     InspectorDetail detail)
-{
-    const bool quick = detail == InspectorDetail::Essential;
     const auto text = value.toString();
     if (value.isString() && text.contains(QStringLiteral("://")))
-        // Quick names the script once; the other addresses repeat it.
-        return quick && key != "behaviorModuleId" ? QString() : ReadableReference(text);
+        return ReadableReference(text);
     if (value.isString() && key.size() > 7 && key.ends_with("AssetId") && text.count(QLatin1Char('.')) >= 2)
         return ReadableAsset(text);
-    if (quick && value.isString() && IsPlainWord(text)) return text;
     if (key == "requiredCapabilities" && value.isArray())
-        return quick ? QString() : ReadableCapabilities(value.toArray());
+        return ReadableCapabilities(value.toArray());
     // A tilemap's grid is painted in the scene; here it reads as its size
     // and the names of its tiles.
     if (key == "cells" && value.isArray())
@@ -328,7 +311,7 @@ std::optional<QString> ReadableValue(const std::string& key, const QJsonValue& v
     if (value.isObject())
     {
         const auto count = value.toObject().size();
-        if (quick || count == 0) return QString();
+        if (count == 0) return QString();
         return count == 1 ? QStringLiteral("1 setting") : QStringLiteral("%1 settings").arg(count);
     }
     return std::nullopt;
@@ -354,16 +337,16 @@ struct InspectorPanel::Impl
     QGroupBox* sceneGroup = nullptr;
     QFormLayout* sceneForm = nullptr;
 
-    /// Quick's header, as in the editor design: the object's picture, its
-    /// name and where it sits, a menu, then Settings and Blocks.
-    QWidget* quickHeader = nullptr;
+    /// The header, as in the editor design: the object's picture, its name
+    /// and where it sits, a menu, then Settings and Blocks.
+    QWidget* objectHeader = nullptr;
     QLabel* headerIcon = nullptr;
     QLineEdit* headerName = nullptr;
     QLabel* headerPath = nullptr;
     QToolButton* headerMore = nullptr;
     QToolButton* settingsTab = nullptr;
     QToolButton* blocksTab = nullptr;
-    /// Quick folds position, rotation and size under one line.
+    /// Position, rotation and size fold under one line.
     bool transformOpen = false;
     /// Each behavior setting shows its value again when the scene or the
     /// script changes, without rebuilding the rows under the cursor.
@@ -405,7 +388,7 @@ struct InspectorPanel::Impl
     /// Position, rotation (Euler degrees) and scale, each X, Y, Z.
     std::array<std::array<QDoubleSpinBox*, 3>, 3> transformEditors{};
     std::string componentSignature;
-    InspectorDetail detail = InspectorDetail::Complete;
+    InspectorDetail detail = InspectorDetail::Standard;
 
     /// An editor for one property of one component.
     struct ComponentField
@@ -416,7 +399,7 @@ struct InspectorPanel::Impl
         std::vector<QDoubleSpinBox*> numbers; ///< One for a number, several for a vector.
         QCheckBox* toggle = nullptr;
         QLineEdit* text = nullptr;
-        QLabel* readable = nullptr; ///< A value shown in words, in Balanced.
+        QLabel* readable = nullptr; ///< A value shown in words.
     };
     std::vector<ComponentField> componentFields;
 
@@ -448,10 +431,12 @@ struct InspectorPanel::Impl
         editorLayout->setSpacing(2);
         editorLayout->setAlignment(Qt::AlignTop);
 
-        BuildQuickHeader();
-        editorLayout->addWidget(quickHeader);
+        BuildObjectHeader();
+        editorLayout->addWidget(objectHeader);
 
-        sceneGroup = new QGroupBox("Scene Entity", editorHost);
+        sceneGroup = new QGroupBox(editorHost);
+        // The header names the object; the sections below need no box.
+        SetStyleRole(sceneGroup, "plainGroup");
         sceneForm = new QFormLayout(sceneGroup);
         // In a narrow panel a long field name goes above its field rather
         // than beside it, so the row still fits.
@@ -480,34 +465,34 @@ struct InspectorPanel::Impl
 
     enum TransformRow : std::size_t { PositionRow = 0, RotationRow = 1, ScaleRow = 2 };
 
-    [[nodiscard]] bool Quick() const { return detail == InspectorDetail::Essential; }
+    [[nodiscard]] bool Technical() const { return detail == InspectorDetail::Complete; }
 
-    void BuildQuickHeader()
+    void BuildObjectHeader()
     {
-        quickHeader = new QWidget(editorHost);
-        quickHeader->setObjectName(QStringLiteral("SagaInspectorHeader"));
-        auto* column = new QVBoxLayout(quickHeader);
+        objectHeader = new QWidget(editorHost);
+        objectHeader->setObjectName(QStringLiteral("SagaInspectorHeader"));
+        auto* column = new QVBoxLayout(objectHeader);
         column->setContentsMargins(8, 8, 4, 0);
         column->setSpacing(8);
         auto* top = new QHBoxLayout();
         top->setSpacing(10);
-        headerIcon = new QLabel(quickHeader);
+        headerIcon = new QLabel(objectHeader);
         headerIcon->setObjectName(QStringLiteral("SagaInspectorHeaderIcon"));
         headerIcon->setFixedSize(32, 32);
         top->addWidget(headerIcon, 0, Qt::AlignTop);
         auto* names = new QVBoxLayout();
         names->setSpacing(0);
-        headerName = new QLineEdit(quickHeader);
-        headerName->setObjectName(QStringLiteral("SagaInspectorQuickName"));
+        headerName = new QLineEdit(objectHeader);
+        headerName->setObjectName(QStringLiteral("SagaInspectorHeaderName"));
         headerName->setToolTip(QStringLiteral("The object's name. Click to rename it."));
         SetStyleRole(headerName, "inspectorName");
         names->addWidget(headerName);
-        headerPath = new QLabel(quickHeader);
+        headerPath = new QLabel(objectHeader);
         headerPath->setObjectName(QStringLiteral("SagaInspectorPath"));
         SetStyleRole(headerPath, "muted");
         names->addWidget(headerPath);
         top->addLayout(names, 1);
-        headerMore = new QToolButton(quickHeader);
+        headerMore = new QToolButton(objectHeader);
         headerMore->setObjectName(QStringLiteral("SagaInspectorMore"));
         headerMore->setText(QStringLiteral("\u22EF"));
         headerMore->setToolTip(QStringLiteral("More for this object"));
@@ -524,7 +509,7 @@ struct InspectorPanel::Impl
 
         auto* tabs = new QHBoxLayout();
         tabs->setSpacing(18);
-        settingsTab = new QToolButton(quickHeader);
+        settingsTab = new QToolButton(objectHeader);
         settingsTab->setObjectName(QStringLiteral("SagaInspectorSettingsTab"));
         settingsTab->setText(QStringLiteral("Settings"));
         settingsTab->setCheckable(true);
@@ -532,7 +517,7 @@ struct InspectorPanel::Impl
         SetButtonKind(settingsTab, "inspectorTab");
         tabs->addWidget(settingsTab);
         // Blocks shows the object's behavior as blocks, under the scene.
-        blocksTab = new QToolButton(quickHeader);
+        blocksTab = new QToolButton(objectHeader);
         blocksTab->setObjectName(QStringLiteral("SagaInspectorBlocksTab"));
         blocksTab->setText(QStringLiteral("Blocks"));
         blocksTab->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -542,11 +527,11 @@ struct InspectorPanel::Impl
         tabs->addWidget(blocksTab);
         tabs->addStretch(1);
         column->addLayout(tabs);
-        auto* rule = new QFrame(quickHeader);
+        auto* rule = new QFrame(objectHeader);
         SetStyleRole(rule, "inspectorRule");
         rule->setFixedHeight(1);
         column->addWidget(rule);
-        quickHeader->setVisible(false);
+        objectHeader->setVisible(false);
 
         QObject::connect(settingsTab, &QToolButton::clicked, [this] { settingsTab->setChecked(true); });
         QObject::connect(blocksTab, &QToolButton::clicked, [this]
@@ -586,7 +571,7 @@ struct InspectorPanel::Impl
         return parts.join(QStringLiteral("  /  "));
     }
 
-    void ShowQuickHeader(const SceneEntityReadModel& entity)
+    void ShowObjectHeader(const SceneEntityReadModel& entity)
     {
         headerIcon->setPixmap(MakeEditorIcon(IconForEntity(entity), EditorIconSurface::Theme,
                                              EditorIconColor::Category, 32).pixmap(32, 32));
@@ -597,7 +582,7 @@ struct InspectorPanel::Impl
         blocksTab->setToolTip(canOpen ? QStringLiteral("Show this object's behavior as blocks")
                                       : QStringLiteral("This object has no behavior yet. Add one below."));
         headerMore->setEnabled(journal != nullptr);
-        quickHeader->setVisible(true);
+        objectHeader->setVisible(true);
     }
 
     void CommitName(QLineEdit* editor)
@@ -634,7 +619,7 @@ struct InspectorPanel::Impl
         if (deleted && selectionMgr) selectionMgr->ClearSelection();
     }
 
-    /// A thin line between the sections of Quick's Inspector.
+    /// A thin line between the sections.
     void AddRule()
     {
         auto* rule = new QFrame(sceneGroup);
@@ -657,7 +642,7 @@ struct InspectorPanel::Impl
         componentSignature.clear();
         selectedEntityId.clear();
         sceneGroup->setVisible(false);
-        quickHeader->setVisible(false);
+        objectHeader->setVisible(false);
         settingRefreshers.clear();
         rangeRows.clear();
         if (showRange) showRange({}, std::nullopt);
@@ -753,7 +738,7 @@ struct InspectorPanel::Impl
             if (field.toggle) { const QSignalBlocker blocker(field.toggle); field.toggle->setChecked(value.toBool()); }
             if (field.text && !field.text->hasFocus()) field.text->setText(value.toString());
             if (field.readable)
-                if (const auto words = ReadableValue(field.key, value, detail))
+                if (const auto words = ReadableValue(field.key, value))
                 {
                     field.readable->setText(*words);
                     field.readable->setToolTip(RawValueText(value));
@@ -857,52 +842,24 @@ struct InspectorPanel::Impl
             const auto moduleId = ParseComponent(component).value(QStringLiteral("behaviorModuleId")).toString();
             if (!moduleId.isEmpty()) title->setText(ReadableReference(moduleId));
         }
-        if (Quick()) SetStyleRole(title, "inspectorSection");
-        else title->setStyleSheet(QStringLiteral("font-weight: 600;"));
+        SetStyleRole(title, "inspectorSection");
         // A long name gives way to the buttons beside it instead of pushing
         // them out of the panel; the whole name stays in the tooltip.
         title->setToolTip(QStringLiteral("%1 (%2)").arg(title->text(), QString::fromStdString(type)));
+        // A behavior's address stays one hover away.
+        if (type == "BehaviorAttachment")
+        {
+            const auto moduleId = ParseComponent(component).value(QStringLiteral("behaviorModuleId")).toString();
+            if (!moduleId.isEmpty()) title->setToolTip(moduleId);
+        }
         title->setMinimumWidth(0);
         title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         headerLayout->addWidget(title, 1);
-        if (Quick()) AddQuickSectionHeader(component, header, headerLayout);
-        if (!Quick() && type == "BehaviorAttachment" && openScript && !chooseDepth)
-        {
-            // A behavior opens in the Code Box under the scene, as blocks in
-            // Quick and as C# in Full Control.
-            const auto moduleId = ParseComponent(component).value(QStringLiteral("behaviorModuleId"))
-                                      .toString().toStdString();
-            auto* edit = new QToolButton(header);
-            edit->setObjectName(QStringLiteral("SagaInspectorEditBehavior"));
-            edit->setText(QStringLiteral("Edit"));
-            edit->setToolTip(QStringLiteral("Open this behavior in the Code Box"));
-            edit->setAutoRaise(true);
-            edit->setEnabled(FindBehaviorScript(moduleId) != nullptr);
-            headerLayout->addWidget(edit);
-            QObject::connect(edit, &QToolButton::clicked, [this, moduleId]
-            {
-                if (auto* script = FindBehaviorScript(moduleId); script && openScript)
-                    openScript(*script);
-            });
-        }
-        if (journal && !Quick())
-        {
-            auto* remove = new QToolButton(header);
-            remove->setObjectName(QString::fromStdString("SagaInspectorRemove" + type));
-            remove->setText(QStringLiteral("Remove"));
-            remove->setAutoRaise(true);
-            headerLayout->addWidget(remove);
-            QObject::connect(remove, &QToolButton::clicked, [this, type, attachment]
-            {
-                if (!workspace || !workspace->ActiveScene() || !journal) return;
-                SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
-                (void)transaction.RemoveComponent(selectedEntityId, type, attachment);
-            });
-        }
+        AddSectionHeader(component, header, headerLayout);
         sceneForm->addRow(header);
-        if (!Quick() && type == "BehaviorAttachment" && chooseDepth) AddDepthRow(component);
-        if (Quick() && type == "BehaviorAttachment")
+        if (type == "BehaviorAttachment")
         {
+            if (chooseDepth) AddDepthRow(component);
             AddBehaviorSummary(component);
             AddBehaviorSettings(component);
         }
@@ -912,12 +869,13 @@ struct InspectorPanel::Impl
         {
             const auto key = it.key().toStdString();
             if (key == "type") continue;
-            // Quick names the script in the title and puts on/off beside it.
-            if (Quick() && type == "BehaviorAttachment" &&
-                (key == "behaviorModuleId" || key == "enabled")) continue;
-            // Balanced shows the object's own values as the settings below,
-            // and names the behavior once, in its title and its script.
-            if (detail == InspectorDetail::Standard && type == "BehaviorAttachment" &&
+            // The title names the script and the switch beside it is on/off;
+            // technical details also let the script's address be edited.
+            if (type == "BehaviorAttachment" &&
+                (key == "enabled" || (key == "behaviorModuleId" && !Technical()))) continue;
+            // The object's own values are the settings above; technical
+            // details show them as stored, with the attachment's id.
+            if (!Technical() && type == "BehaviorAttachment" &&
                 (key == "instanceConfiguration" || key == "attachmentId")) continue;
             const auto value = it.value();
             const auto name = QString::fromStdString("SagaInspector" + type + "." + key);
@@ -925,8 +883,7 @@ struct InspectorPanel::Impl
             QWidget* editor = nullptr;
             if (value.isBool())
             {
-                // Quick shows on/off as the design's switch.
-                field.toggle = Quick() ? new InspectorSwitch(sceneGroup) : new QCheckBox(sceneGroup);
+                field.toggle = new InspectorSwitch(sceneGroup);
                 field.toggle->setObjectName(name);
                 QObject::connect(field.toggle, &QCheckBox::toggled, [this, type, attachment, key](bool checked)
                 { CommitComponentProperty(type, attachment, key, checked); });
@@ -963,19 +920,17 @@ struct InspectorPanel::Impl
                     });
                 editor = host;
             }
-            else if (const auto words = detail == InspectorDetail::Complete && key != "cells" && key != "tiles" ?
-                         std::nullopt : ReadableValue(key, value, detail))
+            else if (const auto words = Technical() && key != "cells" && key != "tiles" ?
+                         std::nullopt : ReadableValue(key, value))
             {
                 if (words->isEmpty()) continue;
-                // Read-only here: the id itself is edited in Full Control.
+                // Read-only here: the id itself is edited with technical details on.
                 field.readable = new QLabel(*words, sceneGroup);
                 field.readable->setObjectName(name);
                 field.readable->setWordWrap(true);
                 field.readable->setToolTip(RawValueText(value));
                 editor = field.readable;
             }
-            else if (detail == InspectorDetail::Essential)
-                continue; // Other names, ids and nested settings are technical.
             else if (value.isString())
             {
                 field.text = new QLineEdit(sceneGroup);
@@ -1000,17 +955,14 @@ struct InspectorPanel::Impl
             sceneForm->addRow(label, editor);
             componentFields.push_back(std::move(field));
         }
-        // Balanced shows a behavior's settings too, after its own fields, with
-        // the link to its C# under them.
-        if (detail == InspectorDetail::Standard && type == "BehaviorAttachment") AddBehaviorSettings(component);
-        // Full Control says where a behavior's code comes from, as its page does.
-        if (detail == InspectorDetail::Complete && type == "BehaviorAttachment") AddBehaviorSource(component);
-        if (Quick()) AddRule();
+        // Technical details say where a behavior's code comes from.
+        if (Technical() && type == "BehaviorAttachment") AddBehaviorSource(component);
+        AddRule();
     }
 
-    /// Quick's section header: on/off for a behavior, and a menu with what
-    /// else can be done to the section, so the row stays short.
-    void AddQuickSectionHeader(const SceneComponentReadModel& component, QWidget* header,
+    /// A section's header: on/off for a behavior, and a menu with what else
+    /// can be done to the section, so the row stays short.
+    void AddSectionHeader(const SceneComponentReadModel& component, QWidget* header,
                                QHBoxLayout* headerLayout)
     {
         const auto type = component.type;
@@ -1121,7 +1073,7 @@ struct InspectorPanel::Impl
         }
         for (const auto& setting : settings) AddSettingRow(setting, moduleId, attachment, scope);
         if (users > 1) AddSettingsByObject(moduleId, settings, scope);
-        if (!Quick()) AddSourceLink(moduleId, *script, settings);
+        AddSourceLink(moduleId, *script, settings);
     }
 
     /// When several objects run the behavior: for each setting that one of
@@ -1262,7 +1214,7 @@ struct InspectorPanel::Impl
         if (scope) QObject::connect(scope, &QComboBox::currentIndexChanged, note, [say](int) { say(); });
     }
 
-    /// Full Control's Source block under a behavior: its language and where
+    /// With technical details on, the Source block under a behavior: its language and where
     /// the file lives, how many objects in the scene run it, its file, and
     /// Find references for the type it declares.
     void AddBehaviorSource(const SceneComponentReadModel& component)
@@ -1338,7 +1290,7 @@ struct InspectorPanel::Impl
         sceneForm->addRow(block);
     }
 
-    /// Under a behavior's settings in Balanced and Full Control: its C# file,
+    /// Under a behavior's settings: its C# file,
     /// and the line of the setting last worked on, which opens the code there.
     void AddSourceLink(const std::string& moduleId, const CSharpSourceDocument& script,
                        const std::vector<BehaviorSetting>& settings)
@@ -1560,7 +1512,7 @@ struct InspectorPanel::Impl
             row->addWidget(eye);
             auto* words = new QLabel(QStringLiteral("Show range in scene"), line);
             row->addWidget(words, 1);
-            QCheckBox* toggle = Quick() ? static_cast<QCheckBox*>(new InspectorSwitch(line)) : new QCheckBox(line);
+            QCheckBox* toggle = new InspectorSwitch(line);
             toggle->setObjectName(objectName + QStringLiteral("Range"));
             toggle->setToolTip(QStringLiteral("Draw this distance as a ring around the object in the scene"));
             row->addWidget(toggle);
@@ -1624,18 +1576,14 @@ struct InspectorPanel::Impl
         if (!journal) return;
         auto* add = new QToolButton(sceneGroup);
         add->setObjectName(QStringLiteral("SagaInspectorAddComponent"));
-        add->setText(detail == InspectorDetail::Complete ? QStringLiteral("Add Component")
-                     : Quick() ? QStringLiteral("Add behavior") : QStringLiteral("Add to Object"));
+        add->setText(Technical() ? QStringLiteral("Add Component") : QStringLiteral("Add to Object"));
         add->setPopupMode(QToolButton::InstantPopup);
-        if (Quick())
-        {
-            // One wide button at the end, as in the editor design.
-            SetButtonKind(add, "inspectorAdd");
-            add->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            add->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            BindThemedIcon(add, [add](const QIcon& icon) { add->setIcon(icon); }, EditorIcon::Add,
-                           EditorIconSurface::Theme, EditorIconColor::Mono);
-        }
+        // One wide button at the end, as in the editor design.
+        SetButtonKind(add, "inspectorAdd");
+        add->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        add->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        BindThemedIcon(add, [add](const QIcon& icon) { add->setIcon(icon); }, EditorIcon::Add,
+                       EditorIconSurface::Theme, EditorIconColor::Mono);
         auto* menu = new QMenu(add);
         for (const auto& preset : BuiltinComponentPresets())
         {
@@ -1801,11 +1749,6 @@ struct InspectorPanel::Impl
         }
     }
 
-    void AddTransformRow(const QString& label, std::size_t row)
-    {
-        AddTransformRow(label, row, sceneForm, sceneGroup);
-    }
-
     void AddTransformRow(const QString& label, std::size_t row, QFormLayout* form, QWidget* parent)
     {
         static const char* axes[] = {"X", "Y", "Z"};
@@ -1844,8 +1787,8 @@ struct InspectorPanel::Impl
         form->addRow(label, host);
     }
 
-    /// Quick keeps position, rotation and size under one line that opens
-    /// them, after the object's behaviors.
+    /// Position, rotation and size sit under one line that opens them,
+    /// after the object's behaviors.
     void AddFoldedTransform(const SceneTransformReadModel& transform)
     {
         auto* toggle = new DisclosureRow(QStringLiteral("Position, rotation and size"), sceneGroup);
@@ -1880,7 +1823,7 @@ struct InspectorPanel::Impl
             componentSignature != ComponentSignature(*entity)) return false;
         if (nameEditor && !nameEditor->hasFocus())
             nameEditor->setText(QString::fromStdString(entity->name));
-        if (Quick()) ShowQuickHeader(*entity);
+        ShowObjectHeader(*entity);
         if (entity->transform) ShowTransformValues(*entity->transform);
         ShowComponentValues();
         for (const auto& refresh : settingRefreshers) refresh();
@@ -1922,7 +1865,7 @@ struct InspectorPanel::Impl
         {
             if (editors.empty())
             {
-                placeholder->setText(Quick() ? kNothingSelectedQuick : kNothingSelected);
+                placeholder->setText(kNothingSelected);
                 placeholder->setVisible(true);
             }
             return;
@@ -1931,43 +1874,19 @@ struct InspectorPanel::Impl
         componentSignature = ComponentSignature(*entity);
         sceneGroup->setVisible(true);
         placeholder->setVisible(false);
-        // Quick and Balanced speak of objects; the id is for Full Control.
-        sceneGroup->setTitle(detail == InspectorDetail::Complete ? QStringLiteral("Scene Entity")
-                             : Quick() ? QString() : QStringLiteral("Object"));
-        // Quick's header names the object; the sections below need no box.
-        SetStyleRole(sceneGroup, Quick() ? "plainGroup" : "");
-        if (Quick())
-        {
-            ShowQuickHeader(*entity);
-            nameEditor = headerName;
-            for (const auto& component : entity->components)
-                if (component.type != "Transform") AddComponentFields(component);
-            ShowComponentValues();
-            if (entity->transform) AddFoldedTransform(*entity->transform);
-            AddComponentMenu(*entity);
-            return;
-        }
-        if (detail == InspectorDetail::Complete)
+        ShowObjectHeader(*entity);
+        nameEditor = headerName;
+        if (Technical())
         {
             auto* identity = new QLabel(QString::fromStdString(entity->entityId), sceneGroup);
             identity->setObjectName(QStringLiteral("SagaInspectorEntityId"));
             identity->setTextInteractionFlags(Qt::TextSelectableByMouse);
             sceneForm->addRow("Entity ID", identity);
         }
-        nameEditor = new QLineEdit(QString::fromStdString(entity->name), sceneGroup);
-        nameEditor->setObjectName(QStringLiteral("SagaInspectorName"));
-        sceneForm->addRow("Name", nameEditor);
-        QObject::connect(nameEditor, &QLineEdit::editingFinished, [this] { CommitName(nameEditor); });
-        if (entity->transform)
-        {
-            AddTransformRow("Position", PositionRow);
-            AddTransformRow("Rotation", RotationRow);
-            AddTransformRow("Scale", ScaleRow);
-            ShowTransformValues(*entity->transform);
-        }
         for (const auto& component : entity->components)
             if (component.type != "Transform") AddComponentFields(component);
         ShowComponentValues();
+        if (entity->transform) AddFoldedTransform(*entity->transform);
         AddComponentMenu(*entity);
     }
 
@@ -2175,13 +2094,6 @@ void InspectorPanel::SetDetail(InspectorDetail detail)
 }
 
 InspectorDetail InspectorPanel::GetDetail() const noexcept { return m_impl->detail; }
-
-InspectorDetail InspectorDetailForWorkMode(std::string_view workModeId) noexcept
-{
-    if (workModeId == "quick-production") return InspectorDetail::Essential;
-    if (workModeId == "balanced") return InspectorDetail::Standard;
-    return InspectorDetail::Complete;
-}
 
 // ─── Rebuild ──────────────────────────────────────────────────────────────────
 

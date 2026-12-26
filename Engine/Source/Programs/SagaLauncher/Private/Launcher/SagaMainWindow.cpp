@@ -5,7 +5,7 @@
 #include "Launcher/SagaNewProjectDialog.h"
 #include "Launcher/SagaProjectsPage.h"
 #include "Projects/SagaProjectCatalog.h"
-#include "SagaEditor/Authoring/AuthoringMode.h"
+#include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Commands/CommandRegistry.h"
 #include "SagaEditor/Host/EditorHost.h"
 #include "SagaEditor/Preferences/EditorPreferences.h"
@@ -22,7 +22,6 @@
 #include "SagaEditorQt/EditorStyle.h"
 #include "SagaEditorQt/QtSettingsStore.h"
 #include "SagaEditorQt/QtUIMainWindow.h"
-#include "SagaEditorQt/WorkModeWidgets.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -175,26 +174,20 @@ SagaEditor::ProjectWorkflowPrompts MakeProjectWorkflowPrompts(QMainWindow* paren
 
 SagaMainWindow::SagaMainWindow(std::filesystem::path productExecutable,
                                std::filesystem::path initialProject,
-                               std::string initialAuthoringMode,
                                QWidget* parent)
     : QMainWindow(parent), executable_(std::move(productExecutable)),
-      initialProject_(std::move(initialProject)),
-      authoringMode_(std::move(initialAuthoringMode))
+      initialProject_(std::move(initialProject))
 {
     setWindowTitle("Saga");
     resize(1600, 900);
     settings_ = std::make_unique<SagaEditor::QtSettingsStore>();
-    authoringModes_ = std::make_unique<SagaEditor::EditorWorkModeService>();
-    if (!authoringModes_->Init(*settings_, authoringMode_))
-        (void)authoringModes_->Init(*settings_);
-    authoringMode_ = authoringModes_->Active().id;
+    SagaEditor::MigrateLegacyEditorPreferences(*settings_);
     // Home uses the same theme as the editor, before any project is open.
     themeRegistry_ = std::make_unique<SagaEditor::ThemeRegistry>();
     themeRegistry_->RegisterBuiltinThemes();
     ApplyPersonalPresentation();
     (void)themeRegistry_->Apply(settings_->GetString(
-        SagaEditor::EditorWorkModeService::AppearanceSettingKey,
-        SagaEditor::kDefaultThemeName));
+        SagaEditor::AppearanceSettingKey, SagaEditor::kDefaultThemeName));
     stack_ = new QStackedWidget(this);
     setCentralWidget(stack_);
     BuildHome();
@@ -310,7 +303,7 @@ QWidget* SagaMainWindow::BuildProjectsPage(QWidget* parent)
     auto* scroll = new QScrollArea(parent);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    projects_ = new SagaProjectsPage(authoringModes_->Modes(), scroll);
+    projects_ = new SagaProjectsPage(scroll);
     scroll->setWidget(projects_);
     projects_->onOpenFile = [this]
     {
@@ -330,18 +323,11 @@ QWidget* SagaMainWindow::BuildProjectsPage(QWidget* parent)
         if (!path.isEmpty())
             (void)OpenProject(path.toStdWString());
     };
-    projects_->onModeChosen = [this](const std::string& modeId)
-    {
-        authoringMode_ = modeId;
-        (void)authoringModes_->SetActive(authoringMode_);
-        ShowAuthoringMode(authoringMode_);
-    };
     projects_->onCreate = [this](const SagaEditor::ProjectCreationPrompt& prompt)
     {
         const auto result = CreateProject(prompt.destination, prompt.displayName, prompt.templateId);
         if (!result.passed) ShowProjectCreationFailure(this, result);
     };
-    ShowAuthoringMode(authoringMode_);
     return scroll;
 }
 
@@ -435,8 +421,9 @@ QWidget* SagaMainWindow::BuildLearnPage(QWidget* parent)
     }
     column->addSpacing(16);
     auto* next = RoleLabel(QStringLiteral(
-        "Next: switch the depth to Full Control to see every setting, or write C# directly "
-        "in the C# tab. Blocks and C# are the same behavior, so you can go back and forth."),
+        "Next: choose C# under How deep in Properties to write the behavior directly, or "
+        "turn on technical details in Customize Editor to see every setting. Blocks and C# "
+        "are the same behavior, so you can go back and forth."),
         "faint", page);
     next->setWordWrap(true);
     next->setMaximumWidth(720);
@@ -520,7 +507,7 @@ void SagaMainWindow::ApplyTheme(const std::string& name)
 {
     if (!themeRegistry_->Apply(name))
         return;
-    settings_->SetString(SagaEditor::EditorWorkModeService::AppearanceSettingKey,
+    settings_->SetString(SagaEditor::AppearanceSettingKey,
                          themeRegistry_->GetPreferenceName());
     settings_->Flush();
     // Icons are drawn in theme colors: rebuild the home page.
@@ -539,11 +526,6 @@ void SagaMainWindow::RebuildHome()
     const char* navigation[] = {"SagaHomeNavProjects", "SagaHomeNavLearn", "SagaHomeNavSettings"};
     if (auto* button = home_->findChild<QPushButton*>(navigation[page]))
         button->setChecked(true);
-}
-
-void SagaMainWindow::ShowAuthoringMode(const std::string& modeId)
-{
-    if (projects_) projects_->ShowMode(modeId);
 }
 
 void SagaMainWindow::ApplyPersonalPresentation()
@@ -615,7 +597,6 @@ bool SagaMainWindow::OpenProject(const std::filesystem::path& project)
         (std::filesystem::is_directory(project, pathError)
              ? project
              : project.parent_path()).string();
-    config.authoringModeId = authoringMode_;
     config.runtimeExecutable = executable_.parent_path() / "SagaRuntime";
     config.showOnMount = false;
     config.returnHome = [this] { ReturnHome(); };
@@ -723,12 +704,9 @@ void SagaMainWindow::ReturnHome()
     editorDirty_ = false;
     menuBar()->clear();
     setWindowTitle("Saga");
-    (void)authoringModes_->Init(*settings_);
-    authoringMode_ = authoringModes_->Active().id;
-    ShowAuthoringMode(authoringMode_);
     // The editor may have switched the theme; the home icons follow it.
     const std::string storedTheme = SagaEditor::CanonicalThemeName(settings_->GetString(
-        SagaEditor::EditorWorkModeService::AppearanceSettingKey, SagaEditor::kDefaultThemeName));
+        SagaEditor::AppearanceSettingKey, SagaEditor::kDefaultThemeName));
     ApplyPersonalPresentation();
     if (storedTheme != themeRegistry_->GetPreferenceName())
         ApplyTheme(storedTheme);

@@ -5,7 +5,7 @@
 #include "SagaEditorLab/Scenario/EditorHostScenarioRuntimeAdapter.h"
 #include "SagaEditorLab/Scenario/ScenarioStep.h"
 
-#include "SagaEditor/Authoring/AuthoringMode.h"
+#include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Commands/CommandDispatcher.h"
 #include "SagaEditor/Commands/CommandRegistry.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
@@ -59,60 +59,6 @@ namespace
         result += std::to_string(ids[index]);
     }
     return result;
-}
-
-[[nodiscard]] bool SplitModeDiffPath(const std::string& statePath,
-                                     const std::string& prefix,
-                                     std::string& fromModeId,
-                                     std::string& toModeId)
-{
-    if (statePath.rfind(prefix, 0) != 0)
-    {
-        return false;
-    }
-
-    const std::string suffix = statePath.substr(prefix.size());
-    const std::size_t separator = suffix.find("_to_");
-    if (separator == std::string::npos)
-    {
-        return false;
-    }
-
-    fromModeId = suffix.substr(0, separator);
-    toModeId = suffix.substr(separator + 4);
-    return true;
-}
-
-[[nodiscard]] ScenarioStateReadResult ReadModePanelDiff(
-    const SagaEditor::AuthoringModeService& modes,
-    const std::string& statePath,
-    const std::string& prefix)
-{
-    std::string fromModeId;
-    std::string toModeId;
-    if (!SplitModeDiffPath(statePath, prefix, fromModeId, toModeId))
-    {
-        return ScenarioStateReadResult::Missing("authoring-mode diff path is malformed");
-    }
-    const auto find = [&modes](const std::string& requested)
-        -> const SagaEditor::AuthoringMode*
-    {
-        // Scenarios still say level1..level3 for the work modes.
-        const auto id = SagaEditor::CanonicalEditorWorkModeId(requested);
-        const auto it = std::find_if(
-            modes.Modes().begin(), modes.Modes().end(),
-            [&id](const SagaEditor::AuthoringMode& mode) {
-                return mode.id == id;
-            });
-        return it == modes.Modes().end() ? nullptr : &*it;
-    };
-    const auto* from = find(fromModeId);
-    const auto* to = find(toModeId);
-    if (!from || !to)
-        return ScenarioStateReadResult::Missing(
-            "authoring-mode diff references an unknown mode");
-    return ScenarioStateReadResult::Value(
-        BoolText(from->defaultVisiblePanels != to->defaultVisiblePanels));
 }
 
 [[nodiscard]] std::size_t CountSeverity(
@@ -410,10 +356,9 @@ ScenarioStateReadResult EditorHostScenarioRuntimeAdapter::ReadState(
     {
         return ScenarioStateReadResult::Value("editor_only");
     }
-    if (statePath == "editor.authoring.modes.available")
+    if (statePath == "editor.studio.layout")
     {
-        return ScenarioStateReadResult::Value(BoolText(
-            m_host.GetAuthoringModeService().Modes().size() == 3));
+        return ScenarioStateReadResult::Value(SagaEditor::SagaStudioLayout().id);
     }
     if (statePath == "editor.customization.project.source")
     {
@@ -437,16 +382,6 @@ ScenarioStateReadResult EditorHostScenarioRuntimeAdapter::ReadState(
     {
         return ScenarioStateReadResult::Missing(
             "user override state is not exposed by EditorHost public services");
-    }
-    if (statePath == "authoring.mode.active")
-    {
-        return ScenarioStateReadResult::Value(
-            m_host.GetAuthoringModeService().Active().id);
-    }
-    if (statePath.rfind("authoring.panels.diff.", 0) == 0)
-    {
-        return ReadModePanelDiff(m_host.GetAuthoringModeService(), statePath,
-                                 "authoring.panels.diff.");
     }
     if (statePath == "editor.scene.saved_copy")
     {

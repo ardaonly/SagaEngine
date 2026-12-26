@@ -31,7 +31,6 @@ struct EditorWorkspaceSessionConfig
     bool maximized = false;
     std::string workspacePath;
     std::string projectPath;
-    std::string authoringModeId;
     std::filesystem::path runtimeExecutable;
     std::function<void()> returnHome;
     std::function<void()> workspaceChanged;

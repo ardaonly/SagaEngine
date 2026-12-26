@@ -11,7 +11,6 @@
 #include "SagaEditor/Commands/CommandRegistry.h"
 #include "SagaEditor/Commands/ShortcutManager.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
-#include "SagaEditor/Authoring/AuthoringMode.h"
 #include "SagaEditor/Diagnostics/IEditorDiagnosticsService.h"
 #include "SagaEditor/Extensions/ExtensionHost.h"
 #include "SagaEditor/Notifications/EditorNotificationCenter.h"
@@ -29,6 +28,7 @@
 #include "SagaEditor/Standalone/NativeAotCompiler.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
 #include "SagaEditor/Shell/ShellCommands.h"
+#include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Panels/IPanel.h"
 #include "SagaEditor/Documents/SourceDocuments.h"
 
@@ -70,8 +70,10 @@ namespace
 
 constexpr const char* kCompositionShellDiagnosticSource =
     "editor.composition.shell";
-constexpr const char* kWorkModeLayoutSettingPrefix = "Editor/WorkModeLayout/";
-constexpr const char* kWorkModeLayoutVersion = "5";
+// Bumped when Saga Studio's default placement changes, so every editor
+// starts once from it instead of a placement saved for the older one.
+constexpr const char* kStudioLayoutVersionKey = "Editor/StudioLayout/version";
+constexpr const char* kStudioLayoutVersion = "1";
 // Where each behavior's Settings, Blocks or C# choice is kept, by its
 // module id written with plain characters only.
 constexpr const char* kBehaviorDepthSettingPrefix = "Editor/BehaviorDepth/v1/";
@@ -83,8 +85,6 @@ constexpr const char* kBehaviorDepthSettingPrefix = "Editor/BehaviorDepth/v1/";
         key += (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '.') ? c : '_';
     return key;
 }
-// The work mode that carries Saga Studio's one layout and presentation.
-constexpr const char* kStudioWorkMode = "balanced";
 /// Player windows a server Play opens on this computer.
 constexpr std::uint32_t kLocalTestPlayers = 2;
 
@@ -117,11 +117,9 @@ std::optional<std::vector<std::uint8_t>> DecodeHex(const std::string& text)
     return result;
 }
 
-/// The View menu of a work mode. Quick lists what a game maker opens there,
-/// Problems and Packages included, since messages point to them; Balanced
-/// adds the project's files and performance; Full Control
-/// lists every panel, the engine's console and GPU timings included.
-std::vector<MenuItemDescriptor> ViewMenuItems(std::string_view modeId)
+/// The View menu: every panel a game maker opens; the engine's console and
+/// GPU timings join it once technical details are on.
+std::vector<MenuItemDescriptor> ViewMenuItems(bool technicalDetails)
 {
     std::vector<MenuItemDescriptor> items{
         { "Objects",         "saga.command.view.hierarchy",     "",             false },
@@ -143,28 +141,16 @@ std::vector<MenuItemDescriptor> ViewMenuItems(std::string_view modeId)
         { "Customize Editor…", "saga.command.editor.customize", "Ctrl+,",       false },
     };
     std::vector<std::string_view> hidden;
-    if (modeId == "quick-production")
-        hidden = {"saga.command.view.project_sources",
-                  "saga.command.view.performance_transition", "saga.command.view.console",
-                  "saga.command.view.gpu_timings", "saga.command.view.local_session"};
-    else if (modeId == "balanced")
+    if (!technicalDetails)
         hidden = {"saga.command.view.console", "saga.command.view.gpu_timings"};
     std::erase_if(items, [&hidden](const MenuItemDescriptor& item)
     { return std::find(hidden.begin(), hidden.end(), item.commandId) != hidden.end(); });
     return items;
 }
 
-/// One line for the status bar that says how a mode is used.
-std::string WorkModeHint(const EditorWorkMode& mode)
-{
-    if (mode.id == "quick-production")
-        return "Quick: add objects with + Add, change them on the right, then press Play to try your game.";
-    if (mode.id == "balanced")
-        return "Add parts from the Kit, change them on the right, and press Edit on a behavior to open its blocks.";
-    if (mode.id == "full-control")
-        return "Full Control: write C#; Problems and Console sit beside the code.";
-    return "Work mode: " + mode.displayName;
-}
+/// The status bar's first line: how Saga Studio is used.
+constexpr const char* kStudioHint =
+    "Add parts from the Kit, change them on the right, and press Edit on a behavior to open its blocks.";
 
 [[nodiscard]] bool SameDiagnosticIdentity(const EditorDiagnostic& lhs,
                                           const EditorDiagnostic& rhs)
@@ -288,7 +274,7 @@ bool EditorShell::Init(EditorHost&                    host,
             // Testing with players: Local Session opens under the scene, so the
             // server, both players and their events are in view while the
             // players run in their own windows.
-            if (started && m_playWithPlayers && m_activeAuthoringModeId != "quick-production")
+            if (started && m_playWithPlayers)
             {
                 m_window->SetPanelVisible("saga.panel.local_session", true);
                 m_window->FocusPanel("saga.panel.local_session");
@@ -528,7 +514,7 @@ bool EditorShell::Init(EditorHost&                    host,
             if (auto* panel = dynamic_cast<PackagesPanel*>(
                     FindPanel("saga.panel.packages"))) panel->Redo();
         }});
-    RegisterAuthoringModeCommands();
+    RegisterLayoutCommands();
 
     BuildDefaultLayout();
     m_compositionOwnsToolbar = BuildCompositionLayout();
@@ -545,23 +531,14 @@ bool EditorShell::Init(EditorHost&                    host,
     }
     SyncWorkflowCommandState();
     (void)ApplyCompositionPanelVisibility();
-    auto& authoringModes = host.GetAuthoringModeService();
     // Saga Studio is one editor: how deep a behavior goes is chosen per
-    // behavior, not by a project-wide mode, so the editor always opens in
-    // its one layout, whatever an earlier version saved.
-    if (authoringModes.Active().id != kStudioWorkMode)
-        (void)authoringModes.SetActive(kStudioWorkMode);
-    authoringModes.SetOnChanged([this](const EditorWorkMode& mode)
-    {
-        SaveAuthoringModeLayout();
-        ApplyAuthoringMode(mode, true);
-    });
+    // behavior in Properties, not by a project-wide mode.
     host.GetEditorPreferences().SetOnChanged([this]
     {
         if (m_host)
-            ApplyModePresentation(m_host->GetEditorWorkModeService().Active());
+            ApplyPresentation();
     });
-    ApplyAuthoringMode(authoringModes.Active(), true);
+    ApplyStudioLayout(true);
     if (cfg.showOnInit)
     {
         if (cfg.maximized)
@@ -589,7 +566,7 @@ void EditorShell::Shutdown()
     }
     if (m_host && m_window)
     {
-        SaveAuthoringModeLayout();
+        SaveLayout();
         m_host->GetSettingsStore().Flush();
     }
     if (m_host)
@@ -790,13 +767,15 @@ void EditorShell::RegisterDefaultPanels()
     codeBox->SetAnalysisCoordinator(&m_host->GetScriptAnalysisCoordinator());
     codeBox->SetProjectionSession(&m_host->GetScriptProjectionSession());
     codeBox->SetLanguageServiceSession(&m_host->GetSagaScriptLanguageServiceSession());
-    // High or low blocks are a personal choice in every mode, kept per mode.
+    // High or low blocks are a personal choice.
     codeBox->SetOnBlockDepthChosen([this](const std::string& depth)
     {
         if (m_host)
-            (void)m_host->GetEditorPreferences().SetBlockDepth(
-                m_host->GetEditorWorkModeService().Active().id, depth);
+            (void)m_host->GetEditorPreferences().SetBlockDepth(depth);
     });
+    // "Add package" under the blocks' list opens the packages.
+    codeBox->SetOpenPackages([this]
+    { (void)m_host->GetCommandDispatcher().Dispatch("saga.command.view.packages"); });
     auto* codeBoxPanel = codeBox.get();
     m_codeBoxPanel = codeBoxPanel;
     // "Show range in scene" draws a distance setting as a ring in the scene.
@@ -807,14 +786,11 @@ void EditorShell::RegisterDefaultPanels()
     });
     inspectorPanel->SetOpenScriptHandler([this, codeBoxPanel](CSharpSourceDocument& script)
     {
+        // Blocks offer what fits the scene they move things in.
+        const auto* scene = m_host->GetDocumentWorkspace().ActiveScene();
+        codeBoxPanel->SetSceneTwoDimensional(scene && scene->Dimension() == SceneDimension::TwoD);
         codeBoxPanel->OpenScript(script);
         if (!m_window) return;
-        // Quick opens the blocks as a page of their own, in place of the scene.
-        if (m_activeAuthoringModeId == "quick-production")
-        {
-            ShowBlocksPage();
-            return;
-        }
         m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);
         m_window->FocusPanel(codeBoxPanel->GetPanelId());
     });
@@ -836,7 +812,6 @@ void EditorShell::RegisterDefaultPanels()
             if (depth == "settings" || !script)
             {
                 // Its settings are enough: the drawer closes and the scene has the room.
-                if (codeBoxPanel->PresentedAsPage()) LeaveBlocksPage();
                 m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), false);
                 return;
             }
@@ -990,29 +965,12 @@ void EditorShell::OfferRecovery()
     SyncWorkflowCommandState();
 }
 
-void EditorShell::ShowBlocksPage()
-{
-    if (!m_window || !m_codeBoxPanel) return;
-    m_codeBoxPanel->SetOpenPackages([this]
-    { (void)m_host->GetCommandDispatcher().Dispatch("saga.command.view.packages"); });
-    const auto* scene = m_host->GetDocumentWorkspace().ActiveScene();
-    m_codeBoxPanel->SetSceneTwoDimensional(scene && scene->Dimension() == SceneDimension::TwoD);
-    m_codeBoxPanel->PresentAsPage(SelectedObjectName(), [this] { LeaveBlocksPage(); });
-    m_window->ShowPanelAsPage(m_codeBoxPanel->GetPanelId());
-}
-
-void EditorShell::LeaveBlocksPage()
-{
-    if (m_window) m_window->ShowScene();
-    if (m_codeBoxPanel) m_codeBoxPanel->PresentInDock();
-}
-
 void EditorShell::SyncBehaviorLine()
 {
     auto* viewport = m_host ? dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")) : nullptr;
     if (!viewport || !m_codeBoxPanel) return;
-    // Quick opens behaviors from its own header, and an open Code Box shows them.
-    if (m_codeBoxShown || m_selectedScripts.empty() || m_activeAuthoringModeId == "quick-production")
+    // An open Code Box shows the behaviors itself.
+    if (m_codeBoxShown || m_selectedScripts.empty())
     {
         viewport->SetBehaviorLine({}, {}, {});
         return;
@@ -1120,24 +1078,23 @@ void EditorShell::SyncStatusBar(RuntimePlayState runtimeState, const SceneDocume
             }
         }
     }
-    // In Balanced and Full Control, the code being worked on: the file, the
-    // method and the line of the chosen block or of the cursor.
-    if (m_codeBoxPanel && m_activeAuthoringModeId != "quick-production")
+    // The code being worked on: the file, the method and the line of the
+    // chosen block or of the cursor.
+    if (m_codeBoxPanel)
         if (auto place = m_codeBoxPanel->CodePlace(); !place.empty()) context = std::move(place);
     m_window->SetStatusContext(context);
 
     // The keys that help next.
     const bool playing = runtimeState == RuntimePlayState::Running ||
         runtimeState == RuntimePlayState::Starting || runtimeState == RuntimePlayState::Preparing;
-    const bool blocksPage = m_codeBoxPanel && m_codeBoxPanel->PresentedAsPage();
-    // Full Control sums up the code checks and the last run instead.
+    // With technical details on, it sums up the code checks instead.
     std::string summary;
-    if (scene && !playing && !blocksPage && m_activeAuthoringModeId == "full-control")
+    if (scene && !playing && m_technicalDetails)
         if (const auto* problems = dynamic_cast<const ProblemsPanel*>(FindPanel("saga.panel.problems")))
             summary = ProblemSummary(problems->Counts(),
                 m_host->GetSagaScriptLanguageServiceSession().State() == LanguageServiceState::Ready);
     m_window->SetStatusHint(!scene ? std::string{} : !summary.empty() ? summary :
-        playing ? "F5  Stop" : blocksPage ? "Drag a block or use + to insert it" : "F5  Play");
+        playing ? "F5  Stop" : "F5  Play");
 
     // While the game runs, the keys that play it, read once per Play from
     // the project's controls.
@@ -1224,11 +1181,6 @@ void EditorShell::SyncWorkflowCommandState()
         m_window->SetCommandChecked("saga.command.viewport.preview_sun",
                                     viewport->PreviewSunEnabled());
     const auto* activeScene = projectOpen ? workspace.ActiveScene() : nullptr;
-    // The window can put the scene back by itself (a new layout, another
-    // panel); the Code Box then goes back to its own strip.
-    if (m_codeBoxPanel && m_codeBoxPanel->PresentedAsPage() &&
-        m_window->PagePanel() != m_codeBoxPanel->GetPanelId())
-        m_codeBoxPanel->PresentInDock();
     SyncStatusBar(runtimeState, activeScene);
     setEnabled("saga.command.scene.two_dimensional", activeScene != nullptr && !playActive);
     setEnabled("saga.command.file.new_scene_2d", projectOpen && !playActive);
@@ -1247,9 +1199,7 @@ void EditorShell::SyncWorkflowCommandState()
         runtimeState == RuntimePlayState::Running);
     setEnabled("saga.command.world.restart", !m_restartAfterStop &&
         (runtimeState == RuntimePlayState::Starting || runtimeState == RuntimePlayState::Running));
-    for (const EditorWorkMode& mode : m_host->GetEditorWorkModeService().Modes())
-        setEnabled("saga.command.authoring." + mode.id, !playTransition);
-    setEnabled("saga.command.authoring.reset_layout", !playTransition);
+    setEnabled("saga.command.workspace.reset_layout", !playTransition);
     const auto package = m_host->GetPackageWorkflowController().Snapshot();
     const bool packageReady = projectOpen && !package.active &&
         package.state == PackageWorkflowControllerState::Ready;
@@ -1305,15 +1255,13 @@ void EditorShell::ReportPlayFailure()
         diagnostics.push_back({snapshot.diagnosticCode, snapshot.message, {}, 0, 0});
     // The strip over the scene says it where the creator is looking, with
     // Try again and the run's log, so the Blocks page gives the scene back.
-    if (m_codeBoxPanel && m_codeBoxPanel->PresentedAsPage()) LeaveBlocksPage();
     const auto log = snapshot.resultPath.empty() ? std::filesystem::path{}
                                                  : snapshot.resultPath.parent_path() / "SagaRuntime.log";
     auto* problems = dynamic_cast<ProblemsPanel*>(FindPanel("saga.panel.problems"));
     if (problems) problems->SetRunLog(log);
-    // Full Control says it in Problems' Run tab, under the code, as its
-    // page does; the other modes say it over the scene.
-    const bool fullControl = m_activeAuthoringModeId == "full-control";
-    auto* viewport = fullControl ? nullptr : dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport"));
+    // Said over the scene; with technical details on, Problems' Run tab
+    // under the scene holds the log as well.
+    auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport"));
     if (viewport)
     {
         std::string message = diagnostics.front().message;
@@ -1325,20 +1273,8 @@ void EditorShell::ReportPlayFailure()
                 (diagnostics.size() == 2 ? " more problem" : " more problems") + " in Problems)";
         viewport->ShowPlayProblem(message, log);
     }
-    // Quick keeps the scene in view: the strip says why, and only a problem
-    // in code opens it. The other modes open Problems as before.
-    if (m_activeAuthoringModeId == "quick-production")
-    {
-        auto report = DescribeProblems(diagnostics, kPlayDiagnosticSource, "Play stopped");
-        m_window->SetStatusMessage(report.statusMessage);
-        const auto first = report.problems.empty() ? EditorDiagnosticLocation{}
-                                                   : report.problems.front().location;
-        m_host->GetEditorDiagnosticsService().ReplaceSource(kPlayDiagnosticSource, std::move(report.problems));
-        if (first.line > 0) (void)ShowSourceLocation(first);
-        return;
-    }
     ShowProblems(kPlayDiagnosticSource, std::move(diagnostics), "Play stopped");
-    if (fullControl && problems) problems->ShowRun();
+    if (m_technicalDetails && problems) problems->ShowRun();
 }
 
 void EditorShell::ShowProblems(const char* source, std::vector<DocumentDiagnostic> diagnostics,
@@ -1482,34 +1418,8 @@ bool EditorShell::ShowSourceLocation(const EditorDiagnosticLocation& location)
     return false;
 }
 
-void EditorShell::RegisterAuthoringModeCommands()
+void EditorShell::RegisterLayoutCommands()
 {
-    auto& modes = m_host->GetAuthoringModeService();
-    for (const EditorWorkMode& mode : modes.Modes())
-    {
-        m_host->GetCommandRegistry().Register({
-            "saga.command.authoring." + mode.id, mode.displayName, "Authoring",
-            [this, id = mode.id]
-            {
-                const RuntimePlayState state = m_runtimeProcessController
-                    ? m_runtimeProcessController->Snapshot().state
-                    : RuntimePlayState::Idle;
-                if (state == RuntimePlayState::Preparing ||
-                    state == RuntimePlayState::Starting ||
-                    state == RuntimePlayState::Stopping)
-                    return;
-                (void)m_host->GetAuthoringModeService().SetActive(id);
-            }});
-    }
-    const std::pair<const char*, const char*> aliases[] = {
-        {"level1", "quick-production"}, {"level2", "balanced"},
-        {"level3", "full-control"}};
-    for (const auto& [legacy, canonical] : aliases)
-        m_host->GetCommandRegistry().Register({
-            std::string("saga.command.authoring.") + legacy,
-            std::string("Compatibility: ") + legacy, "Compatibility",
-            [this, id = std::string(canonical)]
-            { (void)m_host->GetEditorWorkModeService().SetActive(id); }});
     m_host->GetCommandRegistry().Register({
         "saga.command.workspace.apply", "Apply Current Workspace", "Workspace",
         [this] { ApplyUserWorkspace(true); }});
@@ -1534,49 +1444,27 @@ void EditorShell::RegisterAuthoringModeCommands()
             ApplyUserWorkspace(false);
         }});
     m_host->GetCommandRegistry().Register({
-        "saga.command.workspace.reset_mode", "Reset Mode Defaults", "Workspace",
+        "saga.command.workspace.reset_layout", "Reset Saga Studio Layout", "Workspace",
         [this]
         {
-            (void)m_host->GetUserWorkspaceService().ResetModeDefaults();
-            ApplyUserWorkspace(false);
-        }});
-    m_host->GetCommandRegistry().Register({
-        "saga.command.authoring.reset_layout", "Reset Workspace Layout", "Authoring",
-        [this]
-        {
-            (void)m_host->GetUserWorkspaceService().ResetCurrentWorkspace();
+            (void)m_host->GetUserWorkspaceService().ResetLayoutDefaults();
             ApplyUserWorkspace(false);
         }});
 }
 
-void EditorShell::SaveAuthoringModeLayout()
+void EditorShell::SaveLayout()
 {
-    if (!m_host || !m_window || m_activeAuthoringModeId.empty())
+    if (!m_host || !m_window)
         return;
     (void)m_host->GetUserWorkspaceService().CaptureUserOverlay(
         m_window->SaveState());
     (void)m_host->GetUserWorkspaceService().SaveCurrent();
 }
 
-void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLayout)
+void EditorShell::ApplyStudioLayout(bool restoreLayout)
 {
-    const EditorWorkMode* previous = nullptr;
-    for (const EditorWorkMode& candidate : m_host->GetEditorWorkModeService().Modes())
-        if (candidate.id == m_activeAuthoringModeId)
-            previous = &candidate;
-    const bool switched = previous != nullptr && previous->id != mode.id;
-    const std::string change = switched ? DescribeWorkModeChange(*previous, mode)
-                                        : std::string{};
-    m_activeAuthoringModeId = mode.id;
-    for (const auto& panel : m_panels)
-        if (auto* inspector = dynamic_cast<InspectorPanel*>(panel.get()))
-            inspector->SetDetail(InspectorDetailForWorkMode(mode.id));
-    // Quick shows the objects as the first tab of the Kit strip under the
-    // scene; the other modes keep the Hierarchy as a tree beside it.
     if (auto* kit = dynamic_cast<KitPanel*>(FindPanel("saga.panel.kit")))
     {
-        const bool quick = mode.id == "quick-production";
-        kit->SetObjectsTab(quick);
         // One click on a part places it by pointing in the scene.
         kit->SetPointPlacer(
                 [this](const std::string& name, float footprint, KitPanel::PlaceAtPoint place,
@@ -1584,7 +1472,6 @@ void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLay
                 {
                     auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport"));
                     if (!viewport) { if (ended) ended(); return; }
-                    if (m_codeBoxPanel && m_codeBoxPanel->PresentedAsPage()) LeaveBlocksPage();
                     if (m_window)
                         m_window->SetStatusMessage("Placing " + name +
                                                    ":  Click to place   R Rotate   Esc Cancel");
@@ -1604,41 +1491,37 @@ void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLay
         {
             auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport"));
             if (!viewport) return;
-            if (m_codeBoxPanel && m_codeBoxPanel->PresentedAsPage()) LeaveBlocksPage();
             viewport->PaintTiles(tileId, name);
         });
     }
-    (void)m_host->GetUserWorkspaceService().ActivateMode(mode);
     ApplyUserWorkspace(restoreLayout);
-    ApplyModePresentation(mode);
-    for (const EditorWorkMode& candidate : m_host->GetEditorWorkModeService().Modes())
-        m_window->SetCommandChecked("saga.command.authoring." + candidate.id,
-                                    candidate.id == mode.id);
-    // Only the open mode is offered, so the header shows no mode switch.
-    m_window->SetWorkModes({mode}, mode.id);
-    m_window->SetStatusMessage(WorkModeHint(mode));
-    if (!change.empty())
-        m_window->ShowToast(change);
+    ApplyPresentation();
+    m_window->SetStatusMessage(kStudioHint);
 }
 
-void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
+void EditorShell::ApplyPresentation()
 {
     if (!m_host || !m_window)
         return;
-    const EffectiveWorkModePresentation presentation =
-        m_host->GetEditorPreferences().Effective(mode);
+    const EffectivePresentation presentation =
+        m_host->GetEditorPreferences().Effective(SagaStudioLayout());
+    m_technicalDetails = presentation.technicalDetails;
+    for (const auto& panel : m_panels)
+        if (auto* inspector = dynamic_cast<InspectorPanel*>(panel.get()))
+            inspector->SetDetail(presentation.technicalDetails ? InspectorDetail::Complete
+                                                               : InspectorDetail::Standard);
     if (auto* hierarchy = dynamic_cast<HierarchyPanel*>(FindPanel("saga.panel.hierarchy")))
     {
         hierarchy->SetNetworkCostVisibility(ParseNetworkCostVisibility(presentation.networkCost)
             .value_or(NetworkCostVisibility::Expensive));
-        // Balanced sorts the scene's objects under World, Light & Camera and Players.
-        hierarchy->SetKindGroups(mode.id == "balanced");
+        // The scene's objects sit under World, Light & Camera and Players.
+        hierarchy->SetKindGroups(true);
     }
     if (auto* codeBox = dynamic_cast<CodeBoxPanel*>(FindPanel("saga.panel.code_box")))
     {
-        codeBox->SetWorkModePresentation(presentation.codeBoxView,
-                                         presentation.blockDepth,
-                                         presentation.technicalDetails);
+        codeBox->SetPresentation(presentation.codeBoxView,
+                                 presentation.blockDepth,
+                                 presentation.technicalDetails);
         codeBox->SetBlockLook(presentation.blockLook);
         codeBox->SetBlockValuePanel(presentation.blockValuePanel);
     }
@@ -1652,7 +1535,7 @@ void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
     for (MenuDescriptor& menu : m_layout.menus)
     {
         if (menu.title != "View") continue;
-        auto items = ViewMenuItems(mode.id);
+        auto items = ViewMenuItems(presentation.technicalDetails);
         const bool same = items.size() == menu.items.size() &&
             std::equal(items.begin(), items.end(), menu.items.begin(),
                 [](const MenuItemDescriptor& lhs, const MenuItemDescriptor& rhs)
@@ -1678,42 +1561,36 @@ void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
     m_layout.mainToolbarItems = std::move(toolbar);
     m_activeToolbarCommands = presentation.toolbarCommands;
     m_window->ApplyShellLayout(m_layout);
-    for (const EditorWorkMode& candidate : m_host->GetEditorWorkModeService().Modes())
-        m_window->SetCommandChecked("saga.command.authoring." + candidate.id,
-                                    candidate.id == mode.id);
     SyncWorkflowCommandState();
 }
 
 void EditorShell::ApplyUserWorkspace(bool restoreLayout)
 {
     const auto presentation = m_host->GetUserWorkspaceService().Effective();
-    const EditorWorkMode& mode = m_host->GetEditorWorkModeService().Active();
+    const StudioLayout& studio = SagaStudioLayout();
     std::unordered_set<std::string> visible;
     for (const auto& dock : presentation.docks)
         if (dock.visible) visible.insert(dock.panelId);
-    // Placement saved before each mode had its own layout stacked every
-    // panel under the scene. Each official mode starts once from its own
-    // layout; named personal layouts are left exactly as saved.
-    if (presentation.identity.rfind("mode:", 0) == 0)
+    // A placement saved for an older default layout starts once from Saga
+    // Studio's current one; named personal layouts are left exactly as saved.
+    if (presentation.identity.rfind("layout:", 0) == 0)
     {
         auto& settings = m_host->GetSettingsStore();
-        const std::string versionKey =
-            std::string(kWorkModeLayoutSettingPrefix) + mode.id + "/version";
-        if (settings.GetString(versionKey, {}) != kWorkModeLayoutVersion)
+        if (settings.GetString(kStudioLayoutVersionKey, {}) != kStudioLayoutVersion)
         {
             restoreLayout = false;
-            settings.SetString(versionKey, kWorkModeLayoutVersion);
+            settings.SetString(kStudioLayoutVersionKey, kStudioLayoutVersion);
             settings.Flush();
         }
     }
     if (!restoreLayout || presentation.machinePlacementState.empty())
-        m_window->ApplyWorkModeLayout(mode.layout);
+        m_window->ApplyStudioLayout(studio.docks);
     if (restoreLayout && !presentation.machinePlacementState.empty())
     {
         const auto decoded = DecodeHex(presentation.machinePlacementState);
         if (!decoded || !m_window->RestoreState(*decoded))
         {
-            m_window->ApplyWorkModeLayout(mode.layout);
+            m_window->ApplyStudioLayout(studio.docks);
             m_window->SetStatusMessage(
                 "Workspace placement was unsupported; logical docking was restored.");
         }
@@ -1951,7 +1828,7 @@ void EditorShell::BuildDefaultLayout()
     // ── View menu ─────────────────────────────────────────────────────────────
     MenuDescriptor view;
     view.title = "View";
-    view.items = ViewMenuItems("full-control");
+    view.items = ViewMenuItems(true);
     // ── Play menu ─────────────────────────────────────────────────────────────
     MenuDescriptor play;
     play.title = "Play";
@@ -1969,7 +1846,7 @@ void EditorShell::BuildDefaultLayout()
     authoring.items = {
         { "Save Current Workspace", "saga.command.workspace.save", "", false },
         { "Reset Current Workspace", "saga.command.workspace.reset_current", "", false },
-        { "Reset Mode Defaults", "saga.command.workspace.reset_mode", "", false },
+        { "Reset Saga Studio Layout", "saga.command.workspace.reset_layout", "", false },
     };
     m_layout.menus = { file, edit, view, play, authoring };
     m_layout.mainToolbarItems = {

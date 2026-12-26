@@ -260,7 +260,7 @@ struct ProblemsPanel::Impl
     QWidget* widget = nullptr;
     QLabel* summaryLabel = nullptr;
     QTreeWidget* tree = nullptr;
-    /// Full Control: Run, Code checks and Other as tabs over the list.
+    /// Technical details: Run, Code checks and Other as tabs over the list.
     QWidget* groupTabs = nullptr;
     QButtonGroup* groupButtons = nullptr;
     QToolButton* runTab = nullptr;
@@ -268,7 +268,7 @@ struct ProblemsPanel::Impl
     QToolButton* otherTab = nullptr;
     ProblemGroup shownGroup = ProblemGroup::Run;
     bool groupChosen = false; ///< The creator picked a tab; keep it.
-    /// Full Control's card over the Run tab: why the last run failed.
+    /// The card over the Run tab: why the last run failed.
     QFrame* runCard = nullptr;
     QLabel* runHeading = nullptr;
     QLabel* runMessage = nullptr;
@@ -400,7 +400,7 @@ struct ProblemsPanel::Impl
         tree->setRootIsDecorated(false);
         tree->setUniformRowHeights(true);
         tree->setAlternatingRowColors(true);
-        // The problem gets the room; the code column waits for Full Control.
+        // The problem gets the room; the code column waits for technical details.
         tree->header()->setStretchLastSection(false);
         tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
         tree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
@@ -531,7 +531,7 @@ struct ProblemsPanel::Impl
         ShowGroups();
     }
 
-    /// Full Control's tabs with their counts; the other modes list every
+    /// With technical details, tabs with their counts; otherwise every
     /// problem under one summary.
     void ShowGroups()
     {

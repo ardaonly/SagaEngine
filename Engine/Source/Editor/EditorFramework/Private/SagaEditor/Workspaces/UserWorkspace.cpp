@@ -4,7 +4,7 @@
 
 #include "SagaEditor/Workspaces/UserWorkspace.h"
 
-#include "SagaEditor/Authoring/AuthoringMode.h"
+#include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Settings/IEditorSettingsStore.h"
 
 #include <algorithm>
@@ -132,15 +132,11 @@ const std::vector<std::string>& ProductPanelIds()
 
 bool UserWorkspaceService::Init(IEditorSettingsStore& settings,
     std::filesystem::path configurationRoot,
-    const std::vector<EditorWorkMode>& modes)
+    const StudioLayout& layout)
 {
     settings_ = &settings;
-    modes_ = modes;
-    if (modes_.empty()) return false;
-    activeModeId_ = modes_.front().id;
-    const auto selectedMode = CanonicalEditorWorkModeId(
-        settings.GetString(EditorWorkModeService::SettingKey, {}));
-    if (FindMode(selectedMode)) activeModeId_ = selectedMode;
+    layout_ = layout;
+    if (layout_.id.empty()) return false;
     if (!configurationRoot.empty())
         storagePath_ = std::move(configurationRoot) / "workspaces-v1.json";
     appearance_.theme = CanonicalThemeName(
@@ -154,7 +150,9 @@ bool UserWorkspaceService::Init(IEditorSettingsStore& settings,
     state_.currentWorkspaceId = settings.GetString(SelectionSettingKey, {});
     if (!state_.currentWorkspaceId.empty() &&
         !FindWorkspace(state_.currentWorkspaceId))
-        (void)SelectModeDefault();
+        (void)SelectLayoutDefault();
+    if (state_.currentWorkspaceId.empty())
+        (void)SelectLayoutDefault();
     return true;
 }
 
@@ -162,12 +160,12 @@ bool UserWorkspaceService::MigrateLegacyWorkspaces()
 {
     migration_ = {};
     if (!settings_) return true;
-    struct LegacyLayout { const char* key; const char* mode; };
-    constexpr LegacyLayout layouts[] = {
-        {"Editor/Layout/v2/level1", "quick-production"},
-        {"Editor/Layout/v2/level2", "balanced"},
-        {"Editor/Layout/v2/level3", "full-control"},
-    };
+    // Layouts of editors older than Saga Studio. Only the middle one had the
+    // panels Saga Studio has, so it is the one carried over; the other two
+    // belonged to layouts that no longer exist.
+    constexpr const char* layouts[] = {"Editor/Layout/v2/level2"};
+    for (const char* gone : {"Editor/Layout/v2/level1", "Editor/Layout/v2/level3"})
+        settings_->Remove(gone);
     struct Imported { std::string key; std::string canonicalHex; };
     std::vector<Imported> imported;
     const bool marked = settings_->GetString(MigrationVersionKey, {}) == "1";
@@ -175,24 +173,24 @@ bool UserWorkspaceService::MigrateLegacyWorkspaces()
     bool pending = false;
     for (const auto& layout : layouts)
     {
-        const auto bytes = settings_->GetBytes(layout.key);
+        const auto bytes = settings_->GetBytes(layout);
         if (!bytes) continue;
         if (bytes->empty() || bytes->size() * 2 > MaximumFileBytes)
         {
             pending = true;
-            migration_.retainedLegacyKeys.emplace_back(layout.key);
+            migration_.retainedLegacyKeys.emplace_back(layout);
             state_.diagnostic = "Workspace.MigrationPending: invalid legacy layout retained: " +
-                std::string(layout.key);
+                std::string(layout);
             continue;
         }
-        const std::string id = "mode:" + std::string(layout.mode);
+        const std::string id = LayoutIdentity();
         if (!marked)
         {
             auto* overlay = FindOverlay(id);
             if (!overlay) { overlays_.push_back({id}); overlay = &overlays_.back(); }
             overlay->machinePlacementState = EncodeHex(*bytes);
         }
-        imported.push_back({layout.key, EncodeHex(*bytes)});
+        imported.push_back({layout, EncodeHex(*bytes)});
         changed = true;
     }
     if (const auto bytes = settings_->GetBytes("user.workspace.default"))
@@ -211,7 +209,7 @@ bool UserWorkspaceService::MigrateLegacyWorkspaces()
                 auto* existing = FindWorkspace("legacy-default");
                 if (!existing)
                 {
-                    auto definition = ModeDefault(*FindMode(activeModeId_));
+                    auto definition = LayoutDefault();
                     definition.id = "legacy-default";
                     definition.displayName = "Legacy Default";
                     definition.machinePlacementState = EncodeHex(*bytes);
@@ -248,9 +246,7 @@ bool UserWorkspaceService::MigrateLegacyWorkspaces()
             const auto* workspace = FindWorkspace("legacy-default");
             return workspace && workspace->machinePlacementState == value.canonicalHex;
         }
-        const std::string mode = value.key.ends_with("level1") ? "quick-production" :
-            (value.key.ends_with("level2") ? "balanced" : "full-control");
-        const auto* overlay = FindOverlay("mode:" + mode);
+        const auto* overlay = FindOverlay(LayoutIdentity());
         return overlay && overlay->machinePlacementState == value.canonicalHex;
     };
     if (marked)
@@ -325,19 +321,9 @@ bool UserWorkspaceService::MigrateLegacyWorkspaces()
     return true;
 }
 
-bool UserWorkspaceService::ActivateMode(const EditorWorkMode& mode)
-{
-    if (!FindMode(mode.id)) return false;
-    activeModeId_ = mode.id;
-    const auto* selected = FindWorkspace(state_.currentWorkspaceId);
-    if (!selected || selected->modeId != activeModeId_)
-        return SelectModeDefault();
-    return true;
-}
-
 bool UserWorkspaceService::CaptureUserOverlay(std::vector<std::uint8_t> state)
 {
-    if (activeModeId_.empty()) return false;
+    if (layout_.id.empty()) return false;
     const std::string identity = CurrentIdentity();
     auto* overlay = FindOverlay(identity);
     if (!overlay)
@@ -388,7 +374,7 @@ bool UserWorkspaceService::SaveAs(const std::string& displayName,
     if (!IsBoundedText(displayName)) return false;
     std::string id = WorkspaceId(displayName);
     if (id.empty() || FindWorkspace(id)) return false;
-    WorkspaceDefinition definition = ModeDefault(*FindMode(activeModeId_));
+    WorkspaceDefinition definition = LayoutDefault();
     definition.id = id;
     definition.displayName = displayName;
     definition.machinePlacementState = EncodeHex(state);
@@ -413,7 +399,7 @@ bool UserWorkspaceService::SaveAs(const std::string& displayName)
     if (!IsBoundedText(displayName)) return false;
     std::string id = WorkspaceId(displayName);
     if (id.empty() || FindWorkspace(id)) return false;
-    WorkspaceDefinition definition = ModeDefault(*FindMode(activeModeId_));
+    WorkspaceDefinition definition = LayoutDefault();
     definition.id = id;
     definition.displayName = displayName;
     definition.machinePlacementState = captured->machinePlacementState;
@@ -434,7 +420,7 @@ bool UserWorkspaceService::SaveAs(const std::string& displayName)
 bool UserWorkspaceService::Load(const std::string& id)
 {
     const auto* workspace = FindWorkspace(id);
-    if (!workspace || workspace->modeId != activeModeId_) return false;
+    if (!workspace || workspace->layoutId != layout_.id) return false;
     state_.currentWorkspaceId = id;
     state_.dirty = false;
     settings_->SetString(SelectionSettingKey, id);
@@ -498,11 +484,11 @@ bool UserWorkspaceService::ResetCurrentWorkspace()
     return true;
 }
 
-bool UserWorkspaceService::ResetModeDefaults()
+bool UserWorkspaceService::ResetLayoutDefaults()
 {
     const auto previousOverlays = overlays_;
     const std::string previousSelection = state_.currentWorkspaceId;
-    RemoveOverlay("mode:" + activeModeId_);
+    RemoveOverlay(LayoutIdentity());
     state_.currentWorkspaceId.clear();
     if (!Write())
     {
@@ -540,13 +526,12 @@ const WorkspaceMigrationResult& UserWorkspaceService::Migration() const noexcept
 
 EffectiveWorkspacePresentation UserWorkspaceService::Effective() const
 {
-    const EditorWorkMode* mode = FindMode(activeModeId_);
-    WorkspaceDefinition definition = ModeDefault(*mode);
+    WorkspaceDefinition definition = LayoutDefault();
     if (const auto* selected = FindWorkspace(state_.currentWorkspaceId))
         definition = *selected;
     EffectiveWorkspacePresentation result;
     result.identity = definition.id;
-    result.modeId = activeModeId_;
+    result.layoutId = layout_.id;
     result.docks = definition.docks;
     result.splitters = definition.splitters;
     result.activeAuthoringSurface = definition.activeAuthoringSurface;
@@ -592,7 +577,10 @@ bool UserWorkspaceService::Read()
             WorkspaceDefinition definition;
             definition.id = value.value("id", "");
             definition.displayName = value.value("displayName", "");
-            definition.modeId = CanonicalEditorWorkModeId(value.value("modeId", ""));
+            // Files written before Saga Studio name the work mode a layout
+            // belonged to; each of those layouts now opens in Saga Studio.
+            definition.layoutId = KnownLayoutId(value.contains("layout")
+                ? value.value("layout", "") : value.value("modeId", ""));
             definition.docks = DocksFromJson(value.value("docks", Json::array()));
             definition.splitters = value.value("splitters", std::vector<double>{});
             definition.activeAuthoringSurface =
@@ -601,7 +589,7 @@ bool UserWorkspaceService::Read()
                 value.value("machinePlacementState", "");
             if (!IsBoundedText(definition.id, 64) ||
                 !IsBoundedText(definition.displayName) ||
-                !FindMode(definition.modeId) || definition.splitters.size() > 32 ||
+                definition.layoutId != layout_.id || definition.splitters.size() > 32 ||
                 !IsHexState(definition.machinePlacementState) ||
                 !std::all_of(definition.splitters.begin(),
                     definition.splitters.end(), [](double value)
@@ -628,6 +616,10 @@ bool UserWorkspaceService::Read()
                 !IsHexState(overlay.machinePlacementState) ||
                 FindOverlay(overlay.workspaceId))
                 throw std::runtime_error("Workspace overlay is invalid.");
+            // Placements kept for the work modes of editors before Saga
+            // Studio; Saga Studio starts from its own defaults instead.
+            if (overlay.workspaceId.rfind("mode:", 0) == 0)
+                continue;
             overlays_.push_back(std::move(overlay));
         }
         return true;
@@ -648,7 +640,7 @@ bool UserWorkspaceService::Write()
     {
         root["workspaces"].push_back({
             {"id", definition.id}, {"displayName", definition.displayName},
-            {"modeId", definition.modeId}, {"docks", DocksToJson(definition.docks)},
+            {"layout", definition.layoutId}, {"docks", DocksToJson(definition.docks)},
             {"splitters", definition.splitters},
             {"activeAuthoringSurface", definition.activeAuthoringSurface},
             {"machinePlacementState", definition.machinePlacementState}});
@@ -697,7 +689,7 @@ bool UserWorkspaceService::Write()
     return true;
 }
 
-bool UserWorkspaceService::SelectModeDefault()
+bool UserWorkspaceService::SelectLayoutDefault()
 {
     state_.currentWorkspaceId.clear();
     state_.dirty = false;
@@ -709,26 +701,34 @@ bool UserWorkspaceService::SelectModeDefault()
     return true;
 }
 
-const EditorWorkMode* UserWorkspaceService::FindMode(const std::string& id) const
+std::string UserWorkspaceService::KnownLayoutId(const std::string& id) const
 {
-    const auto found = std::find_if(modes_.begin(), modes_.end(),
-        [&id](const EditorWorkMode& value) { return value.id == id; });
-    return found == modes_.end() ? nullptr : &*found;
+    if (id == layout_.id)
+        return id;
+    for (const char* earlier : {"quick-production", "balanced", "full-control",
+             "level1", "level2", "level3"})
+        if (id == earlier)
+            return layout_.id;
+    return {};
 }
 
-WorkspaceDefinition UserWorkspaceService::ModeDefault(
-    const EditorWorkMode& mode) const
+std::string UserWorkspaceService::LayoutIdentity() const
+{
+    return "layout:" + layout_.id;
+}
+
+WorkspaceDefinition UserWorkspaceService::LayoutDefault() const
 {
     WorkspaceDefinition result;
-    result.id = "mode:" + mode.id;
-    result.displayName = mode.displayName + " Defaults";
-    result.modeId = mode.id;
+    result.id = LayoutIdentity();
+    result.displayName = layout_.displayName + " Defaults";
+    result.layoutId = layout_.id;
     result.activeAuthoringSurface = "saga.panel.viewport";
     for (const auto& panel : ProductPanelIds())
         result.docks.push_back({panel, DefaultArea(panel),
-            std::find(mode.defaultVisiblePanels.begin(),
-                mode.defaultVisiblePanels.end(), panel) !=
-                mode.defaultVisiblePanels.end(), false});
+            std::find(layout_.defaultVisiblePanels.begin(),
+                layout_.defaultVisiblePanels.end(), panel) !=
+                layout_.defaultVisiblePanels.end(), false});
     return result;
 }
 
@@ -752,7 +752,7 @@ const WorkspaceDefinition* UserWorkspaceService::FindWorkspace(
 std::string UserWorkspaceService::CurrentIdentity() const
 {
     return state_.currentWorkspaceId.empty() ?
-        "mode:" + activeModeId_ : state_.currentWorkspaceId;
+        LayoutIdentity() : state_.currentWorkspaceId;
 }
 
 UserWorkspaceOverlay* UserWorkspaceService::FindOverlay(const std::string& id)

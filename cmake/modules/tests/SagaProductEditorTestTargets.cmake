@@ -31,12 +31,12 @@
         "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaLauncherControlledBlocksTests.cpp"
         "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaLauncherThreeWayParityTests.cpp"
         "${SAGA_ROOT}/Engine/Source/Programs/SagaLauncher/Tests/SagaGuardedApplicationTests.cpp")
-    set(SAGA_WORK_MODES_UI_TEST_SOURCE
-        "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaWorkModesUiTests.cpp")
+    set(SAGA_STUDIO_UI_TEST_SOURCE
+        "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaStudioUiTests.cpp")
     if(EXISTS "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaLauncherUiTests.cpp")
         add_executable(SagaLauncherUiTests
             ${SAGA_LAUNCHER_UI_TEST_SOURCES}
-            ${SAGA_WORK_MODES_UI_TEST_SOURCE})
+            ${SAGA_STUDIO_UI_TEST_SOURCE})
         saga_link_thirdparty(SagaLauncherUiTests)
         target_link_libraries(SagaLauncherUiTests PRIVATE
             SagaProductLib
