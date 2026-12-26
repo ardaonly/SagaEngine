@@ -776,7 +776,8 @@ internal static partial class ContentCompiler
                         }
                         break;
                     case "Tilemap" when sceneSchema >= 2:
-                        tileEntities.AddRange(CompileTilemap(component, entityId, artifacts, assetHashes, diagnostics));
+                        tileEntities.AddRange(CompileTilemap(component, entityId, sceneDimension == "2D", artifacts,
+                            assetHashes, diagnostics));
                         break;
                     case "PointLight" when sceneSchema >= 2:
                     case "SpotLight" when sceneSchema >= 2:
@@ -856,7 +857,8 @@ internal static partial class ContentCompiler
                 // A cell is a part that lives where its tilemap lives.
                 if (sceneSchema >= 3)
                 {
-                    tile["kind"] = "Part";
+                    // Merged tile collision is a plain group with a collider.
+                    tile["kind"] = tileId.Contains("/collision/", StringComparison.Ordinal) ? "Group" : "Part";
                     tile["place"] = places.GetValueOrDefault(tile["parentEntityId"]!.GetValue<string>(), "World");
                 }
                 entities.Add(tile);

@@ -104,6 +104,24 @@ TEST(TilemapTests, TheRulesNameWhatIsWrong)
         "Each cell needs whole numbers for x and y and the tile it holds.");
     EXPECT_FALSE(TilemapProblem(R"({"type":"Tilemap","cellSize":1,"tiles":[],"cells":[],"layer":1})").empty());
     EXPECT_FALSE(ReadTilemap("not json").has_value());
+
+    // Tiles drawn as sprites sit in a layer; a ledge is solid from above only.
+    const std::string ledge =
+        R"({"tileId":"ledge","name":"Ledge","meshAssetId":"m","materialAssetId":"t","solid":true,"oneWay":true})";
+    const auto layered = ReadTilemap(R"({"type":"Tilemap","cellSize":1,"layer":"Foreground","order":-2,"tiles":[)" +
+        ledge + R"(],"cells":[{"x":0,"y":0,"tileId":"ledge"}]})");
+    ASSERT_TRUE(layered.has_value());
+    EXPECT_EQ(layered->layer, 2);
+    EXPECT_EQ(layered->order, -2);
+    EXPECT_TRUE(layered->FindTile("ledge")->oneWay);
+    EXPECT_EQ(ReadTilemap(TilemapJson(*layered)), layered) << "the JSON keeps the layer, order and one-way tiles";
+    EXPECT_EQ(TilemapJson(DefaultTilemap()).find("layer"), std::string::npos) << "defaults are not written";
+    EXPECT_EQ(TilemapProblem(R"({"type":"Tilemap","cellSize":1,"layer":"Sky","tiles":[],"cells":[]})"),
+        "Tiles sit in the Background, Middle or Foreground layer.");
+    const std::string hole =
+        R"({"tileId":"hole","name":"Hole","meshAssetId":"m","materialAssetId":"t","solid":false,"oneWay":true})";
+    EXPECT_EQ(TilemapProblem(R"({"type":"Tilemap","cellSize":1,"tiles":[)" + hole + R"(],"cells":[]})"),
+        "Only a solid tile can be one-way.");
 }
 
 TEST(TilemapTests, ASceneOpensATilemapPaintsItAndDrawsEachCell)

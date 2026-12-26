@@ -1613,9 +1613,10 @@ def test_tilemap_cells_are_checked_as_the_editor_checks_them() -> None:
         wall = {"tileId": "wall", "name": "Wall", "meshAssetId": "saga.primitive.tile-wall.mesh",
                 "materialAssetId": "saga.primitive.tile-wall.material", "solid": True}
 
-        def scene_codes(tilemap: dict, schema: int = 2) -> list[str]:
+        def scene_codes(tilemap: dict, schema: int = 2, dimension: str = "3D") -> list[str]:
             scene = json.loads(json.dumps(original_scene))
             scene["schemaVersion"] = schema
+            scene["dimension"] = dimension
             # Kinds and places are schema 3; the older schemas know neither.
             for entity in scene["entities"]:
                 entity.pop("kind", None)
@@ -1640,7 +1641,18 @@ def test_tilemap_cells_are_checked_as_the_editor_checks_them() -> None:
         assert "Scene.Component.TilemapInvalid" in scene_codes(
             {"cells": [{"x": 1, "y": 1, "tileId": "wall"}, {"x": 1, "y": 1, "tileId": "wall"}]})
         assert "Scene.Asset.Unresolved" in scene_codes({"tiles": [{**wall, "meshAssetId": "saga.primitive.tile-lava.mesh"}]})
-        assert "Content.Schema.UnknownField" in scene_codes({"layer": 2})
+        assert "Scene.Component.TilemapInvalid" in scene_codes({"layer": 2})
+        assert "Scene.Component.TilemapInvalid" in scene_codes({"layer": "Sky"})
+        assert not rejected & set(scene_codes({"layer": "Foreground", "order": 3}))
+        # A ledge is a solid tile that holds from above, in a 2D scene only.
+        ledge = {**wall, "tileId": "ledge", "name": "Ledge", "oneWay": True}
+        ledges = {"tiles": [wall, ledge], "cells": [{"x": 0, "y": 0, "tileId": "ledge"},
+                                                    {"x": 1, "y": 0, "tileId": "ledge"},
+                                                    {"x": 0, "y": -1, "tileId": "wall"}]}
+        assert not rejected & set(scene_codes(ledges, dimension="2D"))
+        assert "Scene.Component.TilemapInvalid" in scene_codes(ledges)
+        assert "Scene.Component.TilemapInvalid" in scene_codes(
+            {"tiles": [wall, {**ledge, "solid": False}], "cells": []}, dimension="2D")
 
 
 def test_sprites_draw_a_picture_and_2d_colliders_take_points() -> None:

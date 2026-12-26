@@ -26,6 +26,14 @@ bool NonEmpty(const Json& value, const char* key)
     return value.contains(key) && value[key].is_string() && !value[key].get_ref<const std::string&>().empty();
 }
 
+/// 0, 1 or 2 for the Background, Middle or Foreground layer; -1 otherwise.
+int LayerIndex(const Json& value)
+{
+    if (!value.is_string()) return -1;
+    const auto& name = value.get_ref<const std::string&>();
+    return name == "Background" ? 0 : name == "Middle" ? 1 : name == "Foreground" ? 2 : -1;
+}
+
 /// A whole number within the cell limit.
 bool Coordinate(const Json& value, const char* key)
 {
@@ -64,9 +72,13 @@ const TilemapCell* Tilemap::CellAt(int x, int y) const noexcept
 std::string TilemapProblem(std::string_view componentJson)
 {
     const auto component = Json::parse(componentJson, nullptr, false);
-    if (!component.is_object() || !HasOnly(component, {"type", "cellSize", "tiles", "cells"}) ||
+    if (!component.is_object() || !HasOnly(component, {"type", "cellSize", "tiles", "cells", "layer", "order"}) ||
         component.value("type", std::string{}) != "Tilemap")
-        return "Tiles hold only a cell size, their tiles and their cells.";
+        return "Tiles hold only a cell size, a layer and order, their tiles and their cells.";
+    if (component.contains("layer") && LayerIndex(component["layer"]) < 0)
+        return "Tiles sit in the Background, Middle or Foreground layer.";
+    if (component.contains("order") && !Coordinate(component, "order"))
+        return "Tiles need a whole number for their order.";
     if (!component.contains("cellSize") || !component["cellSize"].is_number() ||
         !std::isfinite(component["cellSize"].get<double>()) || component["cellSize"].get<double>() <= 0)
         return "Tiles need a cell size above zero.";
@@ -75,10 +87,13 @@ std::string TilemapProblem(std::string_view componentJson)
     std::set<std::string> tileIds;
     for (const auto& tile : component["tiles"])
     {
-        if (!tile.is_object() || !HasOnly(tile, {"tileId", "name", "meshAssetId", "materialAssetId", "solid"}) ||
+        if (!tile.is_object() || !HasOnly(tile, {"tileId", "name", "meshAssetId", "materialAssetId", "solid", "oneWay"}) ||
             !NonEmpty(tile, "tileId") || !NonEmpty(tile, "name") || !NonEmpty(tile, "meshAssetId") ||
             !NonEmpty(tile, "materialAssetId") || !tile.contains("solid") || !tile["solid"].is_boolean())
             return "Each tile needs an id, a name, a mesh, a material and whether it is solid.";
+        if (tile.contains("oneWay") && (!tile["oneWay"].is_boolean() ||
+                                        (tile["oneWay"].get<bool>() && !tile["solid"].get<bool>())))
+            return "Only a solid tile can be one-way.";
         if (!tileIds.insert(tile["tileId"].get<std::string>()).second)
             return "Two tiles have the same id.";
     }
@@ -104,10 +119,12 @@ std::optional<Tilemap> ReadTilemap(std::string_view componentJson)
     const auto component = Json::parse(componentJson);
     Tilemap tilemap;
     tilemap.cellSize = component["cellSize"].get<double>();
+    if (component.contains("layer")) tilemap.layer = LayerIndex(component["layer"]);
+    if (component.contains("order")) tilemap.order = component["order"].get<int>();
     for (const auto& tile : component["tiles"])
         tilemap.tiles.push_back({tile["tileId"].get<std::string>(), tile["name"].get<std::string>(),
                                  tile["meshAssetId"].get<std::string>(), tile["materialAssetId"].get<std::string>(),
-                                 tile["solid"].get<bool>()});
+                                 tile["solid"].get<bool>(), tile.value("oneWay", false)});
     for (const auto& cell : component["cells"])
         tilemap.cells.push_back({cell["x"].get<int>(), cell["y"].get<int>(), cell["tileId"].get<std::string>()});
     std::sort(tilemap.cells.begin(), tilemap.cells.end(), InOrder);
@@ -118,10 +135,18 @@ std::string TilemapJson(const Tilemap& tilemap)
 {
     auto tiles = Json::array();
     for (const auto& tile : tilemap.tiles)
+    {
         tiles.push_back({{"materialAssetId", tile.materialAssetId}, {"meshAssetId", tile.meshAssetId},
                          {"name", tile.name}, {"solid", tile.solid}, {"tileId", tile.tileId}});
-    return Json{{"cellSize", tilemap.cellSize}, {"cells", CellsOf(tilemap)}, {"tiles", std::move(tiles)},
-                {"type", "Tilemap"}}.dump();
+        // Written only when set, so older tilemaps keep their text.
+        if (tile.oneWay) tiles.back()["oneWay"] = true;
+    }
+    Json component{{"cellSize", tilemap.cellSize}, {"cells", CellsOf(tilemap)}, {"tiles", std::move(tiles)},
+                   {"type", "Tilemap"}};
+    static constexpr const char* kLayers[] = {"Background", "Middle", "Foreground"};
+    if (tilemap.layer != 0 && tilemap.layer >= 0 && tilemap.layer <= 2) component["layer"] = kLayers[tilemap.layer];
+    if (tilemap.order != 0) component["order"] = tilemap.order;
+    return component.dump();
 }
 
 std::string TilemapCellsJson(const Tilemap& tilemap) { return CellsOf(tilemap).dump(); }

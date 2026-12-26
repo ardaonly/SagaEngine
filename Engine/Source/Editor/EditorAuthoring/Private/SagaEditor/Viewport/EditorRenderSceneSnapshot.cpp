@@ -305,6 +305,9 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
                     renderEntity.worldTransform = worldTransform.CombineWith(affine);
                     renderEntity.meshArtifactId = tile->meshAssetId;
                     renderEntity.materialArtifactId = tile->materialAssetId;
+                    // Tiles drawn as sprites keep the tilemap's place among them.
+                    renderEntity.sortLayer = tilemap->layer;
+                    renderEntity.sortOrder = tilemap->order;
                     result.snapshot.entities.push_back(std::move(renderEntity));
                 }
             }

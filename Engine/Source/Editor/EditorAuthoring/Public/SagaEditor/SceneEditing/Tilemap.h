@@ -21,10 +21,14 @@ namespace SagaEditor
 ///
 /// The cell (x, y) is centered at (x * cellSize, y * cellSize, 0) in the
 /// object's own space and is cellSize wide on every axis. Each tile names
-/// the mesh and material it is drawn with; a solid tile also blocks bodies.
-/// One tile fills a cell. The packager turns every cell into an object of
-/// its own under the tilemap's object, so the runtime plays it with the
-/// meshes and colliders it already has.
+/// the mesh and material it is drawn with; a sprite's picture draws it as a
+/// sprite, in the tilemap's "layer" ("Background", the default, "Middle" or
+/// "Foreground") and "order" (0 by default). A solid tile also blocks
+/// bodies, and a solid tile with "oneWay" true holds bodies from above only,
+/// in a 2D scene. One tile fills a cell. The packager turns every cell into
+/// an object of its own under the tilemap's object, and the solid cells into
+/// as few boxes as the grid allows, so the runtime plays it with the meshes
+/// and colliders it already has.
 struct TilemapTile
 {
     std::string tileId;          ///< "wall", unique in the tilemap.
@@ -32,6 +36,7 @@ struct TilemapTile
     std::string meshAssetId;
     std::string materialAssetId;
     bool solid = false;          ///< Blocks bodies, as a wall does.
+    bool oneWay = false;         ///< Solid from above only, as a ledge is (2D).
 
     bool operator==(const TilemapTile&) const = default;
 };
@@ -48,6 +53,10 @@ struct TilemapCell
 struct Tilemap
 {
     double cellSize = 1.0;
+    /// Where tiles drawn as sprites sit among the sprites: 0 Background,
+    /// 1 Middle, 2 Foreground, and their order inside that layer.
+    int layer = 0;
+    int order = 0;
     std::vector<TilemapTile> tiles;
     /// In y, then x order, one per cell.
     std::vector<TilemapCell> cells;
