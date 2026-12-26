@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -13,6 +15,9 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QSpinBox>
+
+#include <algorithm>
+#include <cmath>
 
 namespace
 {
@@ -63,6 +68,25 @@ protected:
     {
         Mouse(v,QEvent::MouseButtonPress,at);
         Mouse(v,QEvent::MouseButtonRelease,at);
+    }
+
+    void Orbit(QWidget& view, double dx, double dy)
+    {
+        const QPointF start(85,110);
+        const QPointF end = start+QPointF(dx,dy);
+        Mouse(view,QEvent::MouseButtonPress,start,Qt::RightButton);
+        Mouse(view,QEvent::MouseMove,end,Qt::RightButton);
+        Mouse(view,QEvent::MouseButtonRelease,end,Qt::RightButton);
+    }
+
+    auto FrontView(QWidget& dialog, QWidget& view, double top = 1.0)
+    {
+        QApplication::processEvents();
+        Orbit(view,0.61/0.009,-0.46/0.009);
+        Button(dialog,"FaceFrame")->click();
+        const auto center = QPointF(view.width()*0.5,view.height()*0.5);
+        const double scale = std::min(view.width(),view.height())*0.215*3.55/(top+1);
+        return [=](double x,double y) { return center + QPointF(x,(top-1)*0.5-y)*scale; };
     }
 
     QJsonObject Model() const { return QJsonDocument::fromJson(QByteArray::fromStdString(saved)).object(); }
@@ -169,6 +193,140 @@ TEST_F(FaceModelTest, OrbitDoesNotEditAndAnInvalidSolidIsNeverOverwritten)
     EXPECT_FALSE(Button(unsafe,"DrawingSave")->isEnabled());
     Button(unsafe,"DrawingSave")->click();
     EXPECT_TRUE(saved.empty());
+}
+
+TEST_F(FaceModelTest, ARecessIsOneUndoStepWithAnEditableFloorAndFourWalls)
+{
+    DrawingDialog dialog(nullptr,"shell",{},false,save);
+    ASSERT_TRUE(Open(dialog));
+    Button(dialog,"FacePanel")->click();
+    dialog.findChild<QDoubleSpinBox*>("FaceDistance")->setValue(0.4);
+    dialog.findChild<QSpinBox*>("FacePercent")->setValue(60);
+    Button(dialog,"FaceApply")->click();
+    ASSERT_TRUE(Button(dialog,"DrawingUndo")->isEnabled());
+    Button(dialog,"DrawingUndo")->click();
+    EXPECT_FALSE(Button(dialog,"DrawingUndo")->isEnabled());
+    Button(dialog,"DrawingRedo")->click();
+    Button(dialog,"DrawingSave")->click();
+    const auto vertices = Geometry()["vertices"].toArray();
+    const auto faces = Geometry()["faces"].toArray();
+    ASSERT_EQ(vertices.size(),16);
+    ASSERT_EQ(faces.size(),14);
+    EXPECT_EQ(faces[4].toArray(),(QJsonArray{12,13,14,15}));
+    EXPECT_EQ(faces[10].toArray(),(QJsonArray{8,9,13,12}));
+    EXPECT_NEAR(vertices[8].toArray()[0].toDouble(),-0.6,1.e-5);
+    EXPECT_NEAR(vertices[8].toArray()[1].toDouble(),1.0,1.e-5);
+    EXPECT_NEAR(vertices[12].toArray()[1].toDouble(),0.6,1.e-5);
+    DrawingDialog reopened(nullptr,"shell",saved,false,save);
+    ASSERT_TRUE(Open(reopened,false));
+    Button(reopened,"FacePanel")->click();
+    reopened.findChild<QComboBox*>("FacePanelDirection")->setCurrentIndex(1);
+    reopened.findChild<QDoubleSpinBox*>("FaceDistance")->setValue(0.25);
+    Button(reopened,"FaceApply")->click();
+    Button(reopened,"DrawingSave")->click();
+    auto nested = Geometry()["vertices"].toArray();
+    ASSERT_EQ(nested.size(),24);
+    EXPECT_NEAR(nested[20].toArray()[1].toDouble(),0.85,1.e-5);
+}
+
+TEST_F(FaceModelTest, DraggingBackwardsPositionsARaisedPanelAndEscapeCancelsTheWholeDrag)
+{
+    DrawingDialog dialog(nullptr,"key",{},false,save);
+    auto* v = Open(dialog);
+    ASSERT_NE(v,nullptr);
+    Button(dialog,"FacePanel")->click();
+    dialog.findChild<QComboBox*>("FacePanelDirection")->setCurrentIndex(1);
+    dialog.findChild<QDoubleSpinBox*>("FaceDistance")->setValue(0.25);
+    const auto at = FrontView(dialog,*v);
+    Mouse(*v,QEvent::MouseButtonPress,at(0.2,0.3));
+    Mouse(*v,QEvent::MouseMove,at(-0.8,-0.5));
+    EXPECT_FALSE(Button(dialog,"DrawingSave")->isEnabled());
+    dialog.reject();
+    EXPECT_TRUE(dialog.isVisible());
+    EXPECT_FALSE(Button(dialog,"DrawingUndo")->isEnabled());
+    Mouse(*v,QEvent::MouseButtonPress,at(0.2,0.3));
+    Mouse(*v,QEvent::MouseMove,at(-0.2,0.1));
+    Mouse(*v,QEvent::MouseButtonRelease,at(-0.8,-0.5));
+    Button(dialog,"DrawingSave")->click();
+    const auto vertices = Geometry()["vertices"].toArray();
+    ASSERT_EQ(vertices.size(),16);
+    EXPECT_NEAR(vertices[8].toArray()[0].toDouble(),-0.8,1.e-5);
+    EXPECT_NEAR(vertices[8].toArray()[1].toDouble(),-0.5,1.e-5);
+    EXPECT_NEAR(vertices[10].toArray()[0].toDouble(),0.2,1.e-5);
+    EXPECT_NEAR(vertices[10].toArray()[1].toDouble(),0.3,1.e-5);
+    EXPECT_NEAR(vertices[12].toArray()[2].toDouble(),1.25,1.e-5);
+}
+
+TEST_F(FaceModelTest, AnUnsnappedPanelFollowsTheSlopeAndWidthOfATaperedFace)
+{
+    DrawingDialog dialog(nullptr,"slope",{},false,save);
+    auto* v = Open(dialog);
+    ASSERT_NE(v,nullptr);
+    Button(dialog,"FaceTaper")->click();
+    dialog.findChild<QDoubleSpinBox*>("FaceDistance")->setValue(1);
+    dialog.findChild<QSpinBox*>("FacePercent")->setValue(50);
+    Button(dialog,"FaceApply")->click();
+    Button(dialog,"FacePanel")->click();
+    dialog.findChild<QCheckBox*>("FaceSnap")->setChecked(false);
+    dialog.findChild<QDoubleSpinBox*>("FaceDistance")->setValue(0.1);
+    const auto at = FrontView(dialog,*v,2);
+    // At y=1.2 the front spans [-0.9,0.9]. At y=1.8 it spans [-0.6,0.6].
+    Mouse(*v,QEvent::MouseButtonPress,at(-0.48,1.2));
+    Mouse(*v,QEvent::MouseMove,at(0.25,1.8));
+    Mouse(*v,QEvent::MouseButtonRelease,at(0.25,1.8));
+    Button(dialog,"DrawingSave")->click();
+    const auto points = Geometry()["vertices"].toArray();
+    ASSERT_EQ(points.size(),20);
+    EXPECT_NEAR(points[12].toArray()[0].toDouble(),-0.48,1.e-5);
+    EXPECT_NEAR(points[13].toArray()[0].toDouble(),0.375,1.e-5);
+    EXPECT_NEAR(points[14].toArray()[0].toDouble(),0.25,1.e-5);
+    EXPECT_NEAR(points[15].toArray()[0].toDouble(),-0.32,1.e-5);
+    EXPECT_NEAR(points[16].toArray()[1].toDouble(),1.2-0.1/std::sqrt(5.0),1.e-5);
+    EXPECT_NEAR(points[16].toArray()[2].toDouble(),0.9-0.2/std::sqrt(5.0),1.e-5);
+}
+
+TEST_F(FaceModelTest, TouchingOrCrossingTheBackWallDoesNotChangeTheMeshOrHistory)
+{
+    DrawingDialog dialog(nullptr,"shell",{},false,save);
+    ASSERT_TRUE(Open(dialog));
+    Button(dialog,"FacePanel")->click();
+    auto* distance = dialog.findChild<QDoubleSpinBox*>("FaceDistance");
+    for (double amount : {2.0,2.1,100.0})
+    {
+        distance->setValue(amount);
+        Button(dialog,"FaceApply")->click();
+        EXPECT_FALSE(Button(dialog,"DrawingUndo")->isEnabled());
+    }
+    distance->setValue(1.9);
+    Button(dialog,"FaceApply")->click();
+    ASSERT_TRUE(Button(dialog,"DrawingUndo")->isEnabled());
+    Button(dialog,"DrawingSave")->click();
+    const auto vertices = Geometry()["vertices"].toArray();
+    ASSERT_EQ(vertices.size(),16);
+    EXPECT_NEAR(vertices[12].toArray()[1].toDouble(),-0.9,1.e-5);
+}
+
+TEST_F(FaceModelTest, ANarrowOpposingPocketBlocksTheInteriorEvenWhenAllCornersAreClear)
+{
+    DrawingDialog dialog(nullptr,"shell",{},false,save);
+    auto* v = Open(dialog);
+    ASSERT_NE(v,nullptr);
+    Button(dialog,"FacePanel")->click();
+    auto* distance = dialog.findChild<QDoubleSpinBox*>("FaceDistance");
+    auto* size = dialog.findChild<QSpinBox*>("FacePercent");
+    size->setValue(20);
+    distance->setValue(0.9);
+    Button(dialog,"FaceApply")->click();
+    Orbit(*v,0,-210);
+    Click(*v,{v->width()*0.5,v->height()*0.5});
+    size->setValue(80);
+    distance->setValue(1.2);
+    Button(dialog,"FaceApply")->click();
+    Button(dialog,"DrawingUndo")->click();
+    EXPECT_FALSE(Button(dialog,"DrawingUndo")->isEnabled());
+    Button(dialog,"DrawingRedo")->click();
+    Button(dialog,"DrawingSave")->click();
+    ASSERT_EQ(Geometry()["faces"].toArray().size(),14);
 }
 
 TEST_F(FaceModelTest, AnExistingDrawingCannotBeReplacedBySwitchingTools)

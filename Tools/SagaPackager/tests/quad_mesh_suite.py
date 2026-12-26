@@ -79,3 +79,23 @@ def check_quad_mesh(run_cli, load, write_json, repo_root):
             diagnostics = load(output / "compile-result.json")["diagnostics"]
             assert "Asset.Source.QuadMeshInvalid" in [d["code"] for d in diagnostics]
             assert current.read_bytes() == stable
+
+        # Move the same cap below the rim. The bottom faces out while the
+        # four side normals now face into the recess, including off-center cuts.
+        pocket = copy.deepcopy(mesh)
+        for i in range(8, 16):
+            x, _, z = vertices[i]
+            pocket["vertices"][i] = [math.copysign(0.5, x) - 0.25,
+                                     1.0 if i < 12 else 0.25, math.copysign(0.25, z)]
+        result = compile_mesh(pocket)
+        assert result.returncode == 0, result.stdout + result.stderr
+        entry = next(e for e in load(current)["artifacts"] if e["artifactId"] == "drawing.tower.mesh")
+        payload = load(output / entry["path"])["payload"]
+        points = list(struct.iter_unpack("<8f", base64.b64decode(payload["verticesF32"])))
+        assert len(points) == 56
+        assert all(p[1] == 0.25 and p[3:6] == (0, 1, 0) for p in points[16:20])
+        for i in range(10, 14):
+            p = points[4*i]
+            toward_center = (-0.25 - p[0], 0, -p[2])
+            assert sum(a*b for a, b in zip(p[3:6], toward_center)) > 0
+        assert load(project / file)["geometry"]["quadMesh"] == pocket

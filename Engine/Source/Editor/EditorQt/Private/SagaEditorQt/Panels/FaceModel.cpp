@@ -4,8 +4,10 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -14,6 +16,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPolygonF>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QToolButton>
@@ -35,7 +38,8 @@ namespace
 {
 using Vec = QVector3D;
 using Face = std::array<int, 4>;
-enum class Tool { Pull, Inset, Taper };
+enum class Tool { Pull, Inset, Taper, Panel };
+using Corners = std::array<Vec, 4>;
 
 struct Solid
 {
@@ -149,15 +153,14 @@ std::optional<Solid> Read(const QJsonObject& model)
 }
 
 // Keep the selected face's index. Its four new neighbours can each be pulled in turn.
-QString Extend(Solid& mesh, int selected, float distance, float ratio)
+QString ConnectCap(Solid& mesh, int selected, const Corners& corners)
 {
     if (mesh.faces.size() + 4 > 512) return "This model has reached its face limit.";
     const Face base = mesh.faces[selected];
-    const auto normal = mesh.Normal(base), center = mesh.Center(base);
     Face cap{};
     for (int i = 0; i < 4; ++i)
     {
-        const auto v = center + (mesh.vertices[base[i]] - center) * ratio + normal * distance;
+        const auto v = corners[i];
         if (std::max({std::abs(v.x()), std::abs(v.y()), std::abs(v.z())}) > 16384)
             return "This edit exceeds the model bounds.";
         if (std::find(mesh.vertices.begin(), mesh.vertices.end(), v) != mesh.vertices.end())
@@ -175,6 +178,83 @@ QString Extend(Solid& mesh, int selected, float distance, float ratio)
         mesh.faces.push_back(side);
     }
     return {};
+}
+
+QString Extend(Solid& mesh, int selected, float distance, float ratio)
+{
+    const auto& f = mesh.faces[selected];
+    const auto normal = mesh.Normal(f), center = mesh.Center(f);
+    Corners cap;
+    for (int i = 0; i < 4; ++i)
+        cap[i] = center + (mesh.vertices[f[i]] - center) * ratio + normal * distance;
+    return ConnectCap(mesh, selected, cap);
+}
+
+// Clip each other face against the swept prism, including its boundary.
+// Checking only the panel corners would miss a narrow wall through the middle.
+bool HitsSurface(const Solid& mesh, int selected, const Corners& rim, Vec travel)
+{
+    const auto normal = mesh.Normal(mesh.faces[selected]);
+    const auto axis = travel.normalized();
+    struct Plane { Vec at, inward; };
+    std::array<Plane, 6> planes;
+    planes[0] = {rim[0], axis};
+    planes[1] = {rim[0] + travel, -axis};
+    for (int i = 0; i < 4; ++i)
+        planes[i+2] = {rim[i], Vec::crossProduct(normal, rim[(i+1)%4]-rim[i]).normalized()};
+
+    std::vector<Vec> polygon, clipped;
+    for (int k = 0; k < int(mesh.faces.size()); ++k)
+    {
+        if (k == selected) continue;
+        polygon.clear();
+        for (int index : mesh.faces[k]) polygon.push_back(mesh.vertices[index]);
+        for (const auto& plane : planes)
+        {
+            const auto distance = [&](Vec p) { return Vec::dotProduct(p-plane.at, plane.inward) + 1.e-5f; };
+            clipped.clear();
+            auto a = polygon.back();
+            float da = distance(a);
+            for (auto b : polygon)
+            {
+                const float db = distance(b);
+                if ((da < 0) != (db < 0))
+                    clipped.push_back(a + (b-a)*(da/(da-db)));
+                if (db >= 0) clipped.push_back(b);
+                a = b;
+                da = db;
+            }
+            polygon.swap(clipped);
+            if (polygon.empty()) break;
+        }
+        if (!polygon.empty()) return true;
+    }
+    return false;
+}
+
+// The rim and the walls are one edit. The final cap remains the selected face.
+QString MakePanel(Solid& mesh, int selected, QRectF area, float depth)
+{
+    if (mesh.faces.size()+8 > 512) return "This panel needs eight more faces.";
+    if (area.width() < 0.0099 || area.height() < 0.0099) return "Drag across the face to set both dimensions.";
+    const auto& f = mesh.faces[selected];
+    const auto& v = mesh.vertices;
+    const auto position = [&](QPointF uv)
+    {
+        const float s = float(uv.x()), t = float(uv.y());
+        const auto bottom = v[f[0]] + (v[f[1]]-v[f[0]])*s;
+        const auto top = v[f[3]] + (v[f[2]]-v[f[3]])*s;
+        return bottom + (top-bottom)*t;
+    };
+    const Corners rim{position(area.topLeft()), position(area.topRight()),
+                      position(area.bottomRight()), position(area.bottomLeft())};
+    const Vec travel = mesh.Normal(f)*depth;
+    if (HitsSurface(mesh, selected, rim, travel))
+        return "Panel touches another face. Reduce its depth or size.";
+    if (const auto issue = ConnectCap(mesh, selected, rim); !issue.isEmpty()) return issue;
+    Corners cap = rim;
+    for (auto& vtx : cap) vtx += travel;
+    return ConnectCap(mesh, selected, cap);
 }
 
 QPushButton* Button(QWidget* parent, const char* text, const char* name)
@@ -237,10 +317,13 @@ public:
     Tool tool = Tool::Pull;
     double distance = 0.6;
     int percent = 65;
+    bool raised = false;
+    bool panelSnap = true;
     bool snap = true, edges = true;
     enum class Gesture { None, Orbit, Pan, Edit };
     Gesture gesture = Gesture::None;
     QPointF start, last, axis;
+    QPolygonF panelOutline;
     std::optional<State> before;
     QString message;
     int hover = -1;
@@ -302,8 +385,15 @@ public:
     {
         if (gesture != Gesture::None) return;
         auto next = state;
-        message = Extend(next.mesh, state.face, tool == Tool::Inset ? 0.f : float(amount),
-                         tool == Tool::Pull ? 1.f : float(size)*0.01f);
+        if (tool == Tool::Panel)
+        {
+            const double scale = size/100.0, border = (1-scale)/2;
+            message = MakePanel(next.mesh, state.face, QRectF(border,border,scale,scale),
+                                float(raised ? amount : -amount));
+        }
+        else
+            message = Extend(next.mesh, state.face, tool == Tool::Inset ? 0.f : float(amount),
+                             tool == Tool::Pull ? 1.f : float(size)*0.01f);
         if (message.isEmpty())
         {
             Record(std::move(state));
@@ -322,6 +412,7 @@ public:
             before.reset();
         }
         changed = false;
+        panelOutline.clear();
         gesture = Gesture::None;
         setCursor(Qt::CrossCursor);
         if (cancel) message.clear();
@@ -355,6 +446,73 @@ private:
             if (inside) { result = k; best = z; }
         }
         return result;
+    }
+
+    // Invert the projected bilinear patch, including trapezoidal side faces.
+    // Keep the original hit face for the whole drag, even outside its outline.
+    QPointF PanelPoint(const QPolygonF& quad, QPointF pos) const
+    {
+        if (!quad.containsPoint(pos, Qt::OddEvenFill))
+        {
+            double best = std::numeric_limits<double>::infinity();
+            auto closest = pos;
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto edge = quad[(i+1)%4] - quad[i];
+                const auto length2 = QPointF::dotProduct(edge,edge);
+                if (length2 == 0) continue;
+                const auto t = std::clamp(QPointF::dotProduct(pos-quad[i],edge)/length2,0.0,1.0);
+                const auto candidate = quad[i] + edge*t;
+                const auto d = QLineF(pos,candidate).length();
+                if (d < best) { best = d; closest = candidate; }
+            }
+            pos = closest;
+        }
+        const auto low = QLineF(quad[0],quad[1]), high = QLineF(quad[3],quad[2]);
+        const auto cross = [](QPointF a, QPointF b) { return a.x()*b.y() - a.y()*b.x(); };
+        const bool positive = cross(quad[3]-quad[0],quad[1]-quad[0]) > 0;
+        double a = 0, b = 1;
+        for (int i = 0; i < 24; ++i)
+        {
+            const double mid = (a+b)/2;
+            const auto p = low.pointAt(mid);
+            if ((cross(high.pointAt(mid)-p,pos-p) > 0) == positive) a = mid;
+            else b = mid;
+        }
+        const double u = (a+b)/2;
+        const auto across = high.pointAt(u)-low.pointAt(u);
+        const double v = QPointF::dotProduct(pos-low.pointAt(u),across) /
+                         std::max(1.e-14,QPointF::dotProduct(across,across));
+        const auto limit = [this](double x)
+        {
+            return panelSnap ? std::clamp(std::round(x*20)/20,0.05,0.95) : std::clamp(x,0.01,0.99);
+        };
+        return {limit(u),limit(v)};
+    }
+
+    void DragPanel(QPointF pos)
+    {
+        panelOutline.clear();
+        if (QLineF(start,pos).length() < 4) return;
+        const auto& originalMesh = before->mesh;
+        QPolygonF quad;
+        for (int i : originalMesh.faces[before->face]) quad << camera.Project(originalMesh.vertices[i]);
+        const auto area = QRectF(PanelPoint(quad,start), PanelPoint(quad,pos)).normalized();
+        for (const QPointF uv : {area.topLeft(), area.topRight(), area.bottomRight(), area.bottomLeft()})
+        {
+            const auto p = QLineF(quad[0],quad[1]).pointAt(uv.x());
+            const auto q = QLineF(quad[3],quad[2]).pointAt(uv.x());
+            panelOutline << QLineF(p,q).pointAt(uv.y());
+        }
+        auto next = *before;
+        message = MakePanel(next.mesh, next.face, area, float(raised ? distance : -distance));
+        if (message.isEmpty())
+        {
+            state = std::move(next);
+            changed = true;
+            message = QString("%1% × %2%    %3 %4").arg(qRound(area.width()*100)).arg(qRound(area.height()*100))
+                .arg(raised ? "Height" : "Depth").arg(distance,0,'f',3);
+        }
     }
 
     void mousePressEvent(QMouseEvent* e) override
@@ -406,7 +564,8 @@ private:
             changed = false;
             state = *before;
             message.clear();
-            if (pixels >= 4)
+            if (tool == Tool::Panel) DragPanel(pos);
+            else if (pixels >= 4)
             {
                 auto next = *before;
                 const double raw = pixels / camera.scale;
@@ -440,6 +599,13 @@ private:
             (e->button() == Qt::RightButton && gesture == Gesture::Orbit) ||
             (e->button() == Qt::MiddleButton && gesture == Gesture::Pan))
         {
+            if (before && tool == Tool::Panel && last != e->position())
+            {
+                changed = false;
+                state = *before;
+                message.clear();
+                DragPanel(e->position());
+            }
             if (changed) message.clear();
             Finish(false);
         }
@@ -565,6 +731,12 @@ private:
         }
         p.setRenderHint(QPainter::SmoothPixmapTransform);
         p.drawImage(rect(), Raster());
+        if (!panelOutline.isEmpty())
+        {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(changed ? QColor(226,241,255) : QColor(255,128,106), 2, Qt::DashLine));
+            p.drawPolygon(panelOutline);
+        }
         p.setPen(QColor(218,228,246));
         p.drawText(rect().adjusted(17,14,-17,-14), Qt::AlignTop|Qt::AlignLeft,
                    QString("3D    /    %1 faces").arg(state.mesh.faces.size()));
@@ -623,20 +795,23 @@ FaceModel::FaceModel(QWidget* parent, const std::string& source) : QWidget(paren
         tools->addWidget(label);
     };
     heading("Shape a face");
-    auto* options = new QHBoxLayout;
+    auto* options = new QGridLayout;
     options->setSpacing(4);
     tools->addLayout(options);
     auto* group = new QButtonGroup(this);
     auto* pull = Button(rail,"Pull","FacePull");
     auto* inset = Button(rail,"Inset","FaceInset");
     auto* taper = Button(rail,"Taper","FaceTaper");
-    for (auto* b : {pull,inset,taper})
+    auto* panel = Button(rail,"Panel","FacePanel");
+    int option = 0;
+    for (auto* b : {pull,inset,taper,panel})
     {
         b->setCheckable(true);
         b->setMinimumWidth(0);
         b->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
         group->addButton(b);
-        options->addWidget(b,1);
+        options->addWidget(b,option/2,option%2);
+        ++option;
     }
     pull->setChecked(true);
     auto* hint = new QLabel(rail);
@@ -644,24 +819,33 @@ FaceModel::FaceModel(QWidget* parent, const std::string& source) : QWidget(paren
     hint->setMinimumHeight(50);
     tools->addWidget(hint);
     auto* form = new QFormLayout;
+    auto* direction = new QComboBox(rail);
+    direction->setObjectName("FacePanelDirection");
+    direction->addItems({"Recessed", "Raised"});
+    form->addRow("Panel",direction);
     auto* distance = new QDoubleSpinBox(rail);
     distance->setObjectName("FaceDistance");
     distance->setDecimals(3);
     distance->setRange(0.001,100.0);
     distance->setSingleStep(0.1);
     distance->setValue(v->distance);
-    form->addRow("Distance",distance);
+    auto* distanceLabel = new QLabel("Distance",rail);
+    distanceLabel->setBuddy(distance);
+    form->addRow(distanceLabel,distance);
     auto* ratio = new QSpinBox(rail);
     ratio->setObjectName("FacePercent");
     ratio->setRange(10,95);
     ratio->setSuffix("%");
     ratio->setValue(v->percent);
-    form->addRow("End size",ratio);
+    auto* sizeLabel = new QLabel("End size",rail);
+    sizeLabel->setBuddy(ratio);
+    form->addRow(sizeLabel,ratio);
     tools->addLayout(form);
     auto* apply = Button(rail,"Pull face","FaceApply");
     apply->setProperty("kind","primary");
     tools->addWidget(apply);
     auto* snap = new QCheckBox("Snap drags to 0.1 units",rail);
+    snap->setObjectName("FaceSnap");
     snap->setChecked(true);
     tools->addWidget(snap);
     tools->addSpacing(6);
@@ -696,7 +880,18 @@ FaceModel::FaceModel(QWidget* parent, const std::string& source) : QWidget(paren
     tools->addWidget(help);
     connect(fit,&QPushButton::clicked,this,[v] { v->Frame(); v->setFocus(); });
     connect(wire,&QCheckBox::toggled,this,[v](bool on) { v->edges=on; v->update(); });
-    connect(snap,&QCheckBox::toggled,this,[v](bool on) { v->snap=on; });
+    connect(snap,&QCheckBox::toggled,this,[v](bool on)
+    {
+        if (v->tool == Tool::Panel) v->panelSnap = on;
+        else v->snap = on;
+    });
+    connect(direction,&QComboBox::currentIndexChanged,this,[v,distanceLabel](int index)
+    {
+        v->raised = index == 1;
+        distanceLabel->setText(v->raised ? "Height" : "Depth");
+        v->message.clear();
+        v->update();
+    });
     connect(distance,&QDoubleSpinBox::valueChanged,this,[v](double n){ v->distance=n; });
     connect(ratio,&QSpinBox::valueChanged,this,[v](int n){ v->percent=n; });
     connect(color,&QPushButton::clicked,this,[this,v]
@@ -715,18 +910,27 @@ FaceModel::FaceModel(QWidget* parent, const std::string& source) : QWidget(paren
         v->tool = tool;
         v->message.clear();
         v->update();
+        const bool isPanel = tool == Tool::Panel;
+        form->setRowVisible(direction,isPanel);
+        distanceLabel->setText(isPanel ? (v->raised ? "Height" : "Depth") : "Distance");
+        sizeLabel->setText(isPanel ? "Center size" : "End size");
+        snap->setText(isPanel ? "Snap to 5% of face" : "Snap drags to 0.1 units");
+        snap->setChecked(isPanel ? v->panelSnap : v->snap);
         distance->setEnabled(tool != Tool::Inset);
         ratio->setEnabled(tool != Tool::Pull);
         snap->setEnabled(tool != Tool::Inset);
-        hint->setText(tool == Tool::Pull ? "Drag a face outward or select it and set a distance."
+        hint->setText(isPanel ? "Drag a rectangle on a face, or select a face and add a centered panel."
+                     : tool == Tool::Pull ? "Drag a face outward or select it and set a distance."
                      : tool == Tool::Inset ? "Drag toward the face center to make a smaller face inside it."
                      : "Pull a face outward while narrowing its end. Set the end size below.");
-        apply->setText(tool == Tool::Pull ? "Pull face" : tool == Tool::Inset ? "Inset face" : "Taper face");
+        apply->setText(isPanel ? "Add centered panel" : tool == Tool::Pull ? "Pull face"
+                        : tool == Tool::Inset ? "Inset face" : "Taper face");
         v->setFocus();
     };
     connect(pull,&QPushButton::clicked,this,[choose] { choose(Tool::Pull); });
     connect(inset,&QPushButton::clicked,this,[choose] { choose(Tool::Inset); });
     connect(taper,&QPushButton::clicked,this,[choose] { choose(Tool::Taper); });
+    connect(panel,&QPushButton::clicked,this,[choose] { choose(Tool::Panel); });
     v->refresh = [this,v,color,rail]
     {
         color->setText(v->state.mesh.color.name().toUpper() + "   Edit...");
