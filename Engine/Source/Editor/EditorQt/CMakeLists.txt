@@ -35,6 +35,8 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/ModelArchive.h
         Private/SagaEditorQt/Panels/ModelArchive.cpp
         Private/SagaEditorQt/Panels/ModelPicker.h
+        Private/SagaEditorQt/Panels/AssemblyDialog.cpp
+        Private/SagaEditorQt/Panels/AssemblyDialog.h
         Private/SagaEditorQt/Panels/DrawingDialog.cpp
         Private/SagaEditorQt/Panels/DrawingDialog.h
         Private/SagaEditorQt/Panels/FaceModel.cpp

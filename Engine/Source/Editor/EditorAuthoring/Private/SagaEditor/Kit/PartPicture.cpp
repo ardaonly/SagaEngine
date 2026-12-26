@@ -5,6 +5,7 @@
 #include "SagaEditor/Kit/PartPicture.h"
 
 #include "SagaEditor/Documents/Document.h"
+#include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEngine/Resources/Formats/StaticModel.h"
 
 #include <nlohmann/json.hpp>
@@ -268,8 +269,44 @@ struct Projected
 };
 } // namespace
 
+PictureObject TransformedPicture(const PictureMesh& mesh, const SceneTransformReadModel& transform)
+{
+    const auto& p = transform.position;
+    const auto& q = transform.rotation;
+    const auto& s = transform.scale;
+    return {&mesh, Compose({float(p[0]), float(p[1]), float(p[2])},
+                           {float(q[0]), float(q[1]), float(q[2]), float(q[3])},
+                           {float(s[0]), float(s[1]), float(s[2])})};
+}
+
+std::optional<PictureBounds> MeasurePicture(const PictureObject& object)
+{
+    if (!object.mesh || object.mesh->indices.empty() || object.mesh->vertices.empty()) return {};
+    PictureBounds bounds;
+    bounds.low.fill(std::numeric_limits<double>::max());
+    bounds.high.fill(std::numeric_limits<double>::lowest());
+    for (const auto& vertex : object.mesh->vertices)
+    {
+        const auto p = TransformPoint(object.world, {vertex[0], vertex[1], vertex[2]});
+        const std::array<double, 3> point{p.x, p.y, p.z};
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            bounds.low[axis] = std::min(bounds.low[axis], point[axis]);
+            bounds.high[axis] = std::max(bounds.high[axis], point[axis]);
+        }
+    }
+    return bounds;
+}
+
 SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const PictureView& view)
 {
+    return RenderPicture(objects, view, nullptr);
+}
+
+SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const PictureView& view,
+                             PicturePicking* picking)
+{
+    if (picking) picking->hits.clear();
     SagaModelImage picture;
     if (view.size <= 0 || view.size > 1024) return picture;
 
@@ -298,7 +335,8 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
     const Vec3 back = Normalize({std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)});
     const float fov = kFieldOfViewDegrees * std::numbers::pi_v<float> / 180.0f;
     const float distance = radius / std::sin(fov / 2) * 1.1f;
-    const Vec3 eye = centre + back * distance;
+    const bool held = picking && picking->holdFrame && picking->scale > 0;
+    const Vec3 eye = held ? Vec3{picking->eye[0], picking->eye[1], picking->eye[2]} : centre + back * distance;
     const Vec3 forward = back * -1.0f;
     const Vec3 right = Normalize(Cross(forward, {0, 1, 0}));
     const Vec3 up = Cross(right, forward);
@@ -326,9 +364,20 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
     }
     const int size = view.size * kSupersample;
     const float extent = std::max({maxX - minX, maxY - minY, 1e-5f});
-    const float scale = float(size) * kFill / extent;
-    const float offsetX = float(size) / 2 - (minX + maxX) / 2 * scale;
-    const float offsetY = float(size) / 2 + (minY + maxY) / 2 * scale;
+    const float scale = held ? size * picking->scale : float(size) * kFill / extent;
+    const float offsetX = held ? size * picking->offsetX : float(size) / 2 - (minX + maxX) / 2 * scale;
+    const float offsetY = held ? size * picking->offsetY : float(size) / 2 + (minY + maxY) / 2 * scale;
+    if (picking)
+    {
+        picking->hits.resize(std::size_t(view.size) * view.size);
+        if (!held)
+        {
+            picking->eye = {eye.x, eye.y, eye.z};
+            picking->scale = scale / size;
+            picking->offsetX = offsetX / size;
+            picking->offsetY = offsetY / size;
+        }
+    }
     const auto project = [&](Vec3 v) { return std::pair{v.x / v.z * scale + offsetX, -v.y / v.z * scale + offsetY}; };
 
     std::vector<float> depth(std::size_t(size) * size, 0.0f); // 1/z, larger is nearer
@@ -361,8 +410,9 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
 
     const Vec3 key = Normalize({-0.45f, 0.75f, -0.5f});  // view space: from the upper left, toward the viewer
     const Vec3 fill = Normalize({0.7f, 0.1f, -0.6f});
-    for (const auto& object : objects)
+    for (std::size_t index = 0; index < objects.size(); ++index)
     {
+        const auto& object = objects[index];
         if (!object.mesh) continue;
         const auto& mesh = *object.mesh;
         const auto normals = NormalMatrix(object.world);
@@ -403,6 +453,13 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
                     const std::size_t at = std::size_t(y) * size + x;
                     if (invZ <= depth[at]) continue;
                     depth[at] = invZ;
+                    // Only the centre subsample writes a hit. Other samples
+                    // smooth the contour without needing a second depth pass.
+                    if (picking && x % kSupersample == kSupersample / 2 && y % kSupersample == kSupersample / 2)
+                    {
+                        auto& hit = picking->hits[std::size_t(y / kSupersample) * view.size + x / kSupersample];
+                        hit = {int(index), size / (scale * invZ)};
+                    }
                     // Perspective-correct texture place.
                     const float u = (w0 * a.u * a.invZ + w1 * b.u * b.invZ + w2 * c.u * c.invZ) / invZ;
                     const float v = (w0 * a.v * a.invZ + w1 * b.v * b.invZ + w2 * c.v * c.invZ) / invZ;

@@ -2,12 +2,25 @@
 #pragma once
 
 #include <QWidget>
+#include <atomic>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 
 namespace SagaEditor
 {
+struct PictureMesh;
+struct DrawingMeshes
+{
+    std::map<std::string, std::shared_ptr<PictureMesh>> meshes;
+    QString error;
+};
+
+/// Compile a snapshot in isolation. No workspace or widget crosses the thread boundary.
+[[nodiscard]] DrawingMeshes CompileDrawingMeshes(const std::map<std::string, std::string>& sources,
+                                                 const std::shared_ptr<std::atomic_bool>& cancel);
+
 /// The Kit camera, pointed at an unsaved draft. No scene or project files are read or written.
 class DrawingPreview final : public QWidget
 {

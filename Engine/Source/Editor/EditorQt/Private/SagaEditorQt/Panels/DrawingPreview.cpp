@@ -3,9 +3,13 @@
 
 #include "SagaEditor/Kit/PartPicture.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
+#include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFutureWatcher>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QTemporaryDir>
@@ -19,30 +23,18 @@
 
 namespace SagaEditor
 {
-namespace
-{
-using Cancel = std::shared_ptr<std::atomic_bool>;
-
-struct Result
-{
-    std::shared_ptr<PictureMesh> mesh;
-    QString error;
-};
-
 // Use the same asset compiler, manifest and mesh reader as the viewport and Kit.
-// The temporary project contains just this draft, never the user's other assets.
-Result Compile(const std::string& source, const Cancel& cancel)
+DrawingMeshes CompileDrawingMeshes(const std::map<std::string, std::string>& sources,
+                                   const std::shared_ptr<std::atomic_bool>& cancel)
 {
-    const Result unavailable{nullptr, "Preview unavailable. Check SagaPackager."};
+    const DrawingMeshes unavailable{{}, "Preview unavailable. Check SagaPackager."};
     try
     {
         if (cancel->load()) return {};
         QTemporaryDir temp;
         if (!temp.isValid()) return unavailable;
         const std::filesystem::path root(temp.path().toStdU16String());
-        const auto file = root / "Content/Models/drawing.preview/model.asset.json";
         const auto manifest = root / "Preview.sagaproj";
-        std::filesystem::create_directories(file.parent_path());
         const auto write = [](const std::filesystem::path& path, const std::string& text)
         {
             std::ofstream stream(path, std::ios::binary);
@@ -50,12 +42,25 @@ Result Compile(const std::string& source, const Cancel& cancel)
             stream.close();
             return stream.good();
         };
-        if (!write(file, source) || !write(manifest, R"({
+        QJsonArray assets;
+        for (const auto& [id, source] : sources)
+        {
+            if (cancel->load()) return {};
+            if (!EditorDocumentWorkspace::IsStaticModelId(id)) return unavailable;
+            const auto relative = "Content/Models/" + id + "/model.asset.json";
+            const auto file = root / relative;
+            std::filesystem::create_directories(file.parent_path());
+            if (!write(file, source)) return unavailable;
+            assets.append(QJsonObject{{"id", QString::fromStdString(id)}, {"kind", "static-model"},
+                                      {"path", QString::fromStdString(relative)}});
+        }
+        auto project = QJsonDocument::fromJson(R"({
             "schemaVersion":0,"projectId":"2e959ce9-12d8-487b-904a-600b8cfe63ab","displayName":"Drawing preview",
             "engineCompatibility":{"channel":"stable","minimumVersion":"0.0.11","targetVersion":"0.0.11"},
-            "paths":{"diagnostics":"Build/Diagnostics","generatedReports":"Build/Reports"},
-            "assets":[{"id":"drawing.preview","kind":"static-model","path":"Content/Models/drawing.preview/model.asset.json"}]
-        })")) return unavailable;
+            "paths":{"diagnostics":"Build/Diagnostics","generatedReports":"Build/Reports"}
+        })").object();
+        project["assets"] = assets;
+        if (!write(manifest, QJsonDocument(project).toJson().toStdString())) return unavailable;
         ToolProcessRequest request;
         request.timeout = std::chrono::seconds(15);
         request.cancellationRequested = [cancel] { return cancel->load(); };
@@ -67,22 +72,27 @@ Result Compile(const std::string& source, const Cancel& cancel)
         if (!run.Succeeded())
         {
             if (run.process.standardError.empty()) return unavailable;
-            return {nullptr, QString::fromStdString(run.process.standardError).section('\n', 0, 0).left(140)};
+            return {{}, QString::fromStdString(run.process.standardError).section('\n', 0, 0).left(140)};
         }
         PictureMeshes pictures(nullptr, root, {}, out);
-        if (const auto* mesh = pictures.Find("drawing.preview.mesh"))
-            return {std::make_shared<PictureMesh>(*mesh), {}};
+        DrawingMeshes result;
+        for (const auto& entry : sources)
+        {
+            const auto* mesh = pictures.Find(entry.first + ".mesh");
+            if (!mesh || mesh->vertices.empty() || mesh->indices.empty()) return unavailable;
+            result.meshes.emplace(entry.first, std::make_shared<PictureMesh>(*mesh));
+        }
+        return result;
     }
     catch (const std::exception&) {}
     return unavailable;
 }
-} // namespace
 
 struct DrawingPreview::State
 {
     QTimer timer;
-    QFutureWatcher<Result> work;
-    Cancel pending;
+    QFutureWatcher<DrawingMeshes> work;
+    std::shared_ptr<std::atomic_bool> pending;
     std::string source;
     std::shared_ptr<PictureMesh> mesh;
     QString message = "Close the outline to preview it.";
@@ -108,7 +118,7 @@ DrawingPreview::DrawingPreview(QWidget* parent) : QWidget(parent), state_(std::m
     s.timer.setSingleShot(true);
     s.timer.setInterval(140);
     connect(&s.timer, &QTimer::timeout, this, &DrawingPreview::Build);
-    connect(&s.work, &QFutureWatcher<Result>::finished, this, [this]
+    connect(&s.work, &QFutureWatcher<DrawingMeshes>::finished, this, [this]
     {
         auto& state = *state_;
         const auto cancelled = state.pending->load();
@@ -119,7 +129,7 @@ DrawingPreview::DrawingPreview(QWidget* parent) : QWidget(parent), state_(std::m
             return;
         }
         auto result = state.work.result();
-        state.mesh = std::move(result.mesh);
+        state.mesh = std::move(result.meshes["drawing.preview"]);
         state.message = result.error;
         state.dirty = true;
         setCursor(state.mesh ? Qt::OpenHandCursor : Qt::ArrowCursor);
@@ -140,7 +150,8 @@ void DrawingPreview::Build()
     auto& s = *state_;
     if (s.pending || s.source.empty()) return;
     s.pending = std::make_shared<std::atomic_bool>(false);
-    s.work.setFuture(QtConcurrent::run(Compile, s.source, s.pending));
+    std::map<std::string, std::string> sources{{"drawing.preview", s.source}};
+    s.work.setFuture(QtConcurrent::run(CompileDrawingMeshes, std::move(sources), s.pending));
 }
 
 void DrawingPreview::SetOutline(std::string unitSource)

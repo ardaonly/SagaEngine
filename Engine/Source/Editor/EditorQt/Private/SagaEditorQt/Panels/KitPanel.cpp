@@ -8,6 +8,7 @@
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Kit/DrawingAppearance.h"
+#include "SagaEditor/Kit/DrawingAssembly.h"
 #include "SagaEditor/Kit/PartPicture.h"
 #include "SagaEditor/Kit/SagaAssets.h"
 #include "ModelPng.h"
@@ -22,6 +23,7 @@
 #include "SagaEditorQt/EditorStyle.h"
 #include "KitCardDelegate.h"
 #include "DrawingDialog.h"
+#include "AssemblyDialog.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -580,7 +582,7 @@ struct KitPanel::Impl
         newModel = new QToolButton(widget);
         newModel->setObjectName("SagaKitNewModel");
         newModel->setText("New model");
-        newModel->setToolTip("Start with an editable box or cylinder");
+        newModel->setToolTip("Start with a box, a cylinder or a group of Canvas parts");
         newModel->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         newModel->setPopupMode(QToolButton::InstantPopup);
         BindThemedIcon(newModel, [this](const QIcon& icon) { newModel->setIcon(icon); }, EditorIcon::Part,
@@ -590,6 +592,18 @@ struct KitPanel::Impl
             ->setObjectName("SagaKitNewBox");
         solids->addAction("Cylinder", [this] { EditDrawing({}, DrawingDialog::Start::Cylinder); })
             ->setObjectName("SagaKitNewCylinder");
+        solids->addSeparator();
+        auto* assemble = solids->addAction("Assemble parts...", [this]
+        {
+            if (!workspace || !journal) return;
+            if (auto draft = OpenDrawingAssembly(*workspace)) EditAssembly(std::move(*draft));
+            else ShowNotice("Open a 3D scene to assemble parts.");
+        });
+        assemble->setObjectName("SagaKitAssemble");
+        QObject::connect(solids, &QMenu::aboutToShow, widget, [this, assemble]
+        {
+            assemble->setEnabled(journal && !SceneIsTwoDimensional().value_or(true));
+        });
         newModel->setMenu(solids);
         top->addWidget(newModel);
         save = new QToolButton(widget);
@@ -1698,6 +1712,50 @@ struct KitPanel::Impl
         };
     }
 
+    void EditAssembly(DrawingAssembly draft)
+    {
+        StopPointing();
+        std::vector<std::string> models;
+        if (draft.rootId.empty())
+        {
+            for (const auto& entry : workspace->SourceListing())
+                if (entry.kind == "static-model" &&
+                    (entry.id.starts_with("drawing.") || workspace->OpenDrawing(entry.id)))
+                    models.push_back(entry.id);
+            if (models.empty())
+            {
+                ShowNotice("Create a Canvas drawing, box or cylinder in Kit first. You can use it more than once.");
+                return;
+            }
+        }
+        const auto original = workspace;
+        const auto generation = draft.generation;
+        const auto unchanged = [&] { return workspace == original && workspace->Generation() == generation; };
+        KitPlacement placed;
+        AssemblyDialog dialog(widget, std::move(draft), models,
+            [&](const std::string& id) -> std::string
+            {
+                if (unchanged())
+                    if (auto source = workspace->OpenDrawing(id)) return std::move(source->source);
+                return {};
+            },
+            [&](const DrawingAssembly& result) -> std::string
+            {
+                if (!unchanged() || !journal) return "The project changed. Reopen the assembly.";
+                if (!result.rootId.empty() && (!selection || selection->Count() != 1 ||
+                    SelectedEntity() != result.rootId)) return "The selection changed. Reopen the assembly.";
+                std::optional<KitPlacementAt> at;
+                if (result.rootId.empty() && viewCentre)
+                    if (const auto centre = viewCentre()) at = KitPlacementAt{*centre, 0.f, false};
+                placed = ApplyDrawingAssembly(*workspace, *journal, result, at);
+                return placed.failure;
+            });
+        if (dialog.exec() != QDialog::Accepted || !placed.entityId) return;
+        if (selection && workspace == original && workspace->ActiveScene())
+            selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
+        ShowNotice(placed.note);
+    }
+
     void EditAppearance(const std::string& selected)
     {
         if (!workspace || !journal || !selection || selection->Count() != 1 || SelectedEntity() != selected)
@@ -1712,13 +1770,18 @@ struct KitPanel::Impl
         const auto* target = &targets.front();
         if (targets.size() > 1)
         {
+            auto assembly = OpenDrawingAssembly(*workspace, selected);
             QStringList choices;
+            if (assembly) choices << "Arrange all parts...";
             for (const auto& item : targets)
                 choices << Q(item.name) + "  (" + Q(item.entityId) + ")";
             const auto choice = QInputDialog::getItem(widget, "Edit appearance", "Which part?",
                                                        choices, 0, false);
-            const auto index = choices.indexOf(choice);
-            if (index < 0) return;
+            auto index = choices.indexOf(choice);
+            if (index < 0 || !workspace || !journal || !selection || selection->Count() != 1 ||
+                SelectedEntity() != selected || workspace->Generation() != target->generation) return;
+            if (assembly && index == 0) { EditAssembly(std::move(*assembly)); return; }
+            if (assembly) --index;
             target = &targets[std::size_t(index)];
         }
         if (!workspace || !selection || selection->Count() != 1 || SelectedEntity() != selected ||

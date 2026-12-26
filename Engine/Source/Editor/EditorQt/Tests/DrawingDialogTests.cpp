@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditorQt/Panels/DrawingDialog.h"
+#include "SagaEditorQt/Panels/AssemblyDialog.h"
+#include "SagaEditor/Kit/PartPicture.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include <gtest/gtest.h>
 
@@ -13,6 +15,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMouseEvent>
 #include <QPixmap>
 #include <QPushButton>
@@ -305,6 +308,100 @@ TEST_F(DrawingTest, ThicknessDragIsOneEditAndFlatRestoresTheOriginalProfile)
     edit.findChild<QPushButton*>("DrawingSave")->click();
     EXPECT_FALSE(Model()["geometry"].toObject()["profile"].toObject().contains("thickness"));
     EXPECT_EQ(Points(), before);
+}
+
+TEST_F(DrawingTest, AssemblyPicksTheFrontObjectAndKeepsTheCameraFixedDuringDrag)
+{
+    using namespace SagaEditor;
+    PictureMesh mesh;
+    mesh.vertices = {{{-1, -1, 0, 0, 0, 1}}, {{1, -1, 0, 0, 0, 1}}, {{0, 1, 0, 0, 0, 1}}};
+    mesh.indices = {0, 1, 2};
+    SceneTransformReadModel transform;
+    transform.position[2] = 1;
+    auto front = TransformedPicture(mesh, transform);
+    PictureObject rear{&mesh};
+    const PictureView view{100, 0, 0, false};
+    PicturePicking map;
+    const auto first = RenderPicture({front, rear}, view, &map);
+    EXPECT_EQ(first.rgba8, RenderPicture({front, rear}, view).rgba8);
+    ASSERT_EQ(map.hits.size(), 10000u);
+    EXPECT_EQ(map.hits[0].object, -1);
+    EXPECT_EQ(map.hits[5050].object, 0);
+    EXPECT_GT(map.hits[5050].unitsPerFrame, 0);
+    map.holdFrame = true;
+    front.world[12] += 0.4f * map.hits[5050].unitsPerFrame;
+    (void)RenderPicture({front, rear}, view, &map);
+    EXPECT_EQ(map.hits[5050].object, 1);
+    EXPECT_EQ(map.hits[5090].object, 0);
+    (void)RenderPicture({}, view, &map);
+    EXPECT_TRUE(map.hits.empty());
+}
+
+TEST_F(DrawingTest, AssemblyAlignsTransformedBoundsAndGroupsAFrontDragIntoOneEdit)
+{
+    using namespace SagaEditor;
+    const ManagedToolRuntime tools(ResolveEditorToolchain().managedRuntime);
+    if (!tools.Inspect(ManagedToolId::Packager).diagnostics.empty())
+        GTEST_SKIP() << "SagaPackager is not staged for this editor build.";
+    DrawingDialog box(nullptr, "box", {}, false, save, DrawingDialog::Start::Box);
+    box.show();
+    box.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_FALSE(saved.empty());
+    DrawingAssembly result;
+    DrawingAssembly draft;
+    draft.name = "Tower";
+    int reads = 0;
+    AssemblyDialog dialog(nullptr, draft, {id}, [&](const std::string&) { ++reads; return saved; },
+        [&](const DrawingAssembly& group) { result = group; return std::string{}; });
+    dialog.show();
+    const auto button = [&](const QString& key) { return dialog.findChild<QPushButton*>("Assembly" + key); };
+    const auto input = [&](const QString& key) { return dialog.findChild<QDoubleSpinBox*>("Assembly" + key); };
+    auto* list = dialog.findChild<QListWidget*>("AssemblyParts");
+    auto* preview = dialog.findChild<QWidget*>("AssemblyPreview");
+    ASSERT_TRUE(list && preview && button("Add"));
+    button("Add")->click();
+    QElapsedTimer timer;
+    timer.start();
+    while (!button("Add")->isEnabled() && timer.elapsed() < 16000)
+    {
+        QApplication::processEvents();
+        QThread::msleep(3);
+    }
+    ASSERT_EQ(list->count(), 1) << dialog.findChild<QLabel*>("AssemblyStatus")->text().toStdString();
+    EXPECT_FALSE(button("Save")->isEnabled());
+    button("Duplicate")->click();
+    ASSERT_EQ(list->count(), 2);
+    EXPECT_EQ(reads, 1);
+    // The face editor starts with a two-unit cube. Its scaled Y axis
+    // becomes the width after a quarter turn.
+    input("ScaleY")->setValue(0.5);
+    input("RotationZ")->setValue(90);
+    button("AlignRight")->click();
+    const auto x = input("PositionX")->value();
+    EXPECT_NEAR(x, 1.5, 0.002);
+    button("Remove")->click();
+    EXPECT_FALSE(button("Save")->isEnabled());
+    button("Undo")->click();
+    ASSERT_EQ(list->count(), 2);
+    button("Front")->click();
+    QApplication::processEvents();
+    (void)preview->grab();
+    // The left part is wider. Pick it by its visible pixels, not the list.
+    Mouse(preview, QEvent::MouseButtonPress, -0.65, 0);
+    Mouse(preview, QEvent::MouseMove, -0.45, 0);
+    Mouse(preview, QEvent::MouseMove, -0.25, 0);
+    Mouse(preview, QEvent::MouseButtonRelease, -0.25, 0);
+    ASSERT_EQ(list->currentRow(), 0);
+    const auto moved = input("PositionX")->value();
+    EXPECT_GT(moved, 0.1);
+    button("Undo")->click();
+    EXPECT_NEAR(input("PositionX")->value(), 0, 0.001);
+    button("Redo")->click();
+    EXPECT_EQ(input("PositionX")->value(), moved);
+    button("Save")->click();
+    ASSERT_EQ(result.parts.size(), 2u);
+    EXPECT_EQ(result.sources.at(id), saved);
+    EXPECT_NEAR(result.parts[1].transform.position[0], x, 0.001);
 }
 
 TEST_F(DrawingTest, CompiledPreviewTracksDepthWithoutRecompilingAndDropsInvalidOutlines)

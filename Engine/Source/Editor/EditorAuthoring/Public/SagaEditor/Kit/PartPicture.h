@@ -40,6 +40,15 @@ struct PictureObject
     std::array<float, 16> world{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 };
 
+struct SceneTransformReadModel;
+[[nodiscard]] PictureObject TransformedPicture(const PictureMesh& mesh, const SceneTransformReadModel& transform);
+
+struct PictureBounds
+{
+    std::array<double, 3> low, high;
+};
+[[nodiscard]] std::optional<PictureBounds> MeasurePicture(const PictureObject& object);
+
 struct PictureView
 {
     int size = 128;           ///< Width and height in pixels.
@@ -54,6 +63,19 @@ struct PictureView
 /// RGBA8 rows from the top; transparent where nothing is drawn. Empty
 /// when there is nothing to draw.
 [[nodiscard]] SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const PictureView& view);
+/// Selection at the centre of each pixel. During a front-view drag keep
+/// the same camera so moving a part doesn't make the rest of the group move.
+struct PicturePicking
+{
+    struct Hit { int object = -1; float unitsPerFrame = 0; };
+    std::vector<Hit> hits;
+    bool holdFrame = false;
+    std::array<float, 3> eye{};
+    float scale = 0, offsetX = 0, offsetY = 0;
+};
+
+[[nodiscard]] SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const PictureView& view,
+                                          PicturePicking* picking);
 
 /// Finds the meshes a part uses: Saga's own shapes, Saga Assets models and
 /// the models a project keeps (Content/Models/<id>/model.asset.json).

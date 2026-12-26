@@ -4,6 +4,7 @@
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Kit/DrawingAppearance.h"
+#include "SagaEditor/Kit/DrawingAssembly.h"
 #include "SagaEditor/Kit/SagaAssets.h"
 
 #include <gtest/gtest.h>
@@ -385,6 +386,89 @@ TEST_F(ProjectDrawingTest, ExternalProfileBecomesAnEditableLocalCopyAndKeepsAttr
     EXPECT_NE(saved->source.find("Project author"), std::string::npos);
     EXPECT_TRUE(workspace.SaveDrawing("drawing.my-arrow", saved->source, saved->source + "\n").empty());
     EXPECT_EQ(Read(root / "Content/Models/arrow.solid/model.asset.json"), original);
+}
+
+TEST_F(ProjectDrawingTest, AssemblyIsOneGroupAndKeepsItsSourcesAndIdentitiesAcrossUndoAndReopen)
+{
+    using namespace SagaEditor;
+    UndoRedoStack journal;
+    auto draft = OpenDrawingAssembly(workspace);
+    ASSERT_TRUE(draft);
+    draft->name = "Sign";
+    draft->sources[id] = source;
+    draft->parts = {{"Body", id, {}, {}}, {"Cap", id, {}, {}}};
+    draft->parts[1].transform.position = {0, 3, 0};
+    const auto before = workspace.ActiveScene()->Entities().size();
+    const auto placed = ApplyDrawingAssembly(workspace, journal, *draft, KitPlacementAt{{7, 1, 2}});
+    ASSERT_TRUE(placed.entityId) << placed.failure;
+    const auto& group = *placed.entityId;
+    const auto* scene = workspace.ActiveScene();
+    ASSERT_EQ(scene->Entities().size(), before + 3);
+    ASSERT_TRUE(scene->FindEntity(group)->transform);
+    EXPECT_EQ(scene->FindEntity(group)->transform->position[0], 7);
+    const auto original = OpenDrawingAssembly(workspace, group);
+    ASSERT_TRUE(original);
+    ASSERT_EQ(original->parts.size(), 2u);
+    EXPECT_EQ(original->sources.size(), 1u);
+    EXPECT_EQ(original->parts[1].transform.position[1], 3);
+    EXPECT_TRUE(workspace.OpenDrawing(id)->copyOnly);
+    journal.Undo();
+    EXPECT_EQ(scene->Entities().size(), before);
+    EXPECT_FALSE(journal.CanUndo());
+    journal.Redo();
+    auto edit = OpenDrawingAssembly(workspace, group);
+    ASSERT_TRUE(edit);
+    const auto& body = edit->parts[0].entityId;
+    const auto& cap = edit->parts[1].entityId;
+    EXPECT_EQ(body, original->parts[0].entityId);
+    edit->parts[0].transform.scale[1] = 2;
+    edit->parts[1].transform.position[1] = 6;
+    ASSERT_EQ(ApplyDrawingAssembly(workspace, journal, *edit).entityId, group);
+    EXPECT_EQ(scene->FindEntity(body)->transform->scale[1], 2);
+    EXPECT_EQ(scene->FindEntity(cap)->transform->position[1], 6);
+    journal.Undo();
+    EXPECT_EQ(scene->FindEntity(body)->transform->scale[1], 1);
+    EXPECT_EQ(scene->FindEntity(cap)->transform->position[1], 3);
+    journal.Redo();
+    ASSERT_TRUE(workspace.SaveAll());
+    EditorDocumentWorkspace reopened(client);
+    ASSERT_TRUE(reopened.OpenProject(root));
+    auto loaded = OpenDrawingAssembly(reopened, group);
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ(loaded->parts[0].entityId, body);
+    EXPECT_EQ(loaded->parts[1].entityId, cap);
+    EXPECT_EQ(loaded->parts[1].transform.position[1], 6);
+    EXPECT_EQ(loaded->parts[0].transform.scale[1], 2);
+    EXPECT_EQ(Read(file), source);
+}
+
+TEST_F(ProjectDrawingTest, AssemblyRejectsChangedFilesStaleDraftsAndHiddenDescendants)
+{
+    using namespace SagaEditor;
+    UndoRedoStack journal;
+    auto draft = OpenDrawingAssembly(workspace);
+    ASSERT_TRUE(draft);
+    draft->sources[id] = source;
+    draft->parts = {{"First", id, {}, {}}};
+    EXPECT_FALSE(ApplyDrawingAssembly(workspace, journal, *draft).entityId);
+    draft->parts.push_back({"Second", id, {}, {}});
+    Write(file, source + "\n");
+    EXPECT_FALSE(ApplyDrawingAssembly(workspace, journal, *draft).entityId);
+    EXPECT_FALSE(journal.CanUndo());
+    Write(file, source);
+    const auto placed = ApplyDrawingAssembly(workspace, journal, *draft);
+    ASSERT_TRUE(placed.entityId) << placed.failure;
+    EXPECT_FALSE(ApplyDrawingAssembly(workspace, journal, *draft).entityId);
+    auto scene = workspace.ActiveScene();
+    auto edit = OpenDrawingAssembly(workspace, *placed.entityId);
+    ASSERT_TRUE(edit);
+    edit->parts[1].entityId = edit->parts[0].entityId;
+    EXPECT_FALSE(ApplyDrawingAssembly(workspace, journal, *edit).entityId);
+    ASSERT_TRUE(scene->CreateEntity("Hidden", edit->parts[0].entityId, "[]"));
+    EXPECT_FALSE(OpenDrawingAssembly(workspace, *placed.entityId));
+    ASSERT_TRUE(scene->SetDimension(SceneDimension::TwoD));
+    EXPECT_FALSE(OpenDrawingAssembly(workspace));
+    EXPECT_FALSE(OpenDrawingAssembly(workspace, *placed.entityId));
 }
 
 TEST_F(ProjectDrawingTest, PlacementIsOneUndoStepAndUsedSourceRequiresACopy)
