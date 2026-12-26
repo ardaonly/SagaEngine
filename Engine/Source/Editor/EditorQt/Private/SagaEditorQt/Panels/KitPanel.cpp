@@ -29,6 +29,10 @@
 #include <QBuffer>
 #include <QByteArray>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFormLayout>
 #include <QImage>
 #include <QPainter>
 #include <QImageReader>
@@ -378,6 +382,12 @@ struct KitPanel::Impl
     KitCardDelegate* cardDelegate = nullptr;
     QLabel* notice = nullptr;
     QToolButton* save = nullptr;
+    QToolButton* importPart = nullptr;
+    QToolButton* undoDelete = nullptr;
+    std::filesystem::path deleted; ///< The part last deleted, in My Kit's bin.
+    std::function<std::optional<KitPartDetails>(const std::string&, const KitPartDetails&,
+                                                const std::vector<std::string>&)> askDetails;
+    std::function<std::filesystem::path(bool, const std::string&)> askFile;
     // The asset preview: what a model is, and what choosing it does.
     QFrame* preview = nullptr;
     QLabel* previewPicture = nullptr;
@@ -550,6 +560,14 @@ struct KitPanel::Impl
         BindThemedIcon(save, [this](const QIcon& icon) { save->setIcon(icon); }, EditorIcon::Save,
                        EditorIconSurface::Theme, EditorIconColor::Mono);
         top->addWidget(save);
+        importPart = new QToolButton(widget);
+        importPart->setObjectName("SagaKitImport");
+        importPart->setText("Import");
+        importPart->setToolTip("Add a part someone shared as a .sagapart file to My Kit");
+        importPart->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        BindThemedIcon(importPart, [this](const QIcon& icon) { importPart->setIcon(icon); }, EditorIcon::Import,
+                       EditorIconSurface::Theme, EditorIconColor::Mono);
+        top->addWidget(importPart);
         search = new QLineEdit(widget);
         search->setObjectName("SagaKitSearch");
         search->setPlaceholderText("Search the Library");
@@ -621,7 +639,7 @@ struct KitPanel::Impl
                 cards->doItemsLayout();
                 body->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
                 parts->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-                for (QWidget* item : std::initializer_list<QWidget*>{category, filter, sorting, save, search, packages})
+                for (QWidget* item : std::initializer_list<QWidget*>{category, filter, sorting, save, importPart, search, packages})
                 {
                     top->removeWidget(item);
                     findRow->removeWidget(item);
@@ -635,7 +653,7 @@ struct KitPanel::Impl
                 const bool onObjects = Current() == kObjectsTab && objectsPage;
                 divider->setVisible(!tall && !onObjects);
                 caption->setVisible(!tall && !onObjects);
-                for (QToolButton* button : {save, packages})
+                for (QToolButton* button : {save, importPart, packages})
                     button->setToolButtonStyle(tall ? Qt::ToolButtonIconOnly
                                                     : Qt::ToolButtonTextBesideIcon);
             }));
@@ -646,6 +664,16 @@ struct KitPanel::Impl
         notice->setTextInteractionFlags(Qt::TextSelectableByMouse);
         notice->setVisible(false);
         layout->addWidget(notice);
+        undoDelete = new QToolButton(widget);
+        undoDelete->setObjectName("SagaKitUndoDelete");
+        undoDelete->setText("Bring it back");
+        undoDelete->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        BindThemedIcon(undoDelete, [this](const QIcon& icon) { undoDelete->setIcon(icon); }, EditorIcon::Undo,
+                       EditorIconSurface::Theme, EditorIconColor::Mono);
+        undoDelete->setVisible(false);
+        layout->addWidget(undoDelete, 0, Qt::AlignLeft);
+        QObject::connect(undoDelete, &QToolButton::clicked, [this] { BringBackDeleted(); });
+        QObject::connect(importPart, &QToolButton::clicked, [this] { ImportPart(); });
 
 
         QObject::connect(search, &QLineEdit::textChanged, [this] { Populate(); });
@@ -1535,9 +1563,17 @@ struct KitPanel::Impl
         else if (tab == kRecentTab) AddRecent(text);
         else if (tab == kMineTab)
         {
+            // Each folder under its heading, after the parts at the top.
+            std::map<std::string, std::vector<const ToolboxEntry*>> folders;
             for (const auto& entry : entries)
                 if (entry.kind == ToolboxKind::Saved && ToolboxMatches(entry, text.toStdString()))
-                    AddEntryCard(entry);
+                    folders[entry.subcategory].push_back(&entry);
+            for (const auto& [folder, shelf] : folders)
+            {
+                if (!folder.empty() || folders.size() > 1)
+                    AddHeader(folder.empty() ? "Not in a folder" : folder, shelf.size());
+                for (const auto* entry : shelf) AddEntryCard(*entry);
+            }
             if (backpack.empty() && text.isEmpty())
                 ShowEmpty("Nothing saved yet. Select an object and press Save selected to My Kit.");
             else if (cards->count() == 0)
@@ -1580,6 +1616,7 @@ struct KitPanel::Impl
         // Saving belongs to My Kit, where the saved parts show.
         save->setVisible(Current() == kMineTab);
         save->setEnabled(canSave);
+        importPart->setVisible(Current() == kMineTab);
     }
 
     void ShowNotice(const std::string& text)
@@ -1895,7 +1932,197 @@ struct KitPanel::Impl
         star->setObjectName(QStringLiteral("SagaKitFavoriteAction"));
         if (Current() == kRecentTab)
             menu.addAction("Remove from Recent", [this, key] { history.Forget(key); Populate(); });
+        if (key.rfind("mine/", 0) == 0) AddMineActions(menu, key);
         menu.exec(at);
+    }
+
+    // ─── My Kit ─────────────────────────────────────────────────────────
+
+    std::optional<KitPartDetails> AskDetails(const std::string& title, const KitPartDetails& now)
+    {
+        const auto folders = BackpackFolders(backpackFolder);
+        if (askDetails) return askDetails(title, now, folders);
+        QDialog dialog(widget);
+        dialog.setWindowTitle(Q(title));
+        auto* form = new QFormLayout(&dialog);
+        auto* name = new QLineEdit(Q(now.name), &dialog);
+        auto* folder = new QComboBox(&dialog);
+        folder->setEditable(true);
+        folder->addItem(QString());
+        for (const auto& known : folders) folder->addItem(Q(known));
+        folder->setCurrentText(Q(now.folder));
+        folder->lineEdit()->setPlaceholderText("No folder");
+        auto* description = new QLineEdit(Q(now.description), &dialog);
+        description->setPlaceholderText("What it does, in a sentence");
+        form->addRow("Name", name);
+        form->addRow("Folder", folder);
+        form->addRow("Description", description);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        form->addRow(buttons);
+        if (dialog.exec() != QDialog::Accepted) return std::nullopt;
+        return KitPartDetails{name->text().trimmed().toStdString(), folder->currentText().trimmed().toStdString(),
+                              description->text().trimmed().toStdString()};
+    }
+
+    std::filesystem::path AskFile(bool save, const std::string& suggested)
+    {
+        if (askFile) return askFile(save, suggested);
+        const QString filter = QStringLiteral("Saga part (*.sagapart)");
+        const QString chosen = save
+            ? QFileDialog::getSaveFileName(widget, "Share a part", Q(suggested + kKitPartFileExtension), filter)
+            : QFileDialog::getOpenFileName(widget, "Import a part", QString(), filter);
+        return chosen.isEmpty() ? std::filesystem::path{} : std::filesystem::path(chosen.toStdWString());
+    }
+
+    void AfterMineChange(const std::string& message)
+    {
+        partPictures.clear();
+        ReloadBackpack();
+        Populate();
+        ShowNotice(message);
+    }
+
+    void AddMineActions(QMenu& menu, const std::string& key)
+    {
+        const auto* part = FindPart(key);
+        if (!part || part->folder.empty()) return;
+        menu.addSeparator();
+        auto* change = menu.addAction("Rename, describe or file in a folder…", [this, key]
+        {
+            const auto* found = FindPart(key);
+            if (!found) return;
+            const auto details = AskDetails("Change " + found->displayName,
+                {found->displayName, found->subcategory, found->description});
+            if (!details) return;
+            const auto name = details->name;
+            if (auto problem = ChangeSavedPart(*found, {details->name, details->folder, details->description},
+                                               backpackFolder); !problem.empty())
+            {
+                ShowNotice(problem);
+                return;
+            }
+            AfterMineChange(details->folder.empty() ? "Changed " + name + "."
+                                                    : "Changed " + name + ", in the " + details->folder + " folder.");
+        });
+        change->setObjectName(QStringLiteral("SagaKitChangePart"));
+        const auto target = SelectedEntity();
+        if (!target.empty())
+        {
+            auto* update = menu.addAction("Update from the selected object", [this, key, target]
+            {
+                const auto* found = FindPart(key);
+                if (!found || !workspace) return;
+                const KitSaveOptions options{found->displayName, found->subcategory, found->description};
+                std::filesystem::path folder;
+                if (auto problem = SaveToBackpack(*workspace, target, options, backpackFolder, true, &folder);
+                    !problem.empty())
+                {
+                    ShowNotice(problem);
+                    return;
+                }
+                SavePicture(folder);
+                AfterMineChange("Updated " + options.name + ". Its earlier version is kept: right-click it to go back.");
+            });
+            update->setObjectName(QStringLiteral("SagaKitUpdatePart"));
+        }
+        const auto versions = SavedVersions(*part);
+        if (!versions.empty())
+        {
+            auto* earlier = menu.addMenu("Go back to an earlier version");
+            earlier->setObjectName(QStringLiteral("SagaKitVersions"));
+            for (const int version : versions)
+                earlier->addAction(Q("Version " + std::to_string(version)), [this, key, version]
+                {
+                    const auto* found = FindPart(key);
+                    if (!found) return;
+                    const auto name = found->displayName;
+                    if (auto problem = RestoreSavedVersion(*found, version); !problem.empty())
+                    {
+                        ShowNotice(problem);
+                        return;
+                    }
+                    AfterMineChange(name + " is back to version " + std::to_string(version) +
+                                    ". The one you had is kept as a version too.");
+                });
+        }
+        auto* share = menu.addAction("Share as a file…", [this, key]
+        {
+            const auto* found = FindPart(key);
+            if (!found) return;
+            const auto file = AskFile(true, found->displayName);
+            if (file.empty()) return;
+            if (auto problem = ExportSavedPart(*found, file); !problem.empty())
+            {
+                ShowNotice(problem);
+                return;
+            }
+            ShowNotice("Saved " + found->displayName + " as " + file.filename().string() +
+                       ". Anyone can add it to their My Kit with Import.");
+        });
+        share->setObjectName(QStringLiteral("SagaKitSharePart"));
+        auto* remove = menu.addAction("Delete from My Kit", [this, key]
+        {
+            const auto* found = FindPart(key);
+            if (!found) return;
+            const auto name = found->displayName;
+            std::string problem;
+            const auto binned = DeleteSavedPart(*found, backpackFolder, &problem);
+            if (binned.empty())
+            {
+                ShowNotice(problem);
+                return;
+            }
+            history.Forget(key);
+            deleted = binned;
+            AfterMineChange("Deleted " + name + " from My Kit.");
+            undoDelete->setVisible(true);
+        });
+        remove->setObjectName(QStringLiteral("SagaKitDeletePart"));
+    }
+
+    void BringBackDeleted()
+    {
+        undoDelete->setVisible(false);
+        const auto name = deleted.stem().string();
+        if (auto problem = RestoreSavedPart(deleted, backpackFolder); !problem.empty())
+        {
+            ShowNotice(problem);
+            return;
+        }
+        deleted.clear();
+        AfterMineChange(name + " is back in My Kit.");
+    }
+
+    void ImportPart()
+    {
+        const auto file = AskFile(false, {});
+        if (file.empty()) return;
+        std::string name;
+        if (auto problem = ImportPartFile(file, backpackFolder, {}, &name); !problem.empty())
+        {
+            ShowNotice(problem);
+            return;
+        }
+        Show(kMineTab);
+        AfterMineChange("Added " + name + " to My Kit. It is there in every project.");
+    }
+
+    /// Draws a saved part's card picture into its folder, so other
+    /// projects show it at once.
+    void SavePicture(const std::filesystem::path& folder)
+    {
+        std::vector<std::string> problems;
+        for (const auto& part : LoadBackpack(backpackFolder, &problems))
+            if (part.folder == folder)
+                if (const auto picture = RenderPartPicture(part, Meshes(), PictureView{192}))
+                {
+                    const QImage image(picture->rgba8.data(), static_cast<int>(picture->width),
+                                       static_cast<int>(picture->height), static_cast<int>(picture->width) * 4,
+                                       QImage::Format_RGBA8888);
+                    (void)image.save(QString::fromStdWString((folder / kKitItemPictureFile).wstring()), "PNG");
+                }
     }
 
     void SaveSelected()
@@ -1908,31 +2135,22 @@ struct KitPanel::Impl
         for (const auto& part : backpack) taken.insert(part.displayName);
         std::string name = base;
         for (int number = 2; taken.contains(name); ++number) name = base + " " + std::to_string(number);
-        const auto failure = SaveToBackpack(*workspace, entityId, name, backpackFolder);
+        std::filesystem::path folder;
+        const auto failure = SaveToBackpack(*workspace, entityId, KitSaveOptions{name, {}, {}}, backpackFolder,
+                                            false, &folder);
         if (!failure.empty())
         {
             ShowNotice(failure);
             return;
         }
-        ReloadBackpack();
         // Its card picture goes with it, so other projects show it at once.
-        for (const auto& part : backpack)
-            if (part.displayName == name && !part.folder.empty())
-            {
-                if (const auto picture = RenderPartPicture(part, Meshes(), PictureView{192}))
-                {
-                    const QImage image(picture->rgba8.data(), static_cast<int>(picture->width),
-                                       static_cast<int>(picture->height), static_cast<int>(picture->width) * 4,
-                                       QImage::Format_RGBA8888);
-                    (void)image.save(QString::fromStdWString((part.folder / kKitItemPictureFile).wstring()), "PNG");
-                }
-                partPictures.erase(part.key + "|look");
-                partPictures.erase(part.key + "|shape");
-            }
+        SavePicture(folder);
+        partPictures.clear();
         ReloadBackpack();
         Show(kMineTab);
         Populate();
-        ShowNotice("Saved " + name + " to My Kit. It is there in every project.");
+        ShowNotice("Saved " + name + " to My Kit, with its C#, models and controls. It is there in every "
+                   "project; right-click it to rename it or file it in a folder.");
     }
 };
 
@@ -2025,6 +2243,17 @@ void KitPanel::SetSagaAssetsFolder(const std::filesystem::path& folder)
 }
 
 void KitPanel::SetObjectsTab(bool on) { m_impl->ShowObjectsTab(on); }
+
+void KitPanel::SetPartDetailsAsker(std::function<std::optional<KitPartDetails>(
+    const std::string& title, const KitPartDetails& now, const std::vector<std::string>& folders)> ask)
+{
+    m_impl->askDetails = std::move(ask);
+}
+
+void KitPanel::SetPartFileAsker(std::function<std::filesystem::path(bool save, const std::string& suggestedName)> ask)
+{
+    m_impl->askFile = std::move(ask);
+}
 
 void KitPanel::SetPointPlacer(std::function<void(const std::string&, float, PlaceAtPoint, std::function<void()>)> begin,
                               std::function<void()> cancel)

@@ -54,6 +54,14 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - A scene takes colliders, physics bodies, trigger zones and lamps however
   old it is: it moves up to the scene format that has them when one is
   first added, as it already did for tiles.
+- My Kit carries what a saved part needs in another project: its C#, the
+  project models it wears (textures included) and the controls its C#
+  reads. Adding it elsewhere brings them along. Right-click a saved part to
+  rename it, describe it or file it in a folder (folders show as headings),
+  to update it from the selected object while keeping the earlier version,
+  to go back to an earlier version, to share it as one .sagapart file or to
+  delete it, with **Bring it back** right after. **Import** adds a
+  .sagapart someone shared.
 - Several scenes in one project. **+ Scene** above your objects (or File >
   New 2D Scene / New 3D Scene) names and adds a scene and opens it, and the
   scene picker beside it switches between them. Play starts in the scene you

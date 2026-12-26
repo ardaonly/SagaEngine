@@ -7,6 +7,7 @@
 #include "SagaEditor/Kit/KitLibrary.h"
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/Documents/SourceDocuments.h"
 #include "SagaEditor/SceneEditing/GameplayPieces.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
@@ -16,12 +17,14 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cctype>
 #include <utility>
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <system_error>
@@ -36,6 +39,9 @@ namespace fs = std::filesystem;
 constexpr const char* kItemFile = "item.json";
 constexpr const char* kScriptFolder = "scripts";
 constexpr const char* kItemExtension = ".sagaitem";
+constexpr const char* kModelFolder = "models";
+constexpr const char* kVersionFolder = "versions";
+constexpr const char* kBinFolder = ".bin";
 
 /// What a plain object is for, in the Kit's words.
 /// Two or three words for a Kit card, the way the editor design writes
@@ -154,6 +160,19 @@ std::optional<KitItem> ReadSavedItem(const fs::path& folder, std::string& proble
             }
             item.scripts.push_back({fileName, *source});
         }
+    if (json.contains("models") && json["models"].is_array())
+        for (const auto& id : json["models"])
+        {
+            if (!id.is_string()) continue;
+            const auto name = fs::path(id.get<std::string>()).filename().string();
+            if (const auto model = ReadText(folder / kModelFolder / (name + ".asset.json")))
+                item.models.push_back({name, *model});
+        }
+    if (json.contains("controls") && json["controls"].is_array())
+        for (const auto& action : json["controls"])
+            if (action.is_object() && action.contains("actionId")) item.controlActions.push_back(action.dump());
+    if (json.contains("version") && json["version"].is_number_integer())
+        item.version = std::max(1, json["version"].get<int>());
     return item;
 }
 } // namespace
@@ -211,15 +230,29 @@ std::vector<KitItem> LoadBackpack(const fs::path& folder, std::vector<std::strin
     std::vector<KitItem> items;
     std::error_code error;
     if (!fs::is_directory(folder, error)) return items;
-    for (const auto& entry : fs::directory_iterator(folder, error))
+    const auto readFrom = [&](const fs::path& place, const std::string& group)
     {
-        if (!entry.is_directory(error) || entry.path().extension() != kItemExtension) continue;
-        std::string problem;
-        if (auto item = ReadSavedItem(entry.path(), problem)) items.push_back(std::move(*item));
-        else if (problems) problems->push_back(problem);
-    }
+        std::error_code listError;
+        for (const auto& entry : fs::directory_iterator(place, listError))
+        {
+            if (!entry.is_directory(listError) || entry.path().extension() != kItemExtension) continue;
+            std::string problem;
+            if (auto item = ReadSavedItem(entry.path(), problem))
+            {
+                if (!group.empty())
+                {
+                    item->subcategory = group;
+                    item->key = "mine/" + group + "/" + entry.path().stem().string();
+                }
+                items.push_back(std::move(*item));
+            }
+            else if (problems) problems->push_back(problem);
+        }
+    };
+    readFrom(folder, {});
+    for (const auto& group : BackpackFolders(folder)) readFrom(folder / group, group);
     std::sort(items.begin(), items.end(), [](const KitItem& a, const KitItem& b)
-        { return a.displayName < b.displayName; });
+        { return a.subcategory != b.subcategory ? a.subcategory < b.subcategory : a.displayName < b.displayName; });
     return items;
 }
 
@@ -312,7 +345,75 @@ namespace
 /// Adds the controls `item` reads to the project's controls file, and says
 /// which keys were added: " W A S D and the arrow keys were added to the
 /// project's controls." Empty when nothing was needed.
+std::string ControlsNoteFor(EditorDocumentWorkspace& workspace, const KitItem& item, bool sayWhenMissing);
+
+/// Puts the input actions a saved part carries into the project's
+/// controls file when it lacks them. A key another action uses stays with
+/// that action. The ids that were added.
+std::vector<std::string> AddCarriedControls(EditorDocumentWorkspace& workspace, const KitItem& item)
+{
+    std::vector<std::string> added;
+    const auto& maps = workspace.InputMaps();
+    if (item.controlActions.empty() || maps.empty()) return added;
+    Json map = Json::parse(maps.front()->Text(), nullptr, false);
+    if (!map.is_object() || !map.contains("actions") || !map["actions"].is_array()) return added;
+    std::set<std::string> present;
+    std::set<std::pair<std::string, std::string>> taken;
+    for (const auto& action : map["actions"])
+    {
+        if (!action.is_object()) continue;
+        present.insert(action.value("actionId", std::string{}));
+        if (action.contains("bindings") && action["bindings"].is_array())
+            for (const auto& binding : action["bindings"])
+                if (binding.is_object())
+                    taken.emplace(binding.value("device", std::string{}), binding.value("control", std::string{}));
+    }
+    for (const auto& text : item.controlActions)
+    {
+        auto action = Json::parse(text, nullptr, false);
+        if (!action.is_object()) continue;
+        const auto id = action.value("actionId", std::string{});
+        if (id.empty() || present.contains(id)) continue;
+        if (action.contains("bindings") && action["bindings"].is_array())
+        {
+            Json kept = Json::array();
+            for (const auto& binding : action["bindings"])
+                if (binding.is_object() &&
+                    taken.emplace(binding.value("device", std::string{}), binding.value("control", std::string{})).second)
+                    kept.push_back(binding);
+            action["bindings"] = std::move(kept);
+        }
+        // A context that this project doesn't have would make the map invalid.
+        action.erase("context");
+        map["actions"].push_back(std::move(action));
+        present.insert(id);
+        added.push_back(id);
+    }
+    if (!added.empty() && !maps.front()->ReplaceText(map.dump(2) + "\n")) added.clear();
+    return added;
+}
+
+/// Keeps the models a saved part carries in the project, once. Empty on
+/// success, otherwise why one could not be kept.
+std::string BringModels(EditorDocumentWorkspace& workspace, const KitItem& item)
+{
+    for (const auto& model : item.models)
+        if (auto problem = workspace.RegisterStaticModel(model.id, model.assetJson);
+            !problem.empty() && problem.find("already uses") == std::string::npos)
+            return "Couldn't keep its " + model.id + " model in this project: " + problem;
+    return {};
+}
+
 std::string ControlsNote(EditorDocumentWorkspace& workspace, const KitItem& item, bool sayWhenMissing = true)
+{
+    std::string carried;
+    for (const auto& id : AddCarriedControls(workspace, item)) carried += (carried.empty() ? "" : ", ") + id;
+    if (!carried.empty()) carried = " Its controls (" + carried + ") were added to the project's controls.";
+    if (!item.steeredWithMove && item.controls.empty()) return carried;
+    return ControlsNoteFor(workspace, item, sayWhenMissing) + carried;
+}
+
+std::string ControlsNoteFor(EditorDocumentWorkspace& workspace, const KitItem& item, bool sayWhenMissing)
 {
     std::vector<std::string> wanted;
     if (item.steeredWithMove) wanted.push_back("Move");
@@ -353,6 +454,11 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
     if (!scene) { placement.failure = "Open a scene first."; return placement; }
     if (item.objects.empty()) { placement.failure = item.displayName + " has no objects."; return placement; }
     if (parent && !scene->FindEntity(*parent)) parent.reset();
+    if (auto problem = BringModels(workspace, item); !problem.empty())
+    {
+        placement.failure = std::move(problem);
+        return placement;
+    }
     for (const auto& script : item.scripts)
         if (!workspace.CreateOrOpenScript(script.fileName, script.source))
         {
@@ -408,6 +514,11 @@ KitPlacement GiveKitItemTo(EditorDocumentWorkspace& workspace, UndoRedoStack& jo
         const auto type = component.value("type", std::string{});
         if (type == "BehaviorAttachment") behaviors.push_back(component);
         else if (type == "MeshRenderer") shape = &component;
+    }
+    if (auto problem = BringModels(workspace, item); !problem.empty())
+    {
+        result.failure = std::move(problem);
+        return result;
     }
     if (behaviors.empty())
     {
@@ -487,6 +598,7 @@ KitItem KitItemWithoutBehavior(const KitItem& item)
     plain.scripts.clear();
     plain.steeredWithMove = false;
     plain.controls.clear();
+    plain.controlActions.clear();
     for (auto& object : plain.objects)
     {
         Json components;
@@ -502,13 +614,132 @@ KitItem KitItemWithoutBehavior(const KitItem& item)
     return plain;
 }
 
+namespace
+{
+constexpr const char* kPartFileFormat = "saga-part";
+
+std::string Base64Encode(const std::string& bytes)
+{
+    static constexpr char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string text;
+    text.reserve((bytes.size() + 2) / 3 * 4);
+    for (std::size_t at = 0; at < bytes.size(); at += 3)
+    {
+        const auto byte = [&](std::size_t offset)
+        { return at + offset < bytes.size() ? static_cast<unsigned char>(bytes[at + offset]) : 0u; };
+        const unsigned value = (byte(0) << 16) | (byte(1) << 8) | byte(2);
+        text += kDigits[(value >> 18) & 63];
+        text += kDigits[(value >> 12) & 63];
+        text += at + 1 < bytes.size() ? kDigits[(value >> 6) & 63] : '=';
+        text += at + 2 < bytes.size() ? kDigits[value & 63] : '=';
+    }
+    return text;
+}
+
+std::optional<std::string> Base64Decode(const std::string& text)
+{
+    std::string bytes;
+    unsigned value = 0;
+    int bits = -8;
+    for (const char c : text)
+    {
+        int digit;
+        if (c >= 'A' && c <= 'Z') digit = c - 'A';
+        else if (c >= 'a' && c <= 'z') digit = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') digit = c - '0' + 52;
+        else if (c == '+') digit = 62;
+        else if (c == '/') digit = 63;
+        else if (c == '=') break;
+        else return std::nullopt;
+        value = (value << 6) | static_cast<unsigned>(digit);
+        bits += 6;
+        if (bits >= 0)
+        {
+            bytes.push_back(static_cast<char>((value >> bits) & 0xFF));
+            bits -= 8;
+        }
+    }
+    return bytes;
+}
+
+/// The input actions `source` reads by name: Input.Vector("Move"),
+/// Input.IsPressed("Jump")... and the Move and Jump that WalkWithInput reads.
+std::set<std::string> ActionsReadBy(const std::string& source)
+{
+    std::set<std::string> actions;
+    static const std::regex call(
+        R"re(Input\s*\.\s*(?:Vector|IsPressed|IsHeld|IsReleased|Value|TryGetVector|TryGetValue)\s*\(\s*"([^"]+)")re");
+    for (auto it = std::sregex_iterator(source.begin(), source.end(), call); it != std::sregex_iterator(); ++it)
+        actions.insert((*it)[1].str());
+    if (source.find("WalkWithInput(") != std::string::npos)
+    {
+        actions.insert("Move");
+        actions.insert("Jump");
+    }
+    return actions;
+}
+
+/// A name for a folder or a part, as it may stand in a path.
+std::string CleanFolder(const std::string& name)
+{
+    auto clean = FolderName(name);
+    while (!clean.empty() && (clean.front() == '.' || clean.front() == ' ')) clean.erase(clean.begin());
+    return clean;
+}
+
+bool CopyFolder(const fs::path& from, const fs::path& to)
+{
+    std::error_code error;
+    fs::create_directories(to, error);
+    fs::copy(from, to, fs::copy_options::recursive | fs::copy_options::overwrite_existing, error);
+    return !error;
+}
+
+/// Keeps what a part folder holds now as its next version.
+std::string KeepVersion(const fs::path& target)
+{
+    std::error_code error;
+    const auto item = ReadText(target / kItemFile);
+    if (!item) return {};
+    const auto json = Json::parse(*item, nullptr, false);
+    const int version = json.is_object() ? std::max(1, json.value("version", 1)) : 1;
+    const auto kept = target / kVersionFolder / std::to_string(version);
+    fs::remove_all(kept, error);
+    fs::create_directories(kept, error);
+    for (const auto& entry : fs::directory_iterator(target, error))
+    {
+        if (entry.path().filename() == kVersionFolder) continue;
+        fs::copy(entry.path(), kept / entry.path().filename(), fs::copy_options::recursive, error);
+        if (error) return "Couldn't keep the earlier version of " + target.stem().string() + ".";
+    }
+    return {};
+}
+
+/// Clears a part folder for new contents, keeping its versions.
+void ClearPartFolder(const fs::path& target)
+{
+    std::error_code error;
+    for (const auto& entry : fs::directory_iterator(target, error))
+        if (entry.path().filename() != kVersionFolder) fs::remove_all(entry.path(), error);
+}
+} // namespace
+
 std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::string& entityId,
                            const std::string& name, const fs::path& folder)
 {
+    return SaveToBackpack(workspace, entityId, KitSaveOptions{name, {}, {}}, folder);
+}
+
+std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::string& entityId,
+                           const KitSaveOptions& options, const fs::path& backpack, bool keepVersion,
+                           fs::path* saved)
+{
     const auto* scene = workspace.ActiveScene();
     if (!scene || !scene->FindEntity(entityId)) return "Select an object in the scene first.";
-    const auto folderName = FolderName(name);
+    const auto folderName = FolderName(options.name);
     if (folderName.empty()) return "The name needs at least one letter.";
+    const auto group = CleanFolder(options.folder);
+    if (!options.folder.empty() && group.empty()) return "The folder name needs at least one letter.";
 
     // The object first, then its children, each after its parent.
     std::vector<const SceneEntityReadModel*> order{scene->FindEntity(entityId)};
@@ -523,6 +754,7 @@ std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::
 
     Json objects = Json::array();
     std::map<std::string, const CSharpSourceDocument*> scripts;
+    std::set<std::string> meshes;
     for (std::size_t index = 0; index < order.size(); ++index)
     {
         const auto& entity = *order[index];
@@ -544,6 +776,11 @@ std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::
                 if (const auto* source = FindBehaviorSource(workspace, module))
                     scripts.emplace(source->Snapshot().canonicalSourcePath.filename().string(), source);
             }
+            else if (component.type == "MeshRenderer")
+            {
+                const auto mesh = value.value("meshAssetId", std::string{});
+                if (mesh.size() > 5 && mesh.ends_with(".mesh")) meshes.insert(mesh.substr(0, mesh.size() - 5));
+            }
             components.push_back(std::move(value));
         }
         Json object = {{"name", entity.name}, {"components", std::move(components)}};
@@ -551,20 +788,278 @@ std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::
         objects.push_back(std::move(object));
     }
 
-    Json item = {{"schemaVersion", 1}, {"name", name}, {"description", std::string{}},
-                 {"objects", std::move(objects)}, {"scripts", Json::array()}};
-    for (const auto& [fileName, source] : scripts) item["scripts"].push_back(fileName);
+    // The project's own models it wears go with it, textures included.
+    std::map<std::string, std::string> models;
+    if (const auto* project = workspace.ProjectSource(); project && workspace.Project())
+    {
+        const auto manifest = Json::parse(project->Text(), nullptr, false);
+        if (manifest.is_object() && manifest.contains("assets") && manifest["assets"].is_array())
+            for (const auto& asset : manifest["assets"])
+            {
+                if (!asset.is_object() || asset.value("kind", std::string{}) != "static-model") continue;
+                const auto id = asset.value("id", std::string{});
+                if (!meshes.contains(id)) continue;
+                const auto file = fs::path(workspace.Project()->rootPath) / asset.value("path", std::string{});
+                if (auto text = ReadText(file)) models.emplace(id, std::move(*text));
+            }
+    }
+    // The controls its C# reads, as the project defines them.
+    std::set<std::string> read;
+    for (const auto& [fileName, source] : scripts)
+        for (const auto& action : ActionsReadBy(source->Text())) read.insert(action);
+    Json controls = Json::array();
+    if (!read.empty() && !workspace.InputMaps().empty())
+    {
+        const auto map = Json::parse(workspace.InputMaps().front()->Text(), nullptr, false);
+        if (map.is_object() && map.contains("actions") && map["actions"].is_array())
+            for (const auto& action : map["actions"])
+                if (action.is_object() && read.contains(action.value("actionId", std::string{})))
+                    controls.push_back(action);
+    }
 
-    const auto target = folder / (folderName + kItemExtension);
+    const auto parentFolder = group.empty() ? backpack : backpack / group;
+    const auto target = parentFolder / (folderName + kItemExtension);
     std::error_code error;
-    fs::remove_all(target, error);
+    int version = 1;
+    if (fs::is_directory(target, error))
+    {
+        if (keepVersion)
+        {
+            if (auto problem = KeepVersion(target); !problem.empty()) return problem;
+            const auto old = Json::parse(ReadText(target / kItemFile).value_or("{}"), nullptr, false);
+            version = (old.is_object() ? std::max(1, old.value("version", 1)) : 1) + 1;
+            ClearPartFolder(target);
+        }
+        else fs::remove_all(target, error);
+    }
+    Json item = {{"schemaVersion", 1}, {"name", options.name}, {"description", options.description},
+                 {"objects", std::move(objects)}, {"scripts", Json::array()}, {"version", version}};
+    for (const auto& [fileName, source] : scripts) item["scripts"].push_back(fileName);
+    if (!models.empty())
+    {
+        item["models"] = Json::array();
+        for (const auto& [id, text] : models) item["models"].push_back(id);
+    }
+    if (!controls.empty()) item["controls"] = std::move(controls);
+
     fs::create_directories(target / kScriptFolder, error);
     if (error) return "Couldn't make the folder " + target.string() + ".";
     for (const auto& [fileName, source] : scripts)
         if (!WriteText(target / kScriptFolder / fileName, source->Text()))
             return "Couldn't write " + fileName + " into " + target.string() + ".";
+    if (!models.empty()) fs::create_directories(target / kModelFolder, error);
+    for (const auto& [id, text] : models)
+        if (!WriteText(target / kModelFolder / (id + ".asset.json"), text))
+            return "Couldn't write the " + id + " model into " + target.string() + ".";
     if (!WriteText(target / kItemFile, item.dump(2) + "\n"))
         return "Couldn't write " + (target / kItemFile).string() + ".";
+    if (saved) *saved = target;
+    return {};
+}
+
+std::vector<std::string> BackpackFolders(const fs::path& backpack)
+{
+    std::vector<std::string> folders;
+    std::error_code error;
+    for (const auto& entry : fs::directory_iterator(backpack, error))
+    {
+        const auto name = entry.path().filename().string();
+        if (!entry.is_directory(error) || name.empty() || name.front() == '.' ||
+            entry.path().extension() == kItemExtension) continue;
+        folders.push_back(name);
+    }
+    std::sort(folders.begin(), folders.end());
+    return folders;
+}
+
+std::string ChangeSavedPart(const KitItem& part, const KitSaveOptions& to, const fs::path& backpack, fs::path* moved)
+{
+    if (part.folder.empty()) return part.displayName + " is not in My Kit.";
+    const auto folderName = FolderName(to.name);
+    if (folderName.empty()) return "The name needs at least one letter.";
+    const auto group = CleanFolder(to.folder);
+    if (!to.folder.empty() && group.empty()) return "The folder name needs at least one letter.";
+    const auto target = (group.empty() ? backpack : backpack / group) / (folderName + kItemExtension);
+    std::error_code error;
+    if (fs::equivalent(target, part.folder, error) == false && fs::exists(target, error))
+        return "My Kit already has " + to.name + (group.empty() ? "." : " in " + group + ".");
+    const auto text = ReadText(part.folder / kItemFile);
+    if (!text) return part.displayName + " can't be read.";
+    auto item = Json::parse(*text, nullptr, false);
+    if (!item.is_object()) return part.displayName + " can't be read.";
+    item["name"] = to.name;
+    item["description"] = to.description;
+    if (!WriteText(part.folder / kItemFile, item.dump(2) + "\n")) return "Couldn't change " + part.displayName + ".";
+    if (target != part.folder)
+    {
+        fs::create_directories(target.parent_path(), error);
+        fs::rename(part.folder, target, error);
+        if (error) return "Couldn't move " + part.displayName + ": " + error.message();
+    }
+    if (moved) *moved = target;
+    return {};
+}
+
+fs::path DeleteSavedPart(const KitItem& part, const fs::path& backpack, std::string* problem)
+{
+    std::error_code error;
+    if (part.folder.empty() || !fs::is_directory(part.folder, error))
+    {
+        if (problem) *problem = part.displayName + " is not in My Kit.";
+        return {};
+    }
+    const auto stamp = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
+    const auto group = part.folder.parent_path() == backpack ? std::string{} : part.folder.parent_path().filename().string();
+    const auto bin = backpack / kBinFolder / stamp;
+    fs::create_directories(bin, error);
+    const auto binned = bin / part.folder.filename();
+    fs::rename(part.folder, binned, error);
+    if (error)
+    {
+        if (problem) *problem = "Couldn't delete " + part.displayName + ": " + error.message();
+        return {};
+    }
+    (void)WriteText(bin / "from.txt", group);
+    // The bin keeps the last few.
+    std::vector<fs::path> old;
+    for (const auto& entry : fs::directory_iterator(backpack / kBinFolder, error))
+        if (entry.is_directory(error)) old.push_back(entry.path());
+    std::sort(old.begin(), old.end());
+    while (old.size() > 10)
+    {
+        fs::remove_all(old.front(), error);
+        old.erase(old.begin());
+    }
+    return binned;
+}
+
+std::string RestoreSavedPart(const fs::path& binned, const fs::path& backpack)
+{
+    std::error_code error;
+    if (binned.empty() || !fs::is_directory(binned, error)) return "That part is no longer in the bin.";
+    const auto group = ReadText(binned.parent_path() / "from.txt").value_or("");
+    const auto target = (group.empty() ? backpack : backpack / group) / binned.filename();
+    if (fs::exists(target, error)) return "My Kit already has a part called " + target.stem().string() + ".";
+    fs::create_directories(target.parent_path(), error);
+    fs::rename(binned, target, error);
+    if (error) return "Couldn't bring it back: " + error.message();
+    fs::remove_all(binned.parent_path(), error);
+    return {};
+}
+
+std::vector<int> SavedVersions(const KitItem& part)
+{
+    std::vector<int> versions;
+    std::error_code error;
+    for (const auto& entry : fs::directory_iterator(part.folder / kVersionFolder, error))
+    {
+        const auto name = entry.path().filename().string();
+        if (entry.is_directory(error) && !name.empty() &&
+            std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isdigit(c); }) &&
+            fs::is_regular_file(entry.path() / kItemFile, error))
+            versions.push_back(std::stoi(name));
+    }
+    std::sort(versions.rbegin(), versions.rend());
+    return versions;
+}
+
+std::string RestoreSavedVersion(const KitItem& part, int version)
+{
+    std::error_code error;
+    const auto kept = part.folder / kVersionFolder / std::to_string(version);
+    if (!fs::is_regular_file(kept / kItemFile, error)) return "That version is not kept.";
+    // The current one becomes a version too, so the step can be taken back.
+    if (auto problem = KeepVersion(part.folder); !problem.empty()) return problem;
+    const auto scratch = part.folder.parent_path() / (part.folder.filename().string() + ".restoring");
+    fs::remove_all(scratch, error);
+    if (!CopyFolder(kept, scratch)) return "Couldn't read that version.";
+    ClearPartFolder(part.folder);
+    for (const auto& entry : fs::directory_iterator(scratch, error))
+        fs::rename(entry.path(), part.folder / entry.path().filename(), error);
+    fs::remove_all(scratch, error);
+    // The restored one is the newest now.
+    const auto text = ReadText(part.folder / kItemFile);
+    auto item = Json::parse(text.value_or("{}"), nullptr, false);
+    if (item.is_object())
+    {
+        const auto versions = SavedVersions(part);
+        item["version"] = (versions.empty() ? 0 : versions.front()) + 1;
+        (void)WriteText(part.folder / kItemFile, item.dump(2) + "\n");
+    }
+    return {};
+}
+
+std::string ExportSavedPart(const KitItem& part, const fs::path& file)
+{
+    const auto text = ReadText(part.folder / kItemFile);
+    if (part.folder.empty() || !text) return part.displayName + " is not in My Kit.";
+    const auto item = Json::parse(*text, nullptr, false);
+    if (!item.is_object()) return part.displayName + " can't be read.";
+    Json bundle = {{"format", kPartFileFormat}, {"schemaVersion", 1}, {"item", item},
+                   {"scripts", Json::object()}, {"models", Json::object()}};
+    for (const auto& script : part.scripts) bundle["scripts"][script.fileName] = script.source;
+    for (const auto& model : part.models) bundle["models"][model.id] = model.assetJson;
+    if (const auto picture = ReadText(part.folder / kKitItemPictureFile)) bundle["picture"] = Base64Encode(*picture);
+    if (!WriteText(file, bundle.dump() + "\n")) return "Couldn't write " + file.string() + ".";
+    return {};
+}
+
+std::string ImportPartFile(const fs::path& file, const fs::path& backpack, const std::string& folder,
+                           std::string* imported)
+{
+    const auto text = ReadText(file);
+    if (!text) return "Couldn't read " + file.filename().string() + ".";
+    const auto bundle = Json::parse(*text, nullptr, false);
+    if (!bundle.is_object() || bundle.value("format", std::string{}) != kPartFileFormat ||
+        bundle.value("schemaVersion", 0) != 1 || !bundle.contains("item") || !bundle["item"].is_object())
+        return file.filename().string() + " is not a Saga part.";
+    auto item = bundle["item"];
+    if (!item.contains("objects") || !item["objects"].is_array() || item["objects"].empty())
+        return file.filename().string() + " has no objects.";
+    const auto base = item.value("name", file.stem().string());
+    const auto group = CleanFolder(folder);
+    const auto parent = group.empty() ? backpack : backpack / group;
+    // Beside a part of the same name anywhere in My Kit, not over it.
+    std::set<std::string> taken;
+    for (const auto& part : LoadBackpack(backpack)) taken.insert(part.displayName);
+    std::string name = base;
+    std::error_code error;
+    for (int number = 2; taken.contains(name) || fs::exists(parent / (FolderName(name) + kItemExtension), error);
+         ++number)
+        name = base + " " + std::to_string(number);
+    if (FolderName(name).empty()) return file.filename().string() + " has no name.";
+    item["name"] = name;
+    item["version"] = 1;
+    const auto target = parent / (FolderName(name) + kItemExtension);
+    fs::create_directories(target / kScriptFolder, error);
+    if (error) return "Couldn't make the folder " + target.string() + ".";
+    // Only plain file names come in, so nothing lands outside the part.
+    item["scripts"] = Json::array();
+    if (bundle.contains("scripts") && bundle["scripts"].is_object())
+        for (const auto& [fileName, source] : bundle["scripts"].items())
+        {
+            const auto clean = fs::path(fileName).filename().string();
+            if (clean.empty() || clean != fileName || !source.is_string() || !clean.ends_with(".cs")) continue;
+            if (!WriteText(target / kScriptFolder / clean, source.get<std::string>())) return "Couldn't write " + clean + ".";
+            item["scripts"].push_back(clean);
+        }
+    item.erase("models");
+    if (bundle.contains("models") && bundle["models"].is_object())
+        for (const auto& [id, model] : bundle["models"].items())
+        {
+            const auto clean = fs::path(id).filename().string();
+            if (clean.empty() || clean != id || clean.front() == '.' || !model.is_string()) continue;
+            fs::create_directories(target / kModelFolder, error);
+            if (!WriteText(target / kModelFolder / (clean + ".asset.json"), model.get<std::string>()))
+                return "Couldn't write the " + clean + " model.";
+            if (!item.contains("models")) item["models"] = Json::array();
+            item["models"].push_back(clean);
+        }
+    if (bundle.contains("picture") && bundle["picture"].is_string())
+        if (const auto picture = Base64Decode(bundle["picture"].get<std::string>()))
+            (void)WriteText(target / kKitItemPictureFile, *picture);
+    if (!WriteText(target / kItemFile, item.dump(2) + "\n")) return "Couldn't write " + target.string() + ".";
+    if (imported) *imported = name;
     return {};
 }
 

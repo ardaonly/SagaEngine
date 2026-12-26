@@ -17,6 +17,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace SagaEditor
 {
@@ -28,6 +29,15 @@ inline constexpr const char* kKitCardMime = "application/x-saga-kit-card";
 class EditorDocumentWorkspace;
 class SelectionManager;
 class UndoRedoStack;
+
+/// What the creator gives a part in My Kit: its name, the folder it is
+/// filed in (empty: the top of My Kit) and what it does.
+struct KitPartDetails
+{
+    std::string name;
+    std::string folder;
+    std::string description;
+};
 
 class KitPanel final : public IPanel
 {
@@ -87,6 +97,16 @@ public:
     [[nodiscard]] bool ObjectsTab() const noexcept;
 
     /// Where My Kit keeps saved parts. Defaults to DefaultBackpackFolder().
+    /// Asks for a My Kit part's name, folder and description, starting from
+    /// `now`, with the folders My Kit has; nothing when cancelled. By
+    /// default a dialog.
+    void SetPartDetailsAsker(std::function<std::optional<KitPartDetails>(
+        const std::string& title, const KitPartDetails& now, const std::vector<std::string>& folders)> ask);
+
+    /// Asks for a .sagapart file: one to write when `save`, else one to
+    /// read; empty when cancelled. By default a file dialog.
+    void SetPartFileAsker(std::function<std::filesystem::path(bool save, const std::string& suggestedName)> ask);
+
     void SetBackpackFolder(const std::filesystem::path& folder);
     /// Where the Toolbox keeps favorites and Recent, for every project.
     /// Defaults to DefaultToolboxFolder() next to the default My Kit, and to

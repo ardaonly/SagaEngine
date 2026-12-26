@@ -41,8 +41,10 @@
 #include "../Private/SagaEditorQt/Panels/ViewportBoxSelection.h"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <QAbstractButton>
+#include <QTimer>
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
@@ -87,6 +89,7 @@
 
 #include <map>
 #include <algorithm>
+#include <set>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -4749,4 +4752,180 @@ TEST(QtAuthoringPanelsTests, KitTemplatesBuildAWholeGameAndAddTheControlsItReads
     journal.Undo();
     EXPECT_TRUE(scene->Entities().empty());
     kit.OnShutdown();
+}
+
+namespace
+{
+/// A project with a controls file, for parts that read controls.
+struct ControlledProject
+{
+    fs::path root;
+    std::shared_ptr<FakeClient> client = std::make_shared<FakeClient>();
+    SagaEditor::EditorDocumentWorkspace workspace{client};
+
+    ControlledProject(const fs::path& at, const FakeClient& like)
+        : root(at)
+    {
+        Write(root / "Project.sagaproj", "{}\n");
+        Write(root / "Scene.sagascene", R"({"schemaVersion":1,"sceneId":"main","entities":[]})");
+        Write(root / "Input/Input.saga.json",
+            R"({"actions":[{"actionId":"Interact","bindings":[{"control":"E","device":"Keyboard","displayName":"Keyboard E"}],"displayName":"Interact","runtimeRole":"Gameplay"}],"inputMapId":"controlled.input","schemaVersion":1})");
+        fs::create_directories(root / "Scripts");
+        client->result = like.result;
+        client->result.project.projectRoot = root;
+        client->result.project.manifestPath = root / "Project.sagaproj";
+        client->result.project.sources = {
+            {"scene", "main", "scene", "Scene.sagascene", root / "Scene.sagascene"},
+            {"inputMap", "input", "input-map", "Input/Input.saga.json", root / "Input/Input.saga.json"},
+            {"scriptFolder", "scripts", "csharp", "Scripts", root / "Scripts"}};
+        EXPECT_TRUE(workspace.OpenProject(root));
+    }
+};
+} // namespace
+
+TEST(QtAuthoringPanelsTests, MyKitCarriesAPartsModelsCodeAndControlsToAnotherProject)
+{
+    (void)Application();
+    Fixture fixture;
+    const auto backpack = fixture.root / "Backpack";
+    ControlledProject first(fixture.root / "First", *fixture.client);
+    ControlledProject second(fixture.root / "Second", *fixture.client);
+
+    const auto makeKit = [&](SagaEditor::KitPanel& kit, SagaEditor::EditorDocumentWorkspace& workspace,
+                             SagaEditor::SelectionManager& selection, SagaEditor::UndoRedoStack& journal)
+    {
+        kit.SetDocumentWorkspace(&workspace);
+        kit.SetUndoRedoStack(&journal);
+        kit.SetSelectionManager(&selection);
+        kit.SetBackpackFolder(backpack);
+        kit.SetSagaAssetsFolder(fs::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor" / "SagaAssets");
+        kit.OnInit();
+    };
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::KitPanel kit;
+    makeKit(kit, first.workspace, selection, journal);
+    auto* cards = kit.Widget()->findChild<QListWidget*>("SagaKitCards");
+    auto* sections = kit.Widget()->findChild<QTabBar*>("SagaKitSections");
+    auto* save = kit.Widget()->findChild<QToolButton*>("SagaKitSave");
+    auto* importButton = kit.Widget()->findChild<QToolButton*>("SagaKitImport");
+    auto* undoDelete = kit.Widget()->findChild<QToolButton*>("SagaKitUndoDelete");
+    auto* notice = kit.Widget()->findChild<QLabel*>("SagaKitNotice");
+    ASSERT_TRUE(cards && sections && save && importButton && undoDelete && notice);
+
+    // A Jumping Player in the first project: it wears the Pearl model and
+    // its C# reads Move and Jump.
+    ShowWholeLibrary(kit.Widget());
+    const auto jumper = cards->findItems(QStringLiteral("Jumping Player"), Qt::MatchExactly);
+    ASSERT_EQ(jumper.size(), 1);
+    Q_EMIT cards->itemActivated(jumper.front());
+    ASSERT_NE(first.workspace.ActiveScene()->FindEntity("player"), nullptr) << notice->text().toStdString();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "player"));
+
+    // Saved, it takes its C#, its model and its controls along.
+    sections->setCurrentIndex(1);
+    EXPECT_TRUE(importButton->isVisibleTo(kit.Widget()));
+    save->click();
+    const auto saved = backpack / "Player.sagaitem";
+    ASSERT_TRUE(fs::is_regular_file(saved / "item.json")) << notice->text().toStdString();
+    EXPECT_TRUE(fs::is_regular_file(saved / "scripts" / "JumpingPlayer.cs"));
+    EXPECT_TRUE(fs::is_regular_file(saved / "models" / "saga.pearl.asset.json"));
+    std::ifstream itemFile(saved / "item.json");
+    const auto item = nlohmann::json::parse(itemFile);
+    std::set<std::string> controls;
+    for (const auto& action : item["controls"]) controls.insert(action["actionId"].get<std::string>());
+    EXPECT_TRUE(controls.contains("Move") && controls.contains("Jump")) << item.dump();
+
+    // Filed in a folder with a description, it shows under the folder's heading.
+    const auto playerCard = [&]
+    {
+        for (int row = 0; row < cards->count(); ++row)
+            if (cards->item(row)->text() == QStringLiteral("Player") &&
+                !cards->item(row)->data(SagaEditor::kKitCardHeaderRole).toBool())
+                return cards->item(row);
+        return static_cast<QListWidgetItem*>(nullptr);
+    };
+    std::vector<std::string> foldersOffered;
+    kit.SetPartDetailsAsker([&](const std::string&, const SagaEditor::KitPartDetails& now,
+                                const std::vector<std::string>& folders)
+    {
+        foldersOffered = folders;
+        auto changed = now;
+        changed.folder = "Heroes";
+        changed.description = "Jumps over everything.";
+        return std::optional<SagaEditor::KitPartDetails>(changed);
+    });
+    const auto runMenuAction = [&](QListWidgetItem* card, const char* name)
+    {
+        cards->setCurrentItem(card);
+        QTimer::singleShot(0, [&, name]
+        {
+            for (auto* menu : QApplication::topLevelWidgets())
+                if (auto* shown = qobject_cast<QMenu*>(menu); shown && shown->isVisible())
+                {
+                    for (auto* action : shown->findChildren<QAction*>())
+                        if (action->objectName() == QString::fromLatin1(name)) action->trigger();
+                    shown->close();
+                }
+        });
+        Q_EMIT cards->customContextMenuRequested(cards->visualItemRect(card).center());
+    };
+    ASSERT_NE(playerCard(), nullptr);
+    runMenuAction(playerCard(), "SagaKitChangePart");
+    EXPECT_TRUE(fs::is_regular_file(backpack / "Heroes" / "Player.sagaitem" / "item.json"))
+        << notice->text().toStdString();
+    ASSERT_NE(playerCard(), nullptr);
+    bool heading = false;
+    for (int row = 0; row < cards->count(); ++row)
+        heading = heading || (cards->item(row)->data(SagaEditor::kKitCardHeaderRole).toBool() &&
+                              cards->item(row)->text() == QStringLiteral("Heroes"));
+    EXPECT_TRUE(heading);
+
+    // Updating keeps the earlier version, which can come back.
+    runMenuAction(playerCard(), "SagaKitUpdatePart");
+    const auto parts = SagaEditor::LoadBackpack(backpack);
+    ASSERT_EQ(parts.size(), 1u);
+    EXPECT_EQ(parts.front().version, 2);
+    EXPECT_EQ(parts.front().subcategory, "Heroes");
+    EXPECT_EQ(SagaEditor::SavedVersions(parts.front()), std::vector<int>{1});
+    ASSERT_TRUE(SagaEditor::RestoreSavedVersion(parts.front(), 1).empty());
+    EXPECT_EQ(SagaEditor::SavedVersions(SagaEditor::LoadBackpack(backpack).front()), (std::vector<int>{2, 1}));
+
+    // Shared as one file and imported again, it sits beside the first.
+    const auto shared = fixture.root / "Player.sagapart";
+    kit.SetPartFileAsker([&](bool, const std::string&) { return shared; });
+    runMenuAction(playerCard(), "SagaKitSharePart");
+    ASSERT_TRUE(fs::is_regular_file(shared)) << notice->text().toStdString();
+    importButton->click();
+    EXPECT_TRUE(fs::is_regular_file(backpack / "Player 2.sagaitem" / "models" / "saga.pearl.asset.json"))
+        << notice->text().toStdString();
+
+    // Deleted, it can be brought back.
+    runMenuAction(playerCard(), "SagaKitDeletePart");
+    EXPECT_FALSE(fs::exists(backpack / "Heroes" / "Player.sagaitem"));
+    EXPECT_TRUE(undoDelete->isVisibleTo(kit.Widget()));
+    undoDelete->click();
+    EXPECT_TRUE(fs::is_regular_file(backpack / "Heroes" / "Player.sagaitem" / "item.json"));
+    kit.OnShutdown();
+
+    // In another project it arrives with its model and its controls.
+    SagaEditor::SelectionManager otherSelection;
+    SagaEditor::UndoRedoStack otherJournal;
+    SagaEditor::KitPanel other;
+    makeKit(other, second.workspace, otherSelection, otherJournal);
+    auto* otherCards = other.Widget()->findChild<QListWidget*>("SagaKitCards");
+    auto* otherSections = other.Widget()->findChild<QTabBar*>("SagaKitSections");
+    otherSections->setCurrentIndex(1);
+    QListWidgetItem* mine = nullptr;
+    for (int row = 0; row < otherCards->count(); ++row)
+        if (otherCards->item(row)->text() == QStringLiteral("Player 2")) mine = otherCards->item(row);
+    ASSERT_NE(mine, nullptr);
+    Q_EMIT otherCards->itemActivated(mine);
+    EXPECT_NE(second.workspace.ActiveScene()->FindEntity("player"), nullptr);
+    EXPECT_TRUE(fs::is_regular_file(second.root / "Content" / "Models" / "saga.pearl" / "model.asset.json"));
+    const auto& map = second.workspace.InputMaps().front()->Text();
+    EXPECT_NE(map.find("\"Jump\""), std::string::npos) << map;
+    EXPECT_TRUE(std::any_of(second.workspace.Scripts().begin(), second.workspace.Scripts().end(), [](const auto& script)
+        { return script->Snapshot().canonicalSourcePath.filename() == "JumpingPlayer.cs"; }));
+    other.OnShutdown();
 }

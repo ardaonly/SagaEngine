@@ -43,6 +43,14 @@ struct KitObject
     std::optional<std::size_t> parent;     ///< Place of the parent in the part.
 };
 
+/// A model a saved part wears, carried with it so another project gets it:
+/// the project's static-model source file, textures included.
+struct KitModel
+{
+    std::string id;        ///< "saga.coin": the asset id its MeshRenderer names as "<id>.mesh".
+    std::string assetJson; ///< The model.asset.json text.
+};
+
 struct KitItem
 {
     std::string key;          ///< "saga/coin", "mine/Red Door".
@@ -73,6 +81,13 @@ struct KitItem
     std::string keywords; ///< Words a search finds it by, besides its name.
     bool fits2D = true;   ///< Works in a 2D scene.
     bool fits3D = true;   ///< Works in a 3D scene.
+    /// Models it carries, which a project that lacks them gets when the
+    /// part is added (saved parts only).
+    std::vector<KitModel> models;
+    /// The project controls its C# reads, as input actions (JSON), which a
+    /// project that lacks them gets (saved parts only).
+    std::vector<std::string> controlActions;
+    int version = 1; ///< How many times a saved part was updated, from 1.
 };
 
 /// The Saga section: game pieces with their behavior first, then plain objects.
@@ -85,8 +100,9 @@ struct KitItem
 /// The file a saved part keeps its card picture in, inside its folder.
 inline constexpr const char* kKitItemPictureFile = "thumbnail.png";
 
-/// The parts saved in `folder`, one .sagaitem folder each, by name. A
-/// folder that cannot be read is listed in `problems`, if given.
+/// The parts saved in `folder`, one .sagaitem folder each, by name, and
+/// those in its folders, which keep their folder's name as subcategory.
+/// A folder that cannot be read is listed in `problems`, if given.
 [[nodiscard]] std::vector<KitItem> LoadBackpack(const std::filesystem::path& folder,
                                                 std::vector<std::string>* problems = nullptr);
 
@@ -140,6 +156,61 @@ struct KitPlacementAt
 [[nodiscard]] std::string SaveToBackpack(const EditorDocumentWorkspace& workspace,
                                          const std::string& entityId, const std::string& name,
                                          const std::filesystem::path& folder);
+
+/// What a part is saved as in My Kit.
+struct KitSaveOptions
+{
+    std::string name;
+    std::string folder;      ///< A folder inside My Kit, or empty for the top.
+    std::string description; ///< What it does, in a sentence.
+};
+
+/// Saves the object and its children as a part, as above, in `options`'
+/// folder of `backpack`, with what another project needs to use it: the C#
+/// its behaviors run, the models it wears and the controls its C# reads.
+/// With `keepVersion` an existing part of that name keeps its earlier
+/// version, which RestoreSavedVersion brings back; otherwise it is replaced.
+/// Empty on success, otherwise why it could not. `saved` gets the part's
+/// folder.
+[[nodiscard]] std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::string& entityId,
+                                         const KitSaveOptions& options, const std::filesystem::path& backpack,
+                                         bool keepVersion = false, std::filesystem::path* saved = nullptr);
+
+/// My Kit's folders, by name.
+[[nodiscard]] std::vector<std::string> BackpackFolders(const std::filesystem::path& backpack);
+
+/// Renames a saved part, gives it a new description or moves it to another
+/// folder of `backpack`. Empty on success, otherwise why it could not.
+[[nodiscard]] std::string ChangeSavedPart(const KitItem& part, const KitSaveOptions& to,
+                                          const std::filesystem::path& backpack,
+                                          std::filesystem::path* moved = nullptr);
+
+/// Moves a saved part out of My Kit into its bin, where RestoreSavedPart
+/// can bring it back; the bin keeps the last few. The bin folder, or empty
+/// with `problem` when it could not.
+[[nodiscard]] std::filesystem::path DeleteSavedPart(const KitItem& part, const std::filesystem::path& backpack,
+                                                    std::string* problem = nullptr);
+[[nodiscard]] std::string RestoreSavedPart(const std::filesystem::path& binned,
+                                           const std::filesystem::path& backpack);
+
+/// The earlier versions a saved part keeps, newest first (version numbers).
+[[nodiscard]] std::vector<int> SavedVersions(const KitItem& part);
+/// Makes an earlier version current again; the current one is kept as a
+/// version too. Empty on success.
+[[nodiscard]] std::string RestoreSavedVersion(const KitItem& part, int version);
+
+/// The file extension of a part shared as one file.
+inline constexpr const char* kKitPartFileExtension = ".sagapart";
+
+/// Writes a saved part, with its C#, models and picture, as one .sagapart
+/// file someone else can import. Empty on success.
+[[nodiscard]] std::string ExportSavedPart(const KitItem& part, const std::filesystem::path& file);
+
+/// Adds a .sagapart file to `folder` of `backpack`, beside a part of the
+/// same name rather than over it. Empty on success. `imported` gets the
+/// part's name.
+[[nodiscard]] std::string ImportPartFile(const std::filesystem::path& file, const std::filesystem::path& backpack,
+                                         const std::string& folder = {}, std::string* imported = nullptr);
 
 /// The project C# file that declares the behavior, or nullptr.
 [[nodiscard]] const CSharpSourceDocument* FindBehaviorSource(

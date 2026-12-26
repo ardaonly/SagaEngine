@@ -246,6 +246,8 @@ std::vector<ToolboxEntry> BuildToolboxEntries(const std::vector<KitItem>& parts,
         {
             entry.kind = ToolboxKind::Saved;
             entry.category = "my-kit";
+            entry.subcategory = part.subcategory; // its folder in My Kit
+            entry.keywords = Words(part.subcategory);
         }
         else
         {
