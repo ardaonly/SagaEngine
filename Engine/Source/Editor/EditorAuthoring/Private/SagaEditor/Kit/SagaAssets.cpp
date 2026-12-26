@@ -460,6 +460,29 @@ const ModelFormat* FormatOf(const fs::path& file)
     return ModelFormatForFile(SagaEngine::Core::PathToUtf8(file.filename()));
 }
 
+std::optional<SagaEngine::Resources::StaticScene> ReadModelScene(
+    ModelReader reader, const std::vector<std::uint8_t>& bytes, std::string& problem)
+{
+    switch (reader)
+    {
+    case ModelReader::Glb:
+        return SagaEngine::Resources::ImportStaticScene(bytes, problem);
+    case ModelReader::Obj:
+    {
+        // Geometry-only OBJ has one identity node. Keep ignoring sidecars.
+        const std::string_view text{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+        auto model = SagaEngine::Resources::ImportObjModel(text, problem);
+        if (!model) return {};
+        SagaEngine::Resources::StaticScene scene;
+        scene.surfaces.push_back({std::move(*model), "Surface 1"});
+        scene.nodes.push_back({std::nullopt, "Mesh 1", {}, {0}});
+        return scene;
+    }
+    }
+    problem = "The model reader is unavailable.";
+    return {};
+}
+
 // Readers provide parent-first nodes and shared surface indices. Build the
 // whole part locally so cancellation or a bad texture publishes nothing.
 std::optional<KitItem> PrepareModelScene(const SagaEngine::Resources::StaticScene& scene,
@@ -606,37 +629,12 @@ std::optional<KitItem> ImportModelPartBytes(const fs::path& name, const std::vec
         problem = "Expected a supported 3D model up to 32 MiB.";
         return {};
     }
+    const auto scene = ReadModelScene(format->reader, bytes, problem);
+    if (!scene) return {};
     // Reuse identical drops across folders. Different revisions of the same file
     // remain independent. Keep the full digest in the source, never a local path.
     const std::string_view raw{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-    const auto hash = Sha256Hex(raw);
-    if (format->reader == ModelReader::Glb)
-    {
-        const auto scene = SagaEngine::Resources::ImportStaticScene(bytes, problem);
-        if (!scene) return {};
-        return PrepareModelScene(*scene, *format, name, hash, decodePng, problem, progress);
-    }
-    if (format->reader != ModelReader::Obj)
-    {
-        problem = "The model reader is unavailable.";
-        return {};
-    }
-
-    const auto model = SagaEngine::Resources::ImportObjModel(raw, problem);
-    if (!model) return {};
-    if (progress && !progress(0, 1)) return {};
-    const auto id = format->SourceId(hash);
-    std::string data;
-    problem = EncodeModel(*model, id, decodePng,
-        {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"},
-         {"origin", std::string(format->label) + " sha256:" + hash}}, data);
-    if (!problem.empty()) return {};
-    if (progress && !progress(1, 1)) return {};
-    const auto stem = SagaEngine::Core::PathToUtf8(name.stem());
-    auto part = ModelPart(id, stem);
-    part.models.push_back({id, std::move(data)});
-    part.fits2D = false;
-    return part;
+    return PrepareModelScene(*scene, *format, name, Sha256Hex(raw), decodePng, problem, progress);
 }
 
 namespace
