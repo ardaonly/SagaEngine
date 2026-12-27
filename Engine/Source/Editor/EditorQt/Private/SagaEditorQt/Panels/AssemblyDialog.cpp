@@ -299,8 +299,9 @@ public:
         QPointF press;
     };
     std::function<void(const LayerGesture&, QPointF, Qt::KeyboardModifiers)> dragLayer;
-    std::function<void(int, bool)> pickLayer;
+    std::function<void(int, bool)> pick;
     std::function<void()> selectAll;
+    std::function<void()> drop;
     std::set<int> selectedRows;
     QRectF selectionBox;
     LayerMotion motion;
@@ -308,7 +309,6 @@ public:
     std::function<void(const SceneTransformReadModel&)> dragPart;
     std::function<void(int)> chooseTool;
     std::optional<SceneTransformReadModel> target;
-    std::function<void(int)> picked;
     std::function<void(double, double, bool, bool)> movePart;
     QString hint;
 
@@ -435,8 +435,14 @@ private:
         if (current_ < 0 || current_ >= int(objects_.size())) return;
         handles_ = SelectionHandles();
         if (HasHandles())
-            if (const auto box = MeasurePicture(objects_[current_]))
+        {
+            // A multi-part target already sits at the common pivot. During
+            // a turn the enclosing box may shift, but the pivot stays fixed.
+            if (selectedRows.size() > 1)
+                gizmo_.Fit(view_, picking_, Frame(), {target->position, target->position}, *target);
+            else if (const auto box = MeasurePicture(objects_[current_]))
                 gizmo_.Fit(view_, picking_, Frame(), *box, *target);
+        }
         // Outline the visible silhouette. Leave the material and texture intact.
         const auto color = palette().base().color().lightness() < 128 ? QColor("#79C8FF") : QColor("#155CBE");
         std::array<bool, DrawingAssembly::MaxParts> marked{};
@@ -548,7 +554,8 @@ private:
         if (image_.isNull()) Render();
         press_ = last_ = e->pos();
         hit_ = {};
-        if (HasHandles() && dragPart && gizmo_.Begin(e->position()))
+        const bool toggle = e->modifiers().testFlag(Qt::ControlModifier);
+        if (!toggle && HasHandles() && dragPart && gizmo_.Begin(e->position()))
         {
             pressed_ = true;
             picking_.holdFrame = true;
@@ -557,24 +564,22 @@ private:
             return;
         }
         const auto frame = Frame();
-        const bool toggle = view_.flatLayers && e->modifiers().testFlag(Qt::ControlModifier);
         auto grip = handles_ && !toggle ? handles_->Hit(e->position()) : LayerHandles::Grip{};
         if (grip.kind == LayerHandles::Kind::None && frame.contains(press_) && !picking_.hits.empty())
         {
             const auto p = press_ - frame.topLeft();
             hit_ = picking_.hits[(p.y() * view_.size / frame.height()) * view_.size +
                                  p.x() * view_.size / frame.width()];
-            if (front_ && !view_.flatLayers && hit_.object >= 0 && picked) picked(hit_.object);
         }
+        if (toggle && pick) { pick(hit_.object, true); return; }
         if (view_.flatLayers)
         {
-            if (!dragLayer || !finishDrag || !pickLayer) return;
+            if (!dragLayer || !finishDrag || !pick) return;
             if (grip.kind == LayerHandles::Kind::None)
             {
                 // Keep a selection together when dragging any visible member.
-                // Ctrl goes through the handles to the rendered layer beneath.
-                if (toggle || !selectedRows.contains(hit_.object)) pickLayer(hit_.object, toggle);
-                if (toggle || hit_.object < 0 || !selectedRows.contains(hit_.object)) return;
+                if (!selectedRows.contains(hit_.object)) pick(hit_.object, false);
+                if (hit_.object < 0 || !selectedRows.contains(hit_.object)) return;
                 grip = {LayerHandles::Kind::Move, e->position()};
                 handles_ = SelectionHandles();
             }
@@ -583,7 +588,12 @@ private:
             pressed_ = true;
             dragLayer(*gesture_, gesture_->press, e->modifiers());
         }
-        else pressed_ = true;
+        else
+        {
+            if (front_ && hit_.object >= 0 && !selectedRows.contains(hit_.object) && pick)
+                pick(hit_.object, false);
+            pressed_ = true;
+        }
         setCursor(Qt::ClosedHandCursor);
     }
 
@@ -629,9 +639,10 @@ private:
         }
         if (gizmo_.Active() || (front_ && (picking_.holdFrame || (e->pos() - press_).manhattanLength() >= 4)))
             UpdatePart(e);
-        const bool select = !front_ && !orbit_ && !gizmo_.Active() && hit_.object >= 0;
+        const bool select = !orbit_ && !gizmo_.Active() && !picking_.holdFrame && hit_.object >= 0;
         EndPartDrag(false);
-        if (select && picked) picked(hit_.object);
+        if (select && pick && (selectedRows.size() != 1 || current_ != hit_.object))
+            pick(hit_.object, false);
     }
 
     void resizeEvent(QResizeEvent* event) override
@@ -652,13 +663,12 @@ private:
                 case Qt::Key_1: case Qt::Key_W: chooseTool(1); return;
                 case Qt::Key_2: case Qt::Key_E: chooseTool(2); return;
                 case Qt::Key_3: case Qt::Key_R: chooseTool(3); return;
+                case Qt::Key_End: if (drop) drop(); return;
             }
         }
-        if (view_.flatLayers && !gesture_)
+        if (!pressed_)
         {
             if (event->matches(QKeySequence::SelectAll) && selectAll) { selectAll(); return; }
-            if (event->key() == Qt::Key_Escape && selectedRows.size() > 1 && pickLayer)
-            { pickLayer(current_, false); return; }
         }
         QWidget::keyPressEvent(event);
     }
@@ -710,6 +720,7 @@ struct AssemblyDialog::State
     bool blocked = false;
     std::vector<Step> undo, redo;
     std::optional<Step> dragStart;
+    SceneTransformReadModel groupStart, groupPose;
     std::map<std::string, std::shared_ptr<PictureMesh>> meshes;
     QFutureWatcher<DrawingMeshes> job;
     std::shared_ptr<std::atomic_bool> cancel;
@@ -724,6 +735,7 @@ struct AssemblyDialog::State
     QLabel *status = nullptr, *count = nullptr, *size = nullptr;
     QPushButton *back = nullptr, *forward = nullptr, *add = nullptr, *copy = nullptr, *remove = nullptr, *save = nullptr;
     QPushButton *draw = nullptr, *edit = nullptr, *up = nullptr, *down = nullptr;
+    QPushButton* drop = nullptr;
     QWidget *fields = nullptr, *alignment = nullptr;
     QDoubleSpinBox* values[3][3]{};
 
@@ -761,10 +773,27 @@ struct AssemblyDialog::State
         return box;
     }
 
-    void PickLayer(int row, bool toggle)
+    PictureBounds PartBounds() const
     {
-        if (!draft.layers || !Ready() || dragStart || row >= int(draft.parts.size())) return;
+        auto result = Bounds(draft.parts[current]);
+        for (int row : rows)
+        {
+            if (row == current) continue;
+            const auto b = Bounds(draft.parts[row]);
+            for (int i = 0; i < 3; ++i)
+            {
+                result.low[i] = std::min(result.low[i], b.low[i]);
+                result.high[i] = std::max(result.high[i], b.high[i]);
+            }
+        }
+        return result;
+    }
+
+    void Pick(int row, bool toggle)
+    {
+        if (!Ready() || dragStart || row >= int(draft.parts.size())) return;
         if (toggle && row < 0) return;
+        const auto previous = current;
         if (!toggle) rows.clear();
         if (row >= 0)
         {
@@ -772,7 +801,7 @@ struct AssemblyDialog::State
             else rows.insert(row);
         }
         current = rows.contains(row) ? row : rows.empty() ? -1 : *rows.begin();
-        Refresh();
+        Refresh(draft.layers || toggle ? -1 : previous);
     }
 
     void DragLayer(const AssemblyPreview::LayerGesture& drag, QPointF cursor, Qt::KeyboardModifiers mods)
@@ -824,10 +853,33 @@ struct AssemblyDialog::State
         Refresh();
     }
 
+    void StartPartDrag()
+    {
+        dragStart = Step{draft.parts, current, rows};
+        if (rows.size() > 1) groupStart = groupPose = *preview->target;
+    }
+
     void DragPart(SceneTransformReadModel next)
     {
         if (draft.layers || !Ready() || current < 0) return;
-        if (!dragStart) dragStart = Step{draft.parts, current, rows};
+        if (!dragStart) StartPartDrag();
+        if (rows.size() > 1)
+        {
+            AssemblyMotion motion;
+            for (int i = 0; i < 3; ++i)
+            {
+                motion.delta[i] = next.position[i] - groupStart.position[i];
+                // Any scale grip changes the same ratio for a selection.
+                if (next.scale[i] != 1) motion.factor = next.scale[i];
+            }
+            motion.rotation = next.rotation;
+            for (int row : rows) draft.parts[row].transform = dragStart->parts[row].transform;
+            blocked = !motion.Apply(draft.parts, rows, groupStart.position);
+            next.scale.fill(motion.factor);
+            groupPose = blocked ? groupStart : next;
+            Refresh();
+            return;
+        }
         const auto& before = dragStart->parts[current];
         auto& part = draft.parts[current];
         part.transform = next;
@@ -855,7 +907,7 @@ struct AssemblyDialog::State
             return a.position != b.position || a.rotation != b.rotation || a.scale != b.scale;
         };
         if (discard) draft.parts = std::move(before.parts);
-        else if (draft.layers ? std::any_of(rows.begin(), rows.end(), changed) : changed(current))
+        else if (std::any_of(rows.begin(), rows.end(), changed))
             Remember(std::move(before));
         blocked = false;
         Refresh();
@@ -872,6 +924,27 @@ struct AssemblyDialog::State
         Refresh();
     }
 
+    void Drop()
+    {
+        if (draft.layers || !Ready() || dragStart || current < 0 || rows.size() == draft.parts.size()) return;
+        Step before{draft.parts, current, rows};
+        const auto contact = DropAssemblySelection(draft.parts, rows, meshes);
+        if (!contact)
+        {
+            status->setText("No clear surface below. Move the selection above another part and try again.");
+            return;
+        }
+        const auto support = Text(draft.parts[contact->support].name);
+        if (contact->distance == 0)
+        {
+            status->setText("Already touching " + support + ".");
+            return;
+        }
+        Remember(std::move(before));
+        Refresh(int(contact->support));
+        status->setText(QString("Moved down %1 units onto %2.").arg(contact->distance, 0, 'f', 3).arg(support));
+    }
+
     bool Ready() const
     {
         return !cancel && std::all_of(draft.parts.begin(), draft.parts.end(),
@@ -885,7 +958,7 @@ struct AssemblyDialog::State
 
     void Refresh(int relativeTo = -1)
     {
-        if (draft.layers && current >= 0 && !rows.contains(current)) rows = {current};
+        if (current >= 0 && !rows.contains(current)) rows = {current};
         const bool group = rows.size() > 1;
         const bool loaded = Ready();
         const bool ready = loaded && !dragStart;
@@ -907,10 +980,10 @@ struct AssemblyDialog::State
         copy->setEnabled(!Existing() && active && draft.parts.size() + copies <= DrawingAssembly::MaxParts);
         remove->setEnabled(!Existing() && active);
         fields->setEnabled(active);
-        if (draft.layers)
-            for (int row = 1; row <= 2; ++row)
-                for (auto* value : values[row]) value->setEnabled(!group);
+        for (int row = 1; row <= 2; ++row)
+            for (auto* value : values[row]) value->setEnabled(!group);
         alignment->setEnabled(active && draft.parts.size() > copies);
+        if (drop) drop->setEnabled(active && draft.parts.size() > copies);
         UpdateSave();
         count->setText(group ? QString("%1 selected").arg(rows.size()) :
                        QString(draft.layers ? "Layers  ·  %1" : "Parts  ·  %1").arg(draft.parts.size()));
@@ -940,30 +1013,31 @@ struct AssemblyDialog::State
                 objects.push_back(Object(part));
             }
         }
-        if (draft.layers)
-        {
-            if (list->currentRow() != current) list->setCurrentRow(current, QItemSelectionModel::NoUpdate);
-            for (int i = 0; i < list->count(); ++i)
-                if (list->item(i)->isSelected() != rows.contains(i)) list->item(i)->setSelected(rows.contains(i));
-        }
-        else list->setCurrentRow(current);
+        if (list->currentRow() != current) list->setCurrentRow(current, QItemSelectionModel::NoUpdate);
+        for (int i = 0; i < list->count(); ++i)
+            if (list->item(i)->isSelected() != rows.contains(i)) list->item(i)->setSelected(rows.contains(i));
         reference->setCurrentIndex(std::max(0, reference->findData(relativeTo)));
         preview->hint = cancel ? "Preparing models..." : Existing() ? "Could not load the group." :
             draft.layers ? "Draw a layer or choose a flat drawing from Kit. The top row is in front." :
             "Choose a project model and click Add part.\nNew parts stack on the selected part.";
         preview->selectedRows = rows;
-        preview->selectionBox = group && loaded ? SelectionBox() : QRectF{};
+        preview->selectionBox = draft.layers && group && loaded ? SelectionBox() : QRectF{};
         if (group && dragStart && preview->motion.degrees != 0) preview->selectionBox = initialBox;
-        if (!draft.layers && loaded && current >= 0)
-            preview->target = draft.parts[current].transform;
-        else preview->target.reset();
+        preview->target.reset();
         preview->Show(std::move(objects), current);
         size->clear();
         if (active || dragStart)
         {
             const auto& part = draft.parts[current];
+            const auto box = draft.layers ? Bounds(part) : PartBounds();
             auto t = part.transform;
-            if (group)
+            if (group && !draft.layers)
+            {
+                t = dragStart ? groupPose : SceneTransformReadModel{};
+                if (!dragStart)
+                    for (int i = 0; i < 3; ++i) t.position[i] = Midpoint(box, i);
+            }
+            else if (group)
             {
                 const auto center = preview->selectionBox.center();
                 t = SceneTransformReadModel{};
@@ -971,6 +1045,7 @@ struct AssemblyDialog::State
                 t.scale = {preview->motion.factor, preview->motion.factor, 1};
                 t.rotation = EulerDegreesToRotation({0, 0, preview->motion.degrees});
             }
+            if (!draft.layers) preview->target = t;
             const auto angles = RotationToEulerDegrees(t.rotation);
             for (int axis = 0; axis < 3; ++axis)
                 for (int row = 0; row < 3; ++row)
@@ -979,11 +1054,10 @@ struct AssemblyDialog::State
                     values[row][axis]->setValue(row == 0 ? t.position[axis] :
                                                 row == 1 ? angles[axis] : t.scale[axis]);
                 }
-            const auto box = Bounds(part);
             auto dimensions = QString("%1 × %2").arg(box.high[0] - box.low[0], 0, 'f', 2)
                 .arg(box.high[1] - box.low[1], 0, 'f', 2);
             if (!draft.layers) dimensions += QString(" × %1").arg(box.high[2] - box.low[2], 0, 'f', 2);
-            if (group)
+            if (draft.layers && group)
                 dimensions = QString("%1 × %2").arg(preview->selectionBox.width(), 0, 'f', 2)
                     .arg(preview->selectionBox.height(), 0, 'f', 2);
             size->setText(dimensions);
@@ -997,6 +1071,11 @@ struct AssemblyDialog::State
         if (dragStart && blocked)
         {
             status->setText("Layer position limit reached. Drag closer to the starting point.");
+            return;
+        }
+        if (group && loaded && !draft.layers)
+        {
+            status->setText("Position sets the center. Esc returns to a single part.");
             return;
         }
         if (group && loaded)
@@ -1059,7 +1138,6 @@ struct AssemblyDialog::State
         if (Existing() || dragStart || current < 0 || !Ready()) return;
         if (rows.size() < 2) { Add(draft.parts[current], true); return; }
         if (draft.parts.size() + rows.size() > DrawingAssembly::MaxParts) return;
-        Remember();
         std::set<std::string> names;
         for (const auto& p : draft.parts) names.insert(p.name);
         std::vector<AssemblyPart> copies;
@@ -1079,9 +1157,24 @@ struct AssemblyDialog::State
         }
         std::set<int> local;
         for (int i = 0; i < int(copies.size()); ++i) local.insert(i);
-        LayerMotion offset;
-        offset.delta = {0.1, -0.1};
-        (void)offset.Apply(copies, local, {});
+        if (draft.layers)
+        {
+            LayerMotion offset;
+            offset.delta = {0.1, -0.1};
+            (void)offset.Apply(copies, local, {});
+        }
+        else
+        {
+            const auto box = PartBounds();
+            AssemblyMotion offset;
+            offset.delta[0] = box.high[0] - box.low[0] + 0.1;
+            if (!offset.Apply(copies, local, {}))
+            {
+                status->setText("Move the selection closer to the origin before duplicating it.");
+                return;
+            }
+        }
+        Remember();
         draft.parts.insert(draft.parts.begin() + *rows.begin(), copies.begin(), copies.end());
         draft.SpaceNewLayers();
         current = active;
@@ -1093,13 +1186,9 @@ struct AssemblyDialog::State
     {
         if (Existing() || dragStart || current < 0 || !Ready()) return;
         Remember();
-        if (draft.layers)
-        {
-            current = *rows.begin();
-            for (auto i = rows.rbegin(); i != rows.rend(); ++i) draft.parts.erase(draft.parts.begin() + *i);
-            rows.clear();
-        }
-        else draft.parts.erase(draft.parts.begin() + current);
+        current = *rows.begin();
+        for (auto i = rows.rbegin(); i != rows.rend(); ++i) draft.parts.erase(draft.parts.begin() + *i);
+        rows.clear();
         draft.SpaceNewLayers();
         current = std::min(current, int(draft.parts.size()) - 1);
         Refresh();
@@ -1113,6 +1202,18 @@ struct AssemblyDialog::State
         Step before{draft.parts, current, rows};
         if (change.Apply(draft.parts, rows, {}) && !change.delta.isNull()) Remember(std::move(before));
         Refresh();
+    }
+
+    void TranslateParts(std::array<double, 3> delta)
+    {
+        if (delta == std::array<double, 3>{}) return;
+        Step before{draft.parts, current, rows};
+        AssemblyMotion motion;
+        motion.delta = delta;
+        const bool moved = motion.Apply(draft.parts, rows, {});
+        if (moved) Remember(std::move(before));
+        Refresh();
+        if (!moved) status->setText("Position limit reached. No parts were moved.");
     }
 
     void Add(AssemblyPart part, bool duplicate = false)
@@ -1141,7 +1242,7 @@ struct AssemblyDialog::State
         }
         const auto referenceRow = current;
         const auto box = Bounds(part);
-        if (current >= 0) Align(part, box, Bounds(draft.parts[current]), Dock::Above);
+        if (current >= 0) Align(part, box, PartBounds(), Dock::Above);
         else Align(part, box, PictureBounds{}, Dock::Above);
         draft.parts.push_back(std::move(part));
         current = int(draft.parts.size()) - 1;
@@ -1259,6 +1360,14 @@ struct AssemblyDialog::State
         if (current < 0 || !fields->isEnabled()) return;
         if (rows.size() > 1)
         {
+            if (!draft.layers)
+            {
+                if (row != 0) return;
+                std::array<double, 3> delta{};
+                delta[axis] = value - Midpoint(PartBounds(), axis);
+                TranslateParts(delta);
+                return;
+            }
             if (row != 0 || axis > 1) return;
             const auto center = SelectionBox().center();
             Translate(axis == 0 ? QPointF(value - center.x(), 0) : QPointF(0, value - center.y()));
@@ -1365,6 +1474,8 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         guide->setText("Click to select. Drag to orbit.");
     });
 
+    s.preview->pick = [&s](int row, bool toggle) { s.Pick(row, toggle); };
+    s.preview->selectAll = [&s] { if (s.list->isEnabled()) s.list->selectAll(); };
     if (s.draft.layers)
     {
         s.preview->Layers();
@@ -1372,8 +1483,6 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         iso->hide();
         guide->setText("Ctrl-click to select layers. Drag corners to resize or the circle to rotate. "
                        "Shift snaps to the grid or 15 degrees. Alt skips guides.");
-        s.preview->pickLayer = [&s](int row, bool toggle) { s.PickLayer(row, toggle); };
-        s.preview->selectAll = [&s] { if (s.list->isEnabled()) s.list->selectAll(); };
         s.preview->dragLayer = [&s](const AssemblyPreview::LayerGesture& drag, QPointF at, Qt::KeyboardModifiers mods)
         { s.DragLayer(drag, at, mods); };
     }
@@ -1381,10 +1490,10 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     {
         auto* modes = new QButtonGroup(this);
         const QStringList labels{"Select", "Move", "Rotate", "Scale"};
-        const QStringList hints{"Click a part to select it. Drag to orbit.",
-            "Drag an arrow or a plane. Shift snaps to 0.1 units.",
-            "Drag a ring. Shift snaps to 15 degrees.",
-            "Drag an axis or scale uniformly from the center."};
+        const QStringList hints{"Ctrl-click to select multiple parts. Drag to orbit.",
+            "Ctrl-click to select parts. Shift snaps moves to 0.1 units.",
+            "Drag a ring to rotate around the selection center. Shift snaps to 15 degrees.",
+            "Drag an axis or the center. Multiple parts always scale proportionally."};
         for (int index = 0; index < labels.size(); ++index)
         {
             const auto key = QString("QWER").mid(index, 1);
@@ -1396,6 +1505,11 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
             tools->addWidget(tool);
         }
         tools->addStretch();
+        s.drop = button("Drop to surface", "Drop");
+        s.drop->setToolTip("Move down until any selected part touches another part (End in preview).");
+        tools->addWidget(s.drop);
+        connect(s.drop, &QPushButton::clicked, this, [&s] { s.Drop(); });
+        s.preview->drop = [&s] { s.Drop(); };
         const auto choose = [&s, modes, guide, hints](int index)
         {
             if (s.dragStart) return;
@@ -1464,11 +1578,8 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     s.list = new QListWidget(this);
     s.list->setObjectName("AssemblyParts");
     s.list->setAccessibleName(s.draft.layers ? "Layers, front to back" : "Parts");
-    if (s.draft.layers)
-    {
-        s.list->setSelectionMode(QAbstractItemView::ExtendedSelection);
-        s.list->setToolTip("Ctrl-click individual layers, Shift-click a range or press Ctrl+A to select all.");
-    }
+    s.list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    s.list->setToolTip("Ctrl-click individual items, Shift-click a range or press Ctrl+A to select all.");
     s.list->setMinimumHeight(84);
     s.list->setSpacing(2);
     side->addWidget(s.list, 1);
@@ -1486,13 +1597,12 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     connect(s.add, &QPushButton::clicked, this, [&s] { s.Request(); });
     connect(s.copy, &QPushButton::clicked, this, [&s] { s.Duplicate(); });
     connect(s.remove, &QPushButton::clicked, this, [&s] { s.Remove(); });
-    s.preview->picked = [&s](int index) { if (s.list->isEnabled()) s.list->setCurrentRow(index); };
     s.preview->movePart = [&s](double dx, double dy, bool first, bool snap)
     {
         if (s.current < 0 || !s.Ready()) return;
-        if (first) s.dragStart = State::Step{s.draft.parts, s.current, s.rows};
+        if (first) s.StartPartDrag();
         if (!s.dragStart) return;
-        auto next = s.dragStart->parts[s.current].transform;
+        auto next = s.rows.size() > 1 ? s.groupStart : s.dragStart->parts[s.current].transform;
         const auto move = [snap](double v) { return std::clamp(snap ? std::round(v * 10) / 10 : v, -1e5, 1e5); };
         next.position[0] = move(next.position[0] + dx);
         next.position[1] = move(next.position[1] + dy);
@@ -1500,21 +1610,16 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     };
     connect(s.list, &QListWidget::itemSelectionChanged, this, [&s]
     {
-        if (!s.draft.layers || s.dragStart || !s.Ready()) return;
+        if (s.dragStart || !s.Ready()) return;
         std::set<int> selected;
         for (int i = 0; i < s.list->count(); ++i)
             if (s.list->item(i)->isSelected()) selected.insert(i);
         if (s.rows == selected) return;
+        const auto previous = s.current;
         s.rows = std::move(selected);
         const int active = s.list->currentRow();
         s.current = s.rows.contains(active) ? active : s.rows.empty() ? -1 : *s.rows.begin();
-        s.Refresh();
-    });
-    connect(s.list, &QListWidget::currentRowChanged, this, [&s](int index)
-    {
-        if (s.draft.layers || s.dragStart || index < 0 || s.current == index) return;
-        const auto previous = std::exchange(s.current, index);
-        s.Refresh(previous);
+        s.Refresh(s.draft.layers || s.rows.size() != 1 ? -1 : previous);
     });
 
     auto* metrics = new QHBoxLayout;
@@ -1583,6 +1688,13 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         {
             if (s.reference->currentIndex() < 0) return;
             const int at = s.reference->currentData().toInt();
+            if (!s.draft.layers)
+            {
+                AssemblyPart offset;
+                Align(offset, s.PartBounds(), s.Bounds(s.draft.parts[at]), Dock(i));
+                s.TranslateParts(offset.transform.position);
+                return;
+            }
             if (s.rows.size() > 1)
             {
                 const auto box = s.SelectionBox();
@@ -1624,6 +1736,19 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     connect(&s.job, &QFutureWatcher<DrawingMeshes>::finished, this, [&s] { s.Finished(); });
     if (s.Existing()) s.Build(s.draft.sources);
     else s.Refresh();
+}
+
+void AssemblyDialog::keyPressEvent(QKeyEvent* event)
+{
+    // The list and preview share a selection. Escape should not discard
+    // an entire assembly just because focus is on the list or toolbar.
+    auto& s = *state_;
+    if (event->key() == Qt::Key_Escape && s.rows.size() > 1 && s.Ready() && !s.dragStart)
+    {
+        s.Pick(s.current, false);
+        return;
+    }
+    QDialog::keyPressEvent(event);
 }
 
 void AssemblyDialog::reject()

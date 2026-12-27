@@ -886,6 +886,68 @@ TEST_F(DrawingTest, MultiSelectionTransformsCopiesAndUndoesAsOneUnit)
     EXPECT_TRUE(result.pendingDrawings.empty());
 }
 
+TEST_F(DrawingTest, AssemblyMotionTurnsOffsetsAndClampsOneRatioForAllParts)
+{
+    using namespace SagaEditor;
+    std::vector<AssemblyPart> parts(3);
+    parts[0].transform.position = {1, 2, -1};
+    parts[2].transform.position = {3, 2, -1};
+    parts[2].transform.scale = {2, 500, 1};
+    parts[2].transform.rotation = EulerDegreesToRotation({90, 0, 0});
+    AssemblyMotion motion;
+    motion.rotation = EulerDegreesToRotation({0, 0, 90});
+    motion.delta = {0, 0, 3};
+    motion.factor = 4;
+    ASSERT_TRUE(motion.Apply(parts, {0, 2}, {2, 2, -1}));
+    EXPECT_DOUBLE_EQ(motion.factor, 2);
+    EXPECT_NEAR(parts[0].transform.position[0], 2, 1.e-5);
+    EXPECT_NEAR(parts[0].transform.position[1], 0, 1.e-5);
+    EXPECT_NEAR(parts[2].transform.position[1], 4, 1.e-5);
+    EXPECT_NEAR(parts[2].transform.position[2], 2, 1.e-5);
+    EXPECT_DOUBLE_EQ(parts[0].transform.scale[0], 2);
+    EXPECT_DOUBLE_EQ(parts[2].transform.scale[0], 4);
+    EXPECT_DOUBLE_EQ(parts[2].transform.scale[1], 1000);
+    for (double q : parts[2].transform.rotation) EXPECT_NEAR(q, 0.5, 1.e-5);
+    EXPECT_EQ(parts[1].transform.position, SceneTransformReadModel{}.position);
+    const auto before = parts;
+    motion = {};
+    motion.delta[1] = 99999;
+    EXPECT_FALSE(motion.Apply(parts, {0, 2}, {}));
+    EXPECT_EQ(parts[0].transform.position, before[0].transform.position);
+    EXPECT_EQ(parts[2].transform.position, before[2].transform.position);
+}
+
+TEST_F(DrawingTest, AssemblyDropUsesTheActualSlopeAndCarriesUnsupportedParts)
+{
+    using namespace SagaEditor;
+    auto foot = std::make_shared<PictureMesh>();
+    foot->vertices = {{{-1, 0, -1}}, {{1, 0, -1}}, {{1, 0, 1}}, {{-1, 0, 1}}};
+    foot->indices = {0, 2, 1, 0, 3, 2};
+    auto slope = std::make_shared<PictureMesh>(*foot);
+    for (auto& v : slope->vertices) v[1] = v[0];
+    std::map<std::string, std::shared_ptr<PictureMesh>> meshes{{"foot", foot}, {"slope", slope}};
+    std::vector<AssemblyPart> parts{{"A", "foot", {}, {}}, {"B", "foot", {}, {}}, {"C", "slope", {}, {}}};
+    parts[0].transform.position = {0, 5, 0};
+    parts[0].transform.scale[0] = 0.5;
+    parts[1].transform.position = {5, 7, 0};
+    parts[2].transform.position[1] = 1;
+    const auto contact = DropAssemblySelection(parts, {0, 1}, meshes);
+    ASSERT_TRUE(contact);
+    EXPECT_EQ(contact->support, 2u);
+    EXPECT_DOUBLE_EQ(contact->distance, 3.5);
+    EXPECT_DOUBLE_EQ(parts[0].transform.position[1], 1.5);
+    EXPECT_DOUBLE_EQ(parts[1].transform.position[1], 3.5);
+    EXPECT_DOUBLE_EQ(parts[2].transform.position[1], 1);
+    const auto again = DropAssemblySelection(parts, {0, 1}, meshes);
+    ASSERT_TRUE(again);
+    EXPECT_DOUBLE_EQ(again->distance, 0);
+    EXPECT_FALSE(DropAssemblySelection(parts, {1}, meshes));
+    EXPECT_FALSE(DropAssemblySelection(parts, {0, 1, 2}, meshes));
+    parts[0].transform.position[1] = 1;
+    EXPECT_FALSE(DropAssemblySelection(parts, {0, 1}, meshes));
+    EXPECT_DOUBLE_EQ(parts[1].transform.position[1], 3.5);
+}
+
 TEST_F(DrawingTest, AssemblyPicksTheFrontObjectAndKeepsTheCameraFixedDuringDrag)
 {
     using namespace SagaEditor;
@@ -1054,13 +1116,104 @@ TEST_F(DrawingTest, AssemblyHandlesMoveTheSelectedPartOnceAndEscapeKeepsRedo)
     EXPECT_DOUBLE_EQ(x->value(), 0);
     EXPECT_TRUE(button("Redo")->isEnabled());
     button("Redo")->click();
+    auto* list = dialog.findChild<QListWidget*>("AssemblyParts");
+    ASSERT_TRUE(list);
+    QKeyEvent all(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
+    QApplication::sendEvent(view, &all);
+    ASSERT_EQ(list->selectedItems().size(), 2);
+    EXPECT_FALSE(button("Drop")->isEnabled());
+    const auto center = x->value();
+    EXPECT_NEAR(center, moved / 2, 0.001);
+    at = arrow();
+    ASSERT_FALSE(at.isNull());
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseMove, at + QPointF(30, 0));
+    ASSERT_GT(x->value(), center);
+    Key(view, Qt::Key_Escape);
+    mouse(QEvent::MouseButtonRelease, at + QPointF(30, 0));
+    EXPECT_DOUBLE_EQ(x->value(), center);
+    EXPECT_EQ(list->selectedItems().size(), 2);
+    at = arrow();
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseMove, at + QPointF(24, 0));
+    mouse(QEvent::MouseButtonRelease, at + QPointF(44, 0));
+    const double shift = x->value() - center;
+    ASSERT_GT(shift, 0.1);
+    button("Undo")->click();
+    EXPECT_DOUBLE_EQ(x->value(), center);
+    button("Redo")->click();
+    Key(view, Qt::Key_Escape);
+    ASSERT_EQ(list->selectedItems().size(), 1);
     QKeyEvent rotate(QEvent::KeyPress, Qt::Key_E, Qt::NoModifier);
     QApplication::sendEvent(view, &rotate);
     EXPECT_TRUE(button("ToolRotate")->isChecked());
     button("Save")->click();
     ASSERT_EQ(result.parts.size(), 2u);
-    EXPECT_NEAR(result.parts[0].transform.position[0], moved, 0.001);
-    EXPECT_EQ(result.parts[1].transform.position, draft.parts[1].transform.position);
+    EXPECT_NEAR(result.parts[0].transform.position[0], moved + shift, 0.001);
+    EXPECT_NEAR(result.parts[1].transform.position[0], shift, 0.001);
+    EXPECT_DOUBLE_EQ(result.parts[1].transform.position[1], -2);
+}
+
+TEST_F(DrawingTest, AssemblyDropsTheSelectionOnceAndKeepsTheReferenceOutOfTheEdit)
+{
+    using namespace SagaEditor;
+    const ManagedToolRuntime tools(ResolveEditorToolchain().managedRuntime);
+    if (!tools.Inspect(ManagedToolId::Packager).diagnostics.empty())
+        GTEST_SKIP() << "SagaPackager is not staged for this editor build.";
+    DrawingDialog box(nullptr, "block", {}, false, save, DrawingDialog::Start::Box);
+    Show(box);
+    box.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_FALSE(saved.empty());
+    DrawingAssembly draft, result;
+    draft.name = "Bridge";
+    draft.rootId = "group";
+    draft.sources[id] = saved;
+    draft.parts = {{"Foot", id, "foot", {}}, {"Overhang", id, "arm", {}}, {"Base", id, "base", {}}};
+    draft.parts[0].transform.position[1] = 5;
+    draft.parts[1].transform.position = {3, 6, 0};
+    AssemblyDialog dialog(nullptr, draft, {}, {}, [&](const auto& d) { result = d; return std::string{}; });
+    dialog.show();
+    const auto button = [&](const QString& key) { return dialog.findChild<QPushButton*>("Assembly" + key); };
+    auto* view = dialog.findChild<QWidget*>("AssemblyPreview");
+    auto* list = dialog.findChild<QListWidget*>("AssemblyParts");
+    auto* y = dialog.findChild<QDoubleSpinBox*>("AssemblyPositionY");
+    auto* z = dialog.findChild<QDoubleSpinBox*>("AssemblyPositionZ");
+    ASSERT_TRUE(view && list && y && z && button("Drop"));
+    QElapsedTimer timer;
+    timer.start();
+    while (!button("Save")->isEnabled() && timer.elapsed() < 16000)
+    {
+        QApplication::processEvents();
+        QThread::msleep(3);
+    }
+    ASSERT_TRUE(button("Save")->isEnabled());
+    list->item(1)->setSelected(true);
+    ASSERT_EQ(list->selectedItems().size(), 2);
+    EXPECT_DOUBLE_EQ(y->value(), 5.5);
+    button("AlignFront")->click();
+    EXPECT_DOUBLE_EQ(z->value(), 2);
+    button("Undo")->click();
+    EXPECT_DOUBLE_EQ(z->value(), 0);
+    z->setValue(4);
+    button("Drop")->click(); // unsupported, no history entry
+    EXPECT_DOUBLE_EQ(y->value(), 5.5);
+    button("Undo")->click();
+    EXPECT_DOUBLE_EQ(z->value(), 0);
+    Key(view, Qt::Key_End);
+    EXPECT_DOUBLE_EQ(y->value(), 2.5);
+    button("Drop")->click(); // already touching
+    button("Undo")->click();
+    EXPECT_DOUBLE_EQ(y->value(), 5.5);
+    EXPECT_FALSE(button("Undo")->isEnabled());
+    EXPECT_EQ(list->selectedItems().size(), 2);
+    button("Redo")->click();
+    button("Save")->click();
+    ASSERT_EQ(result.parts.size(), 3u);
+    EXPECT_EQ(result.parts[0].entityId, "foot");
+    EXPECT_DOUBLE_EQ(result.parts[0].transform.position[1], 2);
+    EXPECT_DOUBLE_EQ(result.parts[1].transform.position[1], 3);
+    EXPECT_DOUBLE_EQ(result.parts[1].transform.position[0], 3);
+    EXPECT_EQ(result.parts[2].transform.position, draft.parts[2].transform.position);
 }
 
 TEST_F(DrawingTest, AssemblyAlignsTransformedBoundsAndGroupsAFrontDragIntoOneEdit)
@@ -1113,6 +1266,29 @@ TEST_F(DrawingTest, AssemblyAlignsTransformedBoundsAndGroupsAFrontDragIntoOneEdi
     QApplication::processEvents();
     (void)preview->grab();
     // The left part is wider. Pick it by its visible pixels, not the list.
+    Mouse(preview, QEvent::MouseButtonPress, -0.65, 0, Qt::LeftButton, Qt::ControlModifier);
+    Mouse(preview, QEvent::MouseButtonRelease, -0.65, 0, Qt::LeftButton, Qt::ControlModifier);
+    ASSERT_EQ(list->selectedItems().size(), 2);
+    const auto center = input("PositionX")->value();
+    Mouse(preview, QEvent::MouseButtonPress, -0.65, 0);
+    Mouse(preview, QEvent::MouseButtonRelease, -0.35, 0);
+    EXPECT_GT(input("PositionX")->value(), center);
+    button("Undo")->click();
+    EXPECT_DOUBLE_EQ(input("PositionX")->value(), center);
+    button("Duplicate")->click();
+    ASSERT_EQ(list->count(), 4);
+    ASSERT_EQ(list->selectedItems().size(), 2);
+    EXPECT_NEAR(input("PositionX")->value(), center + 3.1, 0.001);
+    button("Remove")->click();
+    ASSERT_EQ(list->count(), 2);
+    button("Undo")->click();
+    ASSERT_EQ(list->selectedItems().size(), 2);
+    button("Undo")->click();
+    ASSERT_EQ(list->count(), 2);
+    list->setFocus();
+    Key(list, Qt::Key_Escape);
+    ASSERT_TRUE(dialog.isVisible());
+    EXPECT_EQ(list->selectedItems().size(), 1);
     Mouse(preview, QEvent::MouseButtonPress, -0.65, 0);
     Mouse(preview, QEvent::MouseMove, -0.45, 0);
     Mouse(preview, QEvent::MouseMove, -0.25, 0);

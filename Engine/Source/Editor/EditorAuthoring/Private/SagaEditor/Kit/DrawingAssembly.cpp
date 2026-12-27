@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Kit/DrawingAssembly.h"
 
+#include "SagaEditor/Gizmos/GizmoPlacement.h"
 #include "SagaEditor/Kit/DrawingAppearance.h"
+#include "SagaEditor/Kit/PartPicture.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
@@ -29,6 +31,104 @@ Json TransformFields(const SceneTransformReadModel& t)
     return {{"type", "Transform"}, {"position", t.position}, {"rotation", t.rotation}, {"scale", t.scale}};
 }
 } // namespace
+
+bool AssemblyMotion::Apply(std::vector<AssemblyPart>& parts, const std::set<int>& rows,
+                           const std::array<double, 3>& pivot)
+{
+    using SagaEngine::Math::Quat;
+    if (rows.empty() || *rows.begin() < 0 || *rows.rbegin() >= int(parts.size()) ||
+        !(factor > 0) || !std::isfinite(factor)) return false;
+    const auto quaternion = [](const std::array<double, 4>& q)
+    { return Quat{float(q[0]), float(q[1]), float(q[2]), float(q[3])}; };
+    auto turn = quaternion(rotation);
+    if (!(std::abs(turn.NormSq() - 1.f) <= 1.e-4f)) return false;
+    const bool rotate = turn.x != 0 || turn.y != 0 || turn.z != 0;
+    if (rotate) turn = turn.Normalized();
+
+    // A separate clamp per child would change proportions. A non-uniform
+    // group scale could introduce shear into an already rotated child.
+    double ratio = factor;
+    for (int row : rows)
+    {
+        const auto& start = parts[row].transform;
+        if (!Editable(start)) return false;
+        for (double scale : start.scale)
+            ratio = std::clamp(ratio, 0.001 / scale, 1000.0 / scale);
+    }
+    std::vector<SceneTransformReadModel> edits;
+    edits.reserve(rows.size());
+    for (int row : rows)
+    {
+        auto next = parts[row].transform;
+        auto& p = next.position;
+        if (rotate)
+        {
+            const auto arm = turn.Rotate({float(p[0] - pivot[0]), float(p[1] - pivot[1]), float(p[2] - pivot[2])});
+            for (int i = 0; i < 3; ++i) p[i] = pivot[i] + ratio * arm[i];
+            const auto q = (turn * quaternion(next.rotation)).Normalized();
+            next.rotation = {q.x, q.y, q.z, q.w};
+        }
+        else if (ratio != 1)
+            for (int i = 0; i < 3; ++i) p[i] = pivot[i] + ratio * (p[i] - pivot[i]);
+        for (int i = 0; i < 3; ++i)
+        {
+            p[i] += delta[i];
+            next.scale[i] = std::clamp(next.scale[i] * ratio, 0.001, 1000.0);
+        }
+        if (!Editable(next)) return false;
+        edits.push_back(next);
+    }
+    std::size_t i = 0;
+    for (int row : rows) parts[row].transform = edits[i++];
+    factor = ratio;
+    return true;
+}
+
+std::optional<AssemblyContact> DropAssemblySelection(
+    std::vector<AssemblyPart>& parts, const std::set<int>& rows,
+    const std::map<std::string, std::shared_ptr<PictureMesh>>& meshes)
+{
+    using SagaEngine::Math::Vec3;
+    if (rows.empty() || *rows.begin() < 0 || *rows.rbegin() >= int(parts.size()) ||
+        rows.size() == parts.size() || parts.size() > DrawingAssembly::MaxParts) return {};
+
+    // Share vertices between instances, but keep a distinct transform and
+    // picking ID for each occurrence of the same model in the assembly.
+    std::map<const PictureMesh*, std::vector<Vec3>> vertices;
+    std::vector<GizmoVertexSource> sources(parts.size());
+    std::vector<GizmoSelectionRoot> roots;
+    std::vector<GizmoVertexSource> ground;
+    for (std::uint32_t i = 0; i < parts.size(); ++i)
+    {
+        const auto& part = parts[i];
+        const auto found = meshes.find(part.modelId);
+        if (found == meshes.end() || !found->second || !Editable(part.transform)) return {};
+        const auto& mesh = *found->second;
+        auto& positions = vertices[&mesh];
+        if (positions.empty())
+        {
+            positions.reserve(mesh.vertices.size());
+            for (const auto& v : mesh.vertices) positions.push_back({v[0], v[1], v[2]});
+        }
+        const auto m = TransformedPicture(mesh, part.transform).world;
+        auto& source = sources[i];
+        source = {positions, mesh.indices, {}, i};
+        source.world.xAxis = {m[0], m[1], m[2]};
+        source.world.yAxis = {m[4], m[5], m[6]};
+        source.world.zAxis = {m[8], m[9], m[10]};
+        source.world.position = {m[12], m[13], m[14]};
+        if (rows.contains(int(i))) roots.push_back({i, part.transform, {}, {&source, 1}});
+        else ground.push_back(source);
+    }
+    // No editable part can travel further than the full position range.
+    const auto result = DropSelectionToGround(roots, ground, 200000.f);
+    if (!result) return {};
+    for (const auto& edit : result->edits)
+        if (!Editable(edit.local)) return {};
+    if (result->distance > 1.e-6)
+        for (const auto& edit : result->edits) parts[edit.id].transform = edit.local;
+    return AssemblyContact{result->groundInstance, result->distance > 1.e-6 ? result->distance : 0.0};
+}
 
 bool IsFlatDrawing(const std::string& id, const std::string& bytes)
 {
