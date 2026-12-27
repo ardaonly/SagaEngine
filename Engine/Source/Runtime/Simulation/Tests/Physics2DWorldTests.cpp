@@ -74,7 +74,7 @@ TEST(Physics2DWorldTests, ASleepingBodyHoldsStillUntilWoken)
 
 TEST(Physics2DWorldTests, MassChangesHowFarAnImpulseThrows)
 {
-    Physics2DWorld world({{0.0f, 0.0f}});
+    Physics2DWorld world(Physics2DConfig{{0.0f, 0.0f}});
     Body2DDesc light;
     light.mass = 1.0f;
     Body2DDesc heavy = light;
@@ -208,7 +208,7 @@ TEST(Physics2DWorldTests, RaycastSkipsTheCallerAndKeepsToItsLayers)
 
 TEST(Physics2DWorldTests, OverlapCircleFindsBodiesButNotTriggers)
 {
-    Physics2DWorld world({{0.0f, 0.0f}});
+    Physics2DWorld world(Physics2DConfig{{0.0f, 0.0f}});
     const auto near = Crate(world, {1.0f, 0.0f});
     const auto far = Crate(world, {10.0f, 0.0f});
     Body2DDesc zone;
@@ -309,7 +309,7 @@ TEST(Physics2DWorldTests, ACharacterLeavesItsOwnBodyOutAndCarriesItAlong)
 
 TEST(Physics2DWorldTests, KinematicBodiesPushAndRemovedHandlesStayGone)
 {
-    Physics2DWorld world({{0.0f, 0.0f}});
+    Physics2DWorld world(Physics2DConfig{{0.0f, 0.0f}});
     Body2DDesc pusher;
     pusher.type = Body2DType::Kinematic;
     pusher.shape.halfSize = {0.5f, 0.5f};
