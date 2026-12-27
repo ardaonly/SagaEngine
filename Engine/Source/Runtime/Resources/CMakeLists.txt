@@ -2,7 +2,7 @@
 saga_add_runtime_module(Resources
     MODULE_DIR Engine/Source/Runtime/Resources
     TARGET SagaEngine
-    PRIVATE_DEPS nlohmann_json::nlohmann_json
+    PRIVATE_DEPS nlohmann_json::nlohmann_json OpenSSL::Crypto
     SOURCES
         Private/SagaEngine/Resources/AssetIdResolver.cpp
         Private/SagaEngine/Resources/AssetIdentityManifestLoader.cpp
@@ -13,7 +13,9 @@ saga_add_runtime_module(Resources
         Private/SagaEngine/Resources/FileAssetSource.cpp
         Private/SagaEngine/Resources/Formats/GltfMeshImporter.cpp
         Private/SagaEngine/Resources/Formats/GltfMeshImporter.h
+        Private/SagaEngine/Resources/Formats/LittleEndian.h
         Private/SagaEngine/Resources/Formats/ObjMeshImporter.cpp
+        Private/SagaEngine/Resources/Formats/StaticModelBuffers.cpp
         Private/SagaEngine/Resources/Formats/TextureImporter.cpp
         Private/SagaEngine/Resources/ResourceManager.cpp
         Private/SagaEngine/Resources/RuntimeAssetRegistryBootstrapper.cpp

@@ -10,6 +10,7 @@
 
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Kit/SagaAssets.h"
+#include "SagaEditor/Viewport/ViewportCamera.h"
 
 #include <array>
 #include <cstdint>
@@ -78,6 +79,25 @@ struct PicturePicking
 
 [[nodiscard]] SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const PictureView& view,
                                           PicturePicking* picking);
+
+/// Optional controls for the interactive 3D preview. Coordinates are fractions
+/// of the square frame, so changing raster resolution never changes the camera.
+struct PictureFraming
+{
+    std::optional<AxisSnap> axis;
+    double zoom = 1, panX = 0, panY = 0;
+    // A snapshot of transforms to fit, independent of subsequent edits.
+    // As with the scene objects, the caller owns the referenced meshes.
+    std::vector<PictureObject> fit;
+    /// Keep the same viewpoint while editing a manually framed assembly.
+    std::optional<std::array<float, 3>> eye;
+
+    void ZoomAt(double ratio, double x, double y);
+    [[nodiscard]] std::array<double, 3> PlaneDelta(double right, double up) const;
+};
+
+[[nodiscard]] SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const PictureView& view,
+                                          PicturePicking* picking, const PictureFraming& framing);
 
 /// Finds the meshes a part uses: Saga's own shapes, Saga Assets models and
 /// the models a project keeps (Content/Models/<id>/model.asset.json).

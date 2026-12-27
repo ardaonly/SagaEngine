@@ -272,15 +272,13 @@ const std::vector<TilemapTile>& SagaTerrainTiles()
     static const std::vector<TilemapTile> tiles = []
     {
         std::vector<TilemapTile> all;
-        struct Terrain { std::string id; std::string name; bool solid; };
-        // A named list, not a braced one in the loop: MSVC tries to evaluate
-        // that one at compile time and fails.
-        const std::vector<Terrain> terrains{{"grass", "Grass", false}, {"ground", "Ground", true},
-                                            {"water", "Water", true}};
+        struct Terrain { const char* id; const char* name; bool solid; };
+        static constexpr Terrain terrains[] = {
+            {"grass", "Grass", false}, {"ground", "Ground", true}, {"water", "Water", true}};
         for (const auto& terrain : terrains)
             for (int edges = 0; edges < 16; ++edges)
             {
-                const auto id = terrain.id + "-" + std::to_string(edges);
+                const auto id = std::string(terrain.id) + "-" + std::to_string(edges);
                 const auto picture = "saga.primitive.terrain-" + id;
                 all.push_back({id, terrain.name, picture + ".mesh", picture + ".material", terrain.solid, false,
                                terrain.id, edges});

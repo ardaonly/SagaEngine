@@ -5,7 +5,12 @@
 
 #pragma once
 
+#include "SagaEditor/Kit/DrawingAppearance.h"
+
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -140,6 +145,44 @@ struct KitPlacementAt
 [[nodiscard]] KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                                         const KitItem& item, std::optional<std::string> parent,
                                         std::optional<KitPlacementAt> at = std::nullopt);
+
+/// A saved Canvas drawing or assembly with self-contained visual sources.
+[[nodiscard]] bool CanCopyKitCanvas(const KitItem& item);
+
+/// Place with fresh project-local model ids. Shared layers in this copy
+/// still share a source. Undo removes the tree and keeps the new drawings.
+[[nodiscard]] KitPlacement PlaceKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                              const KitItem& item, std::optional<KitPlacementAt> at = std::nullopt);
+
+/// One solid profile or face model under the selection, captured before
+/// showing a color picker. Other uses are counted in the active scene.
+struct CanvasColorEdit
+{
+    DrawingTarget target;
+    std::string selection, source;
+    std::array<double, 3> rgb{};
+    std::size_t otherUses = 0;
+    std::uint64_t sceneRevision = 0;
+};
+
+[[nodiscard]] std::optional<CanvasColorEdit> OpenCanvasColor(
+    const EditorDocumentWorkspace& workspace, const std::string& selection);
+
+/// Create a local color variant and assign it to just the captured renderer.
+/// The original model and its other uses remain unchanged.
+[[nodiscard]] std::string ApplyCanvasColor(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+    const CanvasColorEdit& edit, const std::array<double, 3>& rgb,
+    std::function<void(const std::string&)> onReplay = {});
+
+/// Attach a fresh drawing or group at the local origin of a World object.
+/// No behavior, collider or renderer on the parent is changed.
+[[nodiscard]] KitPlacement AttachKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                               const KitItem& item, const std::string& parentId);
+
+/// Replace one existing renderer with an independent My Kit drawing.
+/// The result identifies the visible object, which may be a child of the selection.
+[[nodiscard]] KitPlacement ApplyKitCanvasLook(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                              const KitItem& item, const DrawingTarget& target);
 
 /// Places an existing project drawing on a new object. Undo affects only that object.
 [[nodiscard]] KitPlacement PlaceKitDrawing(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,

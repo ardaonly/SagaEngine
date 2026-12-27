@@ -6,6 +6,7 @@
 
 #include "SagaEngine/Math/PolarDecomposition.h"
 #include "SagaEngine/Resources/Formats/StaticModel.h"
+#include "SagaEngine/Resources/Formats/LittleEndian.h"
 
 #include <algorithm>
 #include <array>
@@ -15,7 +16,6 @@
 #include <utility>
 #include <nlohmann/json.hpp>
 #include <cstdio>
-#include <cstring>
 
 namespace SagaEngine::Resources {
 
@@ -169,39 +169,18 @@ void ReadStaticSurface(const Json& root, const Json& primitive,
 
 // ─── GLB Header ────────────────────────────────────────────────────────────
 
-bool ParseGlbHeader(const std::vector<std::uint8_t>& bytes,
-                    std::uint32_t& outVersion,
-                    std::uint32_t& outTotalLength)
+bool HasGlbHeader(const std::vector<std::uint8_t>& bytes)
 {
-    if (bytes.size() < 12)
-        return false;
-
-    // Read magic.
-    std::uint32_t magic = 0;
-    std::memcpy(&magic, bytes.data(), 4);
-    if (magic != kGlbMagic)
-        return false;
-
-    // Read version.
-    std::memcpy(&outVersion, bytes.data() + 4, 4);
-
-    // Read total length.
-    std::memcpy(&outTotalLength, bytes.data() + 8, 4);
-
-    if (outVersion != 2 || outTotalLength != bytes.size())
-        return false;
-
-    return true;
+    return bytes.size() >= 12 && ReadLe32(bytes.data()) == kGlbMagic &&
+           ReadLe32(bytes.data() + 4) == 2 && ReadLe32(bytes.data() + 8) == bytes.size();
 }
-
-// ─── Extract GLB Chunks ────────────────────────────────────────────────────
 
 bool ExtractGlbChunks(const std::vector<std::uint8_t>& bytes,
                       std::vector<std::uint8_t>& outJson,
                       std::vector<std::uint8_t>& outBin)
 {
-    std::uint32_t version = 0, totalLength = 0;
-    if (!ParseGlbHeader(bytes, version, totalLength))
+    const auto totalLength = bytes.size();
+    if (!HasGlbHeader(bytes))
         return false;
 
     // Parse chunks starting after the 12-byte header.
@@ -209,10 +188,8 @@ bool ExtractGlbChunks(const std::vector<std::uint8_t>& bytes,
 
     while (offset + 8 <= totalLength)
     {
-        std::uint32_t chunkLength = 0;
-        std::uint32_t chunkType   = 0;
-        std::memcpy(&chunkLength, bytes.data() + offset, 4);
-        std::memcpy(&chunkType,   bytes.data() + offset + 4, 4);
+        const auto chunkLength = ReadLe32(bytes.data() + offset);
+        const auto chunkType = ReadLe32(bytes.data() + offset + 4);
         offset += 8;
 
         if (chunkLength % 4 || chunkLength > totalLength - offset ||
@@ -253,7 +230,7 @@ Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
     const auto positions = ResolveAccessor(root, binData, attributes.at("POSITION"),
                                            "VEC3", 3, Render::kMaxMeshVerticesPerLod);
     const auto vertexCount = positions.count;
-    if (model && vertexCount > 262144)
+    if (model && vertexCount > StaticModel::kMaxVertices)
         throw std::runtime_error("a placed model supports up to 262144 vertices");
     auto attribute = [&](const char* name, const char* format, unsigned components) {
         if (!attributes.contains(name)) return Accessor{};
@@ -280,8 +257,7 @@ Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
     for (std::uint32_t i = 0; i < vertexCount; ++i)
     {
         auto f = [i](const Accessor& a, unsigned axis) {
-            float value;
-            std::memcpy(&value, a.data + i * a.stride + axis * sizeof(value), sizeof(value));
+            const float value = ReadLeFloat(a.data + i * a.stride + axis * sizeof(float));
             if (!std::isfinite(value)) throw std::runtime_error("non-finite vertex");
             return value;
         };
@@ -309,16 +285,21 @@ Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
         ? ResolveAccessor(root, binData, primitive.at("indices"), "SCALAR", 1,
                           Render::kMaxMeshIndicesPerLod) : Accessor{};
     const auto indexCount = indices.data ? indices.count : vertexCount;
-    if (model && indexCount > 1572864)
+    if (model && indexCount > StaticModel::kMaxIndices)
         throw std::runtime_error("a placed model supports up to 524288 triangles");
     if (indexCount % 3) throw std::runtime_error("incomplete triangle");
     lod.indexCountHint = indexCount;
     lod.indices.resize(indexCount);
     for (std::uint32_t i = 0; i < indexCount; ++i)
     {
-        std::uint32_t index = 0;
-        if (indices.data) std::memcpy(&index, indices.data + indices.stride * i, indices.width);
-        else index = i;
+        std::uint32_t index = i;
+        if (indices.data)
+        {
+            const auto* p = indices.data + indices.stride * i;
+            if (indices.width == 4) index = ReadLe32(p);
+            else if (indices.width == 2) index = std::uint32_t{p[0]} | (std::uint32_t{p[1]} << 8);
+            else index = p[0];
+        }
         if (index >= vertexCount) throw std::runtime_error("index out of range");
         lod.indices[i] = index;
     }
@@ -583,20 +564,14 @@ GltfImportResult GltfMeshImporter::ImportFromBytes(
     }
 
     // Detect GLB by magic header.
-    if (bytes.size() >= 4)
+    if (bytes.size() >= 4 && ReadLe32(bytes.data()) == kGlbMagic)
     {
-        std::uint32_t magic = 0;
-        std::memcpy(&magic, bytes.data(), 4);
-        if (magic == kGlbMagic)
-        {
-            // GLB binary path.
-            std::vector<std::uint8_t> jsonChunk, binChunk;
-            if (!ExtractGlbChunks(bytes, jsonChunk, binChunk))
-                return {false, {}, "GltfMeshImporter: failed to extract GLB chunks"};
+        std::vector<std::uint8_t> jsonChunk, binChunk;
+        if (!ExtractGlbChunks(bytes, jsonChunk, binChunk))
+            return {false, {}, "GltfMeshImporter: failed to extract GLB chunks"};
 
-            std::string jsonText(reinterpret_cast<const char*>(jsonChunk.data()), jsonChunk.size() - 1);
-            return ParseGltfJson(jsonText, binChunk, sourcePath, meshId);
-        }
+        std::string jsonText(reinterpret_cast<const char*>(jsonChunk.data()), jsonChunk.size() - 1);
+        return ParseGltfJson(jsonText, binChunk, sourcePath, meshId);
     }
 
     // Assume JSON text (.gltf).

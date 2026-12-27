@@ -421,6 +421,9 @@ struct KitPanel::Impl
     QLabel* newText = nullptr;
     QLabel* replaceText = nullptr;
     QToolButton* placeModel = nullptr;
+    QToolButton* copyCanvas = nullptr;
+    QWidget* drawingActions = nullptr;
+    QToolButton* applyDrawing = nullptr;
     std::string previewedId;
     QLabel* previewKicker = nullptr;
     QLabel* previewUse = nullptr;
@@ -575,14 +578,15 @@ struct KitPanel::Impl
         drawing = new QToolButton(widget);
         drawing->setObjectName("SagaKitNewDrawing");
         drawing->setText("New drawing");
-        drawing->setToolTip("Draw a shape. Use the arrow to combine layers in a 2D scene.");
+        drawing->setToolTip("Paint with a brush, lines and shapes. Use the arrow for outlines and layers.");
         drawing->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         BindThemedIcon(drawing, [this](const QIcon& icon) { drawing->setIcon(icon); }, EditorIcon::Add,
                        EditorIconSurface::Theme, EditorIconColor::Mono);
         auto* drawingMenu = new QMenu(drawing);
         drawing->setMenu(drawingMenu);
         drawing->setPopupMode(QToolButton::MenuButtonPopup);
-        drawingMenu->addAction("Single drawing...", [this] { EditDrawing({}); });
+        drawingMenu->addAction("Paint...", [this] { EditDrawing({}, DrawingDialog::Start::Paint); });
+        drawingMenu->addAction("Outline and depth...", [this] { EditDrawing({}); });
         auto* layers = drawingMenu->addAction("2D layers...", [this]
         {
             if (!workspace || !journal) return;
@@ -780,7 +784,8 @@ struct KitPanel::Impl
         });
         QObject::connect(placeModel, &QToolButton::clicked, [this] { UseModel(); });
         QObject::connect(save, &QToolButton::clicked, [this] { SaveSelected(); });
-        QObject::connect(drawing, &QToolButton::clicked, widget, [this] { EditDrawing({}); });
+        QObject::connect(drawing, &QToolButton::clicked, widget,
+                         [this] { EditDrawing({}, DrawingDialog::Start::Paint); });
         QObject::connect(packages, &QToolButton::clicked, [this]
         { if (runCommand) runCommand("saga.command.view.packages"); });
         BindThemedIcon(cards, [this](const QIcon&) { Populate(); }, EditorIcon::Part);
@@ -894,6 +899,64 @@ struct KitPanel::Impl
         BindThemedIcon(placeModel, [this](const QIcon& icon) { placeModel->setIcon(icon); }, EditorIcon::Add,
                        EditorIconSurface::Inverse, EditorIconColor::Mono);
         use->addWidget(placeModel);
+        copyCanvas = new QToolButton(preview);
+        copyCanvas->setObjectName("SagaKitCopyCanvas");
+        copyCanvas->setText("Add independent copy");
+        copyCanvas->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        copyCanvas->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        copyCanvas->setToolTip("Add an independent copy, or use the arrow to apply or attach it to the selection.");
+        copyCanvas->setPopupMode(QToolButton::MenuButtonPopup);
+        auto* copyOptions = new QMenu(copyCanvas);
+        copyOptions->setObjectName("SagaKitCopyCanvasOptions");
+        copyOptions->setToolTipsVisible(true);
+        copyCanvas->setMenu(copyOptions);
+        QObject::connect(copyOptions, &QMenu::aboutToShow, preview, [this, copyOptions]
+        {
+            copyOptions->clear();
+            if (const auto* part = CurrentPart(); part && CanCopyKitCanvas(*part))
+                AddCanvasActions(*copyOptions, part->key, part);
+            if (copyOptions->isEmpty())
+                copyOptions->addAction("Select one object in the scene first")->setEnabled(false);
+        });
+        copyCanvas->hide();
+        QObject::connect(copyCanvas, &QToolButton::clicked, preview, [this]
+        {
+            if (const auto* part = CurrentPart()) AddCanvasCopy(part->key);
+        });
+        use->addWidget(copyCanvas);
+        drawingActions = new QWidget(preview);
+        drawingActions->setObjectName("SagaKitDrawingActions");
+        auto* shortcuts = new QHBoxLayout(drawingActions);
+        shortcuts->setContentsMargins(0, 0, 0, 0);
+        auto* edit = new QToolButton(drawingActions);
+        edit->setObjectName("SagaKitOpenCanvas");
+        edit->setText("Edit drawing");
+        edit->setToolTip("Open this drawing in Canvas. A drawing in use opens as a copy.");
+        edit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        QObject::connect(edit, &QToolButton::clicked, preview, [this]
+        {
+            const auto id = ProjectDrawingId();
+            if (!id.empty()) Use("model/" + id);
+        });
+        shortcuts->addWidget(edit);
+        applyDrawing = new QToolButton(drawingActions);
+        applyDrawing->setObjectName("SagaKitUseCanvas");
+        applyDrawing->setText("Use on...");
+        applyDrawing->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        applyDrawing->setPopupMode(QToolButton::InstantPopup);
+        auto* targets = new QMenu(applyDrawing);
+        applyDrawing->setMenu(targets);
+        QObject::connect(targets, &QMenu::aboutToShow, preview, [this, targets]
+        {
+            targets->clear();
+            const auto id = ProjectDrawingId();
+            if (!id.empty()) AddCanvasActions(*targets, "model/" + id, nullptr);
+            if (targets->isEmpty())
+                targets->addAction("Choose an object with a visible part")->setEnabled(false);
+        });
+        shortcuts->addWidget(applyDrawing);
+        drawingActions->hide();
+        use->addWidget(drawingActions);
         use->addStretch(1);
         auto* useBox = new QWidget(preview);
         useBox->setLayout(use);
@@ -947,7 +1010,14 @@ struct KitPanel::Impl
     {
         PictureView view{static_cast<int>(previewPicture->width() - 12), previewYaw};
         std::optional<SagaModelImage> picture;
-        if (const auto* part = CurrentPart())
+        if (const auto id = ProjectDrawingId(); !id.empty())
+        {
+            KitItem model;
+            model.objects.push_back({id, R"([{"type":"MeshRenderer","meshAssetId":")" +
+                id + R"(.mesh"}])", std::nullopt});
+            picture = RenderPartPicture(model, Meshes(), view);
+        }
+        else if (const auto* part = CurrentPart())
         {
             view.tint = part->cardTint;
             picture = RenderPartPicture(PictureOf(*part), Meshes(), view);
@@ -972,6 +1042,7 @@ struct KitPanel::Impl
         if (previewedId != "part:" + part.key)
         {
             previewedId = "part:" + part.key;
+            copyCanvas->setVisible(CanCopyKitCanvas(part));
             previewYaw = 35.0f;
             previewTurned = false;
             const int side = previewPicture->width() - 12;
@@ -1003,10 +1074,59 @@ struct KitPanel::Impl
         previewNote->setVisible(!previewNote->text().isEmpty());
         placeModel->setText(Q("Place " + part.displayName));
         placeModel->setEnabled(scene);
+        copyCanvas->setEnabled(scene);
+    }
+
+    std::string ProjectDrawingId() const
+    {
+        if (Current() != kProjectTab || !cards->currentItem()) return {};
+        const auto key = cards->currentItem()->data(kKeyRole).toString().toStdString();
+        if (!key.starts_with("model/drawing.")) return {};
+        const auto id = key.substr(6);
+        return EditorDocumentWorkspace::IsStaticModelId(id) ? id : std::string{};
+    }
+
+    void ShowDrawingPreview(const std::string& id)
+    {
+        preview->show();
+        previewKicker->setText("CANVAS");
+        previewUse->setText("Use this drawing");
+        previewTitle->setText(Q(id.substr(8)));
+        previewKind->setText("Project drawing");
+        previewCredit->clear();
+        previewCredit->setToolTip({});
+        previewNote->hide();
+        newChoice->hide();
+        replaceChoice->hide();
+        copyCanvas->hide();
+        drawingActions->show();
+        const bool scene = workspace && workspace->ActiveScene() && journal;
+        drawingActions->setEnabled(workspace && workspace->IsOpen());
+        placeModel->setText("Add to scene");
+        placeModel->setEnabled(scene);
+        const bool selected = scene && selection && selection->Count() == 1 && !SelectedEntity().empty();
+        applyDrawing->setEnabled(selected);
+        applyDrawing->setToolTip(selected ? "Change only the selected object's appearance"
+                                          : "Select one scene object to use this drawing on it");
+        if (previewedId != "model/" + id)
+        {
+            previewedId = "model/" + id;
+            previewYaw = 35.0f;
+            previewTurned = false;
+            const int side = previewPicture->width() - 12;
+            previewPicture->setPixmap(cards->currentItem()->icon().pixmap(side, side));
+            DrawTurnedPreview();
+        }
     }
 
     void UpdatePreview()
     {
+        if (drawingActions)
+        {
+            const auto id = ProjectDrawingId();
+            if (!id.empty()) { ShowDrawingPreview(id); return; }
+            drawingActions->hide();
+        }
         const auto* item = CurrentModel();
         if (!item)
         {
@@ -1018,6 +1138,7 @@ struct KitPanel::Impl
         }
         preview->setVisible(item != nullptr);
         if (!item) return;
+        if (copyCanvas) copyCanvas->hide();
         previewKicker->setText(QStringLiteral("ASSET PREVIEW"));
         previewUse->setText(QStringLiteral("Use this model"));
         newChoice->setVisible(true);
@@ -1087,6 +1208,11 @@ struct KitPanel::Impl
 
     void UseModel()
     {
+        if (const auto id = ProjectDrawingId(); !id.empty())
+        {
+            AddDrawing(id);
+            return;
+        }
         if (const auto* part = CurrentModel() ? nullptr : CurrentPart())
         {
             const auto key = part->key;
@@ -1251,6 +1377,7 @@ struct KitPanel::Impl
     {
         std::vector<std::string> problems;
         backpack = LoadBackpack(backpackFolder, &problems);
+        if (previewedId.starts_with("part:")) previewedId.clear();
         if (!problems.empty())
             ShowNotice("Some saved parts could not be read: " + problems.front());
         RebuildEntries();
@@ -1862,7 +1989,8 @@ struct KitPanel::Impl
         const bool copy = opened && (target || opened->copyOnly);
         std::string name = opened ? (id.starts_with("drawing.") ? id.substr(8) : id)
             : start == DrawingDialog::Start::Box ? "box" :
-              start == DrawingDialog::Start::Cylinder ? "cylinder" : "shape";
+              start == DrawingDialog::Start::Cylinder ? "cylinder" :
+              start == DrawingDialog::Start::Paint ? "drawing" : "shape";
         std::replace(name.begin(), name.end(), '.', '-');
         if (copy) name = name.substr(0, 36) + "-copy";
         if (!opened || copy)
@@ -1876,6 +2004,19 @@ struct KitPanel::Impl
         const auto original = workspace;
         const auto generation = workspace->Generation();
         const auto selected = target ? SelectedEntity() : std::string{};
+        Canvas::PaintPreview preview;
+        if (target && opened)
+        {
+            const auto geometry = QJsonDocument::fromJson(QByteArray::fromStdString(opened->source))
+                                      .object()["geometry"].toObject();
+            if (const auto* scene = workspace->ActiveScene(); scene && geometry.contains("paint"))
+            {
+                const auto* entity = scene->FindEntity(target->entityId);
+                if (entity && scene->Dimension() == SceneDimension::TwoD)
+                    preview = Canvas::PaintPreview::Capture(*entity, scene->Entities(), Meshes());
+                preview.scene = Q(scene->SceneId());
+            }
+        }
         std::string saved;
         DrawingDialog dialog(widget, name, opened ? opened->source : std::string{}, copy,
             [&](const std::string& next, const std::string& bytes) -> std::string
@@ -1896,7 +2037,7 @@ struct KitPanel::Impl
                     : workspace->SaveDrawing(next, opened && !copy ? opened->source : std::string{}, bytes);
                 if (problem.empty()) saved = next;
                 return problem;
-            }, start, target ? target->name : std::string{});
+            }, start, target ? (target->name.empty() ? target->entityId : target->name) : std::string{}, preview);
         if (dialog.exec() != QDialog::Accepted || saved.empty()) return;
         RefreshAppearance();
         if (target) return;
@@ -2049,7 +2190,7 @@ struct KitPanel::Impl
         const auto placed = PlaceKitItem(*workspace, *journal, dressed, std::nullopt, at);
         if (!placed.entityId)
         {
-            ShowNotice(placed.failure);
+            ShowPartFailure(dressed, placed.failure);
             return false;
         }
         Used(key, *placed.entityId);
@@ -2059,6 +2200,147 @@ struct KitPanel::Impl
         const auto note = lookNote.empty() ? placed.note : placed.note + " " + lookNote;
         if (!note.empty()) ShowNotice(note);
         return true;
+    }
+
+    void ShowPartFailure(const KitItem& item, const std::string& problem)
+    {
+        if (workspace && CanCopyKitCanvas(item))
+            for (const auto& model : item.models)
+                if (const auto local = workspace->OpenDrawing(model.id); local && local->source != model.assetJson)
+                {
+                    ShowNotice(model.id + " already has a different drawing. Choose Add independent copy to keep both.");
+                    return;
+                }
+        ShowNotice(problem);
+    }
+
+    // Keep the original selection for a replacement. Attaching selects the
+    // new child instead, so the creator can immediately drag it into place.
+    void AddCanvasActions(QMenu& menu, const std::string& key, const KitItem* part)
+    {
+        if (!workspace || !journal || !selection || selection->Count() != 1) return;
+        const auto selected = SelectedEntity();
+        auto* scene = workspace->ActiveScene();
+        const auto* root = scene ? scene->FindEntity(selected) : nullptr;
+        if (!root || root->place != "World") return;
+        const auto name = Named(*root);
+        menu.setToolTipsVisible(true);
+        const auto revision = scene->Snapshot().inMemoryRevision;
+        const auto generation = workspace->Generation();
+        const auto* original = workspace;
+        const auto current = [this, original, scene, selected, generation, revision]
+        {
+            if (workspace == original && journal && selection && selection->Count() == 1 &&
+                workspace->ActiveScene() == scene && workspace->Generation() == generation &&
+                scene->Snapshot().inMemoryRevision == revision && SelectedEntity() == selected) return true;
+            ShowNotice("The scene or selection changed. Open the menu again.");
+            return false;
+        };
+
+        // A menu can outlive the card list during a library refresh.
+        std::shared_ptr<const KitItem> saved;
+        std::shared_ptr<const std::string> source;
+        std::string id;
+        if (part)
+        {
+            saved = std::make_shared<KitItem>(*part);
+            if (root->transform)
+            {
+                auto* attach = menu.addAction(Q("Attach copy to " + name),
+                    [this, current, original, scene, selected, saved]
+                    {
+                        StopPointing();
+                        if (!current()) return;
+                        const auto added = AttachKitCanvasCopy(*workspace, *journal, *saved, selected);
+                        if (workspace != original || workspace->ActiveScene() != scene) return;
+                        if (!added.entityId) { ShowNotice(added.failure); return; }
+                        Used(saved->key);
+                        if (selection) selection->SetSelection(SceneSelectionId(scene->SceneId(), *added.entityId));
+                        RefreshAppearance();
+                        ShowNotice(added.note);
+                    });
+                attach->setObjectName("SagaKitAttachCanvas");
+                attach->setToolTip("Add an editable child that follows the object. Keep its existing appearance.");
+            }
+            if (part->objects.size() != 1) return;
+        }
+        else
+        {
+            id = key.substr(6); // model/drawing.*
+            auto drawingFile = workspace->OpenDrawing(id);
+            if (!drawingFile) return;
+            source = std::make_shared<std::string>(std::move(drawingFile->source));
+        }
+
+        const auto targets = DrawingTargets(*workspace, selected);
+        if (targets.empty()) return;
+        auto* choices = &menu;
+        if (targets.size() > 1)
+        {
+            choices = menu.addMenu(Q("Choose a part of " + name));
+            choices->setObjectName("SagaKitCanvasTargets");
+            choices->setToolTipsVisible(true);
+        }
+        for (const auto& target : targets)
+        {
+            const auto label = targets.size() > 1 ? target.name + " (" + target.entityId + ")"
+                : target.entityId == selected ? name : name + " / " + target.name;
+            auto* use = choices->addAction(Q("Apply look to " + label),
+                [this, current, original, saved, source, id, target]
+                {
+                    StopPointing();
+                    if (!current()) return;
+                    if (saved)
+                    {
+                        const auto applied = ApplyKitCanvasLook(*workspace, *journal, *saved, target);
+                        if (workspace != original) return;
+                        if (!applied.entityId) { ShowNotice(applied.failure); return; }
+                        Used(saved->key);
+                        ShowNotice(applied.note);
+                    }
+                    else
+                    {
+                        const auto problem = ApplyDrawingAppearance(*workspace, *journal, target,
+                            id, {}, *source, AppearanceReplay());
+                        if (workspace != original) return;
+                        if (!problem.empty()) { ShowNotice(problem); return; }
+                        ShowNotice("Applied " + id.substr(8) + " to " + target.name + " only.");
+                    }
+                    RefreshAppearance();
+                });
+            use->setObjectName("SagaKitApplyCanvasLook");
+            use->setData(Q(target.entityId));
+            use->setEnabled(saved || target.modelId != id);
+            use->setToolTip(Q("Change only the mesh and material. " + KeepsText(*root)));
+        }
+    }
+
+    void AddCanvasCopy(std::string key)
+    {
+        StopPointing();
+        if (!workspace || !workspace->ActiveScene() || !journal)
+        {
+            ShowNotice("Open a scene to add a Canvas copy.");
+            return;
+        }
+        std::optional<KitPlacementAt> at;
+        if (viewCentre)
+            if (const auto center = viewCentre())
+                at = KitPlacementAt{*center, 0.f, SceneIsTwoDimensional().value_or(false)};
+        const auto* part = FindPart(key);
+        if (!part) { ShowNotice("This part is no longer in My Kit."); return; }
+        const auto* original = workspace;
+        const auto placed = PlaceKitCanvasCopy(*workspace, *journal, *part, at);
+        if (workspace != original) return;
+        if (!placed.entityId) { ShowNotice(placed.failure); return; }
+
+        // Do not record a live My Kit use. Updating the original part must
+        // not replace the independent drawings created by this action.
+        Used(key);
+        if (selection && workspace && workspace->ActiveScene())
+            selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
+        RefreshAppearance();
+        ShowNotice(placed.note + " Edit its appearance in the scene.");
     }
 
     void Place(const std::string& key)
@@ -2082,7 +2364,7 @@ struct KitPanel::Impl
         const auto placed = PlaceKitItem(*workspace, *journal, dressed, std::nullopt);
         if (!placed.entityId)
         {
-            ShowNotice(placed.failure);
+            ShowPartFailure(dressed, placed.failure);
             return;
         }
         Used(key, *placed.entityId);
@@ -2222,6 +2504,7 @@ struct KitPanel::Impl
         if (key.rfind("use/", 0) == 0 || key.rfind("model/", 0) == 0)
         {
             AddProjectActions(menu, key);
+            if (key.starts_with("model/drawing.")) AddCanvasActions(menu, key, nullptr);
             if (!menu.isEmpty()) menu.exec(at);
             return;
         }
@@ -2253,12 +2536,20 @@ struct KitPanel::Impl
         {
             menu.addAction("Add to scene", [this, key] { Place(key); });
             const auto* part = FindPart(key);
+            const bool canvas = part && CanCopyKitCanvas(*part);
+            if (canvas)
+            {
+                auto* independent = menu.addAction("Add independent copy", [this, key] { AddCanvasCopy(key); });
+                independent->setObjectName("SagaKitCopyCanvasAction");
+                independent->setEnabled(workspace && workspace->ActiveScene() && journal);
+                AddCanvasActions(menu, key, part);
+            }
             if (part && !part->scripts.empty())
                 menu.addAction("Add without its behavior", [this, key] { PlaceWithoutBehavior(key); });
             const auto target = SelectedEntity();
             const auto* entity = target.empty() || !workspace || !workspace->ActiveScene() ? nullptr
                                  : workspace->ActiveScene()->FindEntity(target);
-            if (part && entity)
+            if (!canvas && part && entity)
                 menu.addAction(Q((part->scripts.empty() ? "Give " + Named(*entity) + " this look"
                                                         : "Give " + Named(*entity) + " this behavior")),
                                [this, key, target] { (void)Give(key, target); });
@@ -2884,12 +3175,15 @@ void KitPanel::SetPictureContent(const std::filesystem::path& root)
         else if (const auto* part = kit.FindPart(key))
             card->setIcon(kit.PartIcon(*part));
     }
-    if (const auto* part = kit.CurrentPart())
+    const auto drawingId = kit.ProjectDrawingId();
+    const auto* part = kit.CurrentPart();
+    if (!drawingId.empty() || part)
     {
         const bool turned = kit.previewTurned;
         const auto yaw = kit.previewYaw;
         kit.previewedId.clear();
-        kit.UpdatePartPreview(*part);
+        if (!drawingId.empty()) kit.ShowDrawingPreview(drawingId);
+        else kit.UpdatePartPreview(*part);
         if (turned)
         {
             kit.previewTurned = true;
@@ -2922,6 +3216,11 @@ void KitPanel::SetSelectionManager(SelectionManager* selection)
 void KitPanel::EditAppearance(const std::string& entityId)
 {
     m_impl->EditAppearance(entityId);
+}
+
+void KitPanel::RefreshCanvas()
+{
+    m_impl->RefreshAppearance();
 }
 
 void KitPanel::SetCommandRunner(std::function<void(const std::string&)> run)

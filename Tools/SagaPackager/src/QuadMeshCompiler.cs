@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-using System.Buffers.Binary;
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -47,15 +46,7 @@ internal static partial class ContentCompiler
         // One connected shell, with exactly one opposite directed edge for every edge.
         var edges = new Dictionary<(int, int), int>();
         var all = new List<int[]>();
-        var data = new byte[faces.GetArrayLength() * 4 * 32];
-        var indices = new byte[faces.GetArrayLength() * 6 * 4];
-        int offset = 0, indexOffset = 0;
-        void Write(float value)
-        {
-            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(offset), value);
-            offset += sizeof(float);
-        }
-
+        var writer = new TriangleWriter(faces.GetArrayLength() * 4, faces.GetArrayLength() * 2);
         double volume6 = 0;
         foreach (var face in faces.EnumerateArray())
         {
@@ -78,15 +69,10 @@ internal static partial class ContentCompiler
                     return Fail($"Face {number} must be a flat, convex quad.");
                 if (!edges.TryAdd((ids[i], ids[next]), number))
                     return Fail($"Face {number} repeats an oriented edge.");
-                Write(p[i].X); Write(p[i].Y); Write(p[i].Z);
-                Write(normal.X); Write(normal.Y); Write(normal.Z);
-                Write(i is 1 or 2 ? 1 : 0); Write(i < 2 ? 1 : 0);
+                writer.Vertex(p[i].X, p[i].Y, p[i].Z, normal.X, normal.Y, normal.Z,
+                    i is 1 or 2 ? 1 : 0, i < 2 ? 1 : 0);
             }
-            foreach (int k in new[] { 0, 1, 2, 0, 2, 3 })
-            {
-                BinaryPrimitives.WriteInt32LittleEndian(indices.AsSpan(indexOffset), number * 4 + k);
-                indexOffset += sizeof(int);
-            }
+            writer.Quad(number * 4);
             volume6 += Vector3.Dot(p[0] - points[0],
                 Vector3.Cross(p[1] - p[0], p[2] - p[0]) + Vector3.Cross(p[2] - p[0], p[3] - p[0]));
             all.Add(ids);
@@ -106,11 +92,6 @@ internal static partial class ContentCompiler
         }
         if (seen.Count != all.Count || volume6 <= 0)
             return Fail("Expected one connected solid with outward-facing sides.");
-        return new JsonObject
-        {
-            ["primitive"] = "triangles",
-            ["verticesF32"] = Convert.ToBase64String(data),
-            ["indicesU32"] = Convert.ToBase64String(indices)
-        };
+        return writer.Finish();
     }
 }

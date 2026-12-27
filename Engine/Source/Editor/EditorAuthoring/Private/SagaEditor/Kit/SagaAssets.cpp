@@ -75,7 +75,7 @@ void AppendWord(std::vector<std::uint8_t>& bytes, std::uint32_t word)
 Json ModelGeometry(const SagaEngine::Resources::StaticModel& model)
 {
     std::vector<std::uint8_t> bytes;
-    bytes.reserve(model.vertices.size() * 32);
+    bytes.reserve(model.vertices.size() * SagaEngine::Resources::StaticModel::kPackedVertexBytes);
     for (const auto& vertex : model.vertices)
         for (float lane : vertex)
             AppendWord(bytes, std::bit_cast<std::uint32_t>(lane));
@@ -417,7 +417,8 @@ std::string EncodeModel(const SagaEngine::Resources::StaticModel& model, const s
     if (!model.albedoPng.empty())
     {
         const auto image = decodePng ? decodePng(model.albedoPng) : std::nullopt;
-        if (!image || !image->width || !image->height || image->width > 2048 || image->height > 2048 ||
+        constexpr auto maxSide = SagaEngine::Resources::StaticModel::kMaxAlbedoSide;
+        if (!image || !image->width || !image->height || image->width > maxSide || image->height > maxSide ||
             image->rgba8.size() != image->width * image->height * 4U)
             return "Expected a PNG texture up to 2048 by 2048 pixels.";
         material["albedo"] = {{"width", image->width}, {"height", image->height},

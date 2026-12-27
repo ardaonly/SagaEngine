@@ -9,6 +9,7 @@
 
 #include "SagaEditor/InspectorEditing/ComponentEditorRegistry.h"
 #include "SagaEditor/InspectorEditing/InspectorBinder.h"
+#include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneObjectKinds.h"
@@ -27,6 +28,7 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QSlider>
 #include <QSpinBox>
@@ -37,6 +39,7 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -346,6 +349,11 @@ struct InspectorPanel::Impl
     QLabel* headerPath = nullptr;
     QToolButton* headerMore = nullptr;
     QToolButton* appearance = nullptr;
+    QToolButton* colorButton = nullptr;
+    QLabel* colorScope = nullptr;
+    QTimer* colorUpdate = nullptr;
+    std::optional<CanvasColorEdit> colorTarget;
+    std::function<void()> refreshCanvas;
     std::function<void(const std::string&)> editAppearance;
     QToolButton* settingsTab = nullptr;
     QToolButton* blocksTab = nullptr;
@@ -516,7 +524,29 @@ struct InspectorPanel::Impl
         appearance->setText("Edit appearance...");
         appearance->setToolTip("Edit just this object's drawing or choose one from the project");
         appearance->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        column->addWidget(appearance, 0, Qt::AlignLeft);
+        auto* lookRow = new QHBoxLayout();
+        lookRow->setSpacing(6);
+        lookRow->addWidget(appearance);
+        colorButton = new QToolButton(objectHeader);
+        colorButton->setObjectName("SagaInspectorCanvasColor");
+        colorButton->setText(QStringLiteral("Color"));
+        colorButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        colorButton->hide();
+        lookRow->addWidget(colorButton);
+        lookRow->addStretch(1);
+        column->addLayout(lookRow);
+        colorScope = new QLabel(objectHeader);
+        colorScope->setObjectName("SagaInspectorColorScope");
+        colorScope->setTextFormat(Qt::PlainText);
+        colorScope->setWordWrap(true);
+        colorScope->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        SetStyleRole(colorScope, "muted");
+        colorScope->hide();
+        column->addWidget(colorScope);
+        colorUpdate = new QTimer(objectHeader);
+        colorUpdate->setSingleShot(true);
+        QObject::connect(colorUpdate, &QTimer::timeout, objectHeader, [this] { UpdateCanvasColor(); });
+        QObject::connect(colorButton, &QToolButton::clicked, objectHeader, [this] { ChooseCanvasColor(); });
         QObject::connect(appearance, &QToolButton::clicked, appearance, [this]
         {
             if (!editAppearance || !selectionMgr || selectionMgr->Count() != 1) return;
@@ -588,6 +618,86 @@ struct InspectorPanel::Impl
         return parts.join(QStringLiteral("  /  "));
     }
 
+    static QColor Swatch(const CanvasColorEdit& edit)
+    {
+        return QColor::fromRgbF(static_cast<float>(edit.rgb[0]), static_cast<float>(edit.rgb[1]),
+                               static_cast<float>(edit.rgb[2]));
+    }
+
+    void UpdateCanvasColor()
+    {
+        colorTarget.reset();
+        colorButton->hide();
+        colorScope->hide();
+        if (!workspace || !journal || !selectionMgr || selectionMgr->Count() != 1 ||
+            !objectHeader || objectHeader->isHidden() || appearance->isHidden()) return;
+        colorTarget = OpenCanvasColor(*workspace, selectedEntityId);
+        if (!colorTarget) return;
+        const auto& edit = *colorTarget;
+        const auto color = Swatch(edit);
+        QPixmap icon(32, 32);
+        icon.fill(Qt::transparent);
+        {
+            QPainter painter(&icon);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(QPen(colorButton->palette().color(QPalette::Mid), 2));
+            painter.setBrush(color);
+            painter.drawRoundedRect(QRectF(1, 1, 30, 30), 6, 6);
+        }
+        icon.setDevicePixelRatio(2);
+        colorButton->setIcon(QIcon(icon));
+        colorButton->setEnabled(true);
+        const auto name = QString::fromStdString(edit.target.name);
+        const auto label = QStringLiteral("Color for %1 only").arg(name);
+        colorButton->setAccessibleName(label);
+        colorButton->setToolTip(label + QStringLiteral("  ") + color.name().toUpper());
+        colorButton->show();
+        auto scope = QStringLiteral("Only %1").arg(name);
+        if (edit.otherUses)
+            scope += edit.otherUses == 1 ? QStringLiteral("  /  1 other object stays the same")
+                : QStringLiteral("  /  %1 other objects stay the same").arg(static_cast<qulonglong>(edit.otherUses));
+        colorScope->setText(scope);
+        colorScope->setVisible(edit.otherUses != 0 || edit.target.entityId != edit.selection);
+    }
+
+    void ChooseCanvasColor()
+    {
+        if (!colorTarget || !workspace || !journal || !selectionMgr || selectionMgr->Count() != 1 ||
+            selectedEntityId != colorTarget->selection) return;
+        const auto edit = *colorTarget;
+        const auto* original = workspace;
+        const auto* scene = workspace->ActiveScene();
+        const auto before = Swatch(edit);
+        QColorDialog picker(before, widget.data());
+        picker.setObjectName("SagaInspectorColorPicker");
+        picker.setOption(QColorDialog::DontUseNativeDialog);
+        picker.setWindowTitle(QStringLiteral("Color for %1 only").arg(QString::fromStdString(edit.target.name)));
+        if (picker.exec() != QDialog::Accepted) return;
+        const auto color = picker.selectedColor();
+        if (!color.isValid() || color.rgb() == before.rgb()) return;
+        if (workspace != original || workspace->ActiveScene() != scene || !journal ||
+            !selectionMgr || selectionMgr->Count() != 1 || selectedEntityId != edit.selection)
+        {
+            QMessageBox::information(widget, "Color", "The selection changed. No color was applied.");
+            return;
+        }
+        // History may outlive this panel. Let the journal finish moving the
+        // cursor before asking the Kit to refresh its cards and package.
+        const auto replay = [guard = widget, refresh = refreshCanvas](const std::string& problem)
+        {
+            if (!guard) return;
+            QTimer::singleShot(0, guard.data(), [guard, refresh, problem]
+            {
+                if (!problem.empty()) QMessageBox::warning(guard.data(), "Color", QString::fromStdString(problem));
+                else if (refresh) refresh();
+            });
+        };
+        const auto problem = ApplyCanvasColor(*workspace, *journal, edit,
+            {color.redF(), color.greenF(), color.blueF()}, replay);
+        if (!problem.empty()) QMessageBox::warning(widget, "Color", QString::fromStdString(problem));
+        else if (refreshCanvas && workspace == original) refreshCanvas();
+    }
+
     void ShowObjectHeader(const SceneEntityReadModel& entity)
     {
         headerIcon->setPixmap(MakeEditorIcon(IconForEntity(entity), EditorIconSurface::Theme,
@@ -601,6 +711,22 @@ struct InspectorPanel::Impl
             (drawable || std::any_of(objects.begin(), objects.end(),
                 [&](const auto& child) { return child.parentEntityId == entity.entityId; })));
         appearance->setEnabled(journal && selectionMgr && selectionMgr->Count() == 1);
+        // Don't read the drawing file on every transform drag event.
+        colorUpdate->stop();
+        if (!appearance->isEnabled() || appearance->isHidden() ||
+            (colorTarget && colorTarget->selection != entity.entityId))
+        {
+            colorTarget.reset();
+            colorButton->hide();
+            colorScope->hide();
+        }
+        if (appearance->isEnabled() && !appearance->isHidden())
+        {
+            if (colorTarget && (colorTarget->target.generation != workspace->Generation() ||
+                colorTarget->sceneRevision != workspace->ActiveScene()->Snapshot().inMemoryRevision))
+                colorButton->setEnabled(false);
+            colorUpdate->start(75);
+        }
         const bool canOpen = openScript && FirstBehaviorScript() != nullptr;
         blocksTab->setEnabled(canOpen);
         blocksTab->setToolTip(canOpen ? QStringLiteral("Show this object's behavior as blocks")
@@ -2211,9 +2337,11 @@ void InspectorPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
     m_impl->journal = journal;
 }
 
-void InspectorPanel::SetEditAppearanceHandler(std::function<void(const std::string&)> edit)
+void InspectorPanel::SetEditAppearanceHandler(std::function<void(const std::string&)> edit,
+                                              std::function<void()> refreshCanvas)
 {
     m_impl->editAppearance = std::move(edit);
+    m_impl->refreshCanvas = std::move(refreshCanvas);
     if (m_impl->selectionMgr)
         if (const auto* entity = m_impl->ResolveEntity(m_impl->selectionMgr->GetPrimary()))
             m_impl->ShowObjectHeader(*entity);

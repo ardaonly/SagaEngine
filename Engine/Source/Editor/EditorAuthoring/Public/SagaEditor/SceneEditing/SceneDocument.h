@@ -17,6 +17,8 @@
 namespace SagaEditor
 {
 
+struct Tilemap;
+
 struct SceneTransformReadModel
 {
     std::array<double, 3> position{0.0, 0.0, 0.0};
@@ -174,6 +176,8 @@ public:
     [[nodiscard]] bool SetComponentProperty(std::string_view entityId, std::string_view type,
                                             std::string_view property, std::string_view valueJson,
                                             std::string_view attachmentId = {});
+    /// A first terrain stroke introduces its tile definitions and cells together.
+    [[nodiscard]] bool SetTilemapContents(std::string_view entityId, const Tilemap& painted);
     /// Gives an object another look in one change: its MeshRenderer shows
     /// `meshAssetId` with `materialAssetId`. An object without one gets one.
     /// Its place, size and behaviors stay as they are.

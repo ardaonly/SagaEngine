@@ -67,6 +67,8 @@ public:
     void SetCommandRunner(std::function<void(const std::string&)> run);
     /// Open Canvas for the selected world object without changing scene selection.
     void EditAppearance(const std::string& entityId);
+    /// Refresh project cards and the package after an Inspector color edit.
+    void RefreshCanvas();
 
     /// With a placer, one click on a part's card starts placing it by
     /// pointing in the scene: `begin` gets the part's name, how wide it

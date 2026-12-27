@@ -38,6 +38,16 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/ModelImportStrip.h
         Private/SagaEditorQt/Panels/AssemblyDialog.cpp
         Private/SagaEditorQt/Panels/AssemblyDialog.h
+        Private/SagaEditorQt/Panels/CanvasWorkspace.h
+        Private/SagaEditorQt/Panels/CanvasWorkspace.cpp
+        Private/SagaEditorQt/Panels/PaintCanvas.h
+        Private/SagaEditorQt/Panels/PaintCanvas.cpp
+        Private/SagaEditorQt/Panels/PaintDocument.h
+        Private/SagaEditorQt/Panels/PaintDocument.cpp
+        Private/SagaEditorQt/Panels/PaintPreview.h
+        Private/SagaEditorQt/Panels/PaintPreview.cpp
+        Private/SagaEditorQt/Panels/AssemblyGizmo.cpp
+        Private/SagaEditorQt/Panels/AssemblyGizmo.h
         Private/SagaEditorQt/Panels/DrawingDialog.cpp
         Private/SagaEditorQt/Panels/DrawingDialog.h
         Private/SagaEditorQt/Panels/FaceModel.cpp
@@ -83,6 +93,7 @@ saga_register_module_tests(EditorQt
     PRIVATE_DEPS
         nlohmann_json::nlohmann_json
     SOURCES
+        Tests/CanvasWorkflowTests.cpp
         Tests/BehaviorBlocksCanvasTests.cpp
         Tests/CodeMinimapTests.cpp
         Tests/DrawingDialogTests.cpp

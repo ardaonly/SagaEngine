@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditorQt/Panels/DrawingDialog.h"
+#include "SagaEditorQt/Panels/DrawingPreview.h"
 #include "SagaEditorQt/Panels/AssemblyDialog.h"
+#include "SagaEditorQt/Panels/AssemblyGizmo.h"
 #include "SagaEditor/Kit/PartPicture.h"
+#include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include <gtest/gtest.h>
 
@@ -10,6 +13,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
+#include <QDragEnterEvent>
 #include <QElapsedTimer>
 #include <QItemSelectionModel>
 #include <QJsonArray>
@@ -19,14 +23,19 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPixmap>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSlider>
+#include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
 #include <QToolButton>
 #include <QWheelEvent>
+
+#include <cmath>
 
 namespace
 {
@@ -606,7 +615,9 @@ TEST_F(DrawingTest, LayerModeDrawsDuplicatesReordersAndUndoesWithoutChangingTheS
     auto* list = dialog.findChild<QListWidget*>("AssemblyParts");
     ASSERT_TRUE(list && button("DrawLayer") && button("LayerDown") && input("PositionZ"));
     EXPECT_FALSE(input("PositionZ")->isVisible());
-    EXPECT_FALSE(button("ThreeD")->isVisible());
+    EXPECT_EQ(button("ThreeD"), nullptr);
+    EXPECT_EQ(button("Focus"), nullptr);
+    EXPECT_EQ(button("Top"), nullptr);
     button("Add")->click();
     ASSERT_TRUE(wait(button("Add")));
     ASSERT_EQ(list->count(), 1);
@@ -616,6 +627,13 @@ TEST_F(DrawingTest, LayerModeDrawsDuplicatesReordersAndUndoesWithoutChangingTheS
     EXPECT_FALSE(button("LayerUp")->isEnabled());
     EXPECT_TRUE(button("LayerDown")->isEnabled());
     const auto selected = list->currentItem()->text();
+    ASSERT_TRUE(list->currentItem()->flags().testFlag(Qt::ItemIsEditable));
+    list->currentItem()->setText("  Foreground  ");
+    EXPECT_EQ(list->currentItem()->text(),"Foreground");
+    list->currentItem()->setText(list->item(1)->text());
+    EXPECT_EQ(list->currentItem()->text(),"Foreground");
+    button("Undo")->click();
+    EXPECT_EQ(list->currentItem()->text(),selected);
     input("PositionX")->setValue(0.5);
     input("ScaleY")->setValue(0.5);
     EXPECT_DOUBLE_EQ(input("PositionY")->value(), -0.1);
@@ -883,6 +901,68 @@ TEST_F(DrawingTest, MultiSelectionTransformsCopiesAndUndoesAsOneUnit)
     EXPECT_TRUE(result.pendingDrawings.empty());
 }
 
+TEST_F(DrawingTest, AssemblyMotionTurnsOffsetsAndClampsOneRatioForAllParts)
+{
+    using namespace SagaEditor;
+    std::vector<AssemblyPart> parts(3);
+    parts[0].transform.position = {1, 2, -1};
+    parts[2].transform.position = {3, 2, -1};
+    parts[2].transform.scale = {2, 500, 1};
+    parts[2].transform.rotation = EulerDegreesToRotation({90, 0, 0});
+    AssemblyMotion motion;
+    motion.rotation = EulerDegreesToRotation({0, 0, 90});
+    motion.delta = {0, 0, 3};
+    motion.factor = 4;
+    ASSERT_TRUE(motion.Apply(parts, {0, 2}, {2, 2, -1}));
+    EXPECT_DOUBLE_EQ(motion.factor, 2);
+    EXPECT_NEAR(parts[0].transform.position[0], 2, 1.e-5);
+    EXPECT_NEAR(parts[0].transform.position[1], 0, 1.e-5);
+    EXPECT_NEAR(parts[2].transform.position[1], 4, 1.e-5);
+    EXPECT_NEAR(parts[2].transform.position[2], 2, 1.e-5);
+    EXPECT_DOUBLE_EQ(parts[0].transform.scale[0], 2);
+    EXPECT_DOUBLE_EQ(parts[2].transform.scale[0], 4);
+    EXPECT_DOUBLE_EQ(parts[2].transform.scale[1], 1000);
+    for (double q : parts[2].transform.rotation) EXPECT_NEAR(q, 0.5, 1.e-5);
+    EXPECT_EQ(parts[1].transform.position, SceneTransformReadModel{}.position);
+    const auto before = parts;
+    motion = {};
+    motion.delta[1] = 99999;
+    EXPECT_FALSE(motion.Apply(parts, {0, 2}, {}));
+    EXPECT_EQ(parts[0].transform.position, before[0].transform.position);
+    EXPECT_EQ(parts[2].transform.position, before[2].transform.position);
+}
+
+TEST_F(DrawingTest, AssemblyDropUsesTheActualSlopeAndCarriesUnsupportedParts)
+{
+    using namespace SagaEditor;
+    auto foot = std::make_shared<PictureMesh>();
+    foot->vertices = {{{-1, 0, -1}}, {{1, 0, -1}}, {{1, 0, 1}}, {{-1, 0, 1}}};
+    foot->indices = {0, 2, 1, 0, 3, 2};
+    auto slope = std::make_shared<PictureMesh>(*foot);
+    for (auto& v : slope->vertices) v[1] = v[0];
+    std::map<std::string, std::shared_ptr<PictureMesh>> meshes{{"foot", foot}, {"slope", slope}};
+    std::vector<AssemblyPart> parts{{"A", "foot", {}, {}}, {"B", "foot", {}, {}}, {"C", "slope", {}, {}}};
+    parts[0].transform.position = {0, 5, 0};
+    parts[0].transform.scale[0] = 0.5;
+    parts[1].transform.position = {5, 7, 0};
+    parts[2].transform.position[1] = 1;
+    const auto contact = DropAssemblySelection(parts, {0, 1}, meshes);
+    ASSERT_TRUE(contact);
+    EXPECT_EQ(contact->support, 2u);
+    EXPECT_DOUBLE_EQ(contact->distance, 3.5);
+    EXPECT_DOUBLE_EQ(parts[0].transform.position[1], 1.5);
+    EXPECT_DOUBLE_EQ(parts[1].transform.position[1], 3.5);
+    EXPECT_DOUBLE_EQ(parts[2].transform.position[1], 1);
+    const auto again = DropAssemblySelection(parts, {0, 1}, meshes);
+    ASSERT_TRUE(again);
+    EXPECT_DOUBLE_EQ(again->distance, 0);
+    EXPECT_FALSE(DropAssemblySelection(parts, {1}, meshes));
+    EXPECT_FALSE(DropAssemblySelection(parts, {0, 1, 2}, meshes));
+    parts[0].transform.position[1] = 1;
+    EXPECT_FALSE(DropAssemblySelection(parts, {0, 1}, meshes));
+    EXPECT_DOUBLE_EQ(parts[1].transform.position[1], 3.5);
+}
+
 TEST_F(DrawingTest, AssemblyPicksTheFrontObjectAndKeepsTheCameraFixedDuringDrag)
 {
     using namespace SagaEditor;
@@ -908,6 +988,335 @@ TEST_F(DrawingTest, AssemblyPicksTheFrontObjectAndKeepsTheCameraFixedDuringDrag)
     EXPECT_EQ(map.hits[5090].object, 0);
     (void)RenderPicture({}, view, &map);
     EXPECT_TRUE(map.hits.empty());
+}
+
+TEST_F(DrawingTest, AssemblyGizmoUsesTheFittedCameraAndDoesNotAccumulateDragUpdates)
+{
+    using namespace SagaEditor;
+    AssemblyGizmo gizmo;
+    PicturePicking map;
+    map.eye = {0, 0, 5};
+    map.scale = 1;
+    map.offsetX = 0.375f;
+    map.offsetY = 0.625f;
+    // 400 logical pixels, 80 pixels per unit at z=0. The render target
+    // and the projected origin are both off centre in the widget.
+    const QRectF frame(80, 10, 400, 400);
+    const QPointF pivot(230, 260);
+    const PictureView view{168, 0, 0, false};
+    const PictureBounds bounds{{-1, -1, -1}, {1, 1, 1}};
+    SceneTransformReadModel start;
+    start.position = {1.25, -2, 0};
+    gizmo.SetMode(GizmoMode::Translate);
+    gizmo.Fit(view, map, frame, bounds, start);
+    const auto press = pivot + QPointF(55, 0);
+    EXPECT_EQ(gizmo.Hit(press), GizmoHandle::AxisX);
+    ASSERT_TRUE(gizmo.Begin(press));
+    (void)gizmo.Drag(press + QPointF(12, 0), false);
+    auto next = gizmo.Drag(press + QPointF(35, 0), true);
+    ASSERT_TRUE(next);
+    EXPECT_NEAR(next->position[0], 1.65, 0.001);
+    EXPECT_DOUBLE_EQ(next->position[1], -2);
+    EXPECT_DOUBLE_EQ(next->position[2], 0);
+    EXPECT_EQ(gizmo.Drag(press, false)->position, start.position);
+    gizmo.End();
+    EXPECT_FALSE(gizmo.Drag(press, false));
+    gizmo.SetMode(GizmoMode::Rotate);
+    gizmo.Fit(view, map, frame, bounds, start);
+    const auto ring = [&](double degrees)
+    {
+        const auto radians = degrees * 3.141592653589793 / 180;
+        return pivot + QPointF(88 * std::cos(radians), -88 * std::sin(radians));
+    };
+    ASSERT_EQ(gizmo.Hit(ring(37)), GizmoHandle::RotationZ);
+    ASSERT_TRUE(gizmo.Begin(ring(37)));
+    next = gizmo.Drag(ring(65), true);
+    ASSERT_TRUE(next);
+    EXPECT_NEAR(RotationToEulerDegrees(next->rotation)[2], 30, 0.001);
+    gizmo.End();
+    gizmo.SetMode(GizmoMode::Scale);
+    start.rotation = EulerDegreesToRotation({0, 0, 90});
+    start.scale = {2, 1, 0.5};
+    gizmo.Fit(view, map, frame, bounds, start);
+    const auto tip = pivot - QPointF(0, 60);
+    ASSERT_EQ(gizmo.Hit(tip), GizmoHandle::AxisX) << "Scale follows the rotated part";
+    ASSERT_TRUE(gizmo.Begin(tip));
+    next = gizmo.Drag(tip - QPointF(0, 30), false);
+    ASSERT_TRUE(next);
+    EXPECT_NEAR(next->scale[0], 3, 0.001);
+    EXPECT_DOUBLE_EQ(next->scale[1], 1);
+    EXPECT_EQ(next->rotation, start.rotation);
+    gizmo.End();
+    ASSERT_TRUE(gizmo.Begin(pivot));
+    next = gizmo.Drag(pivot + QPointF(120, 0), false);
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->scale, (std::array<double, 3>{4, 2, 1}));
+    gizmo.End();
+}
+
+TEST_F(DrawingTest, AssemblyHandlesMoveTheSelectedPartOnceAndEscapeKeepsRedo)
+{
+    using namespace SagaEditor;
+    const ManagedToolRuntime tools(ResolveEditorToolchain().managedRuntime);
+    if (!tools.Inspect(ManagedToolId::Packager).diagnostics.empty())
+        GTEST_SKIP() << "SagaPackager is not staged for this editor build.";
+    DrawingDialog box(nullptr, "block", {}, false, save, DrawingDialog::Start::Box);
+    Show(box);
+    box.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_FALSE(saved.empty());
+    DrawingAssembly draft, result;
+    draft.name = "Two blocks";
+    draft.rootId = "group";
+    draft.sources[id] = saved;
+    draft.parts = {{"Top", id, "top", {}}, {"Base", id, "base", {}}};
+    draft.parts[1].transform.position[1] = -2;
+    AssemblyDialog dialog(nullptr, draft, {}, {}, [&](const auto& d) { result = d; return std::string{}; });
+    dialog.show();
+    const auto button = [&](const QString& key) { return dialog.findChild<QPushButton*>("Assembly" + key); };
+    auto* view = dialog.findChild<QWidget*>("AssemblyPreview");
+    auto* x = dialog.findChild<QDoubleSpinBox*>("AssemblyPositionX");
+    ASSERT_TRUE(view && x && button("ToolMove") && button("ToolMove")->isChecked());
+    QElapsedTimer timer;
+    timer.start();
+    while (!button("Save")->isEnabled() && timer.elapsed() < 16000)
+    {
+        QApplication::processEvents();
+        QThread::msleep(3);
+    }
+    ASSERT_TRUE(button("Save")->isEnabled());
+    // Take the handle from the actual pixels. This also tests the off-axis
+    // camera fit, frame margins and the mapping back from the widget to a ray.
+    const auto arrow = [&]
+    {
+        const auto pixmap = view->grab();
+        const auto image = pixmap.toImage();
+        QPointF point;
+        for (int y = 0; y < image.height(); ++y)
+            for (int col = 0; col < image.width(); ++col)
+            {
+                const auto color = image.pixelColor(col, y);
+                if (color.red() > 220 && color.green() < 90 && color.blue() < 90 && col > point.x())
+                    point = QPointF(col, y);
+            }
+        return point / pixmap.devicePixelRatio();
+    };
+    const auto mouse = [&](QEvent::Type type, QPointF p)
+    {
+        QMouseEvent event(type, p, view->mapToGlobal(p),
+            type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+            type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::ShiftModifier);
+        QApplication::sendEvent(view, &event);
+        QApplication::processEvents();
+    };
+    // A zoom away from the pivot shifts the projection. The arrow pixels
+    // must still pick the very same axis as the original camera.
+    const QPointF anchor(view->width() * 0.46, view->height() * 0.3);
+    QWheelEvent wheel(anchor, view->mapToGlobal(anchor), QPoint{}, QPoint(0, 120),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(view, &wheel);
+    EXPECT_FALSE(button("Undo")->isEnabled());
+    auto at = arrow();
+    ASSERT_FALSE(at.isNull());
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseMove, at + QPointF(14, 0));
+    EXPECT_FALSE(button("Save")->isEnabled());
+    mouse(QEvent::MouseMove, at + QPointF(35, 0));
+    mouse(QEvent::MouseButtonRelease, at + QPointF(35, 0));
+    const double moved = x->value();
+    ASSERT_GT(moved, 0);
+    EXPECT_NEAR(moved * 10, std::round(moved * 10), 0.001);
+    button("Undo")->click();
+    EXPECT_DOUBLE_EQ(x->value(), 0);
+    EXPECT_FALSE(button("Undo")->isEnabled());
+    at = arrow();
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseMove, at + QPointF(45, 0));
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(view, &escape);
+    mouse(QEvent::MouseButtonRelease, at + QPointF(45, 0));
+    EXPECT_TRUE(dialog.isVisible());
+    EXPECT_DOUBLE_EQ(x->value(), 0);
+    EXPECT_TRUE(button("Redo")->isEnabled());
+    button("Redo")->click();
+    auto* list = dialog.findChild<QListWidget*>("AssemblyParts");
+    ASSERT_TRUE(list);
+    QKeyEvent all(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
+    QApplication::sendEvent(view, &all);
+    ASSERT_EQ(list->selectedItems().size(), 2);
+    EXPECT_FALSE(button("Drop")->isEnabled());
+    const auto center = x->value();
+    EXPECT_NEAR(center, moved / 2, 0.001);
+    at = arrow();
+    ASSERT_FALSE(at.isNull());
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseMove, at + QPointF(30, 0));
+    ASSERT_GT(x->value(), center);
+    Key(view, Qt::Key_Escape);
+    mouse(QEvent::MouseButtonRelease, at + QPointF(30, 0));
+    EXPECT_DOUBLE_EQ(x->value(), center);
+    EXPECT_EQ(list->selectedItems().size(), 2);
+    at = arrow();
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseMove, at + QPointF(24, 0));
+    mouse(QEvent::MouseButtonRelease, at + QPointF(44, 0));
+    const double shift = x->value() - center;
+    ASSERT_GT(shift, 0.1);
+    button("Undo")->click();
+    EXPECT_DOUBLE_EQ(x->value(), center);
+    button("Redo")->click();
+    Key(view, Qt::Key_Escape);
+    ASSERT_EQ(list->selectedItems().size(), 1);
+    QKeyEvent rotate(QEvent::KeyPress, Qt::Key_E, Qt::NoModifier);
+    QApplication::sendEvent(view, &rotate);
+    EXPECT_TRUE(button("ToolRotate")->isChecked());
+    button("Save")->click();
+    ASSERT_EQ(result.parts.size(), 2u);
+    EXPECT_NEAR(result.parts[0].transform.position[0], moved + shift, 0.001);
+    EXPECT_NEAR(result.parts[1].transform.position[0], shift, 0.001);
+    EXPECT_DOUBLE_EQ(result.parts[1].transform.position[1], -2);
+}
+
+TEST_F(DrawingTest, AssemblyCameraKeepsPickingAndTopDragsStableWithoutEditingHistory)
+{
+    using namespace SagaEditor;
+    const ManagedToolRuntime tools(ResolveEditorToolchain().managedRuntime);
+    if (!tools.Inspect(ManagedToolId::Packager).diagnostics.empty())
+        GTEST_SKIP() << "SagaPackager is not staged for this editor build.";
+    DrawingDialog box(nullptr, "block", {}, false, save, DrawingDialog::Start::Box);
+    Show(box);
+    box.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_FALSE(saved.empty());
+    DrawingAssembly draft, result;
+    draft.name = "Pair";
+    draft.rootId = "group";
+    draft.sources[id] = saved;
+    draft.parts = {{"Left", id, "left", {}}, {"Right", id, "right", {}}};
+    draft.parts[0].transform.position = {-3, 0.123, 0};
+    draft.parts[1].transform.position = {3, 0.123, 0};
+    AssemblyDialog dialog(nullptr, draft, {}, {}, [&](const auto& d) { result = d; return std::string{}; });
+    dialog.show();
+    const auto button = [&](const QString& key) { return dialog.findChild<QPushButton*>("Assembly" + key); };
+    auto* view = dialog.findChild<QWidget*>("AssemblyPreview");
+    auto* list = dialog.findChild<QListWidget*>("AssemblyParts");
+    ASSERT_TRUE(view && list && button("Focus") && button("Fit") && button("Top"));
+    QElapsedTimer timer;
+    timer.start();
+    while (!button("Save")->isEnabled() && timer.elapsed() < 16000)
+    {
+        QApplication::processEvents();
+        QThread::msleep(3);
+    }
+    ASSERT_TRUE(button("Save")->isEnabled());
+    button("Top")->click();
+    QApplication::processEvents();
+    ASSERT_TRUE(button("Top")->isChecked());
+    EXPECT_FALSE(button("ToolMove")->isEnabled());
+    // The two-unit cubes span eight units. Their centers are 0.3225 of
+    // the image width either side of the middle when fitted.
+    const double side = std::min(view->width(), view->height());
+    const QPointF anchor(view->width() / 2.0 + 0.3225 * side, view->height() / 2.0);
+    QWheelEvent wheel(anchor, view->mapToGlobal(anchor), QPoint{}, QPoint(0, 480),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(view, &wheel);
+    Mouse(view, QEvent::MouseButtonPress, 0, 0, Qt::MiddleButton);
+    Mouse(view, QEvent::MouseMove, -1.29, 0, Qt::MiddleButton);
+    Key(view, Qt::Key_Escape);
+    Mouse(view, QEvent::MouseButtonRelease, -1.29, 0, Qt::MiddleButton);
+    Mouse(view, QEvent::MouseButtonPress, 1.29, 0);
+    Mouse(view, QEvent::MouseButtonRelease, 1.29, 0);
+    EXPECT_EQ(list->currentRow(), 1);
+    list->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
+    Mouse(view, QEvent::MouseButtonPress, 0, 0, Qt::MiddleButton);
+    Mouse(view, QEvent::MouseButtonRelease, -1.29, 0, Qt::MiddleButton);
+    Mouse(view, QEvent::MouseButtonPress, 0, 0);
+    Mouse(view, QEvent::MouseButtonRelease, 0, 0);
+    ASSERT_EQ(list->currentRow(), 1);
+    Key(view, Qt::Key_F);
+    list->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
+    Mouse(view, QEvent::MouseButtonPress, 0, 0);
+    Mouse(view, QEvent::MouseButtonRelease, 0, 0);
+    ASSERT_EQ(list->currentRow(), 1) << "Selection changes do not reframe the view";
+    Key(view, Qt::Key_Home);
+    EXPECT_FALSE(button("Undo")->isEnabled());
+    Mouse(view, QEvent::MouseButtonPress, -1.29, 0);
+    Mouse(view, QEvent::MouseButtonRelease, -0.86, 0.43, Qt::LeftButton, Qt::ShiftModifier);
+    ASSERT_EQ(list->currentRow(), 0);
+    EXPECT_TRUE(button("Undo")->isEnabled());
+    button("Undo")->click();
+    EXPECT_FALSE(button("Undo")->isEnabled());
+    button("Fit")->click();
+    button("ThreeD")->click();
+    EXPECT_TRUE(button("ToolMove")->isEnabled());
+    ASSERT_TRUE(button("Redo")->isEnabled());
+    button("Redo")->click();
+    button("Save")->click();
+    ASSERT_EQ(result.parts.size(), 2u);
+    EXPECT_NEAR(result.parts[0].transform.position[0], -2, 0.001);
+    EXPECT_DOUBLE_EQ(result.parts[0].transform.position[1], 0.123);
+    EXPECT_NEAR(result.parts[0].transform.position[2], -1, 0.001);
+    EXPECT_EQ(result.parts[1].transform.position, draft.parts[1].transform.position);
+}
+
+TEST_F(DrawingTest, AssemblyDropsTheSelectionOnceAndKeepsTheReferenceOutOfTheEdit)
+{
+    using namespace SagaEditor;
+    const ManagedToolRuntime tools(ResolveEditorToolchain().managedRuntime);
+    if (!tools.Inspect(ManagedToolId::Packager).diagnostics.empty())
+        GTEST_SKIP() << "SagaPackager is not staged for this editor build.";
+    DrawingDialog box(nullptr, "block", {}, false, save, DrawingDialog::Start::Box);
+    Show(box);
+    box.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_FALSE(saved.empty());
+    DrawingAssembly draft, result;
+    draft.name = "Bridge";
+    draft.rootId = "group";
+    draft.sources[id] = saved;
+    draft.parts = {{"Foot", id, "foot", {}}, {"Overhang", id, "arm", {}}, {"Base", id, "base", {}}};
+    draft.parts[0].transform.position[1] = 5;
+    draft.parts[1].transform.position = {3, 6, 0};
+    AssemblyDialog dialog(nullptr, draft, {}, {}, [&](const auto& d) { result = d; return std::string{}; });
+    dialog.show();
+    const auto button = [&](const QString& key) { return dialog.findChild<QPushButton*>("Assembly" + key); };
+    auto* view = dialog.findChild<QWidget*>("AssemblyPreview");
+    auto* list = dialog.findChild<QListWidget*>("AssemblyParts");
+    auto* y = dialog.findChild<QDoubleSpinBox*>("AssemblyPositionY");
+    auto* z = dialog.findChild<QDoubleSpinBox*>("AssemblyPositionZ");
+    ASSERT_TRUE(view && list && y && z && button("Drop"));
+    QElapsedTimer timer;
+    timer.start();
+    while (!button("Save")->isEnabled() && timer.elapsed() < 16000)
+    {
+        QApplication::processEvents();
+        QThread::msleep(3);
+    }
+    ASSERT_TRUE(button("Save")->isEnabled());
+    list->item(1)->setSelected(true);
+    ASSERT_EQ(list->selectedItems().size(), 2);
+    EXPECT_DOUBLE_EQ(y->value(), 5.5);
+    button("AlignFront")->click();
+    EXPECT_DOUBLE_EQ(z->value(), 2);
+    button("Undo")->click();
+    EXPECT_DOUBLE_EQ(z->value(), 0);
+    z->setValue(4);
+    button("Drop")->click(); // unsupported, no history entry
+    EXPECT_DOUBLE_EQ(y->value(), 5.5);
+    button("Undo")->click();
+    EXPECT_DOUBLE_EQ(z->value(), 0);
+    Key(view, Qt::Key_End);
+    EXPECT_DOUBLE_EQ(y->value(), 2.5);
+    button("Drop")->click(); // already touching
+    button("Undo")->click();
+    EXPECT_DOUBLE_EQ(y->value(), 5.5);
+    EXPECT_FALSE(button("Undo")->isEnabled());
+    EXPECT_EQ(list->selectedItems().size(), 2);
+    button("Redo")->click();
+    button("Save")->click();
+    ASSERT_EQ(result.parts.size(), 3u);
+    EXPECT_EQ(result.parts[0].entityId, "foot");
+    EXPECT_DOUBLE_EQ(result.parts[0].transform.position[1], 2);
+    EXPECT_DOUBLE_EQ(result.parts[1].transform.position[1], 3);
+    EXPECT_DOUBLE_EQ(result.parts[1].transform.position[0], 3);
+    EXPECT_EQ(result.parts[2].transform.position, draft.parts[2].transform.position);
 }
 
 TEST_F(DrawingTest, AssemblyAlignsTransformedBoundsAndGroupsAFrontDragIntoOneEdit)
@@ -960,6 +1369,29 @@ TEST_F(DrawingTest, AssemblyAlignsTransformedBoundsAndGroupsAFrontDragIntoOneEdi
     QApplication::processEvents();
     (void)preview->grab();
     // The left part is wider. Pick it by its visible pixels, not the list.
+    Mouse(preview, QEvent::MouseButtonPress, -0.65, 0, Qt::LeftButton, Qt::ControlModifier);
+    Mouse(preview, QEvent::MouseButtonRelease, -0.65, 0, Qt::LeftButton, Qt::ControlModifier);
+    ASSERT_EQ(list->selectedItems().size(), 2);
+    const auto center = input("PositionX")->value();
+    Mouse(preview, QEvent::MouseButtonPress, -0.65, 0);
+    Mouse(preview, QEvent::MouseButtonRelease, -0.35, 0);
+    EXPECT_GT(input("PositionX")->value(), center);
+    button("Undo")->click();
+    EXPECT_DOUBLE_EQ(input("PositionX")->value(), center);
+    button("Duplicate")->click();
+    ASSERT_EQ(list->count(), 4);
+    ASSERT_EQ(list->selectedItems().size(), 2);
+    EXPECT_NEAR(input("PositionX")->value(), center + 3.1, 0.001);
+    button("Remove")->click();
+    ASSERT_EQ(list->count(), 2);
+    button("Undo")->click();
+    ASSERT_EQ(list->selectedItems().size(), 2);
+    button("Undo")->click();
+    ASSERT_EQ(list->count(), 2);
+    list->setFocus();
+    Key(list, Qt::Key_Escape);
+    ASSERT_TRUE(dialog.isVisible());
+    EXPECT_EQ(list->selectedItems().size(), 1);
     Mouse(preview, QEvent::MouseButtonPress, -0.65, 0);
     Mouse(preview, QEvent::MouseMove, -0.45, 0);
     Mouse(preview, QEvent::MouseMove, -0.25, 0);
@@ -1430,6 +1862,425 @@ TEST_F(DrawingTest, NumericPivotSurvivesReopeningWithoutRewritingBezierPoints)
     reopened.findChild<QAction*>("DrawingPivotOriginal")->trigger();
     EXPECT_DOUBLE_EQ(x->value(), -0.125);
     EXPECT_DOUBLE_EQ(y->value(), 0.3125);
+}
+
+TEST_F(DrawingTest, WorkspaceOpensMaximizedAndFocusKeepsBothPagesAndHistory)
+{
+    DrawingDialog dialog(nullptr,"switch",{},false,save);
+    auto* surface = Show(dialog);
+    ASSERT_TRUE(dialog.isMaximized());
+    EXPECT_TRUE(dialog.windowFlags().testFlag(Qt::WindowMaximizeButtonHint));
+    auto* focus = dialog.findChild<QToolButton*>("CanvasFocus");
+    auto* full = dialog.findChild<QToolButton*>("CanvasFullScreen");
+    ASSERT_TRUE(focus && full && surface);
+    const auto normal = surface->width();
+    focus->click();
+    QApplication::processEvents();
+    EXPECT_GT(surface->width(),normal);
+    dialog.findChild<QPushButton*>("DrawingModel3D")->click();
+    QApplication::processEvents();
+    for (auto* pane : dialog.findChildren<QScrollArea*>("CanvasInspector"))
+        EXPECT_FALSE(pane->isVisible());
+    full->click();
+    EXPECT_TRUE(dialog.isFullScreen());
+    Key(&dialog,Qt::Key_Escape);
+    EXPECT_TRUE(dialog.isMaximized());
+    EXPECT_FALSE(dialog.isFullScreen());
+    EXPECT_TRUE(focus->isChecked());
+    Key(&dialog,Qt::Key_Escape);
+    EXPECT_FALSE(focus->isChecked());
+    EXPECT_TRUE(dialog.isVisible());
+    EXPECT_FALSE(dialog.findChild<QPushButton*>("DrawingUndo")->isEnabled());
+    dialog.showNormal();
+    full->click();
+    full->click();
+    EXPECT_FALSE(dialog.isMaximized());
+    EXPECT_FALSE(dialog.isFullScreen());
+}
+
+TEST_F(DrawingTest, LayersAndPartsShareTheLargeWorkspace)
+{
+    for (bool layers : {true,false})
+    {
+        SagaEditor::DrawingAssembly draft;
+        draft.layers = layers;
+        SagaEditor::AssemblyDialog dialog(nullptr,draft,{},[](const auto&) { return std::string{}; },
+                                         [](const auto&) { return std::string{}; });
+        dialog.show();
+        QApplication::processEvents();
+        EXPECT_TRUE(dialog.isMaximized());
+        auto* view = dialog.findChild<QWidget*>("AssemblyPreview");
+        ASSERT_NE(view,nullptr);
+        auto* focus = dialog.findChild<QToolButton*>("CanvasFocus");
+        ASSERT_NE(focus,nullptr);
+        const auto width = view->width();
+        focus->click();
+        QApplication::processEvents();
+        EXPECT_GT(view->width(),width);
+        focus->click();
+        QApplication::processEvents();
+        EXPECT_EQ(view->width(),width);
+    }
+}
+
+TEST_F(DrawingTest, ShapeStartersBecomeNormalPointsAndUndoAsOneEdit)
+{
+    for (auto [name,n] : {std::pair{"Star",10}, {"Bolt",7}, {"Shield",8}})
+    {
+        DrawingDialog dialog(nullptr,name,{},false,save);
+        ASSERT_TRUE(Show(dialog));
+        auto* start = dialog.findChild<QToolButton*>("CanvasStart"+QString(name));
+        ASSERT_TRUE(start && start->isVisible());
+        start->click();
+        EXPECT_FALSE(start->isVisible());
+        auto* back = dialog.findChild<QPushButton*>("DrawingUndo");
+        back->click();
+        EXPECT_FALSE(back->isEnabled());
+        EXPECT_TRUE(start->isVisible());
+        dialog.findChild<QPushButton*>("DrawingRedo")->click();
+        auto* commit = dialog.findChild<QPushButton*>("DrawingSave");
+        ASSERT_TRUE(commit->isEnabled());
+        commit->click();
+        EXPECT_EQ(Points().size(),n);
+        DrawingDialog reopened(nullptr,name,saved,false,save);
+        ASSERT_TRUE(Show(reopened));
+        EXPECT_FALSE(reopened.findChild<QToolButton*>("CanvasStartStar")->isVisible());
+    }
+}
+
+TEST_F(DrawingTest, DroppedReferenceStaysOutOfTheSavedDrawingAndUndoStack)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto path = dir.filePath("tracing.png");
+    QImage guide(96,48,QImage::Format_RGB32);
+    guide.fill(Qt::red);
+    ASSERT_TRUE(guide.save(path));
+    DrawingDialog dialog(nullptr,"trace",{},false,save);
+    auto* surface = Show(dialog);
+    ASSERT_TRUE(surface);
+    QMimeData mime;
+    const auto drop = [&](const QString& file)
+    {
+        mime.setUrls({QUrl::fromLocalFile(file)});
+        const auto pos = surface->rect().center();
+        QDragEnterEvent enter(pos,Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(surface,&enter);
+        QDropEvent event(pos,Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(surface,&event);
+        EXPECT_TRUE(event.isAccepted());
+    };
+    drop(path);
+    auto* fade = dialog.findChild<QSlider*>("DrawingReferenceOpacity");
+    ASSERT_TRUE(fade && fade->isVisible());
+    fade->setValue(100);
+    const auto sample = [surface]
+    {
+        const auto image = surface->grab().toImage();
+        return image.pixelColor(image.width()*45/100,image.height()*45/100);
+    };
+    const auto ink = sample();
+    EXPECT_GT(ink.red(),ink.green()+150);
+    fade->setValue(0);
+    EXPECT_NE(sample(),ink);
+    drop(dir.filePath("missing.png"));
+    fade->setValue(100);
+    EXPECT_EQ(sample(),ink);
+    EXPECT_FALSE(dialog.findChild<QPushButton*>("DrawingUndo")->isEnabled());
+    dialog.findChild<QToolButton*>("CanvasStartStar")->click();
+    dialog.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_FALSE(saved.empty());
+    const auto traced = saved;
+    DrawingDialog clean(nullptr,"trace",{},false,save);
+    ASSERT_TRUE(Show(clean));
+    clean.findChild<QToolButton*>("CanvasStartStar")->click();
+    clean.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_EQ(clean.result(),QDialog::Accepted);
+    EXPECT_EQ(saved,traced);
+}
+
+struct PaintTest : DrawingTest
+{
+    DrawingDialog* window = nullptr;
+    QWidget* paper = nullptr;
+
+    void Open(DrawingDialog& d)
+    {
+        window = &d;
+        d.show();
+        QApplication::processEvents();
+        EXPECT_TRUE(d.isMaximized());
+        d.showNormal();
+        d.resize(960,600);
+        QApplication::processEvents();
+        paper = d.findChild<QWidget*>("PaintPaper");
+        ASSERT_NE(paper,nullptr);
+        EXPECT_EQ(d.findChild<QWidget*>("CanvasInspector"),nullptr);
+    }
+    QAbstractButton* Button(const char* name)
+    {
+        auto* b = window->findChild<QAbstractButton*>(name);
+        EXPECT_NE(b,nullptr) << name;
+        return b;
+    }
+    void Click(const char* name)
+    {
+        auto* b = Button(name);
+        ASSERT_TRUE(b && b->isEnabled()) << name;
+        b->click();
+        QApplication::processEvents();
+    }
+    void Send(QEvent::Type type, QPoint p, Qt::KeyboardModifiers mods = Qt::NoModifier)
+    {
+        const double s = std::min((paper->width()-36.)/480,(paper->height()-36.)/360);
+        const auto at = QRectF(paper->rect()).center()+s*(QPointF(p)-QPointF(240,180));
+        QMouseEvent event(type,at,paper->mapToGlobal(at),
+                          type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,mods);
+        QApplication::sendEvent(paper,&event);
+    }
+    void Draw(QPolygon pts, Qt::KeyboardModifiers mods = Qt::NoModifier)
+    {
+        Send(QEvent::MouseButtonPress,pts.first(),mods);
+        for (auto p : pts) Send(QEvent::MouseMove,p,mods);
+        Send(QEvent::MouseButtonRelease,pts.last(),mods);
+    }
+    QJsonArray Shapes() const { return Model()["geometry"].toObject()["paint"].toObject()["shapes"].toArray(); }
+    QJsonArray Pos(int i) const { return Shapes().at(i).toObject()["points"].toArray(); }
+};
+
+TEST_F(PaintTest, TwoEyesAndAnOpenSmileStayIndependentAfterReopening)
+{
+    DrawingDialog d(nullptr,"face",{},false,save,DrawingDialog::Start::Paint);
+    ASSERT_NO_FATAL_FAILURE(Open(d));
+    EXPECT_TRUE(Button("PaintBrush")->isChecked());
+    EXPECT_FALSE(Button("DrawingSave")->isEnabled());
+    Click("PaintCircle");
+    Draw({{150,115}});
+    Draw({{300,115}});
+    EXPECT_TRUE(Button("PaintCircle")->isChecked());
+    Click("PaintBrush");
+    Draw({{180,210},{190,222},{220,240},{250,238},{280,215}});
+    Click("DrawingSave");
+    ASSERT_EQ(Shapes().size(),3);
+    EXPECT_EQ(Pos(2).size(),5);
+    EXPECT_EQ(Model()["material"].toObject()["surface"].toString(),"sprite");
+    EXPECT_FALSE(Model()["material"].toObject().contains("albedo"));
+    const auto eyes = Shapes();
+
+    DrawingDialog opened(nullptr,"face",saved,false,save);
+    ASSERT_NO_FATAL_FAILURE(Open(opened));
+    Click("PaintSelect");
+    Draw({{150,115},{160,125}});
+    Click("Paint#f04c61");
+    Click("DrawingSave");
+    ASSERT_EQ(Shapes().size(),3);
+    EXPECT_EQ(Pos(0).at(0).toArray(),(QJsonArray{146,111}));
+    EXPECT_EQ(Shapes()[0].toObject()["color"].toInt(),0xf04c61);
+    EXPECT_EQ(Shapes()[1],eyes[1]);
+    EXPECT_EQ(Shapes()[2],eyes[2]);
+}
+
+TEST_F(PaintTest, DuplicateMovesAnEyeAndItsHighlightAsOneUndoableEdit)
+{
+    DrawingDialog d(nullptr,"eye",{},false,save,DrawingDialog::Start::Paint);
+    ASSERT_NO_FATAL_FAILURE(Open(d));
+    Click("PaintCircle");
+    Draw({{100,100},{160,160}});
+    Click("Paint#ffffff");
+    Draw({{112,112},{126,126}});
+    Click("PaintSelect");
+    Draw({{135,135}});
+    Draw({{118,118}},Qt::ShiftModifier);
+    Click("PaintDuplicate");
+    Draw({{145,145},{245,145}});
+    Click("DrawingUndo");
+    Click("DrawingRedo");
+    Click("DrawingSave");
+    ASSERT_EQ(Shapes().size(),4);
+    EXPECT_EQ(Pos(0).at(0).toArray(),(QJsonArray{100,100}));
+    EXPECT_EQ(Pos(2).at(0).toArray(),(QJsonArray{210,110}));
+    EXPECT_EQ(Pos(3).at(0).toArray(),(QJsonArray{222,122}));
+    EXPECT_EQ(Shapes()[3].toObject()["color"].toInt(),0xffffff);
+}
+
+TEST_F(PaintTest, StampConstrainResizeStackBoxSelectAndCancel)
+{
+    DrawingDialog d(nullptr,"pair",{},false,save,DrawingDialog::Start::Paint);
+    ASSERT_NO_FATAL_FAILURE(Open(d));
+    Click("PaintSquare");
+    Draw({{20,30},{50,90}},Qt::ShiftModifier);
+    Click("PaintSelect");
+    Draw({{80,90},{90,110}});
+    Click("PaintLine");
+    Draw({{45,60},{200,64}},Qt::ShiftModifier);
+    Click("PaintFill");
+    Click("Paint#18bc99");
+    Draw({{150,60}});
+    Click("PaintSelect");
+    Draw({{150,60}});
+    Click("PaintLower");
+    Draw({{5,5},{240,145}});
+    Click("PaintDuplicate");
+    Click("PaintDelete");
+    Click("PaintBrush");
+    Send(QEvent::MouseButtonPress,{45,80});
+    Send(QEvent::MouseMove,{180,215});
+    EXPECT_FALSE(Button("DrawingSave")->isEnabled());
+    Key(paper,Qt::Key_Escape);
+    EXPECT_TRUE(d.isVisible());
+    Click("DrawingSave");
+    ASSERT_EQ(Shapes().size(),2);
+    EXPECT_EQ(Shapes()[0].toObject()["color"].toInt(),0x18bc99);
+    EXPECT_EQ(Pos(0).at(1).toArray(),(QJsonArray{200,60}));
+    EXPECT_EQ(Pos(1).at(1).toArray(),(QJsonArray{90,110}));
+}
+
+TEST_F(PaintTest, AReadOnlySourceKeepsItsAttributionAndAFailedSaveKeepsTheDraft)
+{
+    DrawingDialog d(nullptr,"original",{},false,save,DrawingDialog::Start::Paint);
+    ASSERT_NO_FATAL_FAILURE(Open(d));
+    Draw({{0,0},{480,360}});
+    error = "File changed";
+    Click("DrawingSave");
+    EXPECT_TRUE(d.isVisible());
+    EXPECT_TRUE(saved.empty());
+    error.clear();
+    Click("DrawingSave");
+    auto model = Model();
+    const QJsonObject author{{"author","Artist"},{"license","CC0-1.0"},{"origin","Imported"}};
+    model["provenance"] = author;
+    DrawingDialog copy(nullptr,"copy",QJsonDocument(model).toJson().toStdString(),true,save);
+    ASSERT_NO_FATAL_FAILURE(Open(copy));
+    Click("DrawingSave");
+    EXPECT_EQ(id,"drawing.copy");
+    EXPECT_EQ(Model()["provenance"],author);
+    EXPECT_EQ(Model()["geometry"],model["geometry"]);
+    model["geometry"] = QJsonObject{{"paint",QJsonObject{{"shapes",QJsonArray{42}}}}};
+    DrawingDialog broken(nullptr,"bad",QJsonDocument(model).toJson().toStdString(),false,save);
+    EXPECT_EQ(broken.findChild<QWidget*>("PaintPaper"),nullptr);
+    EXPECT_EQ(broken.findChild<QPushButton*>("DrawingSave"),nullptr);
+}
+
+TEST_F(PaintTest, PullingALineEndpointAndShowingTransparencyLeavesNoExtraMarks)
+{
+    DrawingDialog d(nullptr,"line",{},false,save,DrawingDialog::Start::Paint);
+    ASSERT_NO_FATAL_FAILURE(Open(d));
+    Click("PaintTransparency");
+    EXPECT_FALSE(Button("DrawingUndo")->isEnabled());
+    Click("PaintLine");
+    Draw({{45,50},{150,50}});
+    Click("PaintSelect");
+    Draw({{90,50}});
+    Draw({{150,50},{160,100}});
+    Click("PaintTransparency");
+    Click("DrawingSave");
+    ASSERT_EQ(Shapes().size(),1);
+    EXPECT_EQ(Pos(0),(QJsonArray{QJsonArray{45,50},QJsonArray{160,100}}));
+}
+
+TEST_F(PaintTest, ScenePreviewTracksOnlyTheDraftAndCollapsesOnSmallScreens)
+{
+    using namespace SagaEditor;
+    SceneEntityReadModel target;
+    target.entityId = "sign";
+    target.transform = SceneTransformReadModel{};
+    target.transform->position = {7,2,1};
+    SceneEntityReadModel board;
+    board.entityId = "board";
+    board.transform = SceneTransformReadModel{};
+    board.transform->position = {7,2,0};
+    board.transform->scale = {4,3,1};
+    board.components.push_back({"MeshRenderer",R"({"meshAssetId":"saga.primitive.cube.mesh"})"});
+    auto unrelated = board;
+    unrelated.entityId = "elsewhere";
+    unrelated.parentEntityId = "other";
+    unrelated.transform->position[2] = 2;
+    PictureMeshes meshes(nullptr,{},{});
+    auto context = Canvas::PaintPreview::Capture(target,{target,board,unrelated},meshes);
+    ASSERT_TRUE(context.placed);
+    ASSERT_FALSE(context.behind.isNull());
+    EXPECT_TRUE(context.inFront.isNull());
+    EXPECT_EQ(context.placement.map(QPoint(240,180)),QPoint(132,132));
+    EXPECT_NE(context.behind.pixelColor(132,132).alpha(),0);
+    context.scene = "Park";
+    DrawingDialog first(nullptr,"star",{},false,save,DrawingDialog::Start::Paint);
+    ASSERT_NO_FATAL_FAILURE(Open(first));
+    Click("PaintSquare");
+    Draw({{145,100},{335,260}});
+    Click("DrawingSave");
+    const auto source = saved;
+    saved.clear();
+    DrawingDialog d(nullptr,"star-copy",source,true,save,DrawingDialog::Start::Drawing,"Left sign",context);
+    ASSERT_NO_FATAL_FAILURE(Open(d));
+    auto* thumb = d.findChild<QWidget*>("PaintPreview");
+    ASSERT_TRUE(thumb);
+    EXPECT_FALSE(thumb->isVisible());
+    d.resize(1200,780);
+    QApplication::processEvents();
+    ASSERT_TRUE(thumb->isVisible());
+    EXPECT_EQ(Button("DrawingSave")->text(),"Apply to Left sign");
+    EXPECT_FALSE(Button("DrawingSave")->isEnabled());
+    const auto before = thumb->grab().toImage();
+    Click("PaintSelect");
+    Draw({{240,180}});
+    Click("Paint#f04c61");
+    EXPECT_TRUE(Button("DrawingSave")->isEnabled());
+    const auto after = thumb->grab().toImage();
+    EXPECT_NE(before,after);
+    Click("DrawingUndo");
+    EXPECT_EQ(thumb->grab().toImage(),before);
+    EXPECT_FALSE(Button("DrawingSave")->isEnabled());
+    Click("DrawingRedo");
+    EXPECT_EQ(thumb->grab().toImage(),after);
+    EXPECT_TRUE(saved.empty());
+    Click("DrawingSave");
+    EXPECT_EQ(id,"drawing.star-copy");
+    EXPECT_EQ(Shapes().at(0).toObject()["color"].toInt(),0xf04c61);
+}
+
+TEST_F(PaintTest, ClearTexelsExposeTheLayerBelowForRenderingAndPicking)
+{
+    using namespace SagaEditor;
+    PictureMesh face;
+    face.vertices = {{{-1,-1,0,0,0,1,0,0}},{{1,-1,0,0,0,1,1,0}},
+                     {{1,1,0,0,0,1,1,1}},{{-1,1,0,0,0,1,0,1}}};
+    face.indices = {0,1,2,0,2,3};
+    auto front = face;
+    front.texture = {1,1,{0,0,0,0}};
+    PictureView view{48,0,0,false};
+    view.flatLayers = true;
+    PicturePicking picking;
+    const auto empty = RenderPicture({PictureObject{&front}},view,&picking);
+    ASSERT_EQ(empty.rgba8.size(),48u*48u*4u);
+    EXPECT_EQ(empty.rgba8[(24*48+24)*4+3],0);
+    EXPECT_EQ(picking.hits[24*48+24].object,-1);
+    const auto both = RenderPicture({PictureObject{&front},PictureObject{&face}},view,&picking);
+    ASSERT_EQ(both.rgba8.size(),48u*48u*4u);
+    EXPECT_EQ(both.rgba8[(24*48+24)*4+3],255);
+    EXPECT_EQ(picking.hits[24*48+24].object,1);
+}
+
+TEST_F(PaintTest, BrushAndEraserCompileThroughTheKitPreview)
+{
+    using namespace SagaEditor;
+    const ManagedToolRuntime tools(ResolveEditorToolchain().managedRuntime);
+    if (!tools.Inspect(ManagedToolId::Packager).diagnostics.empty())
+        GTEST_SKIP() << "SagaPackager is not staged for this editor build.";
+    DrawingDialog d(nullptr,"dot",{},false,save,DrawingDialog::Start::Paint);
+    ASSERT_NO_FATAL_FAILURE(Open(d));
+    Draw({{120,120},{240,120}});
+    Click("PaintEraser");
+    Draw({{180,100},{180,140}});
+    Click("DrawingSave");
+    const auto result = CompileDrawingMeshes({{id,saved}},std::make_shared<std::atomic_bool>(false));
+    ASSERT_TRUE(result.meshes.contains(id)) << result.error.toStdString();
+    const auto& tex = result.meshes.at(id)->texture;
+    ASSERT_EQ(tex.rgba8.size(),960u*720u*4u);
+    const auto alpha = [&](int x) { return tex.rgba8[(960*240 + 2*x)*4+3]; };
+    EXPECT_EQ(alpha(140),255);
+    EXPECT_EQ(alpha(180),0);
+    EXPECT_EQ(alpha(200),255);
 }
 
 TEST_F(DrawingTest, UnsupportedSourcesAreNeverFlattened)

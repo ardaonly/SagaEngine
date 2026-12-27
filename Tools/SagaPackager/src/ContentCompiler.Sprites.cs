@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 
-using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SagaProjectKit.Core;
@@ -30,26 +29,13 @@ internal static partial class ContentCompiler
         var bottom = -pivotY * height;
         var right = left + width;
         var top = bottom + height;
-        float[] vertices =
-        [
-            (float)left, (float)bottom, 0, 0, 0, 1, 0, 1,
-            (float)right, (float)bottom, 0, 0, 0, 1, 1, 1,
-            (float)right, (float)top, 0, 0, 0, 1, 1, 0,
-            (float)left, (float)top, 0, 0, 0, 1, 0, 0,
-        ];
-        uint[] indices = [0, 1, 2, 0, 2, 3];
-        var vertexBytes = new byte[vertices.Length * sizeof(float)];
-        for (var i = 0; i < vertices.Length; ++i)
-            BinaryPrimitives.WriteSingleLittleEndian(vertexBytes.AsSpan(i * sizeof(float)), vertices[i]);
-        var indexBytes = new byte[indices.Length * sizeof(uint)];
-        for (var i = 0; i < indices.Length; ++i)
-            BinaryPrimitives.WriteUInt32LittleEndian(indexBytes.AsSpan(i * sizeof(uint)), indices[i]);
-        return new JsonObject
-        {
-            ["primitive"] = "triangles",
-            ["verticesF32"] = Convert.ToBase64String(vertexBytes),
-            ["indicesU32"] = Convert.ToBase64String(indexBytes),
-        };
+        var writer = new TriangleWriter(4, 2);
+        writer.Vertex(left, bottom, 0, 0, 0, 1, 0, 1);
+        writer.Vertex(right, bottom, 0, 0, 0, 1, 1, 1);
+        writer.Vertex(right, top, 0, 0, 0, 1, 1, 0);
+        writer.Vertex(left, top, 0, 0, 0, 1, 0, 0);
+        writer.Quad(0);
+        return writer.Finish();
     }
 
     /// White pixels; a round picture fades out over one pixel at its edge.

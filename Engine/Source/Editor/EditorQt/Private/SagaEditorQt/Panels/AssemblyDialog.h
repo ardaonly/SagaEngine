@@ -66,6 +66,7 @@ public:
     void reject() override;
 
 private:
+    void keyPressEvent(QKeyEvent* event) override;
     struct State;
     std::unique_ptr<State> state_;
 };

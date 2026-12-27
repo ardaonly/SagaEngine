@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "DrawingDialog.h"
+#include "CanvasWorkspace.h"
 #include "DrawingPreview.h"
 #include "FaceModel.h"
+#include "PaintCanvas.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QDoubleSpinBox>
+#include <QDragEnterEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QImageReader>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QGridLayout>
@@ -19,6 +25,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QPainter>
@@ -27,6 +34,7 @@
 #include <QRegularExpression>
 #include <QShortcut>
 #include <QStackedLayout>
+#include <QResizeEvent>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -42,6 +50,42 @@ namespace SagaEditor
 {
 namespace
 {
+// Keep every tool reachable when the inspector or a narrow monitor reduces
+// the drawing area. The same buttons keep their shortcuts and checked state.
+class DrawingTools final : public QFrame
+{
+public:
+    explicit DrawingTools(QWidget* parent) : QFrame(parent)
+    {
+        setProperty("role","card");
+        setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        setAccessibleName("Drawing tools");
+        row = new QHBoxLayout(this);
+        row->setContentsMargins(4,4,4,4);
+        row->setSpacing(3);
+    }
+    void addWidget(QToolButton* button)
+    {
+        button->setAccessibleName(button->text());
+        row->addWidget(button);
+        buttons.push_back(button);
+    }
+    void addSeparator() { row->addSpacing(6); }
+    void finish() { row->addStretch(); }
+private:
+    QHBoxLayout* row;
+    std::vector<QToolButton*> buttons;
+    void resizeEvent(QResizeEvent* e) override
+    {
+        QFrame::resizeEvent(e);
+        int expanded = 40;
+        for (auto* b : buttons)
+            expanded += b->fontMetrics().horizontalAdvance(b->text()) + b->iconSize().width() + 40;
+        for (auto* b : buttons)
+            b->setToolButtonStyle(width() < expanded ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+    }
+};
+
 struct Corner
 {
     QString id;
@@ -309,6 +353,7 @@ public:
         setMouseTracking(true);
         setCursor(Qt::CrossCursor);
         setAccessibleName("Drawing surface");
+        setAcceptDrops(true);
         fit();
     }
 
@@ -339,6 +384,67 @@ public:
     bool canRedo() const { return !redo.empty(); }
     bool dragging() const { return start.has_value(); }
     bool sizing = false;
+    // A local tracing guide belongs to the view, never to Shape or the saved asset.
+    QImage reference;
+    QPointF referenceCenter;
+    QSizeF referenceSize;
+    double opacity = 0.4;
+    void loadReference(const QString& path)
+    {
+        if (dragging() || panButton != Qt::NoButton) return;
+        if (path.isEmpty())
+        {
+            reference = {};
+            feedback.clear();
+            refresh();
+            return;
+        }
+        const QFileInfo file(path);
+        const auto type = file.suffix().toLower();
+        const bool jpeg = (type == "jpg" || type == "jpeg") &&
+                          QImageReader::supportedImageFormats().contains("jpeg");
+        QImage image;
+        if ((jpeg || type == "png") && file.isFile() && file.size() <= 32 * 1024 * 1024)
+        {
+            QImageReader reader(path, jpeg ? "jpeg" : "png");
+            reader.setAutoDetectImageFormat(false);
+            reader.setAutoTransform(true);
+            const auto size = reader.size();
+            if (!size.isEmpty() && size.width() <= 4096 && size.height() <= 4096)
+                image = reader.read();
+        }
+        if (image.isNull())
+            feedback = "Try a PNG up to 4096 pixels per side and 32 MB.";
+        else
+        {
+            reference = std::move(image);
+            referenceCenter = viewCenter;
+            const auto side = 0.84 * std::min(width(),height()) / scale();
+            referenceSize = QSizeF(reference.size()).scaled(side,side,Qt::KeepAspectRatio);
+            feedback.clear();
+        }
+        refresh();
+        setFocus();
+    }
+    void dragEnterEvent(QDragEnterEvent* event) override
+    {
+        const auto files = event->mimeData()->urls();
+        if (!dragging() && files.size() == 1 && files.front().isLocalFile() &&
+            event->possibleActions().testFlag(Qt::CopyAction))
+        {
+            event->setDropAction(Qt::CopyAction);
+            event->accept();
+        }
+    }
+    void dropEvent(QDropEvent* event) override
+    {
+        const auto files = event->mimeData()->urls();
+        if (files.size() != 1 || !files.front().isLocalFile() ||
+            !event->possibleActions().testFlag(Qt::CopyAction)) return;
+        loadReference(files.front().toLocalFile());
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+    }
     enum class Tool { Pen, Pivot, Curve, Pencil, Rectangle, Ellipse };
     Tool tool = Tool::Pen;
     QString feedback;
@@ -384,6 +490,36 @@ public:
         feedback.clear();
         setFocus();
         refresh();
+    }
+
+    void stamp(Canvas::Symbol symbol)
+    {
+        if (dragging() || panButton != Qt::NoButton || !shape.points.empty()) return;
+        const auto before = shape;
+        QPolygonF path;
+        if (symbol == Canvas::Symbol::Star)
+        {
+            for (int i = 0; i < 10; ++i)
+            {
+                const double angle = i * std::numbers::pi / 5;
+                const double r = i % 2 ? 0.68 : 1.45;
+                path << QPointF(-r * std::sin(angle), r * std::cos(angle));
+            }
+        }
+        else if (symbol == Canvas::Symbol::Bolt)
+            path = {{0.17,1.4},{-1,-0.2},{-0.24,-0.2},{-0.49,-1.4},{1,0.35},{0.16,0.35},{0.7,1.4}};
+        else if (symbol == Canvas::Symbol::Shield)
+            path = {{0,1.4},{-1.2,0.93},{-1.1,-0.37},{-0.75,-0.88},{0,-1.4},
+                    {0.75,-0.88},{1.1,-0.37},{1.2,0.93}};
+        else return;
+        for (const auto& p : path) shape.points.push_back({nextId(),p});
+        shape.closed = true;
+        selected = -1;
+        feedback.clear();
+        tool = Tool::Pen;
+        resetView();
+        record(before);
+        setFocus();
     }
 
     void mirror(bool vertical)
@@ -1078,6 +1214,16 @@ private:
         QPainter painter(this);
         const QColor bg = palette().base().color(), text = palette().text().color();
         painter.fillRect(rect(), bg);
+        if (!reference.isNull() && opacity > 0)
+        {
+            painter.save();
+            painter.setOpacity(opacity);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            QRectF target(QPointF{},referenceSize * scale());
+            target.moveCenter(screen(referenceCenter));
+            painter.drawImage(target,reference);
+            painter.restore();
+        }
         const auto faded = [text](int alpha) { auto ink = text; ink.setAlpha(alpha); return ink; };
         double step = 0.1 * scale();
         while (step < 9.0) step *= 2;
@@ -1102,6 +1248,7 @@ private:
         }
         if (shape.points.empty())
         {
+            if (!reference.isNull() && opacity > 0) return;
             painter.setPen(faded(175));
             painter.drawText(rect().adjusted(0, 0, 0, -48), Qt::AlignCenter,
                 tool == Tool::Pencil ? "Drag to draw a silhouette" :
@@ -1318,17 +1465,23 @@ QPushButton* Button(const char* title, const char* name, QWidget* parent)
 } // namespace
 
 DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std::string& source,
-                             bool copy, Save save, Start start, const std::string& targetName) : QDialog(parent)
+                             bool copy, Save save, Start start, const std::string& targetName,
+                             const Canvas::PaintPreview& paintPreview) : QDialog(parent)
 {
     setObjectName("SagaDrawingDialog");
     setWindowTitle("Saga Canvas  |  Saga Studio");
-    resize(940, 600);
     auto* body = new QVBoxLayout(this);
-    body->setContentsMargins(16,16,16,16);
+    body->setContentsMargins(12,12,12,12);
     body->setSpacing(12);
     const bool applying = !targetName.empty();
     const bool layer = start == Start::Layer;
     const auto model = QJsonDocument::fromJson(QByteArray::fromStdString(source)).object();
+    if ((source.empty() && start == Start::Paint) || model["geometry"].toObject().contains("paint"))
+    {
+        cancelGesture_ = Canvas::BuildPaint(*this, *body, model, QString::fromStdString(name),
+            copy, QString::fromStdString(targetName), paintPreview, std::move(save), dirty_);
+        return;
+    }
     const bool solid = model["geometry"].toObject().contains("quadMesh") || (source.empty() && start == Start::Box);
     const auto initial = solid ? std::optional<Shape>(Shape{}) :
         source.empty() && start == Start::Cylinder ? std::optional<Shape>(Cylinder()) : ReadShape(source);
@@ -1343,18 +1496,17 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         return;
     }
     auto* top = new QHBoxLayout;
-    auto* title = new QLabel("Saga Canvas", this);
+    auto* context = Canvas::Begin(*this,*top,layer ? "LAYER" : "DRAW");
     if (applying)
         setWindowTitle(QString::fromStdString(targetName) + " | Edit appearance | Saga Canvas");
-    title->setProperty("role", "sectionTitle");
-    auto font = title->font();
+    auto font = this->font();
     font.setBold(true);
-    title->setFont(font);
-    top->addWidget(title);
     auto* field = new QLineEdit(QString::fromStdString(name), this);
     field->setObjectName("DrawingName");
     field->setAccessibleName("Drawing name");
     field->setMaxLength(48);
+    field->setMinimumWidth(60);
+    field->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     field->setReadOnly(!source.empty() && !copy);
     top->addWidget(field, 1);
     auto* switchTool = Button("Model in 3D", "DrawingModel3D", this);
@@ -1364,6 +1516,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     auto* redo = Button("Redo", "DrawingRedo", this);
     top->addWidget(undo);
     top->addWidget(redo);
+    Canvas::AddViewActions(*this,*top);
     body->addLayout(top);
     auto* pages = new QStackedLayout;
     body->addLayout(pages, 1);
@@ -1375,32 +1528,41 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     const auto modeling = [pages, faces] { return faces && pages->currentWidget() == faces; };
     auto* row = new QHBoxLayout(drawingPage);
     row->setContentsMargins(0,0,0,0);
-    row->setSpacing(16);
+    row->setSpacing(12);
     auto* drawing = new QVBoxLayout;
     row->addLayout(drawing, 1);
-    auto* toolsRow = new QHBoxLayout;
-    toolsRow->setSpacing(4);
+    auto* toolsRow = new DrawingTools(drawingPage);
+    drawing->addWidget(toolsRow);
     auto* modes = new QButtonGroup(this);
     using Tool = Surface::Tool;
-    const auto addTool = [&](Tool tool, const char* caption, const char* key, const char* tip)
+    using Canvas::Symbol;
+    const auto addTool = [&](Tool tool, Symbol icon, const char* caption, const char* key, const char* tip)
     {
         auto* button = new QToolButton(drawingPage);
         button->setText(caption);
         button->setObjectName(key);
-        button->setToolTip(tip);
+        const int shortcut = Qt::Key_1 + int(modes->buttons().size());
+        button->setToolTip(QString("%1  (%2)").arg(tip).arg(QKeySequence(shortcut).toString()));
+        button->setIcon(Canvas::Icon(icon));
+        button->setIconSize(QSize(20,20));
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        new QShortcut(QKeySequence(shortcut),surface,[button] { button->click(); },Qt::WidgetShortcut);
         button->setCheckable(true);
         modes->addButton(button, int(tool));
         toolsRow->addWidget(button);
         connect(button, &QToolButton::clicked, this, [surface, tool] { surface->choose(tool); });
     };
-    addTool(Tool::Pen, "Pen", "DrawingPen", "Click for a corner. Drag for a smooth point.");
-    addTool(Tool::Curve, "Curve", "DrawingCurve", "Drag an edge to bend it. Alt-click to straighten.");
-    addTool(Tool::Pencil, "Pencil", "DrawingPencil", "Draw a closed silhouette freehand on an empty canvas.");
-    addTool(Tool::Rectangle, "Rectangle", "DrawingRectangle", "Start a rectangle. Hold Shift for a square.");
-    addTool(Tool::Ellipse, "Ellipse", "DrawingEllipse", "Start an ellipse. Hold Shift for a circle.");
-    toolsRow->addStretch();
+    addTool(Tool::Pen, Symbol::Pen, "Pen", "DrawingPen", "Click for a corner. Drag for a smooth point.");
+    addTool(Tool::Curve, Symbol::Curve, "Curve", "DrawingCurve", "Drag an edge to bend it. Alt-click to straighten.");
+    addTool(Tool::Pencil, Symbol::Pencil, "Pencil", "DrawingPencil", "Draw a closed silhouette freehand on an empty canvas.");
+    toolsRow->addSeparator();
+    addTool(Tool::Rectangle, Symbol::Rectangle, "Rectangle", "DrawingRectangle", "Start a rectangle. Hold Shift for a square.");
+    addTool(Tool::Ellipse, Symbol::Ellipse, "Ellipse", "DrawingEllipse", "Start an ellipse. Hold Shift for a circle.");
+    toolsRow->addSeparator();
     auto* mirror = new QToolButton(drawingPage);
     mirror->setText("Mirror");
+    mirror->setIcon(Canvas::Icon(Symbol::Mirror));
+    mirror->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     mirror->setObjectName("DrawingMirror");
     mirror->setPopupMode(QToolButton::InstantPopup);
     auto* mirrorMenu = new QMenu(mirror);
@@ -1410,7 +1572,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     acrossX->setObjectName("DrawingMirrorLR");
     acrossY->setObjectName("DrawingMirrorTB");
     toolsRow->addWidget(mirror);
-    drawing->addLayout(toolsRow);
+    toolsRow->finish();
     auto* edit = new QHBoxLayout;
     auto* count = new QLabel(this);
     count->setFont(font);
@@ -1421,10 +1583,8 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     snap->setChecked(true);
     edit->addWidget(count);
     edit->addStretch();
-    edit->addWidget(snap);
     edit->addWidget(close);
     edit->addWidget(remove);
-    drawing->addLayout(edit);
     drawing->addWidget(surface, 1);
     auto* navigation = new QHBoxLayout;
     navigation->setSpacing(4);
@@ -1473,6 +1633,8 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         number->setObjectName("DrawingPivot" + axis);
         number->setAccessibleName("Pivot " + axis);
         number->setPrefix(axis + "  ");
+        number->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        number->setMaximumWidth(136);
         number->setDecimals(5);
         number->setRange(-16384, 16384);
         number->setKeyboardTracking(false);
@@ -1485,16 +1647,17 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
             else p.setY(value);
             surface->setPivot(p);
         });
-        navigation->addWidget(number);
+        navigation->addWidget(number,1);
         return number;
     };
     auto* pivotX = pivotInput("X", true);
     auto* pivotY = pivotInput("Y", false);
-    auto* panHint = new QLabel("Wheel to zoom. Space + drag to pan.", drawingPage);
+    auto* panHint = new QLabel("Scroll to zoom. Space + drag to pan.", drawingPage);
+    panHint->setWordWrap(true);
     panHint->setProperty("role", "muted");
     panHint->setToolTip("You can also drag with the middle mouse button.");
-    navigation->addWidget(panHint);
-    navigation->addStretch();
+    panHint->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    navigation->addWidget(panHint,1);
     auto* zoomOut = control("-", "DrawingZoomOut", "Zoom out (-)");
     auto* reset = control("100%", "DrawingZoomReset", "Reset zoom and center on the pivot (0)");
     auto* zoomIn = control("+", "DrawingZoomIn", "Zoom in (+)");
@@ -1513,11 +1676,42 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     hint->setWordWrap(true);
     drawing->addWidget(hint);
     auto* panel = new QWidget(this);
-    panel->setFixedWidth(264);
     auto* tools = new QVBoxLayout(panel);
-    tools->setContentsMargins(0,0,0,0);
+    tools->setContentsMargins(14,14,14,14);
     tools->setSpacing(9);
-    row->addWidget(panel);
+    row->addWidget(Canvas::Inspector(panel,324));
+    auto* starters = Canvas::Starters(panel,{{Symbol::Star,"Star"},{Symbol::Bolt,"Bolt"},{Symbol::Shield,"Shield"}},
+                                     [surface](Symbol icon) { surface->stamp(icon); });
+    tools->addWidget(starters);
+    tools->addLayout(edit);
+    tools->addWidget(snap);
+    tools->addSpacing(6);
+    auto* guideRow = new QHBoxLayout;
+    auto* guide = Button("Add reference...", "DrawingReference",panel);
+    guide->setToolTip("Drop a PNG on the canvas to trace it. References are not saved.");
+    guideRow->addWidget(guide);
+    auto* fade = new QSlider(Qt::Horizontal,panel);
+    fade->setObjectName("DrawingReferenceOpacity");
+    fade->setAccessibleName("Reference opacity");
+    fade->setRange(0,100);
+    fade->setValue(40);
+    guideRow->addWidget(fade,1);
+    auto* clear = Button("Clear", "DrawingClearReference",panel);
+    guideRow->addWidget(clear);
+    tools->addLayout(guideRow);
+    auto* note = new QLabel("Reference only. Excluded from the saved model.",panel);
+    note->setProperty("role","muted");
+    note->setWordWrap(true);
+    tools->addWidget(note);
+    connect(guide,&QPushButton::clicked,this,[this,surface]
+    {
+        const auto path = QFileDialog::getOpenFileName(this,"Choose a tracing reference",{},
+            QImageReader::supportedImageFormats().contains("jpeg") ? "Images (*.png *.jpg *.jpeg)" : "Images (*.png)");
+        if (!path.isEmpty()) surface->loadReference(path);
+    });
+    connect(fade,&QSlider::valueChanged,surface,[surface](int n)
+    { surface->opacity = n/100.; surface->update(); });
+    connect(clear,&QPushButton::clicked,surface,[surface] { surface->loadReference({}); });
     auto* camera = new QHBoxLayout;
     auto* heading = new QLabel("Preview", panel);
     heading->setFont(font);
@@ -1646,6 +1840,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
                         compiled = QSizeF{}]() mutable
     {
         static const QRegularExpression validName("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$");
+        context->setText(modeling() ? "MODEL" : layer ? "LAYER" : "DRAW");
         const bool named = validName.match(field->text()).hasMatch();
         const auto nameHint = "Use a name with letters A-Z, digits, dashes or underscores.";
         if (modeling())
@@ -1671,6 +1866,8 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         commit->setText(layer ? (copy ? "Replace layer" : "Add layer") : applying ? "Save && apply" : copy ? "Save copy" :
                         start == Start::Cylinder ? "Save model" : "Save drawing");
         const auto total = int(shape.points.size());
+        starters->setVisible(source.empty() && total == 0);
+        starters->setEnabled(!surface->dragging());
         dirty_ = shape != *initial || field->text() != QString::fromStdString(name);
         count->setText(QString("%1 points").arg(total));
         count->setToolTip(QString("%1 of 256 mesh vertices including curve samples").arg(Sample(shape).path.size()));
@@ -1679,6 +1876,13 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
         surface->issue = CheckOutline(shape);
         const bool valid = surface->issue.message.isEmpty();
         const bool idle = !surface->dragging();
+        const bool tracing = !surface->reference.isNull();
+        guide->setText(tracing ? "Replace..." : "Add reference...");
+        guide->setEnabled(idle);
+        clear->setEnabled(idle);
+        clear->setVisible(tracing);
+        fade->setVisible(tracing);
+        note->setVisible(tracing);
         for (auto* button : modes->buttons())
         {
             const auto mode = Tool(modes->id(button));

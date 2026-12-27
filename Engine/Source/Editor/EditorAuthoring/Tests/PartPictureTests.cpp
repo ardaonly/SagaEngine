@@ -96,6 +96,77 @@ TEST(PartPictureTests, ACubeIsDrawnInTheMiddleOnAClearBackground)
     EXPECT_GE(shades.size(), 3u);
 }
 
+TEST(PartPictureTests, AllSixElevationsPickTheNearestSurfaceAndPreserveTheDragPlane)
+{
+    PictureMeshes meshes(nullptr, {}, nullptr);
+    const auto* cube = meshes.Find("saga.primitive.cube.mesh");
+    ASSERT_TRUE(cube);
+    PictureFraming camera;
+    const auto check = [&](AxisSnap axis, int depth, int sign, std::array<double, 3> motion)
+    {
+        camera.axis = axis;
+        EXPECT_EQ(camera.PlaneDelta(2, 3), motion);
+        PictureObject near{cube}, far{cube};
+        near.world[12 + depth] = 3.f * sign;
+        far.world[12 + depth] = -3.f * sign;
+        PicturePicking picking;
+        const auto image = RenderPicture({far, near}, PictureView{64}, &picking, camera);
+        ASSERT_EQ(picking.hits.size(), 64u * 64u);
+        EXPECT_EQ(picking.hits[32 * 64 + 32].object, 1);
+        EXPECT_GT(Covered(image), 2500u);
+        const auto unit = picking.hits[32 * 64 + 32].unitsPerFrame;
+        picking.holdFrame = true;
+        const auto other = RenderPicture({far}, PictureView{64}, &picking, camera);
+        EXPECT_EQ(Covered(other), Covered(image));
+        EXPECT_EQ(picking.hits[32 * 64 + 32].object, 0);
+        EXPECT_FLOAT_EQ(picking.hits[32 * 64 + 32].unitsPerFrame, unit);
+    };
+    check(AxisSnap::Top, 1, 1, {2, 0, -3});
+    check(AxisSnap::Bottom, 1, -1, {2, 0, 3});
+    check(AxisSnap::Left, 0, -1, {0, 3, 2});
+    check(AxisSnap::Right, 0, 1, {0, 3, -2});
+    check(AxisSnap::Front, 2, 1, {2, 3, 0});
+    check(AxisSnap::Back, 2, -1, {-2, 3, 0});
+}
+
+TEST(PartPictureTests, ZoomKeepsThePointUnderTheCursorAndFocusDoesNotHideOccluders)
+{
+    PictureMeshes meshes(nullptr, {}, nullptr);
+    const auto* cube = meshes.Find("saga.primitive.cube.mesh");
+    ASSERT_TRUE(cube);
+    PictureObject left{cube}, right{cube};
+    left.world[12] = -3;
+    right.world[12] = 3;
+    PictureFraming camera;
+    camera.axis = AxisSnap::Front;
+    camera.panX = 0.04;
+    camera.panY = 0.10;
+    PicturePicking picking;
+    const PictureView view{96};
+    (void)RenderPicture({left, right}, view, &picking, camera);
+    const auto old = picking.scale;
+    const auto x = picking.offsetX - 3 * old, y = picking.offsetY;
+    camera.ZoomAt(2, x, y);
+    (void)RenderPicture({left, right}, view, &picking, camera);
+    EXPECT_FLOAT_EQ(picking.scale, old * 2);
+    EXPECT_NEAR(picking.offsetX - 3 * picking.scale, x, 1.e-6);
+    EXPECT_NEAR(picking.offsetY, y, 1.e-6);
+    camera.ZoomAt(1.e4, x, y);
+    EXPECT_DOUBLE_EQ(camera.zoom, 16);
+    camera.ZoomAt(1.e-5, x, y);
+    EXPECT_DOUBLE_EQ(camera.zoom, 0.25);
+    camera = {};
+    camera.axis = AxisSnap::Front;
+    camera.fit = {left};
+    PictureObject cover = left;
+    cover.world[14] = 2;
+    cover.world[0] = 0.25f;
+    (void)RenderPicture({left, right, cover}, view, &picking, camera);
+    ASSERT_EQ(picking.hits.size(), 96u * 96u);
+    EXPECT_EQ(picking.hits[48 * 96 + 48].object, 2);
+    EXPECT_EQ(picking.hits[48 * 96 + 22].object, 0);
+}
+
 TEST(PartPictureTests, ThePartFillsThePictureWhateverItsSize)
 {
     PictureMeshes meshes(nullptr, {}, nullptr);
@@ -133,6 +204,47 @@ TEST(PartPictureTests, ALightOrAnUnknownMeshHasNothingToDraw)
         R"(,{"type":"MeshRenderer","meshAssetId":"nowhere.mesh"}])", std::nullopt}}), meshes));
     EXPECT_EQ(meshes.Find("nowhere.mesh"), nullptr);
     EXPECT_NE(meshes.Find("saga.primitive.plane.mesh"), nullptr);
+}
+
+TEST(PartPictureTests, RejectsInvalidPackedDataInsteadOfPreviewingAnUncookableModel)
+{
+    const auto root = fs::temp_directory_path() /
+        ("saga-buffers-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto folder = root / "Content" / "Models" / "part";
+    fs::create_directories(folder);
+    using Json = nlohmann::json;
+    const Json geometry = {{"verticesF32", Base64(std::vector<std::uint8_t>(3 * 32))},
+                           {"indicesU32", "AAAAAAEAAAACAAAA"}};
+    const Json image = {{"width", 1}, {"height", 1}, {"rgba8", "/wAA/w=="}};
+    const auto readable = [&](const Json& mesh, const Json& albedo) {
+        const Json model = {{"schemaVersion", 1}, {"kind", "static-model"}, {"assetId", "part"},
+                            {"geometry", mesh}, {"material", {{"albedo", albedo}}}};
+        std::ofstream(folder / "model.asset.json") << model.dump();
+        PictureMeshes meshes(nullptr, root, nullptr);
+        return meshes.Find("part.mesh") != nullptr;
+    };
+    EXPECT_TRUE(readable(geometry, image));
+    auto bad = geometry;
+    bad["indicesU32"] = "AAAA!AAEAAAACAAAA";
+    EXPECT_FALSE(readable(bad, image));
+    bad["indicesU32"] = "AAAAAAEAAAADAAAA"; // index outside the vertex array
+    EXPECT_FALSE(readable(bad, image));
+    bad = geometry;
+    bad["verticesF32"] = Base64(std::vector<std::uint8_t>(31));
+    EXPECT_FALSE(readable(bad, image));
+    std::vector<std::uint8_t> nonFinite;
+    Put(nonFinite, 0x7fc00000u);
+    nonFinite.resize(96);
+    bad["verticesF32"] = Base64(nonFinite);
+    EXPECT_FALSE(readable(bad, image));
+    bad = image;
+    bad["rgba8"] = "/wAA/x=="; // hidden low bits in the last digit
+    EXPECT_FALSE(readable(geometry, bad));
+    bad = image;
+    bad["width"] = 4294967297ULL; // must not narrow to one pixel
+    EXPECT_FALSE(readable(geometry, bad));
+    EXPECT_FALSE(readable(geometry, nullptr));
+    fs::remove_all(root);
 }
 
 TEST(PartPictureTests, AProjectsOwnModelIsReadWithItsColors)

@@ -84,7 +84,14 @@ TEST(CookedRenderAssetLoader, KeepsModelNormalsUvsAndAlbedoAndRejectsInvalidBuff
     EXPECT_FLOAT_EQ(lod.vertices[2].uv0.v, 1.0f);
     mesh["indicesU32"] = "AAAAAAEAAAADAAAA";
     path = WriteArtifact("static-model", "renderer.mesh", mesh);
-    EXPECT_FALSE(LoadCookedMeshArtifact(path).Succeeded());
+    const auto outOfBounds = LoadCookedMeshArtifact(path);
+    ASSERT_FALSE(outOfBounds.diagnostics.empty());
+    EXPECT_EQ(outOfBounds.diagnostics.front().diagnosticId, "RenderArtifact.MeshBoundsInvalid");
+    mesh["indicesU32"] = "AAAA!AAEAAAACAAAA";
+    path = WriteArtifact("static-model", "renderer.mesh", mesh);
+    const auto malformed = LoadCookedMeshArtifact(path);
+    ASSERT_FALSE(malformed.diagnostics.empty());
+    EXPECT_EQ(malformed.diagnostics.front().diagnosticId, "RenderArtifact.MeshPayloadInvalid");
     std::filesystem::remove(path);
 
     const auto shader = static_cast<ShaderTemplateHandle>(7u);
@@ -103,6 +110,10 @@ TEST(CookedRenderAssetLoader, KeepsModelNormalsUvsAndAlbedoAndRejectsInvalidBuff
     backend.DestroyMaterial(handle);
     backend.DestroyTexture(owned.front());
 
+    material["albedo"]["rgba8"] = "/wAA/x==";
+    path = WriteArtifact("model-surface", "renderer.material", material);
+    EXPECT_FALSE(LoadCookedMaterialArtifact(path, shader).Succeeded());
+    material["albedo"]["rgba8"] = "/wAA/w==";
     material["albedo"]["height"] = 2;
     path = WriteArtifact("model-surface", "renderer.material", material);
     EXPECT_FALSE(LoadCookedMaterialArtifact(path, shader).Succeeded());

@@ -3,6 +3,7 @@
 /// @brief DDS/KTX2 texture importer producing RHI-ready mip chains.
 
 #include "SagaEngine/Resources/Formats/TextureImporter.h"
+#include "SagaEngine/Resources/Formats/LittleEndian.h"
 
 #include "SagaEngine/Core/Log/Log.h"
 
@@ -83,15 +84,6 @@ struct DdsHeaderView
     std::uint32_t caps2;
     // (caps3, caps4, reserved2 — skipped)
 };
-
-/// Read a little-endian uint32.  DDS and KTX2 are both little-endian.
-[[nodiscard]] std::uint32_t ReadLe32(const std::uint8_t* p) noexcept
-{
-    return static_cast<std::uint32_t>(p[0])
-         | (static_cast<std::uint32_t>(p[1]) << 8)
-         | (static_cast<std::uint32_t>(p[2]) << 16)
-         | (static_cast<std::uint32_t>(p[3]) << 24);
-}
 
 } // namespace
 

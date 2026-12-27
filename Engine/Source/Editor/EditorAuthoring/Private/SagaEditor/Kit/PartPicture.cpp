@@ -11,7 +11,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <functional>
 #include <iterator>
@@ -20,6 +19,7 @@
 #include <numbers>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 namespace SagaEditor
 {
@@ -109,42 +109,6 @@ std::optional<std::string> ReadText(const fs::path& path, std::uintmax_t maxByte
     return text.str();
 }
 
-std::vector<std::uint8_t> Base64Decode(const std::string& text)
-{
-    static const std::array<int, 256> table = []
-    {
-        std::array<int, 256> values{};
-        values.fill(-1);
-        const std::string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        for (std::size_t i = 0; i < letters.size(); ++i) values[static_cast<unsigned char>(letters[i])] = int(i);
-        return values;
-    }();
-    std::vector<std::uint8_t> bytes;
-    bytes.reserve(text.size() * 3 / 4);
-    unsigned buffer = 0;
-    int bits = 0;
-    for (const unsigned char c : text)
-    {
-        const int value = table[c];
-        if (value < 0) continue; // padding and line breaks
-        buffer = (buffer << 6) | unsigned(value);
-        bits += 6;
-        if (bits >= 8)
-        {
-            bits -= 8;
-            bytes.push_back(std::uint8_t((buffer >> bits) & 0xFF));
-        }
-    }
-    return bytes;
-}
-
-std::uint32_t Word(const std::vector<std::uint8_t>& bytes, std::size_t at)
-{
-    return std::uint32_t(bytes[at]) | (std::uint32_t(bytes[at + 1]) << 8) | (std::uint32_t(bytes[at + 2]) << 16) |
-           (std::uint32_t(bytes[at + 3]) << 24);
-}
-
-/// A box of the given size around the origin, each face with its own normal.
 std::unique_ptr<PictureMesh> Box(Vec3 size, std::array<float, 4> color)
 {
     auto mesh = std::make_unique<PictureMesh>();
@@ -208,39 +172,28 @@ std::unique_ptr<PictureMesh> FromStaticModel(const SagaEngine::Resources::Static
 /// The same vertex and image layout for a v1 source and compiled profiles.
 std::unique_ptr<PictureMesh> FromModelData(const Json& geometry, const Json& material)
 {
-    if (!geometry.is_object()) return nullptr;
-    const auto vertices = Base64Decode(geometry.value("verticesF32", std::string{}));
-    const auto indices = Base64Decode(geometry.value("indicesU32", std::string{}));
-    if (vertices.empty() || vertices.size() % 32 != 0 || indices.empty() || indices.size() % 12 != 0) return nullptr;
+    SagaEngine::Resources::StaticModel model;
+    const auto status = SagaEngine::Resources::DecodeStaticModelGeometry(
+        geometry.at("verticesF32").get_ref<const std::string&>(),
+        geometry.at("indicesU32").get_ref<const std::string&>(), model);
+    if (status != SagaEngine::Resources::StaticGeometryResult::Success) return nullptr;
     auto mesh = std::make_unique<PictureMesh>();
-    for (std::size_t at = 0; at < vertices.size(); at += 32)
-    {
-        std::array<float, 8> vertex{};
-        for (int lane = 0; lane < 8; ++lane) vertex[lane] = std::bit_cast<float>(Word(vertices, at + lane * 4));
-        if (!std::all_of(vertex.begin(), vertex.end(), [](float lane) { return std::isfinite(lane); })) return nullptr;
-        mesh->vertices.push_back(vertex);
-    }
-    for (std::size_t at = 0; at < indices.size(); at += 4)
-    {
-        const auto index = Word(indices, at);
-        if (index >= mesh->vertices.size()) return nullptr;
-        mesh->indices.push_back(index);
-    }
+    mesh->vertices = std::move(model.vertices);
+    mesh->indices = std::move(model.indices);
     if (material.is_object())
     {
         if (material.contains("baseColor") && material["baseColor"].is_array() && material["baseColor"].size() == 4)
             for (int lane = 0; lane < 4; ++lane) mesh->color[lane] = material["baseColor"][lane].get<float>();
-        if (material.contains("albedo") && material["albedo"].is_object())
+        if (material.contains("albedo"))
         {
-            const auto& albedo = material["albedo"];
-            SagaModelImage image;
-            image.width = albedo.value("width", 0u);
-            image.height = albedo.value("height", 0u);
-            image.rgba8 = Base64Decode(albedo.value("rgba8", std::string{}));
-            if (image.width && image.width <= 2048 && image.height && image.height <= 2048 &&
-                image.rgba8.size() == std::size_t(image.width) * image.height * 4)
-                mesh->texture = std::move(image);
-            else return nullptr;
+            const auto& albedo = material.at("albedo");
+            const auto width = albedo.at("width").get_ref<const Json::number_unsigned_t&>();
+            const auto height = albedo.at("height").get_ref<const Json::number_unsigned_t&>();
+            mesh->texture.rgba8 = SagaEngine::Resources::DecodeStaticModelAlbedo(
+                width, height, albedo.at("rgba8").get_ref<const std::string&>());
+            if (mesh->texture.rgba8.empty()) return nullptr;
+            mesh->texture.width = static_cast<std::uint32_t>(width);
+            mesh->texture.height = static_cast<std::uint32_t>(height);
         }
     }
     return mesh;
@@ -306,9 +259,54 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
 SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const PictureView& view,
                              PicturePicking* picking)
 {
+    return RenderPicture(objects, view, picking, {});
+}
+
+namespace
+{
+struct PictureAxes
+{
+    Vec3 right, up, forward;
+};
+
+PictureAxes SnapAxes(AxisSnap axis)
+{
+    ViewportCamera camera;
+    camera.SnapToAxis(axis);
+    // The orbit camera stops just short of the poles. An elevation drawing
+    // needs exact axes, both for projection and to prevent depth drift.
+    const auto exact = [](ViewportCamera::Vec3 v)
+    { return Vec3{std::round(v.x), std::round(v.y), std::round(v.z)}; };
+    return {exact(camera.GetRight()), exact(camera.GetUp()), exact(camera.GetForward())};
+}
+} // namespace
+
+void PictureFraming::ZoomAt(double ratio, double x, double y)
+{
+    if (!(ratio > 0) || !std::isfinite(ratio) || !std::isfinite(x) || !std::isfinite(y)) return;
+    const double next = std::clamp(zoom * ratio, 0.25, 16.0);
+    if (next == zoom) return;
+    panX += (x - 0.5 - panX) * (1 - next / zoom);
+    panY += (y - 0.5 - panY) * (1 - next / zoom);
+    zoom = next;
+}
+
+std::array<double, 3> PictureFraming::PlaneDelta(double right, double up) const
+{
+    if (!axis) return {};
+    const auto basis = SnapAxes(*axis);
+    const auto& r = basis.right;
+    const auto& u = basis.up;
+    return {r.x * right + u.x * up, r.y * right + u.y * up, r.z * right + u.z * up};
+}
+
+SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const PictureView& view,
+                             PicturePicking* picking, const PictureFraming& framing)
+{
     if (picking) picking->hits.clear();
     SagaModelImage picture;
     if (view.size <= 0 || view.size > 1024) return picture;
+    const bool ortho = !view.flatLayers && framing.axis.has_value();
 
     // World bounds of everything drawn.
     Vec3 low{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
@@ -332,14 +330,17 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
     // The camera looks at the centre from the front right, a little above.
     const float yaw = view.yawDegrees * std::numbers::pi_v<float> / 180.0f;
     const float pitch = view.pitchDegrees * std::numbers::pi_v<float> / 180.0f;
-    const Vec3 back = Normalize({std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)});
+    const auto axes = ortho ? SnapAxes(*framing.axis) : PictureAxes{};
+    const Vec3 back = ortho ? axes.forward * -1.0f :
+        Normalize({std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)});
     const float fov = kFieldOfViewDegrees * std::numbers::pi_v<float> / 180.0f;
     const float distance = radius / std::sin(fov / 2) * 1.1f;
     const bool held = picking && picking->holdFrame && picking->scale > 0;
-    const Vec3 eye = held ? Vec3{picking->eye[0], picking->eye[1], picking->eye[2]} : centre + back * distance;
+    const auto* fixedEye = held ? &picking->eye : framing.eye ? &*framing.eye : nullptr;
+    const Vec3 eye = fixedEye ? Vec3{(*fixedEye)[0], (*fixedEye)[1], (*fixedEye)[2]} : centre + back * distance;
     const Vec3 forward = back * -1.0f;
-    const Vec3 right = Normalize(Cross(forward, {0, 1, 0}));
-    const Vec3 up = Cross(right, forward);
+    const Vec3 right = ortho ? axes.right : Normalize(Cross(forward, {0, 1, 0}));
+    const Vec3 up = ortho ? axes.up : Cross(right, forward);
     const auto toView = [&](Vec3 p)
     {
         const Vec3 d = p - eye;
@@ -350,24 +351,29 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
 
     // Project once to find the part's extent on the picture, then fit it.
     float minX = std::numeric_limits<float>::max(), minY = minX, maxX = -minX, maxY = -minX;
-    for (const auto& object : objects)
+    const auto& fit = framing.fit.empty() ? objects : framing.fit;
+    for (const auto& object : fit)
     {
+        if (held) break;
         if (!object.mesh) continue;
         for (const auto& vertex : object.mesh->vertices)
         {
             const Vec3 v = toView(TransformPoint(object.world, {vertex[0], vertex[1], vertex[2]}));
             if (v.z <= 1e-4f) continue;
-            minX = std::min(minX, v.x / v.z);
-            maxX = std::max(maxX, v.x / v.z);
-            minY = std::min(minY, v.y / v.z);
-            maxY = std::max(maxY, v.y / v.z);
+            const float divisor = ortho ? 1.f : v.z;
+            minX = std::min(minX, v.x / divisor);
+            maxX = std::max(maxX, v.x / divisor);
+            minY = std::min(minY, v.y / divisor);
+            maxY = std::max(maxY, v.y / divisor);
         }
     }
     const int size = view.size * kSupersample;
-    const float extent = std::max({maxX - minX, maxY - minY, 1e-5f});
-    const float scale = held ? size * picking->scale : float(size) * kFill / extent;
-    const float offsetX = held ? size * picking->offsetX : float(size) / 2 - (minX + maxX) / 2 * scale;
-    const float offsetY = held ? size * picking->offsetY : float(size) / 2 + (minY + maxY) / 2 * scale;
+    if (!held && minX > maxX) return picture;
+    const float extent = held ? 1.f : std::max({maxX - minX, maxY - minY, 1e-5f});
+    const float scale = held ? size * picking->scale : float(size) * kFill / extent * float(framing.zoom);
+    const float offsetX = held ? size * picking->offsetX : size * float(0.5 + framing.panX) - (minX + maxX) / 2 * scale;
+    const float offsetY = held ? size * picking->offsetY : size * float(0.5 + framing.panY) + (minY + maxY) / 2 * scale;
+    if (!(scale > 0) || !std::isfinite(scale) || !std::isfinite(offsetX) || !std::isfinite(offsetY)) return picture;
     if (picking)
     {
         picking->hits.resize(std::size_t(view.size) * view.size);
@@ -379,13 +385,17 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
             picking->offsetY = offsetY / size;
         }
     }
-    const auto project = [&](Vec3 v) { return std::pair{v.x / v.z * scale + offsetX, -v.y / v.z * scale + offsetY}; };
+    const auto project = [&](Vec3 v)
+    {
+        const float divisor = ortho ? 1.f : v.z;
+        return std::pair{v.x / divisor * scale + offsetX, -v.y / divisor * scale + offsetY};
+    };
 
     std::vector<float> depth(std::size_t(size) * size, 0.0f); // 1/z, larger is nearer
     std::vector<std::array<float, 4>> color(std::size_t(size) * size, {0, 0, 0, 0});
 
     // A soft shadow under the part, on the ground it stands on.
-    if (view.shadow && !view.flatLayers)
+    if (view.shadow && !view.flatLayers && !ortho)
     {
         const float rx = std::max(high.x - low.x, 0.2f) * 0.62f;
         const float rz = std::max(high.z - low.z, 0.2f) * 0.62f;
@@ -438,10 +448,12 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
             const auto &a = points[ia], &b = points[ib], &c = points[ic];
             const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
             if (std::fabs(area) < 1e-9f) continue;
-            const int x0 = std::max(0, int(std::floor(std::min({a.x, b.x, c.x}))));
-            const int x1 = std::min(size - 1, int(std::ceil(std::max({a.x, b.x, c.x}))));
-            const int y0 = std::max(0, int(std::floor(std::min({a.y, b.y, c.y}))));
-            const int y1 = std::min(size - 1, int(std::ceil(std::max({a.y, b.y, c.y}))));
+            // Focusing a tiny part can project other triangles far outside
+            // the frame. Clip in floating point before converting to pixels.
+            const auto first = [size](float v) { return int(std::clamp(std::floor(v), 0.f, float(size))); };
+            const auto last = [size](float v) { return int(std::clamp(std::ceil(v), -1.f, float(size - 1))); };
+            const int x0 = first(std::min({a.x, b.x, c.x})), x1 = last(std::max({a.x, b.x, c.x}));
+            const int y0 = first(std::min({a.y, b.y, c.y})), y1 = last(std::max({a.y, b.y, c.y}));
             for (int y = y0; y <= y1; ++y)
                 for (int x = x0; x <= x1; ++x)
                 {
@@ -452,29 +464,35 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
                     if (w0 < 0 || w1 < 0 || w2 < 0) continue;
                     // Exactly equal depth keeps the first covered layer, including
                     // at triangle seams. The same ordering drives pixel picking.
-                    const float invZ = view.flatLayers ? 1.0f : w0 * a.invZ + w1 * b.invZ + w2 * c.invZ;
+                    const float invZ = view.flatLayers ? 1.0f : ortho ?
+                        1.f / (w0 / a.invZ + w1 / b.invZ + w2 / c.invZ) :
+                        w0 * a.invZ + w1 * b.invZ + w2 * c.invZ;
                     const std::size_t at = std::size_t(y) * size + x;
                     if (invZ <= depth[at]) continue;
+                    // Perspective-correct texture place.
+                    const float u = ortho ? w0 * a.u + w1 * b.u + w2 * c.u :
+                        (w0 * a.u * a.invZ + w1 * b.u * b.invZ + w2 * c.u * c.invZ) / invZ;
+                    const float v = ortho ? w0 * a.v + w1 * b.v + w2 * c.v :
+                        (w0 * a.v * a.invZ + w1 * b.v * b.invZ + w2 * c.v * c.invZ) / invZ;
+                    Vec3 n = Normalize(a.normal * w0 + b.normal * w1 + c.normal * w2);
+                    // A face seen from behind is lit from the front.
+                    if (Dot(n, {0, 0, -1}) < 0) n = n * -1.0f;
+                    auto albedo = Sample(mesh, u, v);
+                    // A transparent texel cannot cover or pick in front of another layer.
+                    if (albedo[3] <= 0) continue;
                     depth[at] = invZ;
                     // Only the centre subsample writes a hit. Other samples
                     // smooth the contour without needing a second depth pass.
                     if (picking && x % kSupersample == kSupersample / 2 && y % kSupersample == kSupersample / 2)
                     {
                         auto& hit = picking->hits[std::size_t(y / kSupersample) * view.size + x / kSupersample];
-                        hit = {int(index), size / (scale * invZ)};
+                        hit = {int(index), ortho ? size / scale : size / (scale * invZ)};
                     }
-                    // Perspective-correct texture place.
-                    const float u = (w0 * a.u * a.invZ + w1 * b.u * b.invZ + w2 * c.u * c.invZ) / invZ;
-                    const float v = (w0 * a.v * a.invZ + w1 * b.v * b.invZ + w2 * c.v * c.invZ) / invZ;
-                    Vec3 n = Normalize(a.normal * w0 + b.normal * w1 + c.normal * w2);
-                    // A face seen from behind is lit from the front.
-                    if (Dot(n, {0, 0, -1}) < 0) n = n * -1.0f;
-                    auto albedo = Sample(mesh, u, v);
                     for (int lane = 0; lane < 3; ++lane) albedo[lane] *= view.tint[lane];
                     const float light = 0.40f + 0.62f * std::max(0.0f, Dot(n, key)) +
                                         0.16f * std::max(0.0f, Dot(n, fill)) + 0.08f * (n.y * 0.5f + 0.5f);
                     color[at] = {std::min(1.0f, albedo[0] * light), std::min(1.0f, albedo[1] * light),
-                                 std::min(1.0f, albedo[2] * light), 1.0f};
+                                 std::min(1.0f, albedo[2] * light), albedo[3]};
                 }
         }
     }
@@ -566,7 +584,8 @@ std::unique_ptr<PictureMesh> PictureMeshes::ProjectModel(const fs::path& file, c
             return FromModelData(model.at("geometry"), model.contains("material") ? model.at("material") : empty);
         }
         if (model.at("schemaVersion") != 2 || model.at("kind") != "static-model" || model.at("assetId") != id ||
-            (!model.at("geometry").contains("profile") && !model.at("geometry").contains("quadMesh"))) return nullptr;
+            (!model.at("geometry").contains("profile") && !model.at("geometry").contains("paint") &&
+             !model.at("geometry").contains("quadMesh"))) return nullptr;
         if (!profiles_)
         {
             profiles_ = std::make_unique<Profiles>();
