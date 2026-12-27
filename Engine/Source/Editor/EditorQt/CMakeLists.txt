@@ -38,6 +38,8 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/ModelImportStrip.h
         Private/SagaEditorQt/Panels/AssemblyDialog.cpp
         Private/SagaEditorQt/Panels/AssemblyDialog.h
+        Private/SagaEditorQt/Panels/AssemblyGizmo.cpp
+        Private/SagaEditorQt/Panels/AssemblyGizmo.h
         Private/SagaEditorQt/Panels/DrawingDialog.cpp
         Private/SagaEditorQt/Panels/DrawingDialog.h
         Private/SagaEditorQt/Panels/FaceModel.cpp

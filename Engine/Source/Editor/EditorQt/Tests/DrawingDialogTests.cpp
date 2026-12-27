@@ -2,6 +2,7 @@
 
 #include "SagaEditorQt/Panels/DrawingDialog.h"
 #include "SagaEditorQt/Panels/AssemblyDialog.h"
+#include "SagaEditorQt/Panels/AssemblyGizmo.h"
 #include "SagaEditor/Kit/PartPicture.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include <gtest/gtest.h>
@@ -27,6 +28,8 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QWheelEvent>
+
+#include <cmath>
 
 namespace
 {
@@ -908,6 +911,156 @@ TEST_F(DrawingTest, AssemblyPicksTheFrontObjectAndKeepsTheCameraFixedDuringDrag)
     EXPECT_EQ(map.hits[5090].object, 0);
     (void)RenderPicture({}, view, &map);
     EXPECT_TRUE(map.hits.empty());
+}
+
+TEST_F(DrawingTest, AssemblyGizmoUsesTheFittedCameraAndDoesNotAccumulateDragUpdates)
+{
+    using namespace SagaEditor;
+    AssemblyGizmo gizmo;
+    PicturePicking map;
+    map.eye = {0, 0, 5};
+    map.scale = 1;
+    map.offsetX = 0.375f;
+    map.offsetY = 0.625f;
+    // 400 logical pixels, 80 pixels per unit at z=0. The render target
+    // and the projected origin are both off centre in the widget.
+    const QRectF frame(80, 10, 400, 400);
+    const QPointF pivot(230, 260);
+    const PictureView view{168, 0, 0, false};
+    const PictureBounds bounds{{-1, -1, -1}, {1, 1, 1}};
+    SceneTransformReadModel start;
+    start.position = {1.25, -2, 0};
+    gizmo.SetMode(GizmoMode::Translate);
+    gizmo.Fit(view, map, frame, bounds, start);
+    const auto press = pivot + QPointF(55, 0);
+    EXPECT_EQ(gizmo.Hit(press), GizmoHandle::AxisX);
+    ASSERT_TRUE(gizmo.Begin(press));
+    (void)gizmo.Drag(press + QPointF(12, 0), false);
+    auto next = gizmo.Drag(press + QPointF(35, 0), true);
+    ASSERT_TRUE(next);
+    EXPECT_NEAR(next->position[0], 1.65, 0.001);
+    EXPECT_DOUBLE_EQ(next->position[1], -2);
+    EXPECT_DOUBLE_EQ(next->position[2], 0);
+    EXPECT_EQ(gizmo.Drag(press, false)->position, start.position);
+    gizmo.End();
+    EXPECT_FALSE(gizmo.Drag(press, false));
+    gizmo.SetMode(GizmoMode::Rotate);
+    gizmo.Fit(view, map, frame, bounds, start);
+    const auto ring = [&](double degrees)
+    {
+        const auto radians = degrees * 3.141592653589793 / 180;
+        return pivot + QPointF(88 * std::cos(radians), -88 * std::sin(radians));
+    };
+    ASSERT_EQ(gizmo.Hit(ring(37)), GizmoHandle::RotationZ);
+    ASSERT_TRUE(gizmo.Begin(ring(37)));
+    next = gizmo.Drag(ring(65), true);
+    ASSERT_TRUE(next);
+    EXPECT_NEAR(RotationToEulerDegrees(next->rotation)[2], 30, 0.001);
+    gizmo.End();
+    gizmo.SetMode(GizmoMode::Scale);
+    start.rotation = EulerDegreesToRotation({0, 0, 90});
+    start.scale = {2, 1, 0.5};
+    gizmo.Fit(view, map, frame, bounds, start);
+    const auto tip = pivot - QPointF(0, 60);
+    ASSERT_EQ(gizmo.Hit(tip), GizmoHandle::AxisX) << "Scale follows the rotated part";
+    ASSERT_TRUE(gizmo.Begin(tip));
+    next = gizmo.Drag(tip - QPointF(0, 30), false);
+    ASSERT_TRUE(next);
+    EXPECT_NEAR(next->scale[0], 3, 0.001);
+    EXPECT_DOUBLE_EQ(next->scale[1], 1);
+    EXPECT_EQ(next->rotation, start.rotation);
+    gizmo.End();
+    ASSERT_TRUE(gizmo.Begin(pivot));
+    next = gizmo.Drag(pivot + QPointF(120, 0), false);
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->scale, (std::array<double, 3>{4, 2, 1}));
+    gizmo.End();
+}
+
+TEST_F(DrawingTest, AssemblyHandlesMoveTheSelectedPartOnceAndEscapeKeepsRedo)
+{
+    using namespace SagaEditor;
+    const ManagedToolRuntime tools(ResolveEditorToolchain().managedRuntime);
+    if (!tools.Inspect(ManagedToolId::Packager).diagnostics.empty())
+        GTEST_SKIP() << "SagaPackager is not staged for this editor build.";
+    DrawingDialog box(nullptr, "block", {}, false, save, DrawingDialog::Start::Box);
+    Show(box);
+    box.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_FALSE(saved.empty());
+    DrawingAssembly draft, result;
+    draft.name = "Two blocks";
+    draft.rootId = "group";
+    draft.sources[id] = saved;
+    draft.parts = {{"Top", id, "top", {}}, {"Base", id, "base", {}}};
+    draft.parts[1].transform.position[1] = -2;
+    AssemblyDialog dialog(nullptr, draft, {}, {}, [&](const auto& d) { result = d; return std::string{}; });
+    dialog.show();
+    const auto button = [&](const QString& key) { return dialog.findChild<QPushButton*>("Assembly" + key); };
+    auto* view = dialog.findChild<QWidget*>("AssemblyPreview");
+    auto* x = dialog.findChild<QDoubleSpinBox*>("AssemblyPositionX");
+    ASSERT_TRUE(view && x && button("ToolMove") && button("ToolMove")->isChecked());
+    QElapsedTimer timer;
+    timer.start();
+    while (!button("Save")->isEnabled() && timer.elapsed() < 16000)
+    {
+        QApplication::processEvents();
+        QThread::msleep(3);
+    }
+    ASSERT_TRUE(button("Save")->isEnabled());
+    // Take the handle from the actual pixels. This also tests the off-axis
+    // camera fit, frame margins and the mapping back from the widget to a ray.
+    const auto arrow = [&]
+    {
+        const auto pixmap = view->grab();
+        const auto image = pixmap.toImage();
+        QPointF point;
+        for (int y = 0; y < image.height(); ++y)
+            for (int col = 0; col < image.width(); ++col)
+            {
+                const auto color = image.pixelColor(col, y);
+                if (color.red() > 220 && color.green() < 90 && color.blue() < 90 && col > point.x())
+                    point = QPointF(col, y);
+            }
+        return point / pixmap.devicePixelRatio();
+    };
+    const auto mouse = [&](QEvent::Type type, QPointF p)
+    {
+        QMouseEvent event(type, p, view->mapToGlobal(p),
+            type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+            type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::ShiftModifier);
+        QApplication::sendEvent(view, &event);
+        QApplication::processEvents();
+    };
+    auto at = arrow();
+    ASSERT_FALSE(at.isNull());
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseMove, at + QPointF(14, 0));
+    EXPECT_FALSE(button("Save")->isEnabled());
+    mouse(QEvent::MouseMove, at + QPointF(35, 0));
+    mouse(QEvent::MouseButtonRelease, at + QPointF(35, 0));
+    const double moved = x->value();
+    ASSERT_GT(moved, 0);
+    EXPECT_NEAR(moved * 10, std::round(moved * 10), 0.001);
+    button("Undo")->click();
+    EXPECT_DOUBLE_EQ(x->value(), 0);
+    EXPECT_FALSE(button("Undo")->isEnabled());
+    at = arrow();
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseMove, at + QPointF(45, 0));
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(view, &escape);
+    mouse(QEvent::MouseButtonRelease, at + QPointF(45, 0));
+    EXPECT_TRUE(dialog.isVisible());
+    EXPECT_DOUBLE_EQ(x->value(), 0);
+    EXPECT_TRUE(button("Redo")->isEnabled());
+    button("Redo")->click();
+    QKeyEvent rotate(QEvent::KeyPress, Qt::Key_E, Qt::NoModifier);
+    QApplication::sendEvent(view, &rotate);
+    EXPECT_TRUE(button("ToolRotate")->isChecked());
+    button("Save")->click();
+    ASSERT_EQ(result.parts.size(), 2u);
+    EXPECT_NEAR(result.parts[0].transform.position[0], moved, 0.001);
+    EXPECT_EQ(result.parts[1].transform.position, draft.parts[1].transform.position);
 }
 
 TEST_F(DrawingTest, AssemblyAlignsTransformedBoundsAndGroupsAFrontDragIntoOneEdit)
