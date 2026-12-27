@@ -4761,7 +4761,8 @@ TEST(QtAuthoringPanelsTests, TheKitsTilesTabPaintsWithTheTileClickedInA2DScene)
     tabs->setCurrentIndex(names.indexOf(QStringLiteral("Tiles")));
     QStringList shown;
     for (int row = 0; row < cards->count(); ++row) shown << cards->item(row)->text();
-    EXPECT_EQ(shown, (QStringList{"Floor", "Wall", "Barrier", "Metal", "Grid", "Erase"}));
+    // Saga's terrains follow, one card each, then Erase.
+    EXPECT_EQ(shown, (QStringList{"Floor", "Wall", "Barrier", "Metal", "Grid", "Grass", "Ground", "Water", "Erase"}));
 
     const auto mouse = [&](QEvent::Type type, Qt::MouseButton button, Qt::MouseButtons buttons, const QPointF& at)
     {
