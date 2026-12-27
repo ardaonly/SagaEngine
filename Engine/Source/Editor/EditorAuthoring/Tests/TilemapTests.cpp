@@ -265,16 +265,20 @@ TEST(TilemapTests, PaintingATerrainFitsItsEdgesAndCornersAroundIt)
     EXPECT_EQ(tilemap.CellAt(1, 0)->tileId, "grass-10");
     EXPECT_EQ(tilemap.CellAt(2, 0)->tileId, "grass-8");
 
-    // A block under the middle makes it join down too, and corners show.
+    // A block under the middle makes it join down too. Below its left and
+    // right there is no grass, so it takes both inside corners there, a
+    // tile Saga brings in as it is needed.
     const std::vector<std::pair<int, int>> below{{1, -1}};
     EXPECT_TRUE(PaintTilemapCells(tilemap, below, "grass-0"));
-    EXPECT_EQ(tilemap.CellAt(1, 0)->tileId, "grass-14");
+    EXPECT_EQ(tilemap.CellAt(1, 0)->tileId, "grass-14-6");
+    ASSERT_NE(tilemap.FindTile("grass-14-6"), nullptr);
+    EXPECT_EQ(tilemap.FindTile("grass-14-6")->corners, 2 | 4);
     EXPECT_EQ(tilemap.CellAt(1, -1)->tileId, "grass-1");
 
     // Another kind of tile, or none, is not grass to join.
     const std::vector<std::pair<int, int>> wall{{2, 0}};
     EXPECT_TRUE(PaintTilemapCells(tilemap, wall, "wall"));
-    EXPECT_EQ(tilemap.CellAt(1, 0)->tileId, "grass-12");
+    EXPECT_EQ(tilemap.CellAt(1, 0)->tileId, "grass-12-4");
     EXPECT_TRUE(PaintTilemapCells(tilemap, below, ""));
     EXPECT_EQ(tilemap.CellAt(1, 0)->tileId, "grass-8");
     EXPECT_EQ(tilemap.CellAt(0, 0)->tileId, "grass-2");
@@ -296,6 +300,47 @@ TEST(TilemapTests, PaintingATerrainFitsItsEdgesAndCornersAroundIt)
         R"("meshAssetId":"m","materialAssetId":"t","solid":false,"terrain":"grass","edges":16}],"cells":[]})"),
         "A terrain tile's edges are a whole number from 0 to 15.");
     EXPECT_TRUE(SagaTileColor("saga.primitive.terrain-water-7.mesh").has_value());
+    EXPECT_EQ(TilemapProblem(R"({"type":"Tilemap","cellSize":1,"tiles":[{"tileId":"a","name":"A",)"
+        R"("meshAssetId":"m","materialAssetId":"t","solid":false,"terrain":"grass","edges":1,"corners":1}],"cells":[]})"),
+        "A terrain tile's inside corners lie between two of its joined sides.");
+}
+
+TEST(TilemapTests, ASquareOfTerrainGetsItsInsideCornersWhereADiagonalIsMissing)
+{
+    // Saga's terrains have a tile for every set of sides and inside corners.
+    EXPECT_EQ(SagaTerrainTiles().size(), 3U * 47U);
+    auto tilemap = DefaultTilemap();
+    ASSERT_TRUE(AddSagaTerrain(tilemap, "water"));
+    EXPECT_EQ(tilemap.tiles.size(), DefaultTilemap().tiles.size() + 16U) << "corners come when needed";
+
+    // A 3 by 3 pond: the middle joins every way, with no corner missing.
+    std::vector<std::pair<int, int>> pond;
+    for (int y = 0; y < 3; ++y)
+        for (int x = 0; x < 3; ++x) pond.push_back({x, y});
+    EXPECT_TRUE(PaintTilemapCells(tilemap, pond, "water-0"));
+    EXPECT_EQ(tilemap.CellAt(1, 1)->tileId, "water-15");
+    EXPECT_EQ(tilemap.CellAt(0, 0)->tileId, "water-3") << "the corner joins up and right";
+    EXPECT_EQ(tilemap.CellAt(1, 0)->tileId, "water-11");
+
+    // Taking out a corner cell makes an L: the middle now misses its
+    // down-left diagonal, and the cells beside the hole keep plain edges.
+    const std::vector<std::pair<int, int>> corner{{0, 0}};
+    EXPECT_TRUE(PaintTilemapCells(tilemap, corner, ""));
+    EXPECT_EQ(tilemap.CellAt(1, 1)->tileId, "water-15-4");
+    EXPECT_EQ(tilemap.CellAt(1, 0)->tileId, "water-3");
+    EXPECT_EQ(tilemap.CellAt(0, 1)->tileId, "water-3");
+    // Filling it again takes the corner away.
+    EXPECT_TRUE(PaintTilemapCells(tilemap, corner, "water-0"));
+    EXPECT_EQ(tilemap.CellAt(1, 1)->tileId, "water-15");
+
+    // A tilemap of its own terrain, with no corner tiles, keeps plain edges.
+    Tilemap own;
+    for (int edges = 0; edges < 16; ++edges)
+        own.tiles.push_back({"sand-" + std::to_string(edges), "Sand", "m", "t", false, false, "sand", edges, 0});
+    std::vector<std::pair<int, int>> patch{{0, 0}, {1, 0}, {0, 1}};
+    EXPECT_TRUE(PaintTilemapCells(own, patch, "sand-0"));
+    EXPECT_EQ(own.CellAt(0, 0)->tileId, "sand-3");
+    EXPECT_EQ(own.tiles.size(), 16U);
 }
 
 TEST(TilemapTests, AnInvalidFirstStrokeDoesNotLeaveNewTilesOrAnUndoEntry)

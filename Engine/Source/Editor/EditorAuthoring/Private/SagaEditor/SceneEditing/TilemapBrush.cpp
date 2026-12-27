@@ -198,11 +198,13 @@ std::optional<std::string> TilemapBrush::Finish(SceneDocument& scene, UndoRedoSt
         }
         painted = std::move(*read);
     }
-    // Saga's terrains come into the tilemap the first time they are painted.
-    bool newTiles = false;
+    // Saga's terrains come into the tilemap the first time they are painted,
+    // and their inside corners as painting needs them.
+    const auto tilesBefore = painted.tiles.size();
     if (!Erasing() && !painted.FindTile(tileId_))
-        if (const auto* terrain = SagaTerrainTile(tileId_)) newTiles = AddSagaTerrain(painted, terrain->terrain);
+        if (const auto* terrain = SagaTerrainTile(tileId_)) (void)AddSagaTerrain(painted, terrain->terrain);
     if (!PaintTilemapCells(painted, cells, tileId_)) return std::nullopt;
+    const bool newTiles = painted.tiles.size() != tilesBefore;
 
     SceneDocumentTransaction transaction(scene, journal);
     if (entityId_)

@@ -115,39 +115,56 @@ internal static partial class ContentCompiler
         }
         else if (BuiltinTerrainOf(artifactId) is { } terrain)
         {
-            AddBuiltinTerrain(terrain.Kind, terrain.Edges, artifacts, hashes);
+            AddBuiltinTerrain(terrain.Kind, terrain.Edges, terrain.Corners, artifacts, hashes);
         }
     }
 
-    /// Saga's terrains for tilemaps: sixteen pictures each, one for every way
-    /// a tile's sides join more of it (1 up, 2 right, 4 down, 8 left), named
-    /// saga.primitive.terrain-<kind>-<edges>. The editor's tiles for them are
-    /// SagaTerrainTiles (Engine/Source/Editor/EditorAuthoring/.../Tilemap.h).
+    /// Saga's terrains for tilemaps: 47 pictures each, one for every way a
+    /// tile's sides join more of it (1 up, 2 right, 4 down, 8 left) and its
+    /// inside corners, where two joined sides meet around a missing diagonal
+    /// (1 up-right, 2 right-down, 4 down-left, 8 left-up). They are named
+    /// saga.primitive.terrain-<kind>-<edges>, with -<corners> when it has
+    /// any. The editor's tiles for them are SagaTerrainTiles
+    /// (Engine/Source/Editor/EditorAuthoring/.../Tilemap.h).
     private static readonly string[] BuiltinTerrains = ["grass", "ground", "water"];
 
     private const int BuiltinTerrainPixels = 32;
 
-    private static (string Kind, int Edges)? BuiltinTerrainOf(string artifactId)
+    /// The inside corners a tile with these joined sides can have: each lies
+    /// between two of them.
+    internal static int BuiltinTerrainCornersPossible(int edges) =>
+        ((edges & 1) != 0 && (edges & 2) != 0 ? 1 : 0) | ((edges & 2) != 0 && (edges & 4) != 0 ? 2 : 0) |
+        ((edges & 4) != 0 && (edges & 8) != 0 ? 4 : 0) | ((edges & 8) != 0 && (edges & 1) != 0 ? 8 : 0);
+
+    private static (string Kind, int Edges, int Corners)? BuiltinTerrainOf(string artifactId)
     {
         const string prefix = BuiltinPrimitivePrefix + "terrain-";
         if (!artifactId.StartsWith(prefix, StringComparison.Ordinal)) return null;
         var name = artifactId.EndsWith(".mesh", StringComparison.Ordinal) ? artifactId[prefix.Length..^".mesh".Length]
             : artifactId.EndsWith(".material", StringComparison.Ordinal) ? artifactId[prefix.Length..^".material".Length]
             : null;
-        var dash = name?.LastIndexOf('-') ?? -1;
-        if (dash <= 0) return null;
-        var kind = name![..dash];
-        var digits = name[(dash + 1)..];
-        if (!BuiltinTerrains.Contains(kind) || digits.Length is < 1 or > 2 || !digits.All(char.IsAsciiDigit) ||
-            (digits.Length == 2 && digits[0] == '0'))
+        var parts = name?.Split('-') ?? Array.Empty<string>();
+        static int? Number(string digits) =>
+            digits.Length is >= 1 and <= 2 && digits.All(char.IsAsciiDigit) && !(digits.Length == 2 && digits[0] == '0') &&
+            int.Parse(digits, System.Globalization.CultureInfo.InvariantCulture) is var value and <= 15 ? value : null;
+        if (parts.Length is not (2 or 3) || !BuiltinTerrains.Contains(parts[0]) || Number(parts[1]) is not { } edges)
             return null;
-        var edges = int.Parse(digits, System.Globalization.CultureInfo.InvariantCulture);
-        return edges <= 15 ? (kind, edges) : null;
+        var corners = 0;
+        if (parts.Length == 3)
+        {
+            // Written only when there is one, and only where two joined sides meet.
+            if (Number(parts[2]) is not { } cornerBits || cornerBits == 0 ||
+                (cornerBits & ~BuiltinTerrainCornersPossible(edges)) != 0)
+                return null;
+            corners = cornerBits;
+        }
+        return (parts[0], edges, corners);
     }
 
-    /// Pixel art for one terrain tile: its own ground in the middle, and a
-    /// rim, with rounded corners, on each side that doesn't join more of it.
-    private static string BuiltinTerrainPixelsRgba8(string kind, int edges)
+    /// Pixel art for one terrain tile: its own ground in the middle, a rim,
+    /// with rounded corners, on each side that doesn't join more of it, and
+    /// a small rounded rim in each inside corner.
+    private static string BuiltinTerrainPixelsRgba8(string kind, int edges, int corners)
     {
         const int size = BuiltinTerrainPixels;
         const int last = size - 1;
@@ -164,6 +181,18 @@ internal static partial class ContentCompiler
                 if (Open(2)) rim = Math.Min(rim, last - x);
                 if (Open(4)) rim = Math.Min(rim, last - y);
                 if (Open(8)) rim = Math.Min(rim, x);
+                // An inside corner: the rim curves around the missing diagonal.
+                var cap = Open(1) ? y : int.MaxValue;
+                foreach (var (bit, cornerX, cornerY) in new[] { (1, last, 0), (2, last, last), (4, 0, last), (8, 0, 0) })
+                {
+                    if ((corners & bit) == 0) continue;
+                    var dx = Math.Abs(x - cornerX);
+                    var dy = Math.Abs(y - cornerY);
+                    var away = (int)Math.Floor(Math.Sqrt(dx * dx + dy * dy));
+                    rim = Math.Min(rim, away);
+                    // Seen from the side, grass grows round a corner at the top too.
+                    if (cornerY == 0) cap = Math.Min(cap, away);
+                }
                 // A corner where two open sides meet is rounded off.
                 var visible = true;
                 foreach (var (sideX, sideY, cornerX, cornerY) in new[] { (8, 1, 0, 0), (2, 1, last, 0), (2, 4, last, last), (8, 4, 0, last) })
@@ -189,7 +218,7 @@ internal static partial class ContentCompiler
                         _ => speck < 36 ? (80, 152, 64) : speck > 232 ? (128, 198, 96) : (95, 174, 75),
                     },
                     // Earth with a grass cap where its top is open, for a level seen from the side.
-                    "ground" => Open(1) && y <= 4 ? (y == 0 ? (132, 206, 98) : y == 4 ? (58, 116, 48) : (95, 174, 75))
+                    "ground" => cap <= 4 ? (cap == 0 ? (132, 206, 98) : cap == 4 ? (58, 116, 48) : (95, 174, 75))
                         : rim == 0 ? (92, 60, 36)
                         : speck < 50 ? (118, 78, 48) : speck > 228 ? (164, 114, 74) : (140, 94, 59),
                     _ => rim switch
@@ -209,10 +238,11 @@ internal static partial class ContentCompiler
         return Convert.ToBase64String(pixels);
     }
 
-    private static void AddBuiltinTerrain(string kind, int edges,
+    private static void AddBuiltinTerrain(string kind, int edges, int corners,
         List<(JsonObject Document, ContentCompileArtifact Entry)> artifacts, Dictionary<string, string> hashes)
     {
-        var assetId = BuiltinPrimitivePrefix + "terrain-" + kind + "-" + edges.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var assetId = BuiltinPrimitivePrefix + "terrain-" + kind + "-" + edges.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+            (corners == 0 ? "" : "-" + corners.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (hashes.ContainsKey(assetId + ".mesh")) return;
         var definition = new JsonObject
         {
@@ -222,6 +252,7 @@ internal static partial class ContentCompiler
             ["pixels"] = BuiltinTerrainPixels,
             ["terrain"] = kind,
         };
+        if (corners != 0) definition["corners"] = corners;
         var sourceHash = CanonicalJson.Hash(CanonicalJson.Serialize(definition));
         JsonObject Provenance() => new()
         {
@@ -236,7 +267,7 @@ internal static partial class ContentCompiler
             ["albedo"] = new JsonObject
             {
                 ["height"] = BuiltinTerrainPixels,
-                ["rgba8"] = BuiltinTerrainPixelsRgba8(kind, edges),
+                ["rgba8"] = BuiltinTerrainPixelsRgba8(kind, edges, corners),
                 ["width"] = BuiltinTerrainPixels,
             },
             ["baseColor"] = new JsonArray(1.0, 1.0, 1.0, 1.0),

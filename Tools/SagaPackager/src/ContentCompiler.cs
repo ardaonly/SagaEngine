@@ -71,7 +71,12 @@ internal static partial class ContentCompiler
                 {
                     for (var edges = 0; edges < 16; ++edges)
                     {
-                        AddBuiltinTerrain(terrain, edges, artifacts, assetHashes);
+                        // Every set of the inside corners these sides allow, none first.
+                        for (var corners = 0; corners < 16; ++corners)
+                        {
+                            if ((corners & ~BuiltinTerrainCornersPossible(edges)) == 0)
+                                AddBuiltinTerrain(terrain, edges, corners, artifacts, assetHashes);
+                        }
                     }
                 }
             }

@@ -1615,6 +1615,15 @@ def test_tilemap_cells_are_checked_as_the_editor_checks_them() -> None:
         terrains = {f"saga.primitive.terrain-{name}-{edges}.{kind}" for name in ("grass", "ground", "water")
                     for edges in range(16) for kind in ("mesh", "material")}
         assert terrains <= set(artifact_hashes(assets))
+        # And a picture for each inside corner: 47 for each terrain in all.
+        def possible(edges: int) -> int:
+            return ((1 if edges & 1 and edges & 2 else 0) | (2 if edges & 2 and edges & 4 else 0) |
+                    (4 if edges & 4 and edges & 8 else 0) | (8 if edges & 8 and edges & 1 else 0))
+        cornered = {f"saga.primitive.terrain-{name}-{edges}-{corners}.mesh" for name in ("grass", "ground", "water")
+                    for edges in range(16) for corners in range(1, 16) if corners & ~possible(edges) == 0}
+        assert len(cornered) == 3 * 31
+        assert cornered <= set(artifact_hashes(assets))
+        assert "saga.primitive.terrain-grass-1-1.mesh" not in set(artifact_hashes(assets))
 
         scene_path = project / "Scenes" / "Main.sagascene"
         original_scene = load(scene_path)
@@ -1676,6 +1685,12 @@ def test_tilemap_cells_are_checked_as_the_editor_checks_them() -> None:
             {"tiles": [{**grass[0], "edges": 16}]}, dimension="2D")
         assert "Scene.Component.TilemapInvalid" in scene_codes(
             {"tiles": [{key: value for key, value in grass[0].items() if key != "terrain"}]}, dimension="2D")
+        inside = {**grass[15], "tileId": "grass-15-5", "meshAssetId": "saga.primitive.terrain-grass-15-5.mesh",
+                  "materialAssetId": "saga.primitive.terrain-grass-15-5.material", "corners": 5}
+        assert not rejected & set(scene_codes({"tiles": [wall, inside]}, dimension="2D"))
+        assert "Scene.Component.TilemapInvalid" in scene_codes({"tiles": [{**grass[1], "corners": 1}]}, dimension="2D")
+        assert "Scene.Asset.Unresolved" in scene_codes(
+            {"tiles": [{**grass[1], "meshAssetId": "saga.primitive.terrain-grass-1-1.mesh"}]}, dimension="2D")
 
 
 def test_sprites_draw_a_picture_and_2d_colliders_take_points() -> None:

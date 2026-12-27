@@ -57,7 +57,8 @@ internal static partial class ContentCompiler
             foreach (var tile in tileArray.EnumerateArray())
             {
                 RejectUnknown(tile, subject + "#tile",
-                    ["tileId", "name", "meshAssetId", "materialAssetId", "solid", "oneWay", "terrain", "edges"], diagnostics);
+                    ["tileId", "name", "meshAssetId", "materialAssetId", "solid", "oneWay", "terrain", "edges", "corners"],
+                    diagnostics);
                 // A terrain only guides the editor's painting: which tile a cell holds is already chosen.
                 var hasTerrain = tile.TryGetProperty("terrain", out var terrainValue);
                 if (hasTerrain && (terrainValue.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(terrainValue.GetString())))
@@ -67,6 +68,13 @@ internal static partial class ContentCompiler
                      edges is < 0 or > 15))
                     diagnostics.Add(Error("Scene.Component.TilemapInvalid", subject,
                         "A terrain tile's edges are a whole number from 0 to 15."));
+                if (tile.TryGetProperty("corners", out var cornersValue) &&
+                    (!hasTerrain || cornersValue.ValueKind != JsonValueKind.Number || !cornersValue.TryGetInt32(out var corners) ||
+                     corners < 0 || (corners & ~BuiltinTerrainCornersPossible(
+                         tile.TryGetProperty("edges", out var sides) && sides.ValueKind == JsonValueKind.Number &&
+                         sides.TryGetInt32(out var sideBits) ? sideBits : 0)) != 0))
+                    diagnostics.Add(Error("Scene.Component.TilemapInvalid", subject,
+                        "A terrain tile's inside corners lie between two of its joined sides."));
                 var tileId = String(tile, "tileId", subject, diagnostics);
                 var name = String(tile, "name", subject, diagnostics);
                 var meshId = String(tile, "meshAssetId", subject, diagnostics);

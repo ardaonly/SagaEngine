@@ -29,7 +29,10 @@ namespace SagaEditor
 /// by its "edges" which of its sides join more of that terrain: 1 up, 2
 /// right, 4 down, 8 left, added up. Painting a terrain fits each cell it
 /// touches, and the cells around them, with the tile of that terrain whose
-/// edges match its neighbors, so edges and corners draw themselves. One
+/// edges match its neighbors, so edges and corners draw themselves. Its
+/// "corners" name the inside corners where two joined sides meet but the
+/// cell between them holds none of the terrain: 1 up and right, 2 right and
+/// down, 4 down and left, 8 left and up. One
 /// tile fills a cell. The packager turns every cell into
 /// an object of its own under the tilemap's object, and the solid cells into
 /// as few boxes as the grid allows, so the runtime plays it with the meshes
@@ -44,6 +47,7 @@ struct TilemapTile
     bool oneWay = false;         ///< Solid from above only, as a ledge is (2D).
     std::string terrain;         ///< "grass": tiles that join up as one; empty for none.
     int edges = 0;               ///< Sides that join the terrain: 1 up, 2 right, 4 down, 8 left.
+    int corners = 0;             ///< Inside corners: 1 up-right, 2 right-down, 4 down-left, 8 left-up.
 
     bool operator==(const TilemapTile&) const = default;
 };
@@ -99,11 +103,23 @@ inline constexpr int kTerrainRight = 2;
 inline constexpr int kTerrainDown = 4;
 inline constexpr int kTerrainLeft = 8;
 
+/// The inside corners a tile with these joined sides can have: each needs
+/// both of the sides it lies between.
+[[nodiscard]] constexpr int TerrainCornersPossible(int edges) noexcept
+{
+    return ((edges & kTerrainUp) && (edges & kTerrainRight) ? 1 : 0) |
+           ((edges & kTerrainRight) && (edges & kTerrainDown) ? 2 : 0) |
+           ((edges & kTerrainDown) && (edges & kTerrainLeft) ? 4 : 0) |
+           ((edges & kTerrainLeft) && (edges & kTerrainUp) ? 8 : 0);
+}
+
 /// Puts `tileId` in each cell given, over what was there; an empty `tileId`
 /// erases them. Cells past kTilemapCellLimit and tiles the tilemap does not
-/// have are left alone. Then every terrain cell painted or erased next to
-/// takes the tile of its terrain that fits its neighbors best. True when a
-/// cell changed.
+/// have are left alone. Then every terrain cell painted or erased next to,
+/// diagonally too, takes the tile of its terrain that fits its neighbors
+/// best: its sides first, then its inside corners. A tilemap that has one
+/// of Saga's terrain tiles with those sides gets the inside-corner tile it
+/// needs from Saga. True when a cell changed.
 bool PaintTilemapCells(Tilemap& tilemap, std::span<const std::pair<int, int>> cells,
                        std::string_view tileId);
 
@@ -114,14 +130,17 @@ bool PaintTilemapCells(Tilemap& tilemap, std::span<const std::pair<int, int>> ce
 /// Grid, drawn with the built-in tile shapes) and no cells yet.
 [[nodiscard]] Tilemap DefaultTilemap();
 
-/// The terrains Saga ships with, sixteen tiles each, one for every way its
-/// sides can join: Grass to walk on, seen from above; Ground, solid earth
-/// with grass on top, for a level seen from the side; and Water, which
-/// stops whoever walks into it. Drawn with built-in pictures.
+/// The terrains Saga ships with, 47 tiles each, one for every way its sides
+/// and inside corners can join: Grass to walk on, seen from above; Ground,
+/// solid earth with grass on top, for a level seen from the side; and
+/// Water, which stops whoever walks into it. Drawn with built-in pictures;
+/// a tile with no inside corner is "<terrain>-<edges>", one with them
+/// "<terrain>-<edges>-<corners>".
 [[nodiscard]] const std::vector<TilemapTile>& SagaTerrainTiles();
 
-/// Adds the tiles of Saga's terrain `terrain` the tilemap doesn't have yet.
-/// True when it added any.
+/// Adds the sixteen tiles of Saga's terrain `terrain` with no inside corner
+/// that the tilemap doesn't have yet; painting brings the others as they
+/// are needed. True when it added any.
 bool AddSagaTerrain(Tilemap& tilemap, std::string_view terrain);
 
 /// The color (0xRRGGBB) a tile of Saga's own is drawn in, for its card in
