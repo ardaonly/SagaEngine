@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "RuntimeAudioSession.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 #include "RuntimePlayWarnings.h"
 
 #include "RuntimeScriptSession.h"
@@ -53,8 +54,8 @@ std::optional<std::string> RuntimeAudioSession::Start(
     }
     for (const auto& bank : audio->banks)
     {
-        const auto path = bank.path.u8string();
-        if (!engine_.LoadBank(reinterpret_cast<const char*>(path.c_str())))
+        const auto path = SagaEngine::Core::PathToUtf8(bank.path);
+        if (!engine_.LoadBank(path.c_str()))
         {
             const auto error = engine_.LastPlaybackError();
             engine_.Shutdown();

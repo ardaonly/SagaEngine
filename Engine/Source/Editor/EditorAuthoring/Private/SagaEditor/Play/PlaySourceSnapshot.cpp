@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Play/PlaySourceSnapshot.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
@@ -28,8 +29,7 @@ std::string SceneName(const std::filesystem::path& path)
 {
     auto name = path.stem();
     if (name.extension() == ".scene") name = name.stem();
-    const auto text = name.generic_u8string();
-    return {text.begin(), text.end()};
+    return SagaEngine::Core::GenericPathToUtf8(name);
 }
 } // namespace
 

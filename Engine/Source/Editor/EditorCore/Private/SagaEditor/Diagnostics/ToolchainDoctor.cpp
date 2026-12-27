@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Diagnostics/ToolchainDoctor.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 
 #include <nlohmann/json.hpp>
 
@@ -114,7 +115,7 @@ ToolchainCheck Dependencies(const ManagedToolDescriptor& tool)
                     return invalid;
                 const auto leaf = key.substr(key.find_last_of('/') + 1);
                 if (!leaf.ends_with(".dll")) continue;
-                const auto file = tool.toolRoot / fs::path(std::u8string(leaf.begin(), leaf.end()));
+                const auto file = tool.toolRoot / SagaEngine::Core::PathFromUtf8(leaf);
                 if (library.starts_with(std::string(name) + "/") && file == tool.dll)
                     foundTool = true;
                 if (!LocalFile(tool.toolRoot, file))

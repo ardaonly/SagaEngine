@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Panels/ReplayTimelinePanel.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 #include "SagaEngine/Replay/ReplayPreview.h"
 #include "SagaEngine/Replay/ReplayComparison.h"
 #include "SagaEngine/Replay/ReplayTest.h"
@@ -48,8 +49,7 @@ std::filesystem::path FilePath(const QString& name)
 
 QString FileName(const std::filesystem::path& path)
 {
-    const auto name = path.filename().u8string();
-    return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
+    return QString::fromStdString(SagaEngine::Core::PathToUtf8(path.filename()));
 }
 
 QString ComparisonError(ComparisonStatus status)

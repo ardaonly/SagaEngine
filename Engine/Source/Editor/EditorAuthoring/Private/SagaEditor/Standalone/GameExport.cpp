@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Standalone/GameExport.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 
 #include "SagaEditor/Performance/BuildProfiles.h"
 #include "SagaEditor/Play/PlaySourceSnapshot.h"
@@ -198,16 +199,16 @@ GameZipResult ZipExportedGame(const std::filesystem::path& gameFolder, const std
             return input.eof();
         };
     };
-    const auto prefix = folderName.generic_u8string();
-    const std::string root(prefix.begin(), prefix.end());
+    const std::string root = SagaEngine::Core::GenericPathToUtf8(folderName);
     bool ok = true;
     bool hasHowTo = false;
     for (const auto& file : files)
     {
-        const auto relative = fs::relative(file, gameFolder, error).generic_u8string();
+        const auto relative =
+            SagaEngine::Core::GenericPathToUtf8(fs::relative(file, gameFolder, error));
         if (error) { ok = false; break; }
-        const std::string name = root + "/" + std::string(relative.begin(), relative.end());
-        if (relative == u8"How to play.txt") hasHowTo = true;
+        const std::string name = root + "/" + relative;
+        if (relative == "How to play.txt") hasHowTo = true;
         const auto size = fs::file_size(file, error);
         if (error || !add(name, fromFile(file), size, UnixMode(file))) { ok = false; break; }
     }

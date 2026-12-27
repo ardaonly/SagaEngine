@@ -2,7 +2,7 @@
 
 """Fast repository hygiene checks that run on every push.
 
-Five checks, each cheap enough to run in seconds:
+Six checks, each cheap enough to run in seconds:
 
 conflict-markers
     A merge left ``<<<<<<<`` / ``>>>>>>>`` lines in a tracked file.
@@ -22,11 +22,19 @@ long-literals
     literal, 65535 bytes for literals written next to each other (C2026).
     Shader text kept in ``R"(...)"`` grows past this unnoticed on Linux and
     then breaks the Windows build.
+utf8-paths
+    Engine code that turns a path into UTF-8 text, or UTF-8 text into a
+    path, by hand (``u8string()``, ``std::u8string(...)``) instead of through
+    SagaEngine::Core::PathToUtf8, GenericPathToUtf8 and PathFromUtf8
+    (Core/Platform/ProcessPaths.h). Hand-written copies drifted apart, and
+    the places that skipped the conversion broke projects under a Windows
+    user folder with a Turkish letter. Tests may use these directly.
 
 Findings that already exist are recorded in a baseline file and only new ones
 are reported, so the baseline can only shrink. ``--update-baseline`` rewrites
-it. Conflict markers and long literals break the build, so they fail the run
-and are never baselined. The
+it. Conflict markers, long literals and hand-written UTF-8 path conversions
+break the build or a user's machine, so they fail the run and are never
+baselined. The
 other findings are upkeep: the run warns about them and still passes, unless
 ``--strict`` is given.
 """
@@ -360,13 +368,39 @@ def check_long_literals(root: Path, files: list[str]) -> list[Finding]:
     return findings
 
 
+# ── UTF-8 path conversions ──────────────────────────────────────────────────
+
+
+UTF8_PATH_RE = re.compile(r"\bu8string\(\)|\bstd::u8string\b")
+# The one place that may write the conversion out.
+UTF8_PATH_HOME = ("Engine/Source/Runtime/Core/Private/SagaEngine/Core/Platform/ProcessPaths.cpp",)
+
+
+def check_utf8_paths(root: Path, files: list[str]) -> list[Finding]:
+    findings = []
+    for rel in files:
+        if (Path(rel).suffix.lower() not in CODE_SUFFIXES - {".cs"} or
+                not rel.startswith("Engine/") or "/Tests/" in rel or rel in UTF8_PATH_HOME):
+            continue
+        text = read_text(root / rel)
+        if text is None or "u8string" not in text:
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            if UTF8_PATH_RE.search(line.split("//", 1)[0]):
+                findings.append(Finding(
+                    "utf8-paths", f"{rel}:{number}",
+                    f"{rel}:{number}: write this with SagaEngine::Core::PathToUtf8, "
+                    "GenericPathToUtf8 or PathFromUtf8 (Core/Platform/ProcessPaths.h)"))
+    return findings
+
+
 # ── driver ──────────────────────────────────────────────────────────────────
 
 
 CHECKS = ("conflict-markers", "duplicate-types", "orphan-sources", "duplicate-code",
-          "long-literals")
+          "long-literals", "utf8-paths")
 # Findings that break a build: they fail the run and are never baselined.
-BREAKING_CHECKS = ("conflict-markers", "long-literals")
+BREAKING_CHECKS = ("conflict-markers", "long-literals", "utf8-paths")
 
 
 def run_checks(root: Path, selected: list[str], min_lines: int) -> list[Finding]:
@@ -382,6 +416,8 @@ def run_checks(root: Path, selected: list[str], min_lines: int) -> list[Finding]
         findings += check_duplicate_code(root, files, min_lines)
     if "long-literals" in selected:
         findings += check_long_literals(root, files)
+    if "utf8-paths" in selected:
+        findings += check_utf8_paths(root, files)
     return findings
 
 

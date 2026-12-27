@@ -15,6 +15,7 @@
 ///     - world.Query({}) → m_serverWorld->GetAliveEntities()
 
 #include "NetworkReplicationScenario.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 #include "SagaSandbox/Core/ScenarioRegistry.h"
 
 #include <SagaEngine/Core/Log/Log.h>
@@ -419,8 +420,8 @@ void NetworkReplicationScenario::RenderReplayControls()
         ImGui::EndDisabled();
         ImGui::SameLine();
         if (ImGui::Button("Load")) m_replayStatus = m_replay.Load(m_replayFile, m_commands, kSimulationHz);
-        const auto path = m_replayFile.u8string();
-        ImGui::TextDisabled("File: %s", reinterpret_cast<const char*>(path.c_str()));
+        const auto path = SagaEngine::Core::PathToUtf8(m_replayFile);
+        ImGui::TextDisabled("File: %s", path.c_str());
     }
     else
     {

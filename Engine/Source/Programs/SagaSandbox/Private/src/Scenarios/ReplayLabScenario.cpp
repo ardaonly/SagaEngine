@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaSandbox/Core/ScenarioRegistry.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 #include "SagaSandbox/ReplayLabSession.h"
 #include "SagaSandbox/UI/SwissTechnical.h"
 
@@ -109,8 +110,8 @@ private:
             std::string_view text{path};
             if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
                 text = text.substr(1, text.size() - 2);
-            const std::u8string name(text.begin(), text.end());
-            result = demo ? session->OpenDemo() : session->Load(std::filesystem::path(name));
+            result = demo ? session->OpenDemo() :
+                session->Load(SagaEngine::Core::PathFromUtf8(text));
         }
         catch (const std::filesystem::filesystem_error&)
         {

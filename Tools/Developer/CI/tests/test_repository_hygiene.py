@@ -155,6 +155,26 @@ class RepositoryHygieneTests(unittest.TestCase):
         self.assertTrue(any(call.args[0].startswith("::error::[duplicate-code]")
                             for call in printed.call_args_list))
 
+    def test_hand_written_utf8_path_conversion_is_found(self) -> None:
+        self.write("Engine/Source/Editor/EditorCore/Private/Report.cpp",
+                   "auto a = path.u8string();\n"
+                   "auto b = std::filesystem::path(std::u8string(t.begin(), t.end()));\n"
+                   "// path.u8string() in a comment is fine\n")
+        self.assertEqual([f.key for f in self.findings("utf8-paths")],
+                         ["Engine/Source/Editor/EditorCore/Private/Report.cpp:1",
+                          "Engine/Source/Editor/EditorCore/Private/Report.cpp:2"])
+
+    def test_utf8_helpers_and_tests_may_convert_by_hand(self) -> None:
+        self.write("Engine/Source/Runtime/Core/Private/SagaEngine/Core/Platform/ProcessPaths.cpp",
+                   "auto a = path.u8string();\n")
+        self.write("Engine/Source/Runtime/Core/Tests/ProcessPathsTests.cpp",
+                   "const std::u8string folder = u8\"x\";\n")
+        self.assertEqual(self.findings("utf8-paths"), [])
+
+    def test_utf8_path_conversions_fail_the_run(self) -> None:
+        self.write("Engine/Source/Runtime/Audio/Private/Bank.cpp", "auto a = p.u8string();\n")
+        self.assertEqual(self.run_check("--check", "utf8-paths"), 1)
+
     def test_conflict_markers_are_never_baselined(self) -> None:
         self.write("Engine/A.h", ">>>>>>> theirs\n")
         self.assertEqual(self.run_check("--update-baseline"), 0)

@@ -6,6 +6,7 @@
 
 #include "SagaEngine/Core/Log/CrashHandler.h"
 #include "SagaEngine/Core/Log/Log.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 
 #include <algorithm>
 #include <ctime>
@@ -50,17 +51,6 @@ unsigned long CurrentProcessId()
 #endif
 }
 
-std::string Utf8(const std::filesystem::path& path)
-{
-    const std::u8string text = path.u8string();
-    return std::string(text.begin(), text.end());
-}
-
-std::filesystem::path FromUtf8(const std::string& text)
-{
-    return std::filesystem::path(std::u8string(text.begin(), text.end()));
-}
-
 /// Writes why an uncaught C++ exception is ending the process to the log
 /// before the crash handler writes the report.
 [[noreturn]] void LogUncaughtException()
@@ -93,7 +83,7 @@ void PruneLogs(const std::filesystem::path& directory, std::string_view stem, st
     for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end;
          it.increment(error))
     {
-        const std::string name = Utf8(it->path().filename());
+        const std::string name = PathToUtf8(it->path().filename());
         if (name.rfind(prefix, 0) != 0 || it->path().extension() != ".log") continue;
         // The part after the stem starts with a digit (the pid), so the logs
         // of "saga" and "saga-runtime" never mix.
@@ -126,7 +116,7 @@ std::filesystem::path StartLogFile(std::string_view stem)
 
     const std::string name = std::string(stem) + "." + std::to_string(CurrentProcessId()) + "." +
                              std::to_string(static_cast<long long>(std::time(nullptr))) + ".log";
-    const std::filesystem::path file = directory / FromUtf8(name);
+    const std::filesystem::path file = directory / PathFromUtf8(name);
     Log::OpenLogFile(file);
     if (!std::filesystem::exists(file, error)) return {};
     Log::Logf(Log::Level::Info, "saga", "%.*s started, process %lu.",
@@ -243,10 +233,9 @@ void PrepareProductProcess(std::string_view stem)
     if (error) return;
 
     Log::CrashHandlerConfig config;
-    const std::u8string directoryText = directory.u8string();
-    config.dumpDirectory.assign(directoryText.begin(), directoryText.end());
+    config.dumpDirectory = PathToUtf8(directory);
     config.fileStem.assign(stem.begin(), stem.end());
-    if (!logFile.empty()) config.logFile = Utf8(logFile);
+    if (!logFile.empty()) config.logFile = PathToUtf8(logFile);
     (void)Log::InstallCrashHandler(config);
 }
 
@@ -295,7 +284,7 @@ std::string AttachLogTailToCrashReport(const std::filesystem::path& report, std:
     }
     if (logPath.empty() || logPath == "none") return text;
 
-    const std::string tail = LastLines(FromUtf8(logPath), maxLines);
+    const std::string tail = LastLines(PathFromUtf8(logPath), maxLines);
     if (tail.empty()) return text;
     const char* newline = text.find("\r\n") != std::string::npos ? "\r\n" : "\n";
     std::string addition;

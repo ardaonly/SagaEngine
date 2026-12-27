@@ -2,6 +2,7 @@
 #include "MiniaudioPlayback.h"
 #include "MasterOutput.h"
 #include "CueVariation.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 
 #include <nlohmann/json.hpp>
 #include <chrono>
@@ -29,11 +30,8 @@ void Check(ma_result result, const std::string& operation)
         throw std::runtime_error(operation + ": " + ma_result_description(result));
 }
 
-std::string Utf8(const fs::path& path)
-{
-    const auto u8 = path.u8string();
-    return {u8.begin(), u8.end()};
-}
+using SagaEngine::Core::PathFromUtf8;
+using SagaEngine::Core::PathToUtf8;
 
 // Reserve before allocating. Old generations remain charged while in use.
 struct Reservation
@@ -71,9 +69,9 @@ struct Decoder
     {
         auto config = ma_decoder_config_init(ma_format_f32, 0, 48000);
 #ifdef _WIN32
-        Check(ma_decoder_init_file_w(file.c_str(), &config, &value), Utf8(file));
+        Check(ma_decoder_init_file_w(file.c_str(), &config, &value), PathToUtf8(file));
 #else
-        Check(ma_decoder_init_file(file.c_str(), &config, &value), Utf8(file));
+        Check(ma_decoder_init_file(file.c_str(), &config, &value), PathToUtf8(file));
 #endif
     }
     ~Decoder() { ma_decoder_uninit(&value); }
@@ -137,11 +135,6 @@ struct Object
     AudioTransform transform;
     std::map<std::string, std::string> switches;
 };
-
-fs::path PathFromUtf8(std::string_view text)
-{
-    return fs::path(std::u8string(text.begin(), text.end()));
-}
 
 fs::path ResolveClip(const fs::path& directory, const std::string& name)
 {
@@ -209,16 +202,16 @@ struct MiniaudioPlayback::Impl
             // Offline rendering can run faster than a streaming worker.
             n->decoder = std::make_unique<Decoder>(path);
             Check(ma_sound_init_from_data_source(&engine, &n->decoder->value, flags,
-                                                  &buses[bus], &n->sound), Utf8(path));
+                                                  &buses[bus], &n->sound), PathToUtf8(path));
         }
         else
         {
 #ifdef _WIN32
             Check(ma_sound_init_from_file_w(&engine, path.c_str(), flags | MA_SOUND_FLAG_STREAM,
-                                              &buses[bus], nullptr, &n->sound), Utf8(path));
+                                              &buses[bus], nullptr, &n->sound), PathToUtf8(path));
 #else
             Check(ma_sound_init_from_file(&engine, path.c_str(), flags | MA_SOUND_FLAG_STREAM,
-                                            &buses[bus], nullptr, &n->sound), Utf8(path));
+                                            &buses[bus], nullptr, &n->sound), PathToUtf8(path));
 #endif
         }
         n->initialized = true;
@@ -230,9 +223,9 @@ struct MiniaudioPlayback::Impl
         Decoder decoder(path);
         auto& d = decoder.value;
         ma_uint64 frames{};
-        Check(ma_decoder_get_length_in_pcm_frames(&d, &frames), Utf8(path));
+        Check(ma_decoder_get_length_in_pcm_frames(&d, &frames), PathToUtf8(path));
         if (!frames || !d.outputChannels || frames > SIZE_MAX / sizeof(float) / d.outputChannels)
-            throw std::runtime_error("Invalid clip length: " + Utf8(path));
+            throw std::runtime_error("Invalid clip length: " + PathToUtf8(path));
         auto pcm = std::make_shared<Samples>(memory, limits.residentBytes, frames, d.outputChannels);
         ma_uint64 offset = 0;
         while (offset < frames && !cancel)
@@ -240,7 +233,7 @@ struct MiniaudioPlayback::Impl
             ma_uint64 read{};
             const auto result = ma_decoder_read_pcm_frames(&d, pcm->data.data() + offset * d.outputChannels,
                 std::min<ma_uint64>(frames - offset, 16384), &read);
-            if (result != MA_AT_END) Check(result, Utf8(path));
+            if (result != MA_AT_END) Check(result, PathToUtf8(path));
             offset += read;
             if (!read || result == MA_AT_END) break;
         }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 #include <SagaEngine/Audio/AudioEngine.h>
+#include <SagaEngine/Core/Platform/ProcessPaths.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -13,11 +14,7 @@ namespace SagaSandbox::AudioLab
 {
 namespace fs = std::filesystem;
 
-inline std::string Utf8(const fs::path& path)
-{
-    auto bytes = path.u8string();
-    return {bytes.begin(), bytes.end()};
-}
+using SagaEngine::Core::PathToUtf8;
 
 // Self-contained fixtures and offline captures use the same 48 kHz PCM16 writer.
 template<class Fill>
@@ -226,7 +223,7 @@ public:
             "Lab_Play_Weapon_Fire_3P":{"clips":["wood.wav"],"spatial":true}
         }})";
         bank.close();
-        return Utf8(fs::canonical(root / "lab.json"));
+        return PathToUtf8(fs::canonical(root / "lab.json"));
     }
 };
 
@@ -238,8 +235,7 @@ inline void Export(const char* bank, const char* event, const char* output, unsi
     if (!audio.Initialize(cfg) || !audio.LoadBank(bank) ||
         audio.Play(event) == SagaEngine::Audio::AudioPlayId::kInvalid)
         throw std::runtime_error(audio.LastPlaybackError());
-    const std::string bytes(output);
-    auto file = fs::path(std::u8string(bytes.begin(), bytes.end()));
+    auto file = SagaEngine::Core::PathFromUtf8(output);
     if (file.extension() != ".wav") throw std::runtime_error("Choose a .wav output");
     Wave(file, seconds * 48000, 2, [&](unsigned, std::span<float> data) {
         if (!audio.RenderOffline(data)) throw std::runtime_error("Offline rendering failed");

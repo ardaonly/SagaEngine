@@ -3,6 +3,7 @@
 /// @brief Audio pipeline test scenario — exercises the full intent→dispatch chain.
 
 #include "Scenarios/AudioTestScenario.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 #include "Scenarios/AudioLabGeometry.h"
 #include <type_traits>
 #include "SagaSandbox/Core/ScenarioRegistry.h"
@@ -895,13 +896,12 @@ void AudioTestScenario::RenderBank()
         if (ImGui::Button("Load bank"))
         {
             std::error_code ec;
-            const std::string input(m_bankPath);
             const auto file = std::filesystem::canonical(
-                std::filesystem::path(std::u8string(input.begin(), input.end())), ec);
+                SagaEngine::Core::PathFromUtf8(m_bankPath), ec);
             if (ec) m_notice = ec.message();
             else
             {
-                const auto path = AudioLab::Utf8(file);
+                const auto path = SagaEngine::Core::PathToUtf8(file);
                 if (m_audioEngine.LoadBankAsync(path.c_str())) { m_pendingPath = path; m_notice.clear(); }
                 else m_notice = m_audioEngine.LastPlaybackError();
             }

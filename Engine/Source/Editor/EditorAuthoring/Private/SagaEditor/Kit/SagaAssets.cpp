@@ -3,6 +3,7 @@
 /// @brief Reading the Saga Assets catalog and copying assets into a project.
 
 #include "SagaEditor/Kit/SagaAssets.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 #include "SagaEditor/Kit/ModelFormat.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 
@@ -456,8 +457,7 @@ KitItem ModelPart(const std::string& id, const std::string& title)
 
 const ModelFormat* FormatOf(const fs::path& file)
 {
-    const auto name = file.filename().u8string();
-    return ModelFormatForFile(std::string(name.begin(), name.end()));
+    return ModelFormatForFile(SagaEngine::Core::PathToUtf8(file.filename()));
 }
 
 std::optional<KitItem> GlbPart(const ModelFormat& format, const fs::path& name,
@@ -467,7 +467,7 @@ std::optional<KitItem> GlbPart(const ModelFormat& format, const fs::path& name,
 {
     const auto scene = SagaEngine::Resources::ImportStaticScene(bytes, problem);
     if (!scene) return {};
-    const auto stem = name.stem().u8string();
+    const auto stem = SagaEngine::Core::PathToUtf8(name.stem());
     const auto singleId = format.SourceId(hash);
     const Json provenance = {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"},
                              {"origin", std::string(format.label) + " sha256:" + hash}};
@@ -476,7 +476,7 @@ std::optional<KitItem> GlbPart(const ModelFormat& format, const fs::path& name,
     // place the file's pivot, leaving even its top-level node transforms intact.
     const bool simple = scene->nodes.size() == 1 && scene->surfaces.size() == 1 &&
                         scene->nodes.front().local == SagaEngine::Math::Transform{};
-    auto part = ModelPart(simple ? singleId : "", std::string(stem.begin(), stem.end()));
+    auto part = ModelPart(simple ? singleId : "", stem);
     part.fits2D = false;
     std::size_t total = 0;
     if (progress && !progress(0, scene->surfaces.size())) return {};
@@ -626,8 +626,8 @@ std::optional<KitItem> ImportModelPartBytes(const fs::path& name, const std::vec
          {"origin", std::string(format->label) + " sha256:" + hash}}, data);
     if (!problem.empty()) return {};
     if (progress && !progress(1, 1)) return {};
-    const auto stem = name.stem().u8string();
-    auto part = ModelPart(id, std::string(stem.begin(), stem.end()));
+    const auto stem = SagaEngine::Core::PathToUtf8(name.stem());
+    auto part = ModelPart(id, stem);
     part.models.push_back({id, std::move(data)});
     part.fits2D = false;
     return part;
@@ -657,8 +657,8 @@ std::optional<KitItem> ImportSpritePartBytes(const fs::path& name, const std::ve
                                              std::string& problem)
 {
     problem.clear();
-    const auto ext = name.extension().u8string();
-    if (name.has_parent_path() || Lower(std::string(ext.begin(), ext.end())) != ".png" ||
+    const auto ext = SagaEngine::Core::PathToUtf8(name.extension());
+    if (name.has_parent_path() || Lower(ext) != ".png" ||
         png.empty() || png.size() > 32U * 1024U * 1024U)
     {
         problem = "Expected a PNG picture up to 32 MiB.";
@@ -708,8 +708,7 @@ std::optional<KitItem> ImportSpritePartBytes(const fs::path& name, const std::ve
     settings << options.pixelsPerUnit << ' ' << options.pivotX << ' ' << options.pivotY << ' '
              << pixelArt << ' ' << cut.columns << ' ' << cut.rows;
     const auto id = "sprite." + Sha256Hex(hash + settings.str()).substr(0, 32);
-    const auto stem = name.stem().u8string();
-    const std::string title(stem.begin(), stem.end());
+    const std::string title = SagaEngine::Core::PathToUtf8(name.stem());
 
     KitItem part;
     part.displayName = title;
