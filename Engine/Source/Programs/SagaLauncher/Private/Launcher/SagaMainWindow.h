@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
+#include "SagaEditor/Play/SetupCheck.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 
 #include <QMainWindow>
+#include <QString>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -18,6 +20,7 @@ class QButtonGroup;
 class QCloseEvent;
 class QLabel;
 class QListWidget;
+class QPushButton;
 class QStackedWidget;
 
 namespace SagaProduct
@@ -47,6 +50,9 @@ public:
         SagaEditor::ProjectTemplateId templateId =
             SagaEditor::ProjectTemplateId::Empty);
     void ReturnHome();
+    /// Checks this computer in the background when this version of Saga has
+    /// not passed the check here yet. SAGA_SKIP_SETUP_CHECK=1 turns it off.
+    void StartFirstRunSetupCheck();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -63,6 +69,9 @@ private:
     void RefreshRecents();
     void RefreshEditorProjectPresentation();
     void RefreshWindowTitle();
+    void RunSetupCheck(bool firstRun);
+    void ShowSetupCheckResult(const SagaEditor::SetupCheckReport& report, bool firstRun);
+    void RefreshSetupCheckCard();
 
     std::filesystem::path executable_;
     std::filesystem::path initialProject_;
@@ -74,6 +83,10 @@ private:
     QLabel* editorPreview_ = nullptr;
     SagaLearnGuide* guide_ = nullptr;
     QButtonGroup* themes_ = nullptr;
+    QPushButton* setupCheckButton_ = nullptr;
+    QLabel* setupCheckStatus_ = nullptr;
+    bool setupCheckRunning_ = false;
+    QString setupCheckSummary_;
     std::unique_ptr<SagaEditor::ThemeRegistry> themeRegistry_;
     std::unique_ptr<SagaEditor::QtSettingsStore> settings_;
     std::unique_ptr<SagaEditor::EditorWorkspaceSession> editor_;

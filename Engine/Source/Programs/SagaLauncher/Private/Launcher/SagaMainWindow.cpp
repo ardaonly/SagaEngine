@@ -14,6 +14,7 @@
 #include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/Project/ProjectManager.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 #include "SagaEditor/Shell/EditorWorkspaceSession.h"
 #include "SagaEditor/Shell/EditorShell.h"
 #include "SagaEditor/Themes/BuiltinThemes.h"
@@ -40,6 +41,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
@@ -52,6 +54,9 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <cstdlib>
+#include <exception>
+#include <thread>
 
 namespace SagaProduct
 {
@@ -86,10 +91,13 @@ void ShowProjectFailure(
         {
             details += QString::fromStdString(diagnostic.code + ": " + diagnostic.message);
             if (!diagnostic.path.empty())
-                details += "\nPath: " + QString::fromStdString(diagnostic.path.string());
+                details += "\nPath: " + QString::fromStdString(
+                    SagaEngine::Core::PathToUtf8(diagnostic.path));
             details += "\n\n";
         }
-        if (process && process->exitCode >= 0)
+        // Exit code 0 beside a failure only confuses: the tool ran, and the
+        // problem is in the lines above.
+        if (process && process->exitCode > 0)
             details += "Exit code: " + QString::number(process->exitCode) + "\n";
         if (process && !process->diagnosticMessage.empty())
             details += QString::fromStdString(process->diagnosticMessage) + "\n";
@@ -539,7 +547,36 @@ QWidget* SagaMainWindow::BuildSettingsPage(QWidget* parent)
         QString::fromStdWString(SagaNewProjectDialog::DefaultLocation().wstring())),
         "muted", about));
     column->addWidget(about);
+    column->addSpacing(12);
+
+    auto* setup = new QFrame(page);
+    SagaEditor::SetStyleRole(setup, "card");
+    setup->setMaximumWidth(560);
+    auto* setupLayout = new QVBoxLayout(setup);
+    setupLayout->setContentsMargins(16, 16, 16, 16);
+    setupLayout->setSpacing(4);
+    setupLayout->addWidget(SagaEditor::MakeKickerLabel(QStringLiteral("This computer"), setup));
+    setupLayout->addWidget(RoleLabel(QStringLiteral("Check that Saga works here"),
+        "sectionTitle", setup));
+    setupLayout->addWidget(RoleLabel(QStringLiteral(
+        "Saga makes a test project in your project folder, opens it, plays it for a "
+        "moment and deletes it. Each problem it finds comes with what to do."),
+        "muted", setup));
+    setupLayout->addSpacing(8);
+    auto* setupRow = new QHBoxLayout();
+    setupCheckButton_ = new QPushButton(QStringLiteral("Check this computer"), setup);
+    setupCheckButton_->setObjectName(QStringLiteral("SagaSettingsSetupCheck"));
+    setupRow->addWidget(setupCheckButton_);
+    setupCheckStatus_ = RoleLabel(QString(), "muted", setup);
+    setupCheckStatus_->setObjectName(QStringLiteral("SagaSettingsSetupCheckStatus"));
+    setupCheckStatus_->setWordWrap(true);
+    setupRow->addWidget(setupCheckStatus_, 1);
+    setupLayout->addLayout(setupRow);
+    column->addWidget(setup);
     column->addStretch();
+    QObject::connect(setupCheckButton_, &QPushButton::clicked, this,
+        [this] { RunSetupCheck(false); });
+    RefreshSetupCheckCard();
 
     QObject::connect(themes_, &QButtonGroup::buttonClicked, this,
         [this](QAbstractButton* button)
@@ -794,6 +831,122 @@ void SagaMainWindow::ReturnHome()
     RefreshRecents();
     statusBar()->showMessage("Home");
     state_ = SagaMainWindowState::Home;
+}
+
+namespace
+{
+constexpr const char* kSetupCheckPassedSettingKey = "saga.setupCheck.passedVersion";
+
+std::filesystem::path Sibling(const std::filesystem::path& executable, const char* name)
+{
+    auto path = executable.parent_path() / name;
+#ifdef _WIN32
+    path += ".exe";
+#endif
+    return path;
+}
+} // namespace
+
+void SagaMainWindow::StartFirstRunSetupCheck()
+{
+    if (const char* skip = std::getenv("SAGA_SKIP_SETUP_CHECK"); skip && *skip && *skip != '0')
+        return;
+    if (settings_->GetString(kSetupCheckPassedSettingKey, {}) == SagaBuildVersionString())
+        return;
+    // After the window is on screen, so the first look is not slowed down.
+    QTimer::singleShot(1500, this, [this] { RunSetupCheck(true); });
+}
+
+void SagaMainWindow::RunSetupCheck(bool firstRun)
+{
+    if (setupCheckRunning_) return;
+    setupCheckRunning_ = true;
+    setupCheckSummary_ = QStringLiteral("Checking. This takes a minute or two.");
+    RefreshSetupCheckCard();
+    if (firstRun)
+        statusBar()->showMessage(QStringLiteral("Checking that Saga works on this computer..."));
+
+    SagaEditor::SetupCheckRequest request;
+    request.productExecutable = executable_;
+    request.runtimeExecutable = Sibling(executable_, "SagaRuntime");
+    request.projectsFolder = SagaNewProjectDialog::DefaultLocation();
+    // The check runs on its own thread and only owns copies. Its result comes
+    // back on the window's thread, and only while the window still exists.
+    QPointer<SagaMainWindow> self(this);
+    std::thread([self, request, firstRun]
+    {
+        SagaEditor::SetupCheckReport report;
+        try
+        {
+            report = SagaEditor::CheckSetup(request);
+        }
+        catch (const std::exception& error)
+        {
+            SagaEditor::SetupCheckStep step;
+            step.id = "check";
+            step.title = "Setup check";
+            SagaEditor::EditorDiagnostic problem;
+            problem.severity = SagaEditor::EditorDiagnosticSeverity::Error;
+            problem.source = SagaEditor::kSetupCheckDiagnosticSource;
+            problem.code = "Setup.Check.Crashed";
+            problem.message = error.what();
+            step.problems.push_back(std::move(problem));
+            step.fix = "Run SagaCheck --setup from the Saga bin folder to see more.";
+            report.steps.push_back(std::move(step));
+        }
+        auto* app = QCoreApplication::instance();
+        if (!app) return;
+        QMetaObject::invokeMethod(app, [self, report, firstRun]
+        {
+            if (self) self->ShowSetupCheckResult(report, firstRun);
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void SagaMainWindow::ShowSetupCheckResult(const SagaEditor::SetupCheckReport& report,
+                                          bool firstRun)
+{
+    setupCheckRunning_ = false;
+    std::cerr << report.ToText();
+    if (report.Clean())
+    {
+        settings_->SetString(kSetupCheckPassedSettingKey, SagaBuildVersionString());
+        settings_->Flush();
+        setupCheckSummary_ = QStringLiteral("Saga works here: a new project opens and plays.");
+        RefreshSetupCheckCard();
+        statusBar()->showMessage(setupCheckSummary_, 8000);
+        return;
+    }
+    const SagaEditor::SetupCheckStep* failed = nullptr;
+    for (const auto& step : report.steps)
+        if (!step.passed && !step.skipped) { failed = &step; break; }
+    setupCheckSummary_ = failed ?
+        QStringLiteral("Not ready: %1.").arg(QString::fromStdString(failed->title)) :
+        QStringLiteral("Not ready.");
+    RefreshSetupCheckCard();
+    statusBar()->clearMessage();
+    QMessageBox box(QMessageBox::Warning, QStringLiteral("Saga setup check"),
+        firstRun ? QStringLiteral("Saga found a problem on this computer before you start.")
+                 : QStringLiteral("Saga found a problem on this computer."),
+        QMessageBox::Ok, this);
+    box.setObjectName(QStringLiteral("SagaSetupCheckResult"));
+    if (failed)
+    {
+        QString text = QString::fromStdString(failed->title);
+        if (!failed->problems.empty())
+            text += QStringLiteral(": ") + QString::fromStdString(failed->problems.front().message);
+        if (!failed->fix.empty())
+            text += QStringLiteral("\n\nWhat to do: ") + QString::fromStdString(failed->fix);
+        box.setInformativeText(Bounded(text, 1024));
+    }
+    box.setDetailedText(Bounded(QString::fromStdString(report.ToText()), 8192));
+    box.exec();
+}
+
+void SagaMainWindow::RefreshSetupCheckCard()
+{
+    if (setupCheckButton_) setupCheckButton_->setEnabled(!setupCheckRunning_);
+    if (setupCheckStatus_) setupCheckStatus_->setText(setupCheckSummary_);
 }
 
 void SagaMainWindow::closeEvent(QCloseEvent* event)

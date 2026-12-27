@@ -233,6 +233,7 @@ int SagaApp::Run(int argc,
     ShowUnseenCrashReports(&window);
     if (!window.StartInteractiveSession())
         return kExitOk;
+    window.StartFirstRunSetupCheck();
     return qtApp.exec();
 }
 

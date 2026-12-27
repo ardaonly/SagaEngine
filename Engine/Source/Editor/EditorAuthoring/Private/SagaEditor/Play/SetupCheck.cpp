@@ -259,6 +259,13 @@ SetupCheckReport CheckSetup(const SetupCheckRequest& request)
     if (!add(FolderStep(folder))) return stopAfter(2);
     if (request.quick) return report;
 
+    // A check that was cut short, say by closing Saga, left its project.
+    std::error_code ignored;
+    for (const auto& entry : fs::directory_iterator(folder, ignored))
+        if (entry.is_directory(ignored) &&
+            PathToUtf8(entry.path().filename()).starts_with(".saga-setup-check-"))
+            fs::remove_all(entry.path(), ignored);
+
     // The test project sits where the creator's own projects go, so it meets
     // the same folder names, sync and antivirus rules they do.
     const auto destination = folder / (".saga-setup-check-" + Stamp());
@@ -305,7 +312,6 @@ SetupCheckReport CheckSetup(const SetupCheckRequest& request)
     workspace.Close();
     if (!request.keepProject)
     {
-        std::error_code ignored;
         fs::remove_all(destination, ignored);
         report.testProject.clear();
     }
