@@ -18,13 +18,30 @@ namespace SagaEngine::Resources
 /// PNG decoding belongs to the authoring host, never to the frame loop.
 struct StaticModel
 {
-    std::vector<std::array<float, 8>> vertices;
+    using Vertex = std::array<float, 8>;
+    static constexpr std::size_t kPackedVertexBytes = Vertex{}.size() * sizeof(float);
+    static constexpr std::size_t kMaxVertices = 262144;
+    static constexpr std::size_t kMaxIndices = 1572864;
+    static constexpr std::uint32_t kMaxAlbedoSide = 2048;
+
+    std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
     std::array<double, 4> baseColor{1, 1, 1, 1};
     double metallic = 1.0;
     double roughness = 1.0;
     std::vector<std::uint8_t> albedoPng;
 };
+
+/// Project models and cooked triangle meshes share the same packed geometry.
+/// On failure the destination is unchanged. Material fields are never modified.
+enum class StaticGeometryResult { Success, InvalidBuffer, InvalidIndex };
+[[nodiscard]] StaticGeometryResult DecodeStaticModelGeometry(
+    std::string_view verticesF32, std::string_view indicesU32, StaticModel& destination);
+
+/// Decode packed RGBA8 pixels. Check dimensions before narrowing or allocating.
+/// An empty result indicates invalid data.
+[[nodiscard]] std::vector<std::uint8_t> DecodeStaticModelAlbedo(
+    std::uint64_t width, std::uint64_t height, std::string_view rgba8);
 
 /// Reads a self-contained GLB. Reject unsupported scenes instead of silently
 /// importing just their first mesh. No files or external URLs are resolved.

@@ -253,12 +253,8 @@ internal static partial class ContentCompiler
                     "Expected finite position/normal/UV vertices and complete indexed triangles."));
                 return;
             }
-            meshPayload = new JsonObject
-            {
-                ["primitive"] = "triangles",
-                ["verticesF32"] = geometry.GetProperty("verticesF32").GetString(),
-                ["indicesU32"] = geometry.GetProperty("indicesU32").GetString(),
-            };
+            meshPayload = TrianglePayload(geometry.GetProperty("verticesF32").GetString()!,
+                geometry.GetProperty("indicesU32").GetString()!);
         }
         else
         {

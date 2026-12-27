@@ -13,8 +13,6 @@ namespace
 using Vec3 = std::array<float, 3>;
 using UV = std::array<float, 2>;
 using Corner = std::array<int, 3>; // Position, UV, normal. -1 means absent.
-constexpr std::size_t kMaxVertices = 262144;
-constexpr std::size_t kMaxIndices = 1572864;
 
 std::string_view Word(std::string_view& line)
 {
@@ -114,13 +112,13 @@ std::optional<StaticModel> ImportObjModel(std::string_view text, std::string& pr
                 return fail("Expected XYZ positions or normals, or two UV coordinates.");
             if (op == "vt")
             {
-                if (uvs.size() >= kMaxVertices) return fail("Too many UVs.");
+                if (uvs.size() >= StaticModel::kMaxVertices) return fail("Too many UVs.");
                 uvs.push_back({v[0], 1.0f - v[1]});
             }
             else
             {
                 auto& list = op == "v" ? positions : normals;
-                if (list.size() >= kMaxVertices) return fail("Too many positions or normals.");
+                if (list.size() >= StaticModel::kMaxVertices) return fail("Too many positions or normals.");
                 if (op == "vn" && !Normalize(v, v[0], v[1], v[2])) return fail("Invalid normal.");
                 list.push_back(v);
             }
@@ -152,7 +150,7 @@ std::optional<StaticModel> ImportObjModel(std::string_view text, std::string& pr
                     return fail("Triangulate concave or non-planar quads before importing.");
             }
         }
-        if (model.indices.size() + (count - 2) * 3 > kMaxIndices) return fail("Too many triangles.");
+        if (model.indices.size() + (count - 2) * 3 > StaticModel::kMaxIndices) return fail("Too many triangles.");
         std::array<std::uint32_t, 4> indices{};
         for (std::size_t i = 0; i < count; ++i)
         {
@@ -164,7 +162,7 @@ std::optional<StaticModel> ImportObjModel(std::string_view text, std::string& pr
                 const auto [it, added] = shared.try_emplace(c, indices[i]);
                 if (!added) { indices[i] = it->second; continue; }
             }
-            if (model.vertices.size() >= kMaxVertices) return fail("Too many vertices after splitting seams.");
+            if (model.vertices.size() >= StaticModel::kMaxVertices) return fail("Too many vertices after splitting seams.");
             const auto& p = point(i);
             const auto& n = c[2] < 0 ? normal : normals[c[2]];
             const auto uv = c[1] < 0 ? UV{} : uvs[c[1]];

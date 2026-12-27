@@ -3,10 +3,10 @@
 
 #include "SagaEngine/Render/Backend/IRenderBackend.h"
 #include "SagaEngine/Render/Materials/MeshLodGenerator.h"
+#include "SagaEngine/Resources/Formats/StaticModel.h"
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -16,6 +16,7 @@
 #include <regex>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 namespace SagaEngine::Render
 {
@@ -198,59 +199,23 @@ template <typename Result>
     return true;
 }
 
-// Decode the same bounded, tightly packed buffers the packager validates.
-// Native struct padding and host byte order are never part of the file format.
-bool DecodeBuffer(const nlohmann::json& json, std::size_t limit, std::vector<std::uint8_t>& bytes)
+Resources::StaticGeometryResult ReadTriangles(
+    const nlohmann::json& payload, MeshLod& lod, MeshVec3& lo, MeshVec3& hi)
 {
-    if (!json.is_string())
-        return false;
-    const auto& text = json.get_ref<const std::string&>();
-    if (text.empty() || text.size() % 4 || text.size() > (limit + 2) / 3 * 4)
-        return false;
-    const std::size_t padding = text.ends_with("==") ? 2 : text.ends_with("=") ? 1 : 0;
-    const auto end = text.size() - padding;
-    if (text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") < end ||
-        text.find('=') < end)
-        return false;
-    // Padding must not hide non-zero low bits in the final base64 digit.
-    if (padding == 2 && std::string_view{"AQgw"}.find(text[end - 1]) == std::string_view::npos)
-        return false;
-    if (padding == 1 && std::string_view{"AEIMQUYcgkosw048"}.find(text[end - 1]) == std::string_view::npos)
-        return false;
-    bytes.resize(text.size() / 4 * 3);
-    const auto decoded = EVP_DecodeBlock(bytes.data(),
-        reinterpret_cast<const unsigned char*>(text.data()), static_cast<int>(text.size()));
-    if (decoded < 0 || static_cast<std::size_t>(decoded) != bytes.size())
-        return false;
-    bytes.resize(bytes.size() - padding);
-    return !bytes.empty() && bytes.size() <= limit;
-}
+    if (!payload.contains("verticesF32") || !payload["verticesF32"].is_string() ||
+        !payload.contains("indicesU32") || !payload["indicesU32"].is_string())
+        return Resources::StaticGeometryResult::InvalidBuffer;
+    Resources::StaticModel model;
+    const auto status = Resources::DecodeStaticModelGeometry(
+        payload["verticesF32"].get_ref<const std::string&>(),
+        payload["indicesU32"].get_ref<const std::string&>(), model);
+    if (status != Resources::StaticGeometryResult::Success)
+        return status;
 
-std::uint32_t ReadWord(const std::uint8_t* p)
-{
-    return std::uint32_t{p[0]} | (std::uint32_t{p[1]} << 8) |
-           (std::uint32_t{p[2]} << 16) | (std::uint32_t{p[3]} << 24);
-}
-
-bool ReadTriangles(const nlohmann::json& payload, MeshLod& lod, MeshVec3& lo, MeshVec3& hi)
-{
-    constexpr std::size_t stride = 8 * sizeof(float);
-    std::vector<std::uint8_t> vertices, indices;
-    if (!payload.contains("verticesF32") || !payload.contains("indicesU32") ||
-        !DecodeBuffer(payload["verticesF32"], 262144 * stride, vertices) ||
-        !DecodeBuffer(payload["indicesU32"], 1572864 * sizeof(std::uint32_t), indices) ||
-        vertices.size() % stride || indices.size() % 12)
-        return false;
-    lod.vertices.reserve(vertices.size() / stride);
-    for (std::size_t offset = 0; offset < vertices.size(); offset += stride)
+    lod.indices = std::move(model.indices);
+    lod.vertices.reserve(model.vertices.size());
+    for (const auto& v : model.vertices)
     {
-        std::array<float, 8> v{};
-        for (std::size_t lane = 0; lane < v.size(); ++lane)
-        {
-            v[lane] = std::bit_cast<float>(ReadWord(vertices.data() + offset + lane * 4));
-            if (!std::isfinite(v[lane]))
-                return false;
-        }
         auto& vertex = lod.vertices.emplace_back();
         vertex.position = {v[0], v[1], v[2]};
         vertex.normal = {v[3], v[4], v[5]};
@@ -258,25 +223,24 @@ bool ReadTriangles(const nlohmann::json& payload, MeshLod& lod, MeshVec3& lo, Me
         lo = {std::min(lo.x, v[0]), std::min(lo.y, v[1]), std::min(lo.z, v[2])};
         hi = {std::max(hi.x, v[0]), std::max(hi.y, v[1]), std::max(hi.z, v[2])};
     }
-    lod.indices.reserve(indices.size() / 4);
-    for (std::size_t i = 0; i < indices.size(); i += 4)
-        lod.indices.push_back(ReadWord(indices.data() + i));
-    return true;
+    return Resources::StaticGeometryResult::Success;
 }
 
 bool ReadAlbedo(const nlohmann::json& image, CookedMaterialLoadResult& result)
 {
     if (!image.is_object() || !image.contains("width") || !image["width"].is_number_unsigned() ||
-        !image.contains("height") || !image["height"].is_number_unsigned() || !image.contains("rgba8"))
+        !image.contains("height") || !image["height"].is_number_unsigned() ||
+        !image.contains("rgba8") || !image["rgba8"].is_string())
         return false;
     const auto width = image["width"].get<std::uint64_t>();
     const auto height = image["height"].get<std::uint64_t>();
-    if (!width || !height || width > 2048 || height > 2048)
+    result.albedoRgba = Resources::DecodeStaticModelAlbedo(
+        width, height, image["rgba8"].get_ref<const std::string&>());
+    if (result.albedoRgba.empty())
         return false;
     result.albedoWidth = static_cast<std::uint32_t>(width);
     result.albedoHeight = static_cast<std::uint32_t>(height);
-    const auto size = static_cast<std::size_t>(width * height * 4);
-    return DecodeBuffer(image["rgba8"], size, result.albedoRgba) && result.albedoRgba.size() == size;
+    return true;
 }
 
 } // namespace
@@ -324,14 +288,20 @@ CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifac
                      std::numeric_limits<float>::max()};
     MeshVec3 maximum{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
                      std::numeric_limits<float>::lowest()};
+    bool invalidIndex = false;
     try
     {
-        if (triangles && !ReadTriangles(payload, lod, minimum, maximum))
+        if (triangles)
         {
-            Fail(result, "RenderArtifact.MeshPayloadInvalid", "Invalid packed triangle data.");
-            return result;
+            const auto status = ReadTriangles(payload, lod, minimum, maximum);
+            invalidIndex = status == Resources::StaticGeometryResult::InvalidIndex;
+            if (status == Resources::StaticGeometryResult::InvalidBuffer)
+            {
+                Fail(result, "RenderArtifact.MeshPayloadInvalid", "Invalid packed triangle data.");
+                return result;
+            }
         }
-        if (!triangles)
+        else
         {
             for (const auto& vertexValue : payload["vertices"])
             {
@@ -364,7 +334,15 @@ CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifac
                 maximum.z = std::max(maximum.z, vertex.position.z);
             }
             for (const auto& index : payload["indices"])
-                lod.indices.push_back(index.get<std::uint32_t>());
+            {
+                const auto value = index.get<std::uint32_t>();
+                if (value >= lod.vertices.size())
+                {
+                    invalidIndex = true;
+                    break;
+                }
+                lod.indices.push_back(value);
+            }
         }
     }
     catch (const nlohmann::json::exception& exception)
@@ -372,11 +350,8 @@ CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifac
         Fail(result, "RenderArtifact.MeshPayloadInvalid", exception.what());
         return result;
     }
-    if (lod.vertices.empty() || lod.indices.empty() ||
-        lod.vertices.size() > kMaxMeshVerticesPerLod || lod.indices.size() > kMaxMeshIndicesPerLod ||
-        std::any_of(lod.indices.begin(), lod.indices.end(), [&](std::uint32_t index) {
-            return index >= lod.vertices.size();
-        }))
+    if (invalidIndex || lod.vertices.empty() || lod.indices.empty() ||
+        lod.vertices.size() > kMaxMeshVerticesPerLod || lod.indices.size() > kMaxMeshIndicesPerLod)
     {
         Fail(result, "RenderArtifact.MeshBoundsInvalid", "Mesh payload is empty, over budget, or has invalid indices.");
         return result;

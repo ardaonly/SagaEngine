@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 
-using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SagaProjectKit.Core;
@@ -223,34 +222,27 @@ internal static partial class ContentCompiler
         double left = vertices.Min(v => v.X), top = vertices.Max(v => v.Y);
         double width = vertices.Max(v => v.X) - left, height = top - vertices.Min(v => v.Y);
         // A solid has two caps and four private vertices per edge for hard normals.
-        var data = new byte[(thickness > 0 ? 6 * n : n) * 8 * sizeof(float)];
-        int offset = 0;
-        void Write(double value)
-        {
-            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(offset), (float)value);
-            offset += sizeof(float);
-        }
+        int capTriangles = indices.Count / 3;
+        var writer = thickness > 0
+            ? new TriangleWriter(6 * n, 2 * capTriangles + 2 * n)
+            : new TriangleWriter(n, capTriangles);
         (double U, double V) FaceUv(ProfilePoint v) =>
             (uv.Left + (v.X - left) / width * (uv.Right - uv.Left),
              uv.Top + (top - v.Y) / height * (uv.Bottom - uv.Top));
-        void Vertex(ProfilePoint p, double z, double nx, double ny, double nz, (double U, double V) tex)
-        {
-            Write(p.X); Write(p.Y); Write(z);
-            Write(nx); Write(ny); Write(nz);
-            Write(tex.U); Write(tex.V);
-        }
+        void Vertex(ProfilePoint p, double z, double nx, double ny, double nz, (double U, double V) tex) =>
+            writer.Vertex(p.X, p.Y, z, nx, ny, nz, tex.U, tex.V);
         foreach (var v in vertices)
             Vertex(v, 0, 0, 0, 1, FaceUv(v));
+        for (int i = 0; i < indices.Count; i += 3)
+            writer.Triangle(indices[i], indices[i + 1], indices[i + 2]);
 
         if (thickness > 0)
         {
             // Front stays at z=0. Reuse its triangulation with reversed winding at the back.
             foreach (var v in vertices)
                 Vertex(v, -thickness, 0, 0, -1, bodyUv ?? FaceUv(v));
-            int frontCount = indices.Count;
-            indices.EnsureCapacity(2 * frontCount + 6 * n);
-            for (int i = 0; i < frontCount; i += 3)
-                indices.AddRange([n + indices[i], n + indices[i + 2], n + indices[i + 1]]);
+            for (int i = 0; i < indices.Count; i += 3)
+                writer.Triangle(n + indices[i], n + indices[i + 2], n + indices[i + 1]);
 
             // Unroll the wall once around the ordered contour, starting at the same
             // corner even if the author changed the start point or drawing direction.
@@ -274,18 +266,9 @@ internal static partial class ContentCompiler
                 Vertex(b, -thickness, nx, ny, 0, bodyUv ?? (nextU, uv.Bottom));
                 Vertex(b, 0, nx, ny, 0, bodyUv ?? (nextU, uv.Top));
                 u = nextU;
-                int k = 2 * n + 4 * i;
-                indices.AddRange([k, k + 1, k + 2, k, k + 2, k + 3]);
+                writer.Quad(2 * n + 4 * i);
             }
         }
-        var elements = new byte[indices.Count * sizeof(uint)];
-        for (int i = 0; i < indices.Count; ++i)
-            BinaryPrimitives.WriteUInt32LittleEndian(elements.AsSpan(i * sizeof(uint)), (uint)indices[i]);
-        return new JsonObject
-        {
-            ["primitive"] = "triangles",
-            ["verticesF32"] = Convert.ToBase64String(data),
-            ["indicesU32"] = Convert.ToBase64String(elements),
-        };
+        return writer.Finish();
     }
 }

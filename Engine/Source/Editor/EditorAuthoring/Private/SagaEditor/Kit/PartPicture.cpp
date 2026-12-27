@@ -11,7 +11,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <functional>
 #include <iterator>
@@ -20,6 +19,7 @@
 #include <numbers>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 namespace SagaEditor
 {
@@ -109,42 +109,6 @@ std::optional<std::string> ReadText(const fs::path& path, std::uintmax_t maxByte
     return text.str();
 }
 
-std::vector<std::uint8_t> Base64Decode(const std::string& text)
-{
-    static const std::array<int, 256> table = []
-    {
-        std::array<int, 256> values{};
-        values.fill(-1);
-        const std::string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        for (std::size_t i = 0; i < letters.size(); ++i) values[static_cast<unsigned char>(letters[i])] = int(i);
-        return values;
-    }();
-    std::vector<std::uint8_t> bytes;
-    bytes.reserve(text.size() * 3 / 4);
-    unsigned buffer = 0;
-    int bits = 0;
-    for (const unsigned char c : text)
-    {
-        const int value = table[c];
-        if (value < 0) continue; // padding and line breaks
-        buffer = (buffer << 6) | unsigned(value);
-        bits += 6;
-        if (bits >= 8)
-        {
-            bits -= 8;
-            bytes.push_back(std::uint8_t((buffer >> bits) & 0xFF));
-        }
-    }
-    return bytes;
-}
-
-std::uint32_t Word(const std::vector<std::uint8_t>& bytes, std::size_t at)
-{
-    return std::uint32_t(bytes[at]) | (std::uint32_t(bytes[at + 1]) << 8) | (std::uint32_t(bytes[at + 2]) << 16) |
-           (std::uint32_t(bytes[at + 3]) << 24);
-}
-
-/// A box of the given size around the origin, each face with its own normal.
 std::unique_ptr<PictureMesh> Box(Vec3 size, std::array<float, 4> color)
 {
     auto mesh = std::make_unique<PictureMesh>();
@@ -208,39 +172,28 @@ std::unique_ptr<PictureMesh> FromStaticModel(const SagaEngine::Resources::Static
 /// The same vertex and image layout for a v1 source and compiled profiles.
 std::unique_ptr<PictureMesh> FromModelData(const Json& geometry, const Json& material)
 {
-    if (!geometry.is_object()) return nullptr;
-    const auto vertices = Base64Decode(geometry.value("verticesF32", std::string{}));
-    const auto indices = Base64Decode(geometry.value("indicesU32", std::string{}));
-    if (vertices.empty() || vertices.size() % 32 != 0 || indices.empty() || indices.size() % 12 != 0) return nullptr;
+    SagaEngine::Resources::StaticModel model;
+    const auto status = SagaEngine::Resources::DecodeStaticModelGeometry(
+        geometry.at("verticesF32").get_ref<const std::string&>(),
+        geometry.at("indicesU32").get_ref<const std::string&>(), model);
+    if (status != SagaEngine::Resources::StaticGeometryResult::Success) return nullptr;
     auto mesh = std::make_unique<PictureMesh>();
-    for (std::size_t at = 0; at < vertices.size(); at += 32)
-    {
-        std::array<float, 8> vertex{};
-        for (int lane = 0; lane < 8; ++lane) vertex[lane] = std::bit_cast<float>(Word(vertices, at + lane * 4));
-        if (!std::all_of(vertex.begin(), vertex.end(), [](float lane) { return std::isfinite(lane); })) return nullptr;
-        mesh->vertices.push_back(vertex);
-    }
-    for (std::size_t at = 0; at < indices.size(); at += 4)
-    {
-        const auto index = Word(indices, at);
-        if (index >= mesh->vertices.size()) return nullptr;
-        mesh->indices.push_back(index);
-    }
+    mesh->vertices = std::move(model.vertices);
+    mesh->indices = std::move(model.indices);
     if (material.is_object())
     {
         if (material.contains("baseColor") && material["baseColor"].is_array() && material["baseColor"].size() == 4)
             for (int lane = 0; lane < 4; ++lane) mesh->color[lane] = material["baseColor"][lane].get<float>();
-        if (material.contains("albedo") && material["albedo"].is_object())
+        if (material.contains("albedo"))
         {
-            const auto& albedo = material["albedo"];
-            SagaModelImage image;
-            image.width = albedo.value("width", 0u);
-            image.height = albedo.value("height", 0u);
-            image.rgba8 = Base64Decode(albedo.value("rgba8", std::string{}));
-            if (image.width && image.width <= 2048 && image.height && image.height <= 2048 &&
-                image.rgba8.size() == std::size_t(image.width) * image.height * 4)
-                mesh->texture = std::move(image);
-            else return nullptr;
+            const auto& albedo = material.at("albedo");
+            const auto width = albedo.at("width").get_ref<const Json::number_unsigned_t&>();
+            const auto height = albedo.at("height").get_ref<const Json::number_unsigned_t&>();
+            mesh->texture.rgba8 = SagaEngine::Resources::DecodeStaticModelAlbedo(
+                width, height, albedo.at("rgba8").get_ref<const std::string&>());
+            if (mesh->texture.rgba8.empty()) return nullptr;
+            mesh->texture.width = static_cast<std::uint32_t>(width);
+            mesh->texture.height = static_cast<std::uint32_t>(height);
         }
     }
     return mesh;

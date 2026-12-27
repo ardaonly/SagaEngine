@@ -206,6 +206,47 @@ TEST(PartPictureTests, ALightOrAnUnknownMeshHasNothingToDraw)
     EXPECT_NE(meshes.Find("saga.primitive.plane.mesh"), nullptr);
 }
 
+TEST(PartPictureTests, RejectsInvalidPackedDataInsteadOfPreviewingAnUncookableModel)
+{
+    const auto root = fs::temp_directory_path() /
+        ("saga-buffers-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto folder = root / "Content" / "Models" / "part";
+    fs::create_directories(folder);
+    using Json = nlohmann::json;
+    const Json geometry = {{"verticesF32", Base64(std::vector<std::uint8_t>(3 * 32))},
+                           {"indicesU32", "AAAAAAEAAAACAAAA"}};
+    const Json image = {{"width", 1}, {"height", 1}, {"rgba8", "/wAA/w=="}};
+    const auto readable = [&](const Json& mesh, const Json& albedo) {
+        const Json model = {{"schemaVersion", 1}, {"kind", "static-model"}, {"assetId", "part"},
+                            {"geometry", mesh}, {"material", {{"albedo", albedo}}}};
+        std::ofstream(folder / "model.asset.json") << model.dump();
+        PictureMeshes meshes(nullptr, root, nullptr);
+        return meshes.Find("part.mesh") != nullptr;
+    };
+    EXPECT_TRUE(readable(geometry, image));
+    auto bad = geometry;
+    bad["indicesU32"] = "AAAA!AAEAAAACAAAA";
+    EXPECT_FALSE(readable(bad, image));
+    bad["indicesU32"] = "AAAAAAEAAAADAAAA"; // index outside the vertex array
+    EXPECT_FALSE(readable(bad, image));
+    bad = geometry;
+    bad["verticesF32"] = Base64(std::vector<std::uint8_t>(31));
+    EXPECT_FALSE(readable(bad, image));
+    std::vector<std::uint8_t> nonFinite;
+    Put(nonFinite, 0x7fc00000u);
+    nonFinite.resize(96);
+    bad["verticesF32"] = Base64(nonFinite);
+    EXPECT_FALSE(readable(bad, image));
+    bad = image;
+    bad["rgba8"] = "/wAA/x=="; // hidden low bits in the last digit
+    EXPECT_FALSE(readable(geometry, bad));
+    bad = image;
+    bad["width"] = 4294967297ULL; // must not narrow to one pixel
+    EXPECT_FALSE(readable(geometry, bad));
+    EXPECT_FALSE(readable(geometry, nullptr));
+    fs::remove_all(root);
+}
+
 TEST(PartPictureTests, AProjectsOwnModelIsReadWithItsColors)
 {
     const auto root = fs::temp_directory_path() /
