@@ -174,12 +174,8 @@ function(saga_setup_distribution)
             INSTALL_RPATH "$ORIGIN/../lib"
         )
     endif()
-    if(MSVC)
-        foreach(_target IN LISTS _saga_install_targets)
-            target_sources(${_target} PRIVATE
-                "${SAGA_ROOT}/cmake/templates/saga_windows.manifest")
-        endforeach()
-    endif()
+    # saga_windows.manifest reaches these and every other Saga program
+    # through saga_apply_windows_manifest() (SagaWindowsManifest.cmake).
 
     set(_version_json "${CMAKE_BINARY_DIR}/dist/version.json")
     configure_file(

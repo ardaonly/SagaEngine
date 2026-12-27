@@ -39,3 +39,13 @@ TEST(ProcessPathsTests, Utf8TextNamesTheSameNonAsciiFolder)
     std::error_code ignored;
     fs::remove_all(root, ignored);
 }
+
+// Test programs carry saga_windows.manifest like the product, so on Windows
+// this fails when a program is built without it.
+TEST(ProcessPathsTests, NarrowTextInSagaProgramsIsUtf8)
+{
+    EXPECT_TRUE(SagaEngine::Core::ProcessTextIsUtf8());
+    const std::u8string folder = u8"EM\u0130R";
+    EXPECT_EQ(std::filesystem::path(std::string(folder.begin(), folder.end())),
+              std::filesystem::path(folder));
+}

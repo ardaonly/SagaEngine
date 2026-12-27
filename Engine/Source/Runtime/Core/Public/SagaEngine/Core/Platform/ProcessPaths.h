@@ -25,4 +25,13 @@ namespace SagaEngine::Core
 /// UTF-8 text of a path, whatever the Windows code page is.
 [[nodiscard]] std::string PathToUtf8(const std::filesystem::path& path);
 
+/// UTF-8 text of a path with forward slashes, for archives, ids and reports.
+[[nodiscard]] std::string GenericPathToUtf8(const std::filesystem::path& path);
+
+/// True when narrow text in this process is UTF-8, as Saga assumes. Always
+/// true off Windows. On Windows it holds when the program carries
+/// saga_windows.manifest and runs on Windows 10 1903 or later; when false,
+/// a path with a letter outside the ANSI code page can break.
+[[nodiscard]] bool ProcessTextIsUtf8() noexcept;
+
 } // namespace SagaEngine::Core

@@ -56,4 +56,19 @@ std::string PathToUtf8(const std::filesystem::path& path)
     return std::string(text.begin(), text.end());
 }
 
+std::string GenericPathToUtf8(const std::filesystem::path& path)
+{
+    const auto text = path.generic_u8string();
+    return std::string(text.begin(), text.end());
+}
+
+bool ProcessTextIsUtf8() noexcept
+{
+#ifdef _WIN32
+    return ::GetACP() == CP_UTF8;
+#else
+    return true;
+#endif
+}
+
 } // namespace SagaEngine::Core
