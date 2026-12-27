@@ -667,6 +667,252 @@ std::string WithModelId(std::string source, const std::string& id)
     return source;
 }
 
+TEST_F(ProjectDrawingTest, IndependentHeroKeepsSharedEyesAcrossProjectsWithoutReplacingTheLocalFace)
+{
+    using namespace SagaEditor;
+    ASSERT_TRUE(workspace.ActiveScene()->SetDimension(SceneDimension::TwoD));
+    auto draft = OpenDrawingLayers(workspace);
+    ASSERT_TRUE(draft);
+    const std::string eye = "drawing.eye";
+    auto curve = WithModelId(source, eye);
+    curve.insert(curve.find("\"position\""), R"("outHandle":[-0.5,-0.25],)");
+    draft->sources[id] = source;
+    draft->sources[eye] = curve;
+    draft->pendingDrawings.insert(eye);
+    draft->parts = {{"Left", eye, {}, {}}, {"Right", eye, {}, {}}, {"Face", id, {}, {}}};
+    draft->parts[0].transform.position[0] = -0.5;
+    draft->parts[1].transform.position[0] = 0.5;
+    draft->SpaceNewLayers();
+    UndoRedoStack journal;
+    const auto hero = ApplyDrawingAssembly(workspace, journal, *draft, KitPlacementAt{{7, 3, 0}, 0, true});
+    ASSERT_TRUE(hero.entityId) << hero.failure;
+    const auto kit = root / "Kit";
+    const auto package = root / "Hero.sagapart";
+    ASSERT_TRUE(SaveToBackpack(workspace, *hero.entityId, "Hero", kit).empty());
+    const auto saved = LoadBackpack(kit);
+    ASSERT_EQ(saved.size(), 1u);
+    ASSERT_TRUE(ExportSavedPart(saved.front(), package).empty());
+    const auto original = Read(package);
+    ASSERT_TRUE(ImportPartFile(package, root / "OtherKit").empty());
+    const auto imported = LoadBackpack(root / "OtherKit");
+    ASSERT_EQ(imported.size(), 1u);
+    ASSERT_TRUE(CanCopyKitCanvas(imported.front()));
+
+    const auto other = root / "Second";
+    Write(other / "Project.sagaproj", "{}");
+    for (const auto* path : {"Scenes/Main.sagascene", "Input/Input.saga.json", "Scripts/Door.cs"})
+        Write(other / path, Read(root / path));
+    Write(other / "Assets/Ground.asset.json", "{}");
+    auto second = std::make_shared<FakeProjectClient>();
+    second->result = ProjectResult(other);
+    EditorDocumentWorkspace project(second);
+    ASSERT_TRUE(project.OpenProject(other));
+    auto* scene = project.ActiveScene();
+    ASSERT_TRUE(scene->SetDimension(SceneDimension::TwoD));
+    auto local = source;
+    local.replace(local.find("[1,0,0,1]"), 9, "[0,1,0,1]");
+    ASSERT_TRUE(project.SaveDrawing(id, {}, local).empty());
+    const auto keep = other / "Content/Models/drawing.star-copy/keep.txt";
+    Write(keep, "unregistered");
+    const std::string reserved = "drawing.star-copy-2";
+    ASSERT_TRUE(project.SaveDrawing(reserved, {}, WithModelId(source, reserved)).empty());
+    const auto count = scene->Entities().size();
+    UndoRedoStack edits;
+    EXPECT_FALSE(PlaceKitItem(project, edits, imported.front(), std::nullopt).entityId);
+    EXPECT_FALSE(edits.CanUndo());
+    EXPECT_FALSE(project.OpenDrawing(eye));
+    EXPECT_EQ(scene->Entities().size(), count);
+
+    const auto copy = PlaceKitCanvasCopy(project, edits, imported.front(), KitPlacementAt{{4, 2, 0}, 0, true});
+    ASSERT_TRUE(copy.entityId) << copy.failure;
+    const auto group = *copy.entityId;
+    ASSERT_TRUE(scene->FindEntity(group)->transform);
+    EXPECT_EQ(scene->FindEntity(group)->transform->position[0], 4);
+    EXPECT_EQ(scene->FindEntity(group)->transform->position[1], 2);
+    EXPECT_EQ(scene->Entities().size(), count + 4);
+    edits.Undo();
+    EXPECT_FALSE(edits.CanUndo());
+    EXPECT_EQ(scene->Entities().size(), count);
+    EXPECT_TRUE(project.OpenDrawing("drawing.eye-copy"));
+    edits.Redo();
+    auto edit = OpenDrawingLayers(project, group);
+    ASSERT_TRUE(edit);
+    ASSERT_EQ(edit->sources.size(), 2u);
+    ASSERT_EQ(edit->parts.size(), 3u);
+    EXPECT_EQ(edit->parts[0].modelId, "drawing.eye-copy");
+    EXPECT_EQ(edit->parts[1].modelId, edit->parts[0].modelId);
+    EXPECT_EQ(edit->parts[2].modelId, "drawing.star-copy-3");
+    EXPECT_DOUBLE_EQ(edit->parts[0].transform.position[0], -0.5);
+    EXPECT_DOUBLE_EQ(edit->parts[1].transform.position[0], 0.5);
+    EXPECT_NE(edit->sources.at("drawing.eye-copy").find("\"outHandle\""), std::string::npos);
+    ASSERT_TRUE(edit->MoveLayer(0, 2));
+    const auto moved = ApplyDrawingAssembly(project, edits, *edit);
+    ASSERT_EQ(moved.entityId, group) << moved.failure;
+    ASSERT_TRUE(project.SaveAll());
+    EditorDocumentWorkspace reopened(second);
+    ASSERT_TRUE(reopened.OpenProject(other));
+    const auto loaded = OpenDrawingLayers(reopened, group);
+    ASSERT_TRUE(loaded);
+    ASSERT_EQ(loaded->parts.size(), 3u);
+    EXPECT_EQ(loaded->parts[1].modelId, "drawing.star-copy-3");
+    EXPECT_EQ(loaded->parts[2].entityId, edit->parts[2].entityId);
+    EXPECT_EQ(Read(other / "Content/Models/drawing.star/model.asset.json"), local);
+    EXPECT_EQ(Read(other / "Content/Models/drawing.star-copy-2/model.asset.json"), WithModelId(source, reserved));
+    EXPECT_EQ(Read(keep), "unregistered");
+    EXPECT_EQ(Read(package), original);
+    EXPECT_EQ(Read(file), source);
+}
+
+TEST_F(ProjectDrawingTest, IndependentHousesKeepTheirOwnEditableAssemblyAndSources)
+{
+    using namespace SagaEditor;
+    auto draft = OpenDrawingAssembly(workspace);
+    ASSERT_TRUE(draft);
+    draft->name = "House";
+    draft->sources[id] = source;
+    draft->parts = {{"Wall", id, {}, {}}, {"Roof", id, {}, {}}};
+    draft->parts[1].transform.position = {0, 3, 0};
+    UndoRedoStack journal;
+    const auto house = ApplyDrawingAssembly(workspace, journal, *draft);
+    ASSERT_TRUE(house.entityId) << house.failure;
+    const auto kit = root / "Kit";
+    ASSERT_TRUE(SaveToBackpack(workspace, *house.entityId, "House", kit).empty());
+    const auto saved = LoadBackpack(kit);
+    ASSERT_EQ(saved.size(), 1u);
+    const auto a = PlaceKitCanvasCopy(workspace, journal, saved.front(), KitPlacementAt{{1, 2, 3}});
+    ASSERT_TRUE(a.entityId) << a.failure;
+    const auto b = PlaceKitCanvasCopy(workspace, journal, saved.front(), KitPlacementAt{{5, 2, 3}});
+    ASSERT_TRUE(b.entityId) << b.failure;
+    auto first = OpenDrawingAssembly(workspace, *a.entityId);
+    ASSERT_TRUE(first);
+    ASSERT_EQ(first->parts.size(), 2u);
+    EXPECT_EQ(first->parts[0].modelId, "drawing.star-copy");
+    EXPECT_EQ(first->parts[1].modelId, "drawing.star-copy");
+    first->parts[1].transform.position[1] = 5;
+    const auto moved = ApplyDrawingAssembly(workspace, journal, *first);
+    ASSERT_EQ(moved.entityId, a.entityId) << moved.failure;
+    const auto other = OpenDrawingAssembly(workspace, *b.entityId);
+    const auto original = OpenDrawingAssembly(workspace, *house.entityId);
+    ASSERT_TRUE(other && original);
+    ASSERT_EQ(other->parts.size(), 2u);
+    ASSERT_EQ(original->parts.size(), 2u);
+    EXPECT_EQ(other->parts[1].modelId, "drawing.star-copy-2");
+    EXPECT_EQ(other->parts[1].transform.position[1], 3);
+    EXPECT_EQ(original->parts[1].modelId, id);
+    EXPECT_EQ(original->parts[1].transform.position[1], 3);
+    EXPECT_EQ(Read(file), source);
+}
+
+TEST_F(ProjectDrawingTest, IndependentKitCopyRejectsBehaviorAndMismatchedReferencesBeforeWriting)
+{
+    using namespace SagaEditor;
+    UndoRedoStack initial;
+    const auto drawn = PlaceKitDrawing(workspace, initial, id);
+    ASSERT_TRUE(drawn.entityId);
+    const auto kit = root / "Kit";
+    ASSERT_TRUE(SaveToBackpack(workspace, *drawn.entityId, "Star", kit).empty());
+    const auto saved = LoadBackpack(kit);
+    ASSERT_EQ(saved.size(), 1u);
+    ASSERT_TRUE(CanCopyKitCanvas(saved.front()));
+    const auto manifest = Read(root / "Project.sagaproj");
+    const auto count = workspace.ActiveScene()->Entities().size();
+    UndoRedoStack journal;
+    const auto reject = [&](const KitItem& item)
+    {
+        EXPECT_FALSE(CanCopyKitCanvas(item));
+        const auto result = PlaceKitCanvasCopy(workspace, journal, item);
+        EXPECT_FALSE(result.entityId);
+        EXPECT_FALSE(result.failure.empty());
+    };
+    auto broken = saved.front();
+    broken.scripts.push_back({"Demo.cs", "class Demo {}"});
+    reject(broken);
+    broken = saved.front();
+    broken.controls.push_back("Jump");
+    reject(broken);
+    broken = saved.front();
+    auto& fields = broken.objects.front().componentsJson;
+    const auto material = fields.find(id + ".material");
+    ASSERT_NE(material, std::string::npos);
+    fields.replace(material, id.size(), "drawing.other");
+    reject(broken);
+    broken = saved.front();
+    broken.models.front().assetJson = "{}";
+    reject(broken);
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_FALSE(fs::exists(root / "Content/Models/drawing.star-copy"));
+    EXPECT_EQ(workspace.ActiveScene()->Entities().size(), count);
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+}
+
+TEST_F(ProjectDrawingTest, InterruptedIndependentCopyKeepsTheConcurrentSceneEditAndRemovesNewFiles)
+{
+    using namespace SagaEditor;
+    UndoRedoStack initial;
+    const auto drawn = PlaceKitDrawing(workspace, initial, id);
+    ASSERT_TRUE(drawn.entityId);
+    const auto kit = root / "Kit";
+    ASSERT_TRUE(SaveToBackpack(workspace, *drawn.entityId, "Star", kit).empty());
+    const auto saved = LoadBackpack(kit);
+    ASSERT_EQ(saved.size(), 1u);
+    auto* scene = workspace.ActiveScene();
+    const auto manifest = Read(root / "Project.sagaproj");
+    const auto count = scene->Entities().size();
+    bool interrupted = false;
+    const auto token = workspace.SubscribeChanges([&]
+    {
+        if (interrupted || !workspace.OpenDrawing("drawing.star-copy")) return;
+        interrupted = true;
+        EXPECT_TRUE(scene->RenameEntity("root", "Concurrent edit"));
+    });
+    UndoRedoStack journal;
+    const auto result = PlaceKitCanvasCopy(workspace, journal, saved.front());
+    workspace.UnsubscribeChanges(token);
+    EXPECT_TRUE(interrupted);
+    EXPECT_FALSE(result.entityId);
+    EXPECT_FALSE(result.failure.empty());
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(scene->Entities().size(), count);
+    EXPECT_EQ(scene->FindEntity("root")->name, "Concurrent edit");
+    EXPECT_FALSE(fs::exists(root / "Content/Models/drawing.star-copy"));
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+    EXPECT_EQ(Read(file), source);
+}
+
+TEST_F(ProjectDrawingTest, IndependentCopyDoesNotDeleteANewSourceChangedByAnotherEditor)
+{
+    using namespace SagaEditor;
+    UndoRedoStack initial;
+    const auto drawn = PlaceKitDrawing(workspace, initial, id);
+    ASSERT_TRUE(drawn.entityId);
+    const auto kit = root / "Kit";
+    ASSERT_TRUE(SaveToBackpack(workspace, *drawn.entityId, "Star", kit).empty());
+    const auto saved = LoadBackpack(kit);
+    ASSERT_EQ(saved.size(), 1u);
+    const auto count = workspace.ActiveScene()->Entities().size();
+    const std::string name = "drawing.star-copy";
+    const auto path = root / "Content/Models" / name / "model.asset.json";
+    const auto changed = WithModelId(source, name) + "\n";
+    bool interrupted = false;
+    const auto token = workspace.SubscribeChanges([&]
+    {
+        if (interrupted || !workspace.OpenDrawing(name)) return;
+        interrupted = true;
+        Write(path, changed);
+    });
+    UndoRedoStack journal;
+    const auto result = PlaceKitCanvasCopy(workspace, journal, saved.front());
+    workspace.UnsubscribeChanges(token);
+    EXPECT_TRUE(interrupted);
+    EXPECT_FALSE(result.entityId);
+    EXPECT_NE(result.failure.find(name), std::string::npos);
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(workspace.ActiveScene()->Entities().size(), count);
+    EXPECT_EQ(Read(path), changed);
+    EXPECT_TRUE(workspace.OpenDrawing(name));
+    EXPECT_EQ(Read(file), source);
+}
+
 TEST_F(ProjectDrawingTest, MyKitDoesNotTreatASceneIdAsAnInstalledModel)
 {
     const auto manifest = Read(root / "Project.sagaproj");
@@ -802,6 +1048,14 @@ TEST_F(ProjectDrawingTest, AFaceModelKeepsItsEditableGeometryThroughMyKit)
     EXPECT_TRUE(opened->copyOnly);
     journal.Undo();
     EXPECT_TRUE(workspace.SaveDrawing(id, box, source).empty());
+
+    const auto copy = SagaEditor::PlaceKitCanvasCopy(workspace, journal, imported.front());
+    ASSERT_TRUE(copy.entityId) << copy.failure;
+    const auto local = workspace.OpenDrawing("drawing.star-copy");
+    ASSERT_TRUE(local);
+    EXPECT_NE(local->source.find("\"quadMesh\""), std::string::npos);
+    EXPECT_NE(local->source.find("\"faces\""), std::string::npos);
+    EXPECT_EQ(Read(file), source);
 }
 
 TEST_F(ProjectDrawingTest, MyKitTransfersAnEditableSignAndKeepsItsEarlierVersion)

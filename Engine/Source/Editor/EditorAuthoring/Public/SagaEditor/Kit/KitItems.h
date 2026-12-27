@@ -141,6 +141,14 @@ struct KitPlacementAt
                                         const KitItem& item, std::optional<std::string> parent,
                                         std::optional<KitPlacementAt> at = std::nullopt);
 
+/// A saved Canvas drawing or assembly with self-contained visual sources.
+[[nodiscard]] bool CanCopyKitCanvas(const KitItem& item);
+
+/// Place with fresh project-local model ids. Shared layers in this copy
+/// still share a source. Undo removes the tree and keeps the new drawings.
+[[nodiscard]] KitPlacement PlaceKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                              const KitItem& item, std::optional<KitPlacementAt> at = std::nullopt);
+
 /// Places an existing project drawing on a new object. Undo affects only that object.
 [[nodiscard]] KitPlacement PlaceKitDrawing(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                                            const std::string& id, std::optional<KitPlacementAt> at = std::nullopt);

@@ -421,6 +421,7 @@ struct KitPanel::Impl
     QLabel* newText = nullptr;
     QLabel* replaceText = nullptr;
     QToolButton* placeModel = nullptr;
+    QToolButton* copyCanvas = nullptr;
     std::string previewedId;
     QLabel* previewKicker = nullptr;
     QLabel* previewUse = nullptr;
@@ -896,6 +897,18 @@ struct KitPanel::Impl
         BindThemedIcon(placeModel, [this](const QIcon& icon) { placeModel->setIcon(icon); }, EditorIcon::Add,
                        EditorIconSurface::Inverse, EditorIconColor::Mono);
         use->addWidget(placeModel);
+        copyCanvas = new QToolButton(preview);
+        copyCanvas->setObjectName("SagaKitCopyCanvas");
+        copyCanvas->setText("Add independent copy");
+        copyCanvas->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        copyCanvas->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        copyCanvas->setToolTip("Create new local drawings for this part. Existing drawings and My Kit stay unchanged.");
+        copyCanvas->hide();
+        QObject::connect(copyCanvas, &QToolButton::clicked, preview, [this]
+        {
+            if (const auto* part = CurrentPart()) AddCanvasCopy(part->key);
+        });
+        use->addWidget(copyCanvas);
         use->addStretch(1);
         auto* useBox = new QWidget(preview);
         useBox->setLayout(use);
@@ -974,6 +987,7 @@ struct KitPanel::Impl
         if (previewedId != "part:" + part.key)
         {
             previewedId = "part:" + part.key;
+            copyCanvas->setVisible(CanCopyKitCanvas(part));
             previewYaw = 35.0f;
             previewTurned = false;
             const int side = previewPicture->width() - 12;
@@ -1005,6 +1019,7 @@ struct KitPanel::Impl
         previewNote->setVisible(!previewNote->text().isEmpty());
         placeModel->setText(Q("Place " + part.displayName));
         placeModel->setEnabled(scene);
+        copyCanvas->setEnabled(scene);
     }
 
     void UpdatePreview()
@@ -1020,6 +1035,7 @@ struct KitPanel::Impl
         }
         preview->setVisible(item != nullptr);
         if (!item) return;
+        if (copyCanvas) copyCanvas->hide();
         previewKicker->setText(QStringLiteral("ASSET PREVIEW"));
         previewUse->setText(QStringLiteral("Use this model"));
         newChoice->setVisible(true);
@@ -1253,6 +1269,7 @@ struct KitPanel::Impl
     {
         std::vector<std::string> problems;
         backpack = LoadBackpack(backpackFolder, &problems);
+        if (previewedId.starts_with("part:")) previewedId.clear();
         if (!problems.empty())
             ShowNotice("Some saved parts could not be read: " + problems.front());
         RebuildEntries();
@@ -2065,7 +2082,7 @@ struct KitPanel::Impl
         const auto placed = PlaceKitItem(*workspace, *journal, dressed, std::nullopt, at);
         if (!placed.entityId)
         {
-            ShowNotice(placed.failure);
+            ShowPartFailure(dressed, placed.failure);
             return false;
         }
         Used(key, *placed.entityId);
@@ -2075,6 +2092,46 @@ struct KitPanel::Impl
         const auto note = lookNote.empty() ? placed.note : placed.note + " " + lookNote;
         if (!note.empty()) ShowNotice(note);
         return true;
+    }
+
+    void ShowPartFailure(const KitItem& item, const std::string& problem)
+    {
+        if (workspace && CanCopyKitCanvas(item))
+            for (const auto& model : item.models)
+                if (const auto local = workspace->OpenDrawing(model.id); local && local->source != model.assetJson)
+                {
+                    ShowNotice(model.id + " already has a different drawing. Choose Add independent copy to keep both.");
+                    return;
+                }
+        ShowNotice(problem);
+    }
+
+    void AddCanvasCopy(std::string key)
+    {
+        StopPointing();
+        if (!workspace || !workspace->ActiveScene() || !journal)
+        {
+            ShowNotice("Open a scene to add a Canvas copy.");
+            return;
+        }
+        std::optional<KitPlacementAt> at;
+        if (viewCentre)
+            if (const auto center = viewCentre())
+                at = KitPlacementAt{*center, 0.f, SceneIsTwoDimensional().value_or(false)};
+        const auto* part = FindPart(key);
+        if (!part) { ShowNotice("This part is no longer in My Kit."); return; }
+        const auto* original = workspace;
+        const auto placed = PlaceKitCanvasCopy(*workspace, *journal, *part, at);
+        if (workspace != original) return;
+        if (!placed.entityId) { ShowNotice(placed.failure); return; }
+
+        // Do not record a live My Kit use. Updating the original part must
+        // not replace the independent drawings created by this action.
+        Used(key);
+        if (selection && workspace && workspace->ActiveScene())
+            selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
+        RefreshAppearance();
+        ShowNotice(placed.note + " Edit its appearance in the scene.");
     }
 
     void Place(const std::string& key)
@@ -2098,7 +2155,7 @@ struct KitPanel::Impl
         const auto placed = PlaceKitItem(*workspace, *journal, dressed, std::nullopt);
         if (!placed.entityId)
         {
-            ShowNotice(placed.failure);
+            ShowPartFailure(dressed, placed.failure);
             return;
         }
         Used(key, *placed.entityId);
@@ -2269,6 +2326,12 @@ struct KitPanel::Impl
         {
             menu.addAction("Add to scene", [this, key] { Place(key); });
             const auto* part = FindPart(key);
+            if (part && CanCopyKitCanvas(*part))
+            {
+                auto* independent = menu.addAction("Add independent copy", [this, key] { AddCanvasCopy(key); });
+                independent->setObjectName("SagaKitCopyCanvasAction");
+                independent->setEnabled(workspace && workspace->ActiveScene() && journal);
+            }
             if (part && !part->scripts.empty())
                 menu.addAction("Add without its behavior", [this, key] { PlaceWithoutBehavior(key); });
             const auto target = SelectedEntity();
