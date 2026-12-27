@@ -5,11 +5,17 @@
 <!-- Merged into the Windows product executables (Saga, SagaRuntime).
      longPathAware lifts the 260-character MAX_PATH limit when the machine has
      LongPathsEnabled set; Saga still keeps its own generated paths short so it
-     works without that setting. -->
+     works without that setting.
+     activeCodePage makes the process code page UTF-8 (Windows 10 1903 and
+     later), so a narrow std::string path, argv and CreateProcessA keep
+     letters such as the Turkish dotted I in a user folder name instead of
+     turning them into a path that does not exist. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
-    <windowsSettings xmlns:ws2="http://schemas.microsoft.com/SMI/2016/WindowsSettings">
+    <windowsSettings xmlns:ws2="http://schemas.microsoft.com/SMI/2016/WindowsSettings"
+                     xmlns:ws3="http://schemas.microsoft.com/SMI/2019/WindowsSettings">
       <ws2:longPathAware>true</ws2:longPathAware>
+      <ws3:activeCodePage>UTF-8</ws3:activeCodePage>
     </windowsSettings>
   </application>
 </assembly>

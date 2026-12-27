@@ -9,6 +9,7 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
 #include "SagaEngine/Core/Platform/ErrorText.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 
 #include <nlohmann/json.hpp>
 
@@ -318,7 +319,9 @@ PackageUsageAnalysis ManagedPackageWorkflowToolAdapter::AnalyzeUsage(
     for (const auto& item : report.value("usages", Json::array()))
     {
         PackageUsageLocation location;
-        location.sourcePath = item.value("sourcePath", std::string{});
+        // SagaScript writes UTF-8; see SagaEngine::Core::PathFromUtf8.
+        location.sourcePath = SagaEngine::Core::PathFromUtf8(
+            item.value("sourcePath", std::string{}));
         location.startByte = item.value("startByte", 0ull);
         location.endByte = item.value("endByte", 0ull);
         location.startLine = item.value("startLine", 0);

@@ -74,6 +74,15 @@ std::filesystem::path TemporaryReport(std::string_view name)
         ("saga-editor-" + std::string(name) + "-" + std::to_string(stamp) + ".json");
 }
 
+// SagaProjectKit writes its report as UTF-8 JSON. Read every path in it as
+// UTF-8: on Windows a plain std::string goes through the ANSI code page, and a
+// project under a folder such as C:/Users/<name with a Turkish letter> then
+// points at a file that does not exist.
+std::filesystem::path ToolPath(const nlohmann::json& object, const char* key)
+{
+    return SagaEngine::Core::PathFromUtf8(object.value(key, std::string{}));
+}
+
 ProjectToolResult ParseReport(const std::filesystem::path& path,
                               ToolProcessResult process)
 {
@@ -104,13 +113,13 @@ ProjectToolResult ParseReport(const std::filesystem::path& path,
             result.diagnostics.push_back({
                 item.value("code", std::string{"Project.ValidationFailed"}),
                 item.value("message", std::string{}),
-                item.value("path", std::string{})});
+                ToolPath(item, "path")});
         }
         const auto& project = report["project"];
         result.project.projectId = project.value("projectId", std::string{});
         result.project.displayName = project.value("displayName", std::string{});
-        result.project.projectRoot = project.value("projectRoot", std::string{});
-        result.project.manifestPath = project.value("manifestPath", std::string{});
+        result.project.projectRoot = ToolPath(project, "projectRoot");
+        result.project.manifestPath = ToolPath(project, "manifestPath");
         result.project.engineTargetVersion = project.value("engineTargetVersion", std::string{});
         result.project.schemaVersion = project.value("schemaVersion", 0U);
         for (const auto& item : report.value("resolvedPaths", nlohmann::json::array()))
@@ -120,8 +129,8 @@ ProjectToolResult ParseReport(const std::filesystem::path& path,
                 item.value("category", std::string{}),
                 item.value("id", std::string{}),
                 item.value("kind", std::string{}),
-                item.value("relativePath", std::string{}),
-                item.value("absolutePath", std::string{})});
+                ToolPath(item, "relativePath"),
+                ToolPath(item, "absolutePath")});
         }
         result.passed = result.process.Succeeded() &&
             report.value("status", std::string{}) == "Passed" &&
@@ -172,7 +181,7 @@ ProjectToolResult ParseTemplateCreateReport(const std::filesystem::path& path,
             result.diagnostics.push_back({
                 item.value("code", std::string{"Project.Template.CreateFailed"}),
                 item.value("message", std::string{}),
-                item.value("path", std::string{})});
+                ToolPath(item, "path")});
         }
         result.passed = result.process.Succeeded() &&
             report.value("status", std::string{}) == "Passed" &&
@@ -183,7 +192,7 @@ ProjectToolResult ParseTemplateCreateReport(const std::filesystem::path& path,
             result.diagnostics.push_back({"Project.Template.CreateFailed",
                 result.process.standardError.empty() ?
                     "SagaProjectKit rejected project creation." : result.process.standardError,
-                report.value("destination", std::string{})});
+                ToolPath(report, "destination")});
         }
     }
     catch (const nlohmann::json::exception& error)
