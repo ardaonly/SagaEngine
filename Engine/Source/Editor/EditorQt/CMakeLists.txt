@@ -29,6 +29,7 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/PlayProblemStrip.cpp
         Private/SagaEditorQt/Panels/SceneToolbar.h
         Private/SagaEditorQt/Panels/SceneToolbar.cpp
+        Private/SagaEditorQt/Panels/StarterCharacter.cpp
         Private/SagaEditorQt/Panels/InspectorPanel.cpp
         Private/SagaEditorQt/Panels/KitPanel.cpp
         Private/SagaEditorQt/Panels/ModelPng.h
@@ -85,6 +86,7 @@ saga_add_editor_module(EditorQt
         Public/SagaEditorQt/EditorStyle.h
         Public/SagaEditorQt/QtSettingsStore.h
         Public/SagaEditorQt/QtUIMainWindow.h
+        Public/SagaEditorQt/StarterCharacter.h
 )
 
 saga_register_module_tests(EditorQt

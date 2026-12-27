@@ -51,6 +51,10 @@ struct ProjectWorkflowPrompts
         confirmDirtyDocuments;
     std::function<RecoveryDecision(const std::vector<std::string>&)>
         confirmRecovery;
+    /// Runs once a new project is made and open, before it is shown, such as
+    /// to put Sagox in its first scene. Not a prompt: it asks nothing.
+    std::function<void(EditorDocumentWorkspace&, ProjectTemplateId)>
+        prepareNewProject;
 };
 
 /// Coordinates project replacement decisions without owning UI or toolkit state.

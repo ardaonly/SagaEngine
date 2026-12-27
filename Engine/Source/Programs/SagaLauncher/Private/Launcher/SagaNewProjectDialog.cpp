@@ -18,6 +18,8 @@
 #include <QStandardPaths>
 #include <QVBoxLayout>
 
+#include <span>
+
 namespace SagaProduct
 {
 namespace
@@ -29,11 +31,19 @@ struct TemplateChoice
     const char* description;
 };
 
+/// A new game is 3D or 2D. Either way it opens with Sagox in its first scene.
 constexpr TemplateChoice kTemplates[] = {
+    {SagaEditor::ProjectTemplateId::Empty, "3D",
+     "A 3D scene with ground, a light, a camera and Sagox. Build from there."},
+    {SagaEditor::ProjectTemplateId::Empty2D, "2D",
+     "A 2D scene seen flat from the front, with a camera, a light and Sagox. Build from there."},
+};
+
+/// The Learn page's tutorial plays and changes the First game arena, so it
+/// asks for that project alone. It is not offered for a new game.
+constexpr TemplateChoice kTutorial[] = {
     {SagaEditor::ProjectTemplateId::StarterArena, "First game",
-     "A small arena with a door that opens when you press E. Play it, then change it."},
-    {SagaEditor::ProjectTemplateId::Empty, "Empty",
-     "A ground, a light, a camera and a player start. Build from there."},
+     "The tutorial's small arena with a door that opens when you press E. Play it, then change it."},
 };
 
 QString FolderNameProblem(const QString& name)
@@ -85,7 +95,7 @@ SagaNewProjectDialog::SagaNewProjectDialog(
     root->addWidget(title);
     root->addSpacing(16);
 
-    root->addWidget(FieldLabel(QStringLiteral("Template"), this));
+    root->addWidget(FieldLabel(QStringLiteral("Kind of game"), this));
     auto* templateRow = new QHBoxLayout();
     templateRow->setSpacing(8);
     templates_ = new QButtonGroup(this);
@@ -93,12 +103,16 @@ SagaNewProjectDialog::SagaNewProjectDialog(
     auto* templateDescription = new QLabel(this);
     SagaEditor::SetStyleRole(templateDescription, "muted");
     templateDescription->setWordWrap(true);
-    for (const auto& choice : kTemplates)
+    const bool tutorial = initialTemplate == SagaEditor::ProjectTemplateId::StarterArena;
+    const std::span<const TemplateChoice> choices = tutorial ?
+        std::span<const TemplateChoice>(kTutorial) : std::span<const TemplateChoice>(kTemplates);
+    for (const auto& choice : choices)
     {
         auto* chip = new QPushButton(QString::fromLatin1(choice.label), this);
         chip->setObjectName(QStringLiteral("SagaNewProjectTemplate.%1")
-            .arg(choice.id == SagaEditor::ProjectTemplateId::StarterArena ?
-                 QStringLiteral("starter-arena") : QStringLiteral("empty")));
+            .arg(choice.id == SagaEditor::ProjectTemplateId::Empty2D ? QStringLiteral("2d") :
+                 choice.id == SagaEditor::ProjectTemplateId::Empty ? QStringLiteral("3d") :
+                 QStringLiteral("starter-arena")));
         chip->setCheckable(true);
         SagaEditor::SetButtonKind(chip, "chip");
         templates_->addButton(chip, static_cast<int>(choice.id));
@@ -106,6 +120,8 @@ SagaNewProjectDialog::SagaNewProjectDialog(
         if (choice.id == initialTemplate)
             chip->setChecked(true);
     }
+    if (!templates_->checkedButton())
+        templates_->buttons().front()->setChecked(true);
     templateRow->addStretch();
     root->addLayout(templateRow);
     root->addSpacing(4);
@@ -154,9 +170,9 @@ SagaNewProjectDialog::SagaNewProjectDialog(
     buttons->addWidget(create_);
     root->addLayout(buttons);
 
-    const auto describeTemplate = [this, templateDescription]
+    const auto describeTemplate = [this, templateDescription, choices]
     {
-        for (const auto& choice : kTemplates)
+        for (const auto& choice : choices)
             if (templates_->checkedId() == static_cast<int>(choice.id))
                 templateDescription->setText(QString::fromLatin1(choice.description));
     };

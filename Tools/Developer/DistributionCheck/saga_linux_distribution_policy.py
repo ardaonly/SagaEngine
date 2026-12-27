@@ -66,7 +66,7 @@ ALLOWED_EXECUTABLE_PATHS = frozenset(
 ALLOWED_TREE_PREFIXES = tuple(
     sorted(
         ["Engine/Distribution/", "licenses/", "runtime/dotnet/",
-         "samples/EmptyProject/", "samples/StarterArena/"]
+         "samples/Empty2DProject/", "samples/EmptyProject/", "samples/StarterArena/"]
         + [f"{item['payloadRoot']}/" for item in PUBLIC_TOOLS]
     )
 )
@@ -250,6 +250,8 @@ def validate_layout(root: Path) -> list[str]:
     empty_project_root = root / "samples" / "EmptyProject"
     if not empty_project_root.is_dir():
         errors.append("missing required directory: samples/EmptyProject")
+    if not (root / "samples" / "Empty2DProject").is_dir():
+        errors.append("missing required directory: samples/Empty2DProject")
     if not (root / "Engine" / "Distribution").is_dir():
         errors.append("missing required directory: Engine/Distribution")
 

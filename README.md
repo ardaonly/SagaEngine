@@ -95,11 +95,12 @@ The placement marker follows the snap settings. Use **Import 3D** to place a mod
 </table>
 
 Open the `.sagaproj` file in each [sample folder](Samples/) from a repository checkout.
-The portable editor includes Starter Arena and the Empty Project template. The other examples live in the repository.
+A new project is 3D or 2D, and Sagox waits in its first scene. The portable editor includes their two templates and Starter Arena, which the tutorial uses. The other examples live in the repository.
 
 | Project | Try this |
 | --- | --- |
-| [Empty Project](Samples/EmptyProject/) | Start with a ground plane, a light, a camera and a player start. |
+| [Empty Project](Samples/EmptyProject/) | The 3D template: a ground plane, a light, a camera and a player start. |
+| [Empty 2D Project](Samples/Empty2DProject/) | The 2D template: a scene seen flat from the front, with a camera, a light and a player start. |
 | [Retro Raid](Samples/RetroRaid/) | Follow a first-person ray shot from the input to a monster hit in C#. |
 | [Multiplayer Sandbox](Samples/MultiplayerSandbox/) | Pick up the key in one player window and watch the door open for everyone. |
 | [Arena Rush](Samples/ArenaRush/) | Trace how the game combines scripts, assets and packages. |

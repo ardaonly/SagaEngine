@@ -1,0 +1,74 @@
+{
+  "assets": [],
+  "dependencies": [
+    {
+      "modules": [
+        "gameplay.highlevel"
+      ],
+      "packageId": "com.saga.gameplay.foundation",
+      "version": "0.0.11"
+    }
+  ],
+  "displayName": "Empty2DProject",
+  "engineCompatibility": {
+    "channel": "stable",
+    "minimumVersion": "0.0.11",
+    "targetVersion": "0.0.11"
+  },
+  "inputMaps": [],
+  "launchProfiles": [],
+  "packageProfiles": [],
+  "paths": {
+    "diagnostics": "Build/Diagnostics",
+    "generatedReports": "Build/Reports",
+    "generatedState": "Build",
+    "personalState": ".saga/user",
+    "sharedWorkspaceState": ".saga/shared",
+    "sourceTruth": "."
+  },
+  "projectId": "6c89afbc-a9bf-4c80-9e7c-482a02215477",
+  "scenes": [
+    {
+      "id": "empty-2d-project.scene",
+      "kind": "scene",
+      "path": "Scenes/Main.sagascene"
+    }
+  ],
+  "schemaVersion": 0,
+  "scriptFolders": [
+    {
+      "id": "empty-2d-project.scripts",
+      "kind": "csharp",
+      "path": "Scripts"
+    }
+  ],
+  "statePolicies": [
+    {
+      "classification": "SourceTruth",
+      "path": ".",
+      "tracked": true
+    },
+    {
+      "classification": "GeneratedState",
+      "path": "Build",
+      "tracked": false
+    },
+    {
+      "classification": "GeneratedState",
+      "exception": "Sole tracked generated-build exception; verifies the exact offline package graph.",
+      "path": "SagaPackage.lock",
+      "tracked": true
+    },
+    {
+      "classification": "PersonalState",
+      "path": ".saga/user",
+      "tracked": false
+    },
+    {
+      "classification": "SharedWorkspaceState",
+      "path": ".saga/shared",
+      "tracked": false
+    }
+  ],
+  "uiDocuments": []
+}

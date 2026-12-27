@@ -199,6 +199,28 @@ struct SpriteImportOptions
                                                       const std::string& entityId,
                                                       SagaModelDecoder decodePng);
 
+/// Add the asset to the active 2D scene as a sprite of its first costume,
+/// as one undoable step: two meters tall, standing on its feet at `at`, or
+/// at the origin. The picture is kept in the project once as the sprite
+/// "<id>.sprite", with the asset's license and credit, as a placed model is.
+[[nodiscard]] KitPlacement PlaceSagaCostume(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                            const SagaAssetCatalog& catalog, const SagaAssetItem& item,
+                                            SagaModelDecoder decodePng,
+                                            std::optional<KitPlacementAt> at = std::nullopt);
+
+/// The character every new project opens with.
+inline constexpr std::string_view kStarterCharacterId = "saga.sagox";
+
+/// Puts the starter character in a new project's open scene and saves the
+/// project: its model in a 3D scene, a little behind the player start, and
+/// its first costume as a sprite in a 2D scene, in the middle. The new
+/// project has nothing to undo afterwards. Empty when done, otherwise why
+/// not; the project then stays as it was made and still opens.
+[[nodiscard]] std::string AddStarterCharacter(EditorDocumentWorkspace& workspace,
+                                              const SagaAssetCatalog& catalog,
+                                              SagaModelDecoder decodePng,
+                                              std::string_view itemId = kStarterCharacterId);
+
 /// The part as it goes into the open scene: in a 3D scene a part with a
 /// look wears that Saga Assets model, kept in the project once as
 /// PlaceSagaModel keeps it, standing on its base at its own size. In a 2D

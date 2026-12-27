@@ -8,6 +8,7 @@
 
 #include "SagaEditor/Shell/ShellLayout.h"
 #include "SagaEditor/Workspace/ProjectViewState.h"
+#include "SagaEditorQt/EditorStyle.h"
 
 #include <QCoreApplication>
 #include <QEvent>
@@ -143,12 +144,14 @@ TEST(SagaHomeUiTest, HomeOffersTemplatesAndANameForANewProject)
 {
     SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
     QApplication::processEvents();
-    auto* starter = window.findChild<QPushButton*>("SagaHomeTemplateFirstGame");
-    auto* simple = window.findChild<QPushButton*>("SagaHomeTemplateEmpty");
+    auto* threeD = window.findChild<QPushButton*>("SagaHomeTemplate3D");
+    auto* twoD = window.findChild<QPushButton*>("SagaHomeTemplate2D");
     auto* name = window.findChild<QLineEdit*>("SagaHomeProjectName");
     auto* create = window.findChild<QPushButton*>("SagaHomeNewProject");
-    ASSERT_TRUE(starter && simple && name && create);
-    EXPECT_TRUE(starter->isChecked()) << "the 3D starter comes picked";
+    ASSERT_TRUE(threeD && twoD && name && create);
+    EXPECT_TRUE(threeD->isChecked()) << "a 3D game comes picked";
+    EXPECT_EQ(window.findChild<QPushButton*>("SagaHomeTemplateFirstGame"), nullptr)
+        << "a new game is 3D or 2D, not the tutorial's arena";
     EXPECT_FALSE(name->text().isEmpty());
     EXPECT_TRUE(create->isEnabled()) << "the name Saga suggests is free";
     name->setText("Bad:Name");
@@ -282,8 +285,21 @@ TEST(SagaHomeUiTest, NewProjectUsesCanonicalWorkflowAndOpensEditor)
     EXPECT_TRUE(found);
 }
 
+namespace
+{
+/// Saga Assets as an installed editor finds them next to itself, for the
+/// tests that make a new project with Sagox in it.
+struct EditorContentFromSource
+{
+    EditorContentFromSource()
+    { SagaEditor::SetEditorContentRoot(std::filesystem::path(SAGA_SOURCE_ROOT) / "Engine/Content/Editor"); }
+    ~EditorContentFromSource() { SagaEditor::SetEditorContentRoot({}); }
+};
+} // namespace
+
 TEST(SagaHomeUiTest, EmptyTemplateCreatesGroundLightCameraAndPlayerStart)
 {
+    const EditorContentFromSource content;
     QTemporaryDir parent;
     ASSERT_TRUE(parent.isValid());
     const auto destination =
@@ -307,8 +323,42 @@ TEST(SagaHomeUiTest, EmptyTemplateCreatesGroundLightCameraAndPlayerStart)
     std::ifstream scene(destination / "Scenes/Main.sagascene");
     const std::string text((std::istreambuf_iterator<char>(scene)),
                            std::istreambuf_iterator<char>());
-    for (const char* name : {"\"Ground\"", "\"Sun\"", "\"MainCamera\"", "\"PlayerStart\""})
+    for (const char* name : {"\"Ground\"", "\"Sun\"", "\"MainCamera\"", "\"PlayerStart\"", "\"Sagox\""})
         EXPECT_NE(text.find(name), std::string::npos) << name;
+    EXPECT_NE(text.find("saga.sagox.mesh"), std::string::npos) << "Sagox is the 3D model";
+    EXPECT_TRUE(std::filesystem::is_regular_file(destination / "Content/Models/saga.sagox/model.asset.json"));
+    window.ReturnHome();
+    QApplication::processEvents();
+}
+
+TEST(SagaHomeUiTest, TwoDimensionalTemplateCreatesAFlatSceneWithTheSagoxPicture)
+{
+    const EditorContentFromSource content;
+    QTemporaryDir parent;
+    ASSERT_TRUE(parent.isValid());
+    const auto destination =
+        std::filesystem::path(parent.path().toStdString()) / "Flat";
+    SagaProduct::SagaMainWindow window(
+        QApplication::applicationFilePath().toStdString());
+
+    const auto result = window.CreateProject(destination, "Flat",
+        SagaEditor::ProjectTemplateId::Empty2D);
+
+    ASSERT_TRUE(result.passed) <<
+        (result.diagnostics.empty() ? std::string{} :
+         result.diagnostics.front().code + ": " +
+         result.diagnostics.front().message);
+    EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Editor);
+    std::ifstream scene(destination / "Scenes/Main.sagascene");
+    const std::string text((std::istreambuf_iterator<char>(scene)),
+                           std::istreambuf_iterator<char>());
+    EXPECT_NE(text.find("\"2D\""), std::string::npos) << "the scene is 2D from the start";
+    EXPECT_NE(text.find("\"Orthographic\""), std::string::npos);
+    EXPECT_NE(text.find("\"Sagox\""), std::string::npos);
+    EXPECT_NE(text.find("saga.sagox.sprite"), std::string::npos) << "Sagox is its picture";
+    EXPECT_EQ(text.find("saga.sagox.mesh"), std::string::npos);
+    EXPECT_TRUE(std::filesystem::is_regular_file(
+        destination / "Content/Models/saga.sagox.sprite/model.asset.json"));
     window.ReturnHome();
     QApplication::processEvents();
 }

@@ -149,6 +149,65 @@ TEST_F(ProjectDrawingTest, CatalogVariantsPlaceTheDefaultShownOnTheCard)
     EXPECT_EQ(workspace.ActiveScene()->FindEntity(*placed.entityId), nullptr);
 }
 
+namespace
+{
+std::optional<SagaEditor::SagaModelImage> WhitePicture(const std::vector<std::uint8_t>&)
+{
+    return SagaEditor::SagaModelImage{4, 4, std::vector<std::uint8_t>(64, 255)};
+}
+
+const SagaEditor::SceneEntityReadModel* Named(const SagaEditor::SceneDocument& scene, std::string_view name)
+{
+    for (const auto& entity : scene.Entities())
+        if (entity.name == name) return &entity;
+    return nullptr;
+}
+
+std::string Component(const SagaEditor::SceneEntityReadModel& entity, std::string_view type)
+{
+    for (const auto& component : entity.components)
+        if (component.type == type) return component.canonicalProperties;
+    return {};
+}
+} // namespace
+
+TEST_F(ProjectDrawingTest, ANewThreeDimensionalProjectStartsWithTheSagoxModelSaved)
+{
+    const auto catalog = SagaEditor::LoadSagaAssetCatalog(fs::path(SAGA_SOURCE_ROOT) /
+        "Engine/Content/Editor/SagaAssets");
+    ASSERT_TRUE(catalog);
+    const auto problem = SagaEditor::AddStarterCharacter(workspace, *catalog, WhitePicture);
+    ASSERT_TRUE(problem.empty()) << problem;
+    const auto* sagox = Named(*workspace.ActiveScene(), "Sagox");
+    ASSERT_NE(sagox, nullptr);
+    EXPECT_NE(Component(*sagox, "MeshRenderer").find("saga.sagox.mesh"), std::string::npos);
+    ASSERT_TRUE(sagox->transform);
+    EXPECT_DOUBLE_EQ(sagox->transform->position[2], -2.0) << "behind the player start";
+    EXPECT_TRUE(fs::is_regular_file(root / "Content/Models/saga.sagox/model.asset.json"));
+    // Saved at once, and the new project has nothing to undo.
+    EXPECT_FALSE(workspace.HasDirtyDocuments());
+    EXPECT_NE(Read(root / "Scenes/Main.sagascene").find("Sagox"), std::string::npos);
+}
+
+TEST_F(ProjectDrawingTest, ANewTwoDimensionalProjectStartsWithTheSagoxPictureAsASprite)
+{
+    const auto catalog = SagaEditor::LoadSagaAssetCatalog(fs::path(SAGA_SOURCE_ROOT) /
+        "Engine/Content/Editor/SagaAssets");
+    ASSERT_TRUE(catalog);
+    ASSERT_TRUE(workspace.ActiveScene()->SetDimension(SagaEditor::SceneDimension::TwoD));
+    const auto problem = SagaEditor::AddStarterCharacter(workspace, *catalog, WhitePicture);
+    ASSERT_TRUE(problem.empty()) << problem;
+    const auto* sagox = Named(*workspace.ActiveScene(), "Sagox");
+    ASSERT_NE(sagox, nullptr);
+    EXPECT_NE(Component(*sagox, "Sprite").find("saga.sagox.sprite"), std::string::npos);
+    EXPECT_TRUE(Component(*sagox, "MeshRenderer").empty()) << "a 2D scene shows the picture, not the model";
+    const auto sprite = Read(root / "Content/Models/saga.sagox.sprite/model.asset.json");
+    EXPECT_NE(sprite.find("CC-BY-4.0"), std::string::npos) << "the picture keeps its license";
+    EXPECT_NE(sprite.find("Saga/Images/saga.sagox.png"), std::string::npos);
+    EXPECT_FALSE(fs::exists(root / "Content/Models/saga.sagox/model.asset.json"));
+    EXPECT_FALSE(workspace.HasDirtyDocuments());
+}
+
 TEST_F(ProjectDrawingTest, LocalModelCanBeReusedAfterReopeningWithoutTheOriginal)
 {
     const auto fileToImport = root / "Bridge.obj";

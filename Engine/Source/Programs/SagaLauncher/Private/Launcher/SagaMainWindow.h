@@ -43,7 +43,7 @@ public:
         const std::filesystem::path& destination,
         const std::string& displayName,
         SagaEditor::ProjectTemplateId templateId =
-            SagaEditor::ProjectTemplateId::StarterArena);
+            SagaEditor::ProjectTemplateId::Empty);
     void ReturnHome();
 
 protected:

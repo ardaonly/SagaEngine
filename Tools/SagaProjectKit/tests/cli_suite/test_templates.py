@@ -130,6 +130,43 @@ def test_empty_template_identity_and_substitution() -> None:
         assert not list((destination / "Scripts").glob("*.cs"))
         assert json.loads(report_path.read_text(encoding="utf-8"))["status"] == "Passed"
 
+def test_empty_2d_template_starts_a_2d_scene() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        destination = root / "Flatland"
+        plan_path = root / "empty-2d-plan.json"
+        report_path = root / "empty-2d-create.json"
+        planned = run_cli(
+            "template-plan",
+            "--template-id", "empty-2d",
+            "--template", str(REPO_ROOT / "Samples/Empty2DProject"),
+            "--destination", str(destination),
+            "--display-name", "My Flatland",
+            "--out", str(plan_path),
+        )
+        assert planned.returncode == 0, planned.stderr + planned.stdout
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        assert plan["templateId"] == "empty-2d"
+        created = run_cli(
+            "template-create", "--plan", str(plan_path),
+            "--sagapack", str(SAGAPACK),
+            "--engine-root", str(REPO_ROOT),
+            "--runtime-bridge", str(RUNTIME_BRIDGE),
+            "--out", str(report_path),
+        )
+        assert created.returncode == 0, created.stderr + created.stdout
+        manifest = json.loads(
+            (destination / "Empty2DProject.sagaproj").read_text(encoding="utf-8")
+        )
+        assert manifest["projectId"] == plan["projectId"]
+        assert manifest["displayName"] == "My Flatland"
+        scene = json.loads((destination / "Scenes/Main.sagascene").read_text(encoding="utf-8"))
+        assert scene["dimension"] == "2D"
+        cameras = [component for entity in scene["entities"] for component in entity["components"]
+                   if component["type"] == "Camera"]
+        assert [camera["projection"] for camera in cameras] == ["Orthographic"]
+        assert json.loads(report_path.read_text(encoding="utf-8"))["status"] == "Passed"
+
 def test_arena_rush_source_truth_and_structural_failures() -> None:
     arena = REPO_ROOT / "Samples/ArenaRush"
     with tempfile.TemporaryDirectory() as tmp:
@@ -317,6 +354,7 @@ TESTS = (
     test_template_plan_is_non_mutating_and_create_is_atomic,
     test_template_create_rejects_tampered_plan_without_destination,
     test_empty_template_identity_and_substitution,
+    test_empty_2d_template_starts_a_2d_scene,
     test_arena_rush_source_truth_and_structural_failures,
     test_duplicate_project_scene_identity_is_rejected,
     test_template_packager_failure_leaves_no_destination_or_staging,

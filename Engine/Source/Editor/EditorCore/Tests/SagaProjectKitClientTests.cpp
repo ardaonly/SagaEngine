@@ -38,6 +38,7 @@ TEST(SagaProjectKitClientTests, ResolvesInstalledProductFromExecutableNotCwd)
     Touch(root / "managed-tool-runtime.json");
     Touch(root / "samples/StarterArena/StarterArena.sagaproj");
     Touch(root / "samples/EmptyProject/EmptyProject.sagaproj");
+    Touch(root / "samples/Empty2DProject/Empty2DProject.sagaproj");
     fs::create_directories(root / "Engine/Distribution");
     // The installer ships the managed tools under tools/; on Windows that
     // folder also answers to Tools/, which once made the product look like a
@@ -52,6 +53,7 @@ TEST(SagaProjectKitClientTests, ResolvesInstalledProductFromExecutableNotCwd)
     EXPECT_EQ(paths.engineRoot, root);
     EXPECT_EQ(paths.starterArenaSeed, root / "samples/StarterArena");
     EXPECT_EQ(paths.emptyProjectSeed, root / "samples/EmptyProject");
+    EXPECT_EQ(paths.emptyProject2DSeed, root / "samples/Empty2DProject");
     EXPECT_EQ(paths.managedRuntime.productExecutable, root / "bin/Saga");
     EXPECT_EQ(paths.runtimeBridge,
               root / "Engine/Managed/SagaScript.RuntimeBridge/"

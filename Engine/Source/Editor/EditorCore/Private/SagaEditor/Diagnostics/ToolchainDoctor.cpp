@@ -266,6 +266,7 @@ void CheckResources(EnvironmentHealth& health, const EditorToolchainPaths& paths
     };
     checkSeed("StarterArena", paths.starterArenaSeed);
     checkSeed("EmptyProject", paths.emptyProjectSeed);
+    checkSeed("Empty2DProject", paths.emptyProject2DSeed);
 }
 } // namespace
 

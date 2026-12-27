@@ -47,10 +47,10 @@ struct TemplateChoice
 };
 
 constexpr TemplateChoice kTemplates[] = {
-    {SagaEditor::ProjectTemplateId::StarterArena, "SagaHomeTemplateFirstGame", "3D starter",
-     "A player, camera and test area", SagaEditor::EditorIcon::Player},
-    {SagaEditor::ProjectTemplateId::Empty, "SagaHomeTemplateEmpty", "Simple 3D",
-     "A player on a flat surface", SagaEditor::EditorIcon::Part},
+    {SagaEditor::ProjectTemplateId::Empty, "SagaHomeTemplate3D", "3D",
+     "A 3D scene with ground and Sagox", SagaEditor::EditorIcon::Part},
+    {SagaEditor::ProjectTemplateId::Empty2D, "SagaHomeTemplate2D", "2D",
+     "A 2D scene with Sagox, seen flat", SagaEditor::EditorIcon::Player},
 };
 
 /// A template's picture: the theme's soft accent with the template's icon

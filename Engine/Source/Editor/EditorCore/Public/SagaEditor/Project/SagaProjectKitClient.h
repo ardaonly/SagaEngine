@@ -46,7 +46,8 @@ struct ProjectToolResult
 enum class ProjectTemplateId
 {
     StarterArena,  ///< "First game": a small arena with a door that opens
-    Empty,         ///< ground, light, camera and a player start
+    Empty,         ///< "3D": ground, light, camera and a player start
+    Empty2D,       ///< "2D": a flat camera, a light and a player start
 };
 
 struct ProjectTemplateRequest
@@ -66,6 +67,7 @@ struct EditorToolchainPaths
     std::filesystem::path engineRoot;
     std::filesystem::path starterArenaSeed;
     std::filesystem::path emptyProjectSeed;
+    std::filesystem::path emptyProject2DSeed;
     std::filesystem::path runtimeBridge;
     ManagedToolRuntimeOptions managedRuntime;
 };

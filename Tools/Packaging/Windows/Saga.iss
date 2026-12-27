@@ -68,6 +68,8 @@ Type: filesandordirs; Name: "{app}\samples\StarterArena\Build"
 Type: filesandordirs; Name: "{app}\samples\StarterArena\.saga"
 Type: filesandordirs; Name: "{app}\samples\EmptyProject\Build"
 Type: filesandordirs; Name: "{app}\samples\EmptyProject\.saga"
+Type: filesandordirs; Name: "{app}\samples\Empty2DProject\Build"
+Type: filesandordirs; Name: "{app}\samples\Empty2DProject\.saga"
 ; Saga 0.0.11 shipped the Arena Rush sample. Upgrades keep it in case it was
 ; edited in place; uninstalling still cleans it up.
 Type: filesandordirs; Name: "{app}\samples\ArenaRush\Build"
@@ -75,6 +77,7 @@ Type: filesandordirs; Name: "{app}\samples\ArenaRush\.saga"
 Type: dirifempty; Name: "{app}\samples\StarterArena"
 Type: dirifempty; Name: "{app}\samples\ArenaRush"
 Type: dirifempty; Name: "{app}\samples\EmptyProject"
+Type: dirifempty; Name: "{app}\samples\Empty2DProject"
 Type: dirifempty; Name: "{app}\samples"
 Type: dirifempty; Name: "{app}"
 

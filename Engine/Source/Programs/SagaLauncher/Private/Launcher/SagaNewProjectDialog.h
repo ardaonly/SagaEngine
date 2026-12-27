@@ -41,7 +41,7 @@ public:
     [[nodiscard]] static std::optional<SagaEditor::ProjectCreationPrompt> Ask(
         QWidget* parent,
         SagaEditor::ProjectTemplateId initialTemplate =
-            SagaEditor::ProjectTemplateId::StarterArena);
+            SagaEditor::ProjectTemplateId::Empty);
 
     [[nodiscard]] SagaEditor::ProjectCreationPrompt Prompt() const;
 

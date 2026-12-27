@@ -244,8 +244,9 @@ ProjectTemplateRequest MakeProjectTemplateRequest(
     request.destination = std::move(destination);
     request.displayName = std::move(displayName);
     request.engineRoot = toolchain.engineRoot;
-    request.seed = templateId == ProjectTemplateId::Empty ?
-        toolchain.emptyProjectSeed : toolchain.starterArenaSeed;
+    request.seed = templateId == ProjectTemplateId::Empty ? toolchain.emptyProjectSeed :
+        templateId == ProjectTemplateId::Empty2D ? toolchain.emptyProject2DSeed :
+        toolchain.starterArenaSeed;
     request.runtimeBridge = toolchain.runtimeBridge;
     request.managedRuntime = toolchain.managedRuntime;
     return request;
@@ -282,6 +283,9 @@ EditorToolchainPaths ResolveEditorToolchain(
     result.emptyProjectSeed = !developerRoot.empty() ?
         developerRoot / "Samples/EmptyProject" :
         result.productRoot / "samples/EmptyProject";
+    result.emptyProject2DSeed = !developerRoot.empty() ?
+        developerRoot / "Samples/Empty2DProject" :
+        result.productRoot / "samples/Empty2DProject";
     result.managedRuntime.productExecutable = anchor;
     result.runtimeBridge = EnvironmentPath("SAGA_RUNTIME_BRIDGE");
     if (result.runtimeBridge.empty())
@@ -368,8 +372,9 @@ ProjectToolResult SagaProjectKitClient::CreateProject(
     auto planProcess = runtime_.Run(ManagedToolId::ProjectKit,
         {"template-plan", "--destination", request.destination.string(),
         "--display-name", request.displayName, "--template-id",
-        request.templateId == ProjectTemplateId::Empty ?
-            "empty" : "starter-arena",
+        request.templateId == ProjectTemplateId::Empty ? "empty" :
+        request.templateId == ProjectTemplateId::Empty2D ? "empty-2d" :
+            "starter-arena",
         "--template", request.seed.string(),
         "--out", plan.string()}, std::move(planOptions));
     if (!planProcess.Succeeded() || !std::filesystem::is_regular_file(plan))

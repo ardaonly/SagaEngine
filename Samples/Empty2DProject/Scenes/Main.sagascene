@@ -1,0 +1,36 @@
+{
+  "dimension": "2D",
+  "entities": [
+    {
+      "components": [
+        { "position": [0, 0, 5], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
+        { "castsShadows": true, "color": [1, 0.96, 0.88], "intensity": 1.2, "type": "DirectionalLight" }
+      ],
+      "entityId": "sun",
+      "kind": "Light",
+      "name": "Sun",
+      "place": "World"
+    },
+    {
+      "components": [
+        { "position": [0, 0, 10], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
+        { "farClip": 100, "nearClip": 0.1, "orthographicSize": 5, "primary": true, "projection": "Orthographic", "type": "Camera" }
+      ],
+      "entityId": "main-camera",
+      "kind": "Camera",
+      "name": "MainCamera",
+      "place": "World"
+    },
+    {
+      "components": [
+        { "position": [-3, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" }
+      ],
+      "entityId": "player-start",
+      "kind": "PlayerStart",
+      "name": "PlayerStart",
+      "place": "World"
+    }
+  ],
+  "sceneId": "empty-2d-project.scene",
+  "schemaVersion": 3
+}

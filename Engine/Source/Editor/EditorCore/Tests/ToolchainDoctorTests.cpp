@@ -89,9 +89,11 @@ protected:
         paths.runtimeBridge = root / "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.dll";
         paths.starterArenaSeed = root / "samples/StarterArena";
         paths.emptyProjectSeed = root / "samples/EmptyProject";
+        paths.emptyProject2DSeed = root / "samples/Empty2DProject";
         Write(paths.runtimeBridge);
         Write(paths.starterArenaSeed / "StarterArena.sagaproj");
         Write(paths.emptyProjectSeed / "EmptyProject.sagaproj");
+        Write(paths.emptyProject2DSeed / "Empty2DProject.sagaproj");
         Write(root / "Engine/Distribution/Packages/sample/package.json");
         Write(root / "bin/Saga");
 

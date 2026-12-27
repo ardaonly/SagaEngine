@@ -115,9 +115,11 @@ EditorProjectWorkflowController::CreateProjectPrompted()
     }
     const auto request = MakeProjectTemplateRequest(
         prompt->templateId, prompt->destination, prompt->displayName);
-    return workspace_.CreateProject(request).passed ?
-        ProjectWorkflowOutcome::Completed :
-        ProjectWorkflowOutcome::Failed;
+    if (!workspace_.CreateProject(request).passed)
+        return ProjectWorkflowOutcome::Failed;
+    if (prompts_.prepareNewProject)
+        prompts_.prepareNewProject(workspace_, prompt->templateId);
+    return ProjectWorkflowOutcome::Completed;
 }
 
 } // namespace SagaEditor

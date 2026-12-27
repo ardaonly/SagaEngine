@@ -212,6 +212,11 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Changed
 
+- A new project is **3D** or **2D**, chosen on Home and in New Project, in
+  place of First game and Empty. Sagox is in its first scene: the 3D model in
+  a 3D game and its picture as a sprite in a 2D game. The tutorial on the
+  Learn page still makes its First game arena.
+
 - Saga Studio now has one default layout. The Kit sits on the left, Objects
   and Properties sit on the right, and the Code Box opens below the scene.
 - Changing the project file without changing its packages (adding a scene,

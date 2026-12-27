@@ -126,6 +126,7 @@ def main() -> int:
     check_binary("sagascript CLI", [Path("Tools/SagaScript/sagascript")], missing, required_inputs, available_inputs, missing_inputs, category="tool")
     check_dir("StarterArena sample", Path("Samples/StarterArena"), missing, required_inputs, available_inputs, missing_inputs, category="sample")
     check_dir("EmptyProject sample", Path("Samples/EmptyProject"), missing, required_inputs, available_inputs, missing_inputs, category="sample")
+    check_dir("Empty2DProject sample", Path("Samples/Empty2DProject"), missing, required_inputs, available_inputs, missing_inputs, category="sample")
     check_dir("engine package distribution", Path("Engine/Distribution"), missing, required_inputs, available_inputs, missing_inputs, category="product-resource")
     check_file(
         "SagaScript runtime bridge",

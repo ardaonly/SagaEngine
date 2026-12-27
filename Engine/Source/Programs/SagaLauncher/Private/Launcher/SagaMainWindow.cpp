@@ -22,6 +22,7 @@
 #include "SagaEditorQt/EditorStyle.h"
 #include "SagaEditorQt/QtSettingsStore.h"
 #include "SagaEditorQt/QtUIMainWindow.h"
+#include "SagaEditorQt/StarterCharacter.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -105,9 +106,23 @@ std::filesystem::path RecentPath()
     return std::filesystem::path(root.toStdString()) / "recent_projects.json";
 }
 
+/// A new 3D or 2D game opens with Sagox in its first scene. The tutorial's
+/// First game is made as the tutorial describes it. A project Sagox could
+/// not join still opens.
+void PrepareNewProject(SagaEditor::EditorDocumentWorkspace& workspace,
+                       SagaEditor::ProjectTemplateId templateId)
+{
+    if (templateId == SagaEditor::ProjectTemplateId::StarterArena)
+        return;
+    if (const auto problem = SagaEditor::AddStarterCharacterToNewProject(workspace);
+        !problem.empty())
+        qWarning("Sagox was not added to the new project: %s", problem.c_str());
+}
+
 SagaEditor::ProjectWorkflowPrompts MakeProjectWorkflowPrompts(QMainWindow* parent)
 {
     SagaEditor::ProjectWorkflowPrompts prompts;
+    prompts.prepareNewProject = PrepareNewProject;
     prompts.chooseExistingProject = [parent]()
         -> std::optional<std::filesystem::path>
     {
@@ -559,6 +574,7 @@ SagaEditor::ProjectToolResult SagaMainWindow::CreateProject(
         SagaEditor::MakeProjectTemplateRequest(
             templateId, destination, displayName, executable_));
     if (!result.passed) return result;
+    PrepareNewProject(workspace, templateId);
     const auto manifest = result.project.manifestPath;
     workspace.Close();
     if (!OpenProject(manifest))

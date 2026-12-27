@@ -324,10 +324,16 @@ function(saga_setup_distribution)
         PATTERN "Build" EXCLUDE
         PATTERN ".saga" EXCLUDE
     )
-    # The seed of the "Empty" new-project template. Arena Rush stays in the
-    # repository as a sample and is not shipped.
+    # The seeds of the "3D" and "2D" new-project templates. Arena Rush stays
+    # in the repository as a sample and is not shipped.
     install(DIRECTORY "${SAGA_ROOT}/Samples/EmptyProject/"
         DESTINATION samples/EmptyProject
+        COMPONENT SagaDistribution
+        PATTERN "Build" EXCLUDE
+        PATTERN ".saga" EXCLUDE
+    )
+    install(DIRECTORY "${SAGA_ROOT}/Samples/Empty2DProject/"
+        DESTINATION samples/Empty2DProject
         COMPONENT SagaDistribution
         PATTERN "Build" EXCLUDE
         PATTERN ".saga" EXCLUDE

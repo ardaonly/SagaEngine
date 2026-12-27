@@ -4,6 +4,7 @@
 
 #include "SagaEditor/Kit/SagaAssets.h"
 #include "SagaEditor/Kit/ModelFormat.h"
+#include "SagaEditor/Commands/UndoRedoStack.h"
 
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
@@ -902,6 +903,85 @@ KitPlacement ReplaceSagaModelAppearance(EditorDocumentWorkspace& workspace, Undo
     result.note = name + " now looks like " + item.title + " and keeps its behavior.";
     if (const auto* source = catalog.Source(item.source)) result.note += " Credit: " + source->attribution;
     return result;
+}
+
+KitPlacement PlaceSagaCostume(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                              const SagaAssetCatalog& catalog, const SagaAssetItem& item,
+                              SagaModelDecoder decodePng, std::optional<KitPlacementAt> at)
+{
+    const auto* scene = workspace.ActiveScene();
+    if (!scene || scene->Dimension() != SceneDimension::TwoD)
+        return {{}, {}, "Open a 2D scene to place a picture."};
+    const auto* source = catalog.Source(item.source);
+    if (!SafeId(item.id) || item.costumes.empty() || !source || source->license.empty() ||
+        source->attribution.empty())
+        return {{}, {}, item.title + " has no 2D look with its license and credit."};
+    const auto& costume = item.costumes.front();
+    const auto bytes = SafeRelative(costume.file) ? ReadBytes(catalog.root / costume.file) : std::nullopt;
+    if (!bytes || Sha256Hex(*bytes) != costume.sha256)
+        return {{}, {}, "The picture of " + item.title + " does not match its catalog hash."};
+
+    SpriteImportOptions options;
+    options.pixelsPerUnit = costume.height > 0 ? costume.height / 2.0 : 100.0;
+    options.pivotY = 0.0;
+    options.rows = 1;
+    options.columns = 1;
+    std::string problem;
+    const std::vector<std::uint8_t> png(bytes->begin(), bytes->end());
+    auto part = ImportSpritePartBytes(fs::path(costume.file).filename(), png, decodePng, options, problem);
+    if (!part) return {{}, {}, std::move(problem)};
+    if (part->models.size() != 1 || part->objects.size() != 1)
+        return {{}, {}, "The picture of " + item.title + " could not be made into one sprite."};
+
+    // The sprite is the catalog's: named after the asset and credited to its source.
+    const auto picked = part->models.front().id;
+    const auto id = item.id + ".sprite";
+    Json asset = Json::parse(part->models.front().assetJson, nullptr, false);
+    if (!asset.is_object()) return {{}, {}, "The picture of " + item.title + " could not be read."};
+    asset["assetId"] = id;
+    asset["provenance"] = {{"license", source->license}, {"author", source->attribution},
+                           {"origin", item.source + "/" + costume.file + " sha256:" + costume.sha256}};
+    part->models.front() = {id, asset.dump()};
+    Json components = Json::parse(part->objects.front().componentsJson, nullptr, false);
+    if (!components.is_array()) return {{}, {}, "The picture of " + item.title + " could not be read."};
+    for (auto& component : components)
+        if (component.is_object() && component.value("spriteAssetId", std::string{}) == picked)
+            component["spriteAssetId"] = id;
+    part->objects.front().componentsJson = components.dump();
+    part->objects.front().name = item.title;
+    part->displayName = item.title;
+
+    auto result = PlaceKitItem(workspace, journal, *part, std::nullopt, at);
+    if (result.entityId) result.note = item.title + " added. Credit: " + source->attribution;
+    return result;
+}
+
+std::string AddStarterCharacter(EditorDocumentWorkspace& workspace, const SagaAssetCatalog& catalog,
+                                SagaModelDecoder decodePng, std::string_view itemId)
+{
+    const auto* scene = workspace.ActiveScene();
+    if (!scene) return "The new project has no scene.";
+    const auto* item = catalog.Find(itemId);
+    if (!item) return "Saga Assets have no " + std::string(itemId) + ".";
+    // A fresh project opens with nothing to undo, so this step is not kept.
+    UndoRedoStack journal;
+    KitPlacementAt at;
+    KitPlacement placed;
+    if (scene->Dimension() == SceneDimension::TwoD)
+    {
+        at.twoDimensional = true;
+        placed = PlaceSagaCostume(workspace, journal, catalog, *item, decodePng, at);
+    }
+    else
+    {
+        // Behind the player start, facing the camera, so a player does not
+        // start inside it.
+        at.position = {0.0f, 0.0f, -2.0f};
+        placed = PlaceSagaModel(workspace, journal, catalog, *item, decodePng, at);
+    }
+    if (!placed.entityId) return placed.failure;
+    if (!workspace.SaveAll()) return item->title + " was added, but the scene could not be saved.";
+    return {};
 }
 
 fs::path SagaAssetProjectFolder(const SagaAssetItem& item)
