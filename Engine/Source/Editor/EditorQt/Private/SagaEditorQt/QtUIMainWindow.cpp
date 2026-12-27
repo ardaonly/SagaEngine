@@ -903,7 +903,6 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
     const MenuItemDescriptor* undo = nullptr;
     const MenuItemDescriptor* redo = nullptr;
     const MenuItemDescriptor* customize = nullptr;
-    const MenuItemDescriptor* twoD = nullptr;
     for (const MenuItemDescriptor& item : layout.mainToolbarItems)
     {
         if (item.separator) continue;
@@ -912,7 +911,6 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
         else if (item.commandId == "saga.command.edit.undo") undo = &item;
         else if (item.commandId == "saga.command.edit.redo") redo = &item;
         else if (item.commandId == kCustomizeEditorCommand) customize = &item;
-        else if (item.commandId == "saga.command.scene.two_dimensional") twoD = &item;
         // Play turns into Stop while the game runs, so Stop needs no button.
         else if (item.commandId == "saga.command.world.stop" &&
                  std::any_of(layout.mainToolbarItems.begin(), layout.mainToolbarItems.end(),
@@ -966,11 +964,6 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
     if (undo) addIconCommand(*undo);
     if (redo) addIconCommand(*redo);
     for (const MenuItemDescriptor& item : others) addIconCommand(item);
-    if (twoD)
-    {
-        QAction* action = bar->addAction(QString::fromStdString(twoD->label));
-        impl.BindCommand(action, twoD->commandId);
-    }
 
     if (play)
     {

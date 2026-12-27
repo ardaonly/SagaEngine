@@ -32,7 +32,7 @@ A scene records whether it is 2D or 3D in its root `dimension` field (`"2D"` or 
 
 A 2D scene is drawn by an orthographic camera. Its Camera component uses `"projection": "Orthographic"` with `orthographicSize`, the half height of the visible area in meters, instead of `verticalFovDegrees`. Perspective cameras keep the field of view. The runtime builds the matching projection from whichever form the scene carries.
 
-The editor's **2D** toolbar button and **View > 2D Scene** switch the open scene in one undoable step. Going to 2D turns each camera orthographic with a size of 5, faces it straight down the scene's -Z axis, and moves it back to at least z = 10. Going back to 3D restores a 60 degree perspective camera. While a 2D scene is open the viewport shows the front orthographic view, every mouse drag pans, and the wheel zooms.
+A scene is made 2D or 3D and stays that kind: the editor has no switch that shows a 3D scene flat. **+ Scene** (or **File > New 2D Scene** and **File > New 3D Scene**) adds a scene of either kind, and the bar over the scene says which kind the open one is. While a 2D scene is open the viewport shows the front orthographic view, every mouse drag pans, and the wheel zooms.
 
 ### Seen from above
 

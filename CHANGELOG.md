@@ -90,11 +90,10 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - A behavior can switch the game to another scene: the "go to scene" block or
   `World.LoadScene("Level2")`. Shared values such as a score come along. In
   multiplayer everyone switches together.
-- 2D games: press **2D** on the toolbar (or View > 2D Scene) to make the open
-  scene 2D. Its camera turns orthographic and looks straight at the scene, the
-  view shows it flat from the front, dragging pans and the wheel zooms. Press
-  it again to go back to 3D; both are one undo step. Played games use the same
-  flat camera.
+- 2D games: add a 2D scene with **+ Scene** or File > New 2D Scene. Its camera
+  is orthographic and looks straight at the scene, the view shows it flat from
+  the front, dragging pans and the wheel zooms. Played games use the same flat
+  camera.
 
 - The Kit: a panel of cards next to your objects with a search box and three
   tabs. Saga has ready-made parts (Coin, Door, Player and more); double-click
@@ -249,6 +248,10 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   moves to the new light or dark theme.
 - Arena Rush is no longer a new-project template and is not installed. It
   stays in the repository under `Samples/ArenaRush`.
+- The switch that turned the open scene between 2D and 3D (the **2D**
+  button over the scene and View > 2D Scene). A scene is made 2D or 3D and
+  stays so: add one of the other kind with **+ Scene** or File > New 2D Scene
+  / New 3D Scene. The bar over the scene says which kind is open.
 
 ### Fixed
 

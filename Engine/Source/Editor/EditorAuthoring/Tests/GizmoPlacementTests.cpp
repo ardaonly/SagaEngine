@@ -403,7 +403,7 @@ TEST_F(SceneLayoutTests, PivotEditRespectsLocalAxesAndTheScenePlane)
     EXPECT_FLOAT_EQ(drag->Pivot().x, 1.f);
     EXPECT_TRUE(drag->Edits().empty());
 
-    ASSERT_TRUE(transaction.SetDimension(SceneDimension::TwoD));
+    ASSERT_TRUE(document.SetDimension(SceneDimension::TwoD));
     SelectionPivot pivot;
     ASSERT_TRUE(pivot.SetWorldPoint(document, ResolveSceneLayoutSelection(document, ids), {4, 5, 7}));
     drag = SceneTransformSelection::Capture(document, ids, true, pivot);
@@ -565,7 +565,7 @@ TEST_F(SceneLayoutTests, SurfaceUsesCursorAndRotatesTheGroupOnlyInThreeDimension
     const std::uint32_t indices[] = {0, 1, 2};
     for (const bool flat : {false, true})
     {
-        if (flat) { ASSERT_TRUE(transaction.SetDimension(SceneDimension::TwoD)); }
+        if (flat) { ASSERT_TRUE(document.SetDimension(SceneDimension::TwoD)); }
         auto drag = SceneTransformSelection::Capture(document, ids, false);
         ASSERT_TRUE(drag);
         ViewportCamera camera;
@@ -981,9 +981,8 @@ TEST_F(SceneLayoutTests, GroundDropRejectsRestingCrossedAndPlanarObjects)
     EXPECT_FALSE(transaction.DropToGround({roots, 1}, resting, 10.f));
     EXPECT_FALSE(transaction.DropToGround({roots, 1}, crossed, 10.f));
     EXPECT_FALSE(journal.CanUndo());
-    ASSERT_TRUE(transaction.SetDimension(SagaEditor::SceneDimension::TwoD));
+    ASSERT_TRUE(document.SetDimension(SagaEditor::SceneDimension::TwoD));
     EXPECT_FALSE(transaction.DropToGround({roots, 1}, {crossed, 1}, 10.f));
-    journal.Undo();
     EXPECT_FALSE(journal.CanUndo());
 }
 

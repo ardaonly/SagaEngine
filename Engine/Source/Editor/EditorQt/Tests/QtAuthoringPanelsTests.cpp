@@ -3252,8 +3252,10 @@ TEST(QtAuthoringPanelsTests, StudioOpensAsOneEditorAndTechnicalDetailsAddTheCode
     auto* selectTool = sceneBar->findChild<QToolButton*>(QStringLiteral("SagaSceneSelect"));
     ASSERT_NE(selectTool, nullptr);
     EXPECT_TRUE(selectTool->isChecked());
-    EXPECT_NE(sceneBar->findChild<QToolButton*>(QStringLiteral("SagaSceneDimension")), nullptr)
-        << "2D or 3D is chosen over the scene, not in the header";
+    EXPECT_NE(sceneBar->findChild<QLabel*>(QStringLiteral("SagaSceneDimension")), nullptr)
+        << "the scene bar says whether the scene is 2D or 3D";
+    EXPECT_EQ(sceneBar->findChild<QToolButton*>(QStringLiteral("SagaSceneDimension")), nullptr)
+        << "a scene is not switched between 2D and 3D";
     // The status bar says what the editor is doing and which key plays.
     auto* statusState = owner.findChild<QLabel*>(QStringLiteral("SagaStatusState"));
     ASSERT_NE(statusState, nullptr);

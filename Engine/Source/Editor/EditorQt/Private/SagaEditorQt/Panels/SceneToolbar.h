@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file SceneToolbar.h
-/// @brief The bar over the scene: objects, 2D or 3D, the four tools (and
-///        Paint and Erase in a 2D scene), snapping and the view, as in the
-///        editor design.
+/// @brief The bar over the scene: objects, whether the scene is 2D or 3D, the
+///        four tools (and Paint and Erase in a 2D scene), snapping and the
+///        view, as in the editor design.
 
 #pragma once
 
@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+class QLabel;
 class QMenu;
 class QToolButton;
 
@@ -61,7 +62,6 @@ public:
     [[nodiscard]] const SceneToolbarState& State() const noexcept { return state_; }
 
     std::function<void(SceneToolbarState::Tool)> onTool;
-    std::function<void(bool twoDimensional)> onDimension;
     std::function<void()> onImportModel;
     /// Snap every drag (on) or only while Ctrl is held (off).
     std::function<void(bool snap)> onSnap;
@@ -80,7 +80,9 @@ private:
 
     SceneToolbarState state_;
     QToolButton* objects_ = nullptr;
-    QToolButton* dimension_ = nullptr;
+    /// Says whether the open scene is 2D or 3D. A scene is made one or the
+    /// other and stays so; + Scene adds a scene of the other kind.
+    QLabel* dimension_ = nullptr;
     QToolButton* importModel_ = nullptr;
     static constexpr int kTools = 6;
     QToolButton* tools_[kTools] = {};

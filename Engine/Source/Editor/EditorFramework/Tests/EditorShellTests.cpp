@@ -1027,7 +1027,7 @@ TEST(EditorStudioShellTest, NewSceneCommandsSitInTheFileMenuAndWaitForAProject)
     host.Shutdown();
 }
 
-TEST(EditorStudioShellTest, TwoDimensionalSceneSwitchWaitsForAProject)
+TEST(EditorStudioShellTest, ScenesAreAdded2DOr3DAndNeverSwitched)
 {
     EditorHost host;
     ASSERT_TRUE(host.Init(std::make_unique<MemoryEditorSettingsStore>()));
@@ -1039,17 +1039,27 @@ TEST(EditorStudioShellTest, TwoDimensionalSceneSwitchWaitsForAProject)
     cfg.showOnInit = false;
     ASSERT_TRUE(shell.Init(host, std::move(window), cfg));
 
-    bool inViewMenu = false;
+    // A scene is made 2D or 3D and stays so: there is no switch that shows
+    // a 3D scene flat. File offers a new scene of either kind.
+    EXPECT_EQ(host.GetCommandRegistry().Find("saga.command.scene.two_dimensional"), nullptr);
+    bool new2D = false;
+    bool new3D = false;
     for (const auto& menu : windowRaw->layout.menus)
         for (const auto& item : menu.items)
-            if (menu.title == "View" && item.commandId == "saga.command.scene.two_dimensional")
-                inViewMenu = true;
-    EXPECT_TRUE(inViewMenu);
-    // Without a scene the switch is grey, so asking for it does nothing.
-    const auto* command = host.GetCommandRegistry().Find("saga.command.scene.two_dimensional");
-    ASSERT_NE(command, nullptr);
-    EXPECT_FALSE(command->enabled);
-    EXPECT_FALSE(host.GetCommandDispatcher().Dispatch("saga.command.scene.two_dimensional"));
+        {
+            EXPECT_NE(item.commandId, "saga.command.scene.two_dimensional") << menu.title;
+            new2D = new2D || (menu.title == "File" && item.commandId == "saga.command.file.new_scene_2d");
+            new3D = new3D || (menu.title == "File" && item.commandId == "saga.command.file.new_scene_3d");
+        }
+    EXPECT_TRUE(new2D);
+    EXPECT_TRUE(new3D);
+    // Without a project there is nowhere to add a scene.
+    for (const auto* id : {"saga.command.file.new_scene_2d", "saga.command.file.new_scene_3d"})
+    {
+        const auto* command = host.GetCommandRegistry().Find(id);
+        ASSERT_NE(command, nullptr) << id;
+        EXPECT_FALSE(command->enabled) << id;
+    }
 
     shell.Shutdown();
     host.Shutdown();

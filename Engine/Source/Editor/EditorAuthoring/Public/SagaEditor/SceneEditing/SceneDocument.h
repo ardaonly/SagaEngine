@@ -186,6 +186,9 @@ public:
     /// Makes the scene 2D or 3D in one change. Its cameras follow: in 2D a
     /// camera becomes orthographic and faces the X/Y plane from the front;
     /// in 3D it goes back to a perspective view. Objects keep their places.
+    /// The editor offers no such switch: a game maker adds a 2D or a 3D
+    /// scene and it stays that kind. This is for code that builds scenes,
+    /// such as tests.
     [[nodiscard]] bool SetDimension(SceneDimension dimension);
     [[nodiscard]] SceneCameraTarget CameraTarget() const;
     /// Choose exactly one primary in World without touching stored objects.

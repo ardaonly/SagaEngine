@@ -25,8 +25,6 @@ class SceneDocumentTransaction
 public:
     SceneDocumentTransaction(SceneDocument& document, UndoRedoStack& journal);
     [[nodiscard]] bool RenameEntity(std::string entityId, std::string name);
-    /// Makes the scene 2D or 3D, cameras included, as one undoable step.
-    [[nodiscard]] bool SetDimension(SceneDimension dimension);
     /// Match the editor view in one undo step, preserving the camera's parent.
     [[nodiscard]] CameraFrameResult SetCameraFromView(const ViewportCamera& view);
     [[nodiscard]] bool SetPrimaryCamera(std::string entityId);

@@ -7,9 +7,9 @@
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
 
-#include <QActionGroup>
 #include <QButtonGroup>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QMenu>
 #include <QTimer>
 #include <QToolButton>
@@ -83,29 +83,10 @@ SceneToolbar::SceneToolbar(QWidget* parent) : QFrame(parent)
     Dropdown(objects_, objectsMenu);
     row->addWidget(objects_);
 
-    dimension_ = MakeButton(this, "SagaSceneDimension", QStringLiteral("3D  \u25BE"),
-                            QStringLiteral("Make this a 2D or a 3D scene"));
-    auto* dimensionMenu = new QMenu(dimension_);
-    auto* dimensions = new QActionGroup(dimensionMenu);
-    for (const bool flat : {false, true})
-    {
-        QAction* choice = dimensionMenu->addAction(flat ? QStringLiteral("2D scene")
-                                                        : QStringLiteral("3D scene"));
-        choice->setCheckable(true);
-        choice->setData(flat);
-        dimensions->addAction(choice);
-        QObject::connect(choice, &QAction::triggered, this, [this, flat]
-        {
-            if (flat != state_.twoDimensional && onDimension)
-                onDimension(flat);
-        });
-    }
-    Dropdown(dimension_, dimensionMenu);
-    QObject::connect(dimensionMenu, &QMenu::aboutToShow, this, [this, dimensionMenu]
-    {
-        for (QAction* choice : dimensionMenu->actions())
-            choice->setChecked(choice->data().toBool() == state_.twoDimensional);
-    });
+    dimension_ = new QLabel(QStringLiteral("3D scene"), this);
+    dimension_->setObjectName(QStringLiteral("SagaSceneDimension"));
+    SetStyleRole(dimension_, "muted");
+    dimension_->setContentsMargins(6, 0, 6, 0);
     row->addWidget(dimension_);
 
     auto* divider = new QFrame(this);
@@ -253,9 +234,12 @@ void SceneToolbar::Show(const SceneToolbarState& state)
     importModel_->setToolTip(state.twoDimensional
         ? tr("Choose a PNG picture or drop it on the scene to add a sprite.")
         : tr("Choose a model or archive to import at the centre of the view, or drop it on the scene."));
-    dimension_->setEnabled(state.hasScene);
-    dimension_->setText((state.twoDimensional ? QStringLiteral("2D") : QStringLiteral("3D")) +
-                        QStringLiteral("  \u25BE"));
+    dimension_->setVisible(state.hasScene);
+    dimension_->setText(state.twoDimensional ? QStringLiteral("2D scene") : QStringLiteral("3D scene"));
+    dimension_->setToolTip(state.twoDimensional
+        ? QStringLiteral("This scene is 2D: objects sit on the X/Y plane and the camera looks straight at it. "
+                         "Add a 3D scene with + Scene above the objects.")
+        : QStringLiteral("This scene is 3D. Add a 2D scene with + Scene above the objects."));
     snap_->setChecked(state.snap);
     snap_->setEnabled(state.hasScene);
     snap_->setText(state.snap ? QStringLiteral("Snap ") + StepText(state.snapStep)

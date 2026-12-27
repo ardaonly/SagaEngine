@@ -138,7 +138,6 @@ std::vector<MenuItemDescriptor> ViewMenuItems(bool technicalDetails)
         { "Replay Timeline", "saga.command.view.replay_timeline", "",           false },
         { "", "", "", true },
         { "Preview Sun",     "saga.command.viewport.preview_sun", "",           false },
-        { "2D Scene",        "saga.command.scene.two_dimensional", "",          false },
         { "", "", "", true },
         { "Customize Editor…", "saga.command.editor.customize", "Ctrl+,",       false },
     };
@@ -408,29 +407,6 @@ bool EditorShell::Init(EditorHost&                    host,
         [this] { NewScene(SceneDimension::TwoD); }});
     host.GetCommandRegistry().Register({"saga.command.file.new_scene_3d", "New 3D Scene", "File",
         [this] { NewScene(SceneDimension::ThreeD); }});
-    // One scene is either 2D or 3D, like a Godot scene's root. The switch
-    // rewrites its cameras too, so Play shows what the viewport shows.
-    host.GetCommandRegistry().Register({"saga.command.scene.two_dimensional",
-        "2D Scene", "World", [this, &host]
-        {
-            auto* scene = host.GetDocumentWorkspace().ActiveScene();
-            if (scene == nullptr)
-            {
-                m_window->SetStatusMessage("Open a project first.");
-                return;
-            }
-            const bool toTwoD = scene->Dimension() == SceneDimension::ThreeD;
-            if (!SceneDocumentTransaction(*scene, host.GetUndoRedoStack()).SetDimension(
-                    toTwoD ? SceneDimension::TwoD : SceneDimension::ThreeD))
-            {
-                m_window->SetStatusMessage("The scene could not change. Open Problems to see why.");
-                return;
-            }
-            m_window->SetCommandChecked("saga.command.scene.two_dimensional", toTwoD);
-            m_window->SetStatusMessage(toTwoD
-                ? "2D scene: objects sit on the X/Y plane and the camera looks straight at it. Drag to move the view."
-                : "3D scene: the camera sees in perspective again.");
-        }});
     host.GetCommandRegistry().Register({"saga.command.viewport.preview_sun",
         "Preview Sun", "View", [this]
         {
@@ -1290,11 +1266,8 @@ void EditorShell::SyncWorkflowCommandState()
                                     viewport->PreviewSunEnabled());
     const auto* activeScene = projectOpen ? workspace.ActiveScene() : nullptr;
     SyncStatusBar(runtimeState, activeScene);
-    setEnabled("saga.command.scene.two_dimensional", activeScene != nullptr && !playActive);
     setEnabled("saga.command.file.new_scene_2d", projectOpen && !playActive);
     setEnabled("saga.command.file.new_scene_3d", projectOpen && !playActive);
-    m_window->SetCommandChecked("saga.command.scene.two_dimensional",
-        activeScene != nullptr && activeScene->Dimension() == SceneDimension::TwoD);
     // The choice applies to the next Play, so it waits while a game runs.
     setEnabled("saga.command.world.play_single", !playActive);
     setEnabled("saga.command.world.play_server", !playActive);

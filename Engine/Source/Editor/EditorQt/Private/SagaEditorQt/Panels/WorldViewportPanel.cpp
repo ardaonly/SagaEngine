@@ -3190,11 +3190,6 @@ struct WorldViewportPanel::Impl
             Sync();
             surface->setFocus(Qt::OtherFocusReason);
         };
-        toolbar->onDimension = [this](bool)
-        {
-            if (surface->runCommand) surface->runCommand("saga.command.scene.two_dimensional");
-            Sync();
-        };
         toolbar->onSnap = [this](bool on)
         {
             surface->snapAlways = on;
