@@ -171,6 +171,16 @@ class CheatsheetTests(unittest.TestCase):
         self.assertIn("`HostTable`", text.split("## Left out")[1])
         self.assertIn("## Low level", CHEATSHEET.markdown(list(types.values()), "tr", "Bridge", ""))
 
+    def test_page_is_one_searchable_document(self):
+        types, _ = self.build()
+        page = CHEATSHEET.page(list(types.values()), "en", "Bridge", "")
+        self.assertTrue(page.startswith("<!DOCTYPE html>"))
+        self.assertIn('id="q"', page)
+        self.assertIn('<section data-level="high">', page)
+        self.assertIn('<section data-level="low">', page)
+        self.assertIn("Self.AddForce(0, 10, 0);", page)
+        self.assertNotIn("<article class=\"type\" data-s=\"hosttable", page)
+
     def test_command_writes_markdown_and_json(self):
         _, folder = self.build()
         out = folder / "out"
@@ -178,6 +188,7 @@ class CheatsheetTests(unittest.TestCase):
                                   "--out", str(out)])
         self.assertEqual(0, status)
         self.assertTrue((out / "cheatsheet.md").read_text(encoding="utf-8").startswith("# Saga C#"))
+        self.assertTrue((out / "cheatsheet.html").is_file())
         data = json.loads((out / "cheatsheet.json").read_text(encoding="utf-8"))
         self.assertIn("GameObject", {t["name"] for t in data["types"]})
 

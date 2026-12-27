@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import html
 import json
 import pathlib
 import re
@@ -485,6 +486,10 @@ TEXT = {
         "legend": "Each entry gives the signature, what it does (from its comment), and a line after → that uses it. "
                   "A line with a file name in brackets is real code from the samples; the others come from the "
                   "member's comment or are built from its signature.",
+        "search": "Search members, such as Position, Raycast or jump", "all": "All", "shown": "{n} shown",
+        "copy": "Copy", "copied": "Copied", "none": "Nothing matches.", "page_about":
+        "A searchable cheatsheet of Saga's C# scripting API, generated from the engine source. Each entry has the "
+        "signature, a short description and a line of code that uses it, split into high level and low level.",
         "left_out": "Left out",
         "left_out_text": "These public types are the native host's interface, not something a behavior calls: {names}.",
     },
@@ -513,6 +518,10 @@ TEXT = {
         "legend": "Her satırda imza, ne yaptığı (yorumundan) ve → işaretinden sonra onu kullanan bir satır var. "
                   "Yanında parantez içinde dosya adı olan satır örnek projelerdeki gerçek kod; diğerleri üyenin "
                   "yorumundan alındı ya da imzasından kuruldu.",
+        "search": "Üye ara: Position, Raycast, jump…", "all": "Hepsi", "shown": "{n} gösteriliyor",
+        "copy": "Kopyala", "copied": "Kopyalandı", "none": "Eşleşen yok.", "page_about":
+        "Saga'nın C# betik API'si için aranabilir bir cheatsheet, motor kaynağından üretildi. Her üyenin imzası, kısa "
+        "açıklaması ve onu kullanan bir kod satırı var; high level ve low level ayrı.",
         "left_out": "Dışarıda bırakılanlar",
         "left_out_text": "Bu public tipler native host'un arayüzü, behavior'ların çağırdığı şeyler değil: {names}.",
     },
@@ -559,53 +568,81 @@ def markdown(types: list[TypeInfo], lang: str, source: str, revision: str) -> st
     lines.append("")
     lines += [f"## {t['start']}", "", t["start_text"], "", "```csharp", starter(types), "```", ""]
 
-    order = {"behavior": 0, "services": 1, "types": 2, "attributes": 3, "values": 4}
-    receivers_first = sorted(api, key=lambda i: (order[type_group(i)], i.name != SCRIPT_BASE,
-                                                 i.receiver.count("."), i.receiver == "", i.full_name))
     for level in (HIGH, LOW):
         lines += [f"## {t[level]}", ""]
-        current_group = None
-        for info in receivers_first:
-            chosen = visible_members(info, level)
-            bare = not info.members and (info.level or HIGH) == level
-            if not chosen and not bare:
+        for part in walk(types, level):
+            if part.kind == "group":
+                lines += [f"### {t[part.name]}", ""]
                 continue
-            group = type_group(info)
-            if group != current_group and group != "behavior":
-                lines += [f"### {t[group]}", ""]
-                current_group = group
-            if info.name == SCRIPT_BASE:
-                events = [m for m in chosen if m.kind == "method" and m.name.startswith("On") and m.is_virtual]
-                rest = [m for m in chosen if m not in events]
-                if events:
-                    lines += [f"### {t['events']}", ""]
-                    lines += render_members(info, events, t, level)
-                if rest:
-                    lines += [f"### {t['behavior']}", ""]
-                    lines += render_members(info, rest, t, level)
+            if part.kind in ("events", "behavior"):
+                lines += [f"### {t[part.kind]}", ""]
+                lines += render_members(part.info, part.members, t, level)
                 continue
+            info = part.info
             heading = f"#### `{info.full_name}`" + (f" · `{info.receiver}`" if info.receiver else "")
             lines += [heading, ""]
             summary = str(info.doc.get("summary", ""))
             if summary:
                 lines += [summary, ""]
-            notes = []
-            if info.receiver:
-                notes.append(t["reached"].format(receiver=info.receiver))
-            if info.sources:
-                notes.append(t["from"].format(sources=", ".join(f"`{s}`" for s in info.sources[:4])))
-            if level == LOW and info.level == LOW and info.level_reason:
-                notes.append(t["why"].format(reason=info.level_reason) + ".")
+            notes = type_notes(info, level, t, "`")
             if notes:
                 lines += [" ".join(notes), ""]
-            usage = str(info.doc.get("example", "")) or (attribute_usage(info) if bare else "")
-            if usage and (bare or level == HIGH):
-                lines += ["```csharp", usage, "```", ""]
-            lines += render_members(info, chosen, t, level)
+            if part.usage:
+                lines += ["```csharp", part.usage, "```", ""]
+            lines += render_members(info, part.members, t, level)
     left_out = [info.full_name for info in types if info.host_only]
     if left_out:
         lines += [f"## {t['left_out']}", "", t["left_out_text"].format(names=", ".join(f"`{n}`" for n in left_out)), ""]
     return "\n".join(lines).rstrip() + "\n"
+
+
+@dataclasses.dataclass
+class Part:
+    kind: str                      # group, events, behavior or type
+    name: str = ""
+    info: TypeInfo | None = None
+    members: list[Member] = dataclasses.field(default_factory=list)
+    usage: str = ""
+
+
+def walk(types: list[TypeInfo], level: str) -> list[Part]:
+    """The cheatsheet's order for one level: the behavior itself, services, value types, attributes, enums."""
+    order = {"behavior": 0, "services": 1, "types": 2, "attributes": 3, "values": 4}
+    api = [info for info in types if not info.host_only]
+    api.sort(key=lambda i: (order[type_group(i)], i.receiver.count("."), i.receiver == "", i.full_name))
+    parts: list[Part] = []
+    current_group = None
+    for info in api:
+        chosen = visible_members(info, level)
+        bare = not info.members and (info.level or HIGH) == level
+        if not chosen and not bare:
+            continue
+        group = type_group(info)
+        if info.name == SCRIPT_BASE:
+            events = [m for m in chosen if m.kind == "method" and m.name.startswith("On") and m.is_virtual]
+            rest = [m for m in chosen if m not in events]
+            if events:
+                parts.append(Part("events", info=info, members=events))
+            if rest:
+                parts.append(Part("behavior", info=info, members=rest))
+            continue
+        if group != current_group:
+            parts.append(Part("group", name=group))
+            current_group = group
+        usage = str(info.doc.get("example", "")) or (attribute_usage(info) if bare else "")
+        parts.append(Part("type", info=info, members=chosen, usage=usage if (bare or level == HIGH) else ""))
+    return parts
+
+
+def type_notes(info: TypeInfo, level: str, t: dict[str, str], quote: str) -> list[str]:
+    notes = []
+    if info.receiver:
+        notes.append(t["reached"].format(receiver=info.receiver).replace("`", quote))
+    if info.sources:
+        notes.append(t["from"].format(sources=", ".join(f"{quote}{s}{quote}" for s in info.sources[:4])))
+    if level == LOW and info.level == LOW and info.level_reason:
+        notes.append(t["why"].format(reason=info.level_reason) + ".")
+    return notes
 
 
 def attribute_name(info: TypeInfo) -> str:
@@ -691,6 +728,185 @@ def starter(types: list[TypeInfo]) -> str:
     return "\n".join(body)
 
 
+# ─── HTML page ──────────────────────────────────────────────────────────────
+
+PAGE_STYLE = """
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#070f26);--ink:light-dark(#14213d,#e8ecf6);
+--band:#0b1f4b;--soft:light-dark(#f3f5fa,#0f1c3d);--line:light-dark(#dde2ee,#22325c);--mute:light-dark(#55607a,#a3adc6);
+--acc:light-dark(#c40d52,#ff5c97);--code:light-dark(#0b1f4b,#cfe0ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;font-weight:700;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,5vw,48px)}h2{font-size:28px;margin:40px 0 8px}h3{font-size:20px;margin:28px 0 6px;color:var(--mute)}
+code,pre{font:14px/1.5 ui-monospace,"SFMono-Regular",Consolas,monospace}code{overflow-wrap:anywhere}
+pre{overflow-x:auto;margin:0;padding:14px 16px;background:var(--soft);border-radius:8px;color:var(--code)}
+.band{background:var(--band);color:#fff;padding:32px 16px 24px}.band p{color:#d5dcf0;max-width:70ch}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}.band .wrap{padding:0}
+.figs{display:flex;flex-wrap:wrap;gap:12px 32px;margin:18px 0 0}.figs b{display:block;font:700 30px "Red Hat Display",sans-serif}
+.figs span{color:#d5dcf0;font-size:14px}.figs .lowfig b{color:#ff7aa8}
+.bar{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 0}
+.bar .wrap{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#q{flex:1 1 280px;font:16px "Red Hat Text",sans-serif;padding:10px 14px;min-height:44px;border:1px solid var(--line);
+border-radius:8px;background:var(--soft);color:var(--ink)}
+.seg button,.copy{font:600 15px "Red Hat Text",sans-serif;min-height:44px;padding:0 16px;border:1px solid var(--line);
+background:var(--bg);color:var(--ink);cursor:pointer}.seg{display:flex}.seg button:first-child{border-radius:8px 0 0 8px}
+.seg button:last-child{border-radius:0 8px 8px 0}.seg button[aria-pressed=true]{background:var(--band);color:#fff;border-color:var(--band)}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}#count{color:var(--mute);font-size:14px}
+.start{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:24px;align-items:start;margin-top:28px}
+@media(max-width:800px){.start{grid-template-columns:minmax(0,1fr)}}
+.copy{border-radius:8px;min-height:36px;margin:8px 0 0;font-size:14px}
+.type{border-top:2px solid var(--band);padding:14px 0 6px;margin-top:18px}.type h4{margin:0;font:700 19px "Red Hat Display",sans-serif}
+.type h4 small{font:500 15px "Red Hat Text",sans-serif;color:var(--acc)}.type>p{margin:4px 0;color:var(--mute);max-width:80ch}
+.m{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 24px;padding:10px 0;border-bottom:1px solid var(--line)}
+@media(max-width:800px){.m{grid-template-columns:minmax(0,1fr)}}
+.m .sig code{font-weight:600}.m p{margin:2px 0;font-size:15px}.m .meta{color:var(--mute);font-size:14px}
+.m .ex code{display:block;background:var(--soft);padding:6px 10px;border-radius:6px;color:var(--code)}
+.m .ex small{display:block;color:var(--mute);font-size:13px;margin-top:2px}.lowtag{color:var(--acc);font-weight:600}
+[hidden]{display:none!important}footer{color:var(--mute);font-size:14px;padding:32px 0 48px}
+"""
+
+PAGE_SCRIPT = """{
+const q=document.getElementById('q'),count=document.getElementById('count'),none=document.getElementById('none');
+const shown=count.dataset.text;let level='all';
+const entries=[...document.querySelectorAll('.m')],types=[...document.querySelectorAll('.type,.solo')];
+const levels=[...document.querySelectorAll('section[data-level]')];
+function apply(){const words=q.value.toLowerCase().split(/\\s+/).filter(Boolean);let n=0;
+for(const e of entries){const ok=words.every(w=>e.dataset.s.includes(w));e.hidden=!ok;if(ok&&(level==='all'||e.closest('section').dataset.level===level))n++}
+for(const t of types){const own=[...t.querySelectorAll('.m')];t.hidden=own.length?own.every(e=>e.hidden):words.length>0&&!words.every(w=>t.dataset.s.includes(w))}
+for(const s of levels){s.hidden=level!=='all'&&s.dataset.level!==level;for(const g of s.querySelectorAll('.group')){
+let next=g.nextElementSibling,any=false;while(next&&!next.classList.contains('group')){if(!next.hidden)any=true;next=next.nextElementSibling}g.hidden=!any}}
+count.textContent=shown.replace('{n}',n);none.hidden=n>0}
+q.addEventListener('input',apply);
+for(const b of document.querySelectorAll('.seg button'))b.addEventListener('click',()=>{level=b.dataset.level;
+for(const o of document.querySelectorAll('.seg button'))o.setAttribute('aria-pressed',o===b);apply()});
+for(const b of document.querySelectorAll('.copy'))b.addEventListener('click',()=>{const code=b.previousElementSibling.textContent;
+navigator.clipboard.writeText(code).then(()=>{b.textContent=b.dataset.done;setTimeout(()=>b.textContent=b.dataset.label,1500)}).catch(()=>{})});
+apply()}"""
+
+# Puts the search text back when the page reloads (the hosting viewer's own hook; harmless elsewhere).
+PAGE_RESTORE = (
+    "<script type=\"module\">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?"
+    "e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll"
+    "('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|"
+    "port)?|pwd|[a-z]*(secret|token)|(api|private)[\\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\\W_]*"
+    "(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,"
+    "e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))"
+    "was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);"
+    "addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>"
+    "[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),"
+    "c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of"
+    "['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>"
+)
+
+
+def page(types: list[TypeInfo], lang: str, source: str, revision: str) -> str:
+    """The cheatsheet as one self-contained HTML page with search and a high/low switch."""
+    t = TEXT[lang]
+    e = html.escape
+    api = [info for info in types if not info.host_only]
+    members = [m for info in api for m in info.members]
+    high, low = sum(m.level == HIGH for m in members), sum(m.level == LOW for m in members)
+    inline = lambda text: re.sub(r"`([^`]+)`", lambda m: f"<code>{m.group(1)}</code>", e(text, quote=False))
+    out = [f"<!DOCTYPE html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">",
+           "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
+           f"<title>{e(t['title'])}</title>", f"<meta name=\"claude:search\" content=\"{e(t['page_about'])}\">",
+           "<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">",
+           "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&"
+           "family=Red+Hat+Text:wght@400;500;600&display=swap\">", f"<style>{PAGE_STYLE}</style></head><body>"]
+    generated = t["generated"].format(source=source, revision=f" ({revision})" if revision else "")
+    out += [f"<header class=\"band\"><div class=\"wrap\"><h1>{e(t['title'])}</h1><p>{inline(generated)}</p>",
+            "<div class=\"figs\">",
+            f"<div><b>{len(api)}</b><span>types</span></div><div><b>{len(members)}</b><span>members</span></div>",
+            f"<div><b>{high}</b><span>{e(t['high'])}</span></div>",
+            f"<div class=\"lowfig\"><b>{low}</b><span>{e(t['low'])}</span></div></div></div></header>"]
+    out += ["<div class=\"bar\"><div class=\"wrap\">",
+            f"<input id=\"q\" type=\"search\" autocomplete=\"off\" placeholder=\"{e(t['search'])}\" "
+            f"aria-label=\"{e(t['search'])}\">",
+            "<div class=\"seg\" role=\"group\">"]
+    for key, label in (("all", t["all"]), (HIGH, t["high"]), (LOW, t["low"])):
+        out.append(f"<button type=\"button\" id=\"level-{key}\" data-level=\"{key}\" "
+                   f"aria-pressed=\"{'true' if key == 'all' else 'false'}\">{e(label)}</button>")
+    out += ["</div>", f"<span id=\"count\" data-text=\"{e(t['shown'])}\"></span></div></div>", "<main class=\"wrap\">"]
+    out += ["<div class=\"start\"><div>", f"<h2>{e(t['start'])}</h2><p>{inline(t['start_text'])}</p>",
+            f"<p>{inline(t['levels'])}</p><p>{inline(t['legend'])}</p></div>",
+            f"<div><pre><code>{e(starter(types))}</code></pre>{copy_button(t)}</div></div>",
+            f"<p id=\"none\" hidden>{e(t['none'])}</p>"]
+    for level in (HIGH, LOW):
+        out.append(f"<section data-level=\"{level}\"><h2>{e(t[level])}</h2>")
+        for part in walk(types, level):
+            if part.kind == "group":
+                out.append(f"<h3 class=\"group\">{e(t[part.name])}</h3>")
+                continue
+            info = part.info
+            if part.kind in ("events", "behavior"):
+                out.append(f"<h3 class=\"group\">{e(t[part.kind])}</h3><div class=\"solo\" data-s=\"\">")
+                out += page_members(info, part.members, t, level, inline)
+                out.append("</div>")
+                continue
+            words = " ".join([info.full_name, info.receiver, str(info.doc.get("summary", ""))]).lower()
+            out.append(f"<article class=\"type\" data-s=\"{e(words)}\"><h4>{e(info.full_name)}"
+                       + (f" <small>{e(info.receiver)}</small>" if info.receiver else "") + "</h4>")
+            summary = str(info.doc.get("summary", ""))
+            if summary:
+                out.append(f"<p>{inline(summary)}</p>")
+            notes = type_notes(info, level, t, "`")
+            if notes:
+                out.append(f"<p>{inline(' '.join(notes))}</p>")
+            if part.usage:
+                out.append(f"<pre><code>{e(part.usage)}</code></pre>{copy_button(t)}")
+            out += page_members(info, part.members, t, level, inline)
+            out.append("</article>")
+        out.append("</section>")
+    left_out = [info.full_name for info in types if info.host_only]
+    footer = t["left_out_text"].format(names=", ".join(f"`{n}`" for n in left_out)) if left_out else ""
+    out += [f"<footer>{inline(footer)}</footer></main>", f"<script>{PAGE_SCRIPT}</script>", PAGE_RESTORE,
+            "</body></html>"]
+    return "\n".join(out) + "\n"
+
+
+def copy_button(t: dict[str, str]) -> str:
+    return (f"<button type=\"button\" class=\"copy\" data-label=\"{html.escape(t['copy'])}\" "
+            f"data-done=\"{html.escape(t['copied'])}\">{html.escape(t['copy'])}</button>")
+
+
+def page_members(info: TypeInfo, members: list[Member], t: dict[str, str], level: str, inline) -> list[str]:
+    e = html.escape
+    out = []
+    grouped: dict[str, list[Member]] = {}
+    for member in members:
+        grouped.setdefault(member.name, []).append(member)
+    for name, overloads in grouped.items():
+        first = overloads[0]
+        text = next((describe(m) for m in overloads if describe(m)), "")
+        label, faster = next((block_label(m.attributes) for m in overloads if any(block_label(m.attributes))), ("", ""))
+        meta = []
+        if label:
+            meta.append(f"{e(t['block'])}: “{e(label)}”")
+        if faster:
+            meta.append(f"{e(t['faster'])}: <code>{e(faster)}</code>")
+        if level == LOW and first.level_reason not in ("", "default", info.level_reason):
+            meta.append(f"<span class=\"lowtag\">{e(t['why'].format(reason=first.level_reason))}</span>")
+        example = next((m for m in overloads if m.example_source not in ("", "signature")), first)
+        words = " ".join([info.full_name, info.receiver, name, text, label] + [m.signature for m in overloads]).lower()
+        out.append(f"<div class=\"m\" data-s=\"{e(words)}\"><div>")
+        out += [f"<div class=\"sig\"><code>{e(m.signature)}</code></div>" for m in overloads]
+        if text:
+            out.append(f"<p>{inline(text)}</p>")
+        if meta:
+            out.append(f"<p class=\"meta\">{' · '.join(meta)}</p>")
+        out.append("</div><div class=\"ex\">")
+        if example.example:
+            if "\n" in example.example:
+                out.append(f"<pre><code>{e(example.example)}</code></pre>")
+            else:
+                out.append(f"<code>{e(example.example)}</code>")
+            if example.example_source not in ("doc", "signature"):
+                out.append(f"<small>{e(example.example_source)}</small>")
+        out.append("</div></div>")
+    return out
+
+
 def as_json(types: list[TypeInfo], revision: str) -> dict[str, object]:
     return {
         "revision": revision,
@@ -722,7 +938,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--samples", type=pathlib.Path, action="append",
                         help="folder of scripts to take real example lines from (repeatable)")
     parser.add_argument("--out", type=pathlib.Path, default=ROOT / "build/script-api",
-                        help="folder for cheatsheet.md and cheatsheet.json")
+                        help="folder for cheatsheet.md, cheatsheet.html and cheatsheet.json")
     parser.add_argument("--lang", choices=sorted(TEXT), default="en", help="language of headings and labels")
     parser.add_argument("--stdout", action="store_true", help="print the Markdown instead of writing files")
     arguments = parser.parse_args(argv)
@@ -744,6 +960,8 @@ def main(argv: list[str] | None = None) -> int:
     arguments.out.mkdir(parents=True, exist_ok=True)
     suffix = "" if arguments.lang == "en" else f".{arguments.lang}"
     (arguments.out / f"cheatsheet{suffix}.md").write_text(text, encoding="utf-8")
+    (arguments.out / f"cheatsheet{suffix}.html").write_text(page(types, arguments.lang, shown, revision),
+                                                            encoding="utf-8")
     (arguments.out / "cheatsheet.json").write_text(json.dumps(as_json(types, revision), indent=2) + "\n",
                                                    encoding="utf-8")
     shown_types = [info for info in types if not info.host_only]
