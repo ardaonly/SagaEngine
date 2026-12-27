@@ -299,6 +299,11 @@ def annotate(title: str, message: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # The play test works under a folder with Turkish letters, and its report
+    # and Saga Check's output carry that path. The runner's console is cp1252,
+    # which cannot print them, so write UTF-8 whatever the console is.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     tests = {"start": test_start, "installer": test_installer, "game": test_game,
