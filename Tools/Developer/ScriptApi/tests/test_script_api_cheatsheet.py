@@ -161,7 +161,7 @@ class CheatsheetTests(unittest.TestCase):
 
     def test_markdown_has_both_levels_and_leaves_out_the_host_table(self):
         types, _ = self.build()
-        text = CHEATSHEET.markdown(list(types.values()), "en", "Bridge", "")
+        text = CHEATSHEET.markdown(list(types.values()), "Bridge", "")
         high, low = text.split("## Low level")
         self.assertIn("## High level", high)
         self.assertIn("Self.Position = Vector3.Up;", high)
@@ -169,11 +169,10 @@ class CheatsheetTests(unittest.TestCase):
         self.assertIn("[Sync] public int Score;", text)
         self.assertNotIn("#### `HostTable`", text)
         self.assertIn("`HostTable`", text.split("## Left out")[1])
-        self.assertIn("## Low level", CHEATSHEET.markdown(list(types.values()), "tr", "Bridge", ""))
 
     def test_page_is_one_searchable_document(self):
         types, _ = self.build()
-        page = CHEATSHEET.page(list(types.values()), "en", "Bridge", "")
+        page = CHEATSHEET.page(list(types.values()), "Bridge", "")
         self.assertTrue(page.startswith("<!DOCTYPE html>"))
         self.assertIn('id="q"', page)
         self.assertIn('<section data-level="high">', page)
