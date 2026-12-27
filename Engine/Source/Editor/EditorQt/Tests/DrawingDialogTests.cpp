@@ -609,7 +609,9 @@ TEST_F(DrawingTest, LayerModeDrawsDuplicatesReordersAndUndoesWithoutChangingTheS
     auto* list = dialog.findChild<QListWidget*>("AssemblyParts");
     ASSERT_TRUE(list && button("DrawLayer") && button("LayerDown") && input("PositionZ"));
     EXPECT_FALSE(input("PositionZ")->isVisible());
-    EXPECT_FALSE(button("ThreeD")->isVisible());
+    EXPECT_EQ(button("ThreeD"), nullptr);
+    EXPECT_EQ(button("Focus"), nullptr);
+    EXPECT_EQ(button("Top"), nullptr);
     button("Add")->click();
     ASSERT_TRUE(wait(button("Add")));
     ASSERT_EQ(list->count(), 1);
@@ -1093,6 +1095,13 @@ TEST_F(DrawingTest, AssemblyHandlesMoveTheSelectedPartOnceAndEscapeKeepsRedo)
         QApplication::sendEvent(view, &event);
         QApplication::processEvents();
     };
+    // A zoom away from the pivot shifts the projection. The arrow pixels
+    // must still pick the very same axis as the original camera.
+    const QPointF anchor(view->width() * 0.46, view->height() * 0.3);
+    QWheelEvent wheel(anchor, view->mapToGlobal(anchor), QPoint{}, QPoint(0, 120),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(view, &wheel);
+    EXPECT_FALSE(button("Undo")->isEnabled());
     auto at = arrow();
     ASSERT_FALSE(at.isNull());
     mouse(QEvent::MouseButtonPress, at);
@@ -1152,6 +1161,87 @@ TEST_F(DrawingTest, AssemblyHandlesMoveTheSelectedPartOnceAndEscapeKeepsRedo)
     EXPECT_NEAR(result.parts[0].transform.position[0], moved + shift, 0.001);
     EXPECT_NEAR(result.parts[1].transform.position[0], shift, 0.001);
     EXPECT_DOUBLE_EQ(result.parts[1].transform.position[1], -2);
+}
+
+TEST_F(DrawingTest, AssemblyCameraKeepsPickingAndTopDragsStableWithoutEditingHistory)
+{
+    using namespace SagaEditor;
+    const ManagedToolRuntime tools(ResolveEditorToolchain().managedRuntime);
+    if (!tools.Inspect(ManagedToolId::Packager).diagnostics.empty())
+        GTEST_SKIP() << "SagaPackager is not staged for this editor build.";
+    DrawingDialog box(nullptr, "block", {}, false, save, DrawingDialog::Start::Box);
+    Show(box);
+    box.findChild<QPushButton*>("DrawingSave")->click();
+    ASSERT_FALSE(saved.empty());
+    DrawingAssembly draft, result;
+    draft.name = "Pair";
+    draft.rootId = "group";
+    draft.sources[id] = saved;
+    draft.parts = {{"Left", id, "left", {}}, {"Right", id, "right", {}}};
+    draft.parts[0].transform.position = {-3, 0.123, 0};
+    draft.parts[1].transform.position = {3, 0.123, 0};
+    AssemblyDialog dialog(nullptr, draft, {}, {}, [&](const auto& d) { result = d; return std::string{}; });
+    dialog.show();
+    const auto button = [&](const QString& key) { return dialog.findChild<QPushButton*>("Assembly" + key); };
+    auto* view = dialog.findChild<QWidget*>("AssemblyPreview");
+    auto* list = dialog.findChild<QListWidget*>("AssemblyParts");
+    ASSERT_TRUE(view && list && button("Focus") && button("Fit") && button("Top"));
+    QElapsedTimer timer;
+    timer.start();
+    while (!button("Save")->isEnabled() && timer.elapsed() < 16000)
+    {
+        QApplication::processEvents();
+        QThread::msleep(3);
+    }
+    ASSERT_TRUE(button("Save")->isEnabled());
+    button("Top")->click();
+    QApplication::processEvents();
+    ASSERT_TRUE(button("Top")->isChecked());
+    EXPECT_FALSE(button("ToolMove")->isEnabled());
+    // The two-unit cubes span eight units. Their centers are 0.3225 of
+    // the image width either side of the middle when fitted.
+    const double side = std::min(view->width(), view->height());
+    const QPointF anchor(view->width() / 2.0 + 0.3225 * side, view->height() / 2.0);
+    QWheelEvent wheel(anchor, view->mapToGlobal(anchor), QPoint{}, QPoint(0, 480),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(view, &wheel);
+    Mouse(view, QEvent::MouseButtonPress, 0, 0, Qt::MiddleButton);
+    Mouse(view, QEvent::MouseMove, -1.29, 0, Qt::MiddleButton);
+    Key(view, Qt::Key_Escape);
+    Mouse(view, QEvent::MouseButtonRelease, -1.29, 0, Qt::MiddleButton);
+    Mouse(view, QEvent::MouseButtonPress, 1.29, 0);
+    Mouse(view, QEvent::MouseButtonRelease, 1.29, 0);
+    EXPECT_EQ(list->currentRow(), 1);
+    list->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
+    Mouse(view, QEvent::MouseButtonPress, 0, 0, Qt::MiddleButton);
+    Mouse(view, QEvent::MouseButtonRelease, -1.29, 0, Qt::MiddleButton);
+    Mouse(view, QEvent::MouseButtonPress, 0, 0);
+    Mouse(view, QEvent::MouseButtonRelease, 0, 0);
+    ASSERT_EQ(list->currentRow(), 1);
+    Key(view, Qt::Key_F);
+    list->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
+    Mouse(view, QEvent::MouseButtonPress, 0, 0);
+    Mouse(view, QEvent::MouseButtonRelease, 0, 0);
+    ASSERT_EQ(list->currentRow(), 1) << "Selection changes do not reframe the view";
+    Key(view, Qt::Key_Home);
+    EXPECT_FALSE(button("Undo")->isEnabled());
+    Mouse(view, QEvent::MouseButtonPress, -1.29, 0);
+    Mouse(view, QEvent::MouseButtonRelease, -0.86, 0.43, Qt::LeftButton, Qt::ShiftModifier);
+    ASSERT_EQ(list->currentRow(), 0);
+    EXPECT_TRUE(button("Undo")->isEnabled());
+    button("Undo")->click();
+    EXPECT_FALSE(button("Undo")->isEnabled());
+    button("Fit")->click();
+    button("ThreeD")->click();
+    EXPECT_TRUE(button("ToolMove")->isEnabled());
+    ASSERT_TRUE(button("Redo")->isEnabled());
+    button("Redo")->click();
+    button("Save")->click();
+    ASSERT_EQ(result.parts.size(), 2u);
+    EXPECT_NEAR(result.parts[0].transform.position[0], -2, 0.001);
+    EXPECT_DOUBLE_EQ(result.parts[0].transform.position[1], 0.123);
+    EXPECT_NEAR(result.parts[0].transform.position[2], -1, 0.001);
+    EXPECT_EQ(result.parts[1].transform.position, draft.parts[1].transform.position);
 }
 
 TEST_F(DrawingTest, AssemblyDropsTheSelectionOnceAndKeepsTheReferenceOutOfTheEdit)

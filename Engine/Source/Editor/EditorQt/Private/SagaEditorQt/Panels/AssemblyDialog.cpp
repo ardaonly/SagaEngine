@@ -29,6 +29,7 @@
 #include <QSignalBlocker>
 #include <QTransform>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -309,7 +310,7 @@ public:
     std::function<void(const SceneTransformReadModel&)> dragPart;
     std::function<void(int)> chooseTool;
     std::optional<SceneTransformReadModel> target;
-    std::function<void(double, double, bool, bool)> movePart;
+    std::function<void(std::array<double, 3>, bool, bool)> movePart;
     QString hint;
 
     void Tool(std::optional<GizmoMode> mode)
@@ -322,6 +323,7 @@ public:
 
     void Show(std::vector<PictureObject> objects, int current)
     {
+        if (objects.size() != objects_.size()) ResetFraming();
         objects_ = std::move(objects);
         current_ = current;
         if (!pressed_) setCursor(objects_.empty() ? Qt::ArrowCursor : Qt::OpenHandCursor);
@@ -334,32 +336,81 @@ public:
         setFocusPolicy(Qt::ClickFocus);
         setMouseTracking(true);
         setAccessibleName("Layer preview");
-        Camera(0, 0);
+        view_.yawDegrees = view_.pitchDegrees = 0;
+        view_.shadow = false;
+        Invalidate();
     }
 
     bool CancelDrag()
     {
         if (gesture_) { EndLayerDrag(true); return true; }
         if (!pressed_) return false;
+        if (panning_)
+        {
+            framing_.panX = panStart_.x();
+            framing_.panY = panStart_.y();
+            if (startedFit_) ResetFraming();
+            panning_ = false;
+        }
         EndPartDrag(true);
         return true;
     }
 
-    void Camera(float yaw, float pitch)
+    void Camera(std::optional<AxisSnap> axis)
     {
-        front_ = yaw == 0 && pitch == 0;
-        view_.yawDegrees = yaw;
-        view_.pitchDegrees = pitch;
-        view_.shadow = !front_;
+        if (pressed_ || view_.flatLayers) return;
+        framing_.axis = axis;
+        framing_.eye.reset();
+        view_.shadow = !axis;
+        if (!axis)
+        {
+            view_.yawDegrees = 28;
+            view_.pitchDegrees = 16;
+        }
+        // Keep the focused objects across views, but discard screen offsets
+        // that only made sense for the previous direction.
+        framing_.panX = framing_.panY = 0;
+        framing_.zoom = 1;
+        setFocus(Qt::OtherFocusReason);
+        Invalidate();
+    }
+
+    void Fit(bool selection)
+    {
+        if (pressed_ || view_.flatLayers || objects_.empty() || (selection && selectedRows.empty())) return;
+        ResetFraming();
+        if (selection)
+            for (int i : selectedRows)
+                if (i >= 0 && i < int(objects_.size())) framing_.fit.push_back(objects_[i]);
+        setFocus(Qt::OtherFocusReason);
         Invalidate();
     }
 
 private:
+    PictureFraming framing_;
+    QPointF panStart_;
+    bool panning_ = false, startedFit_ = false;
+
+    void ResetFraming()
+    {
+        const auto axis = framing_.axis;
+        framing_ = {};
+        framing_.axis = axis;
+    }
+
+    void Pan(QPoint point)
+    {
+        const auto offset = QPointF(point - press_) / Frame().width();
+        framing_.panX = panStart_.x() + offset.x();
+        framing_.panY = panStart_.y() + offset.y();
+        Invalidate();
+    }
+
     AssemblyGizmo gizmo_;
     bool showGizmo_ = false;
     bool HasHandles() const
     {
-        return !view_.flatLayers && !front_ && showGizmo_ && target && !image_.isNull() &&
+        return !view_.flatLayers && !framing_.axis && showGizmo_ && target && !image_.isNull() &&
                current_ >= 0 && current_ < int(objects_.size());
     }
 
@@ -381,13 +432,13 @@ private:
             picking_.holdFrame = true;
             if (const auto next = gizmo_.Drag(e->position(), snap)) dragPart(*next);
         }
-        else if (front_ && hit_.object >= 0 && movePart)
+        else if (framing_.axis && hit_.object >= 0 && movePart)
         {
             const bool first = !picking_.holdFrame;
             picking_.holdFrame = true;
             const auto delta = e->pos() - press_;
             const double units = hit_.unitsPerFrame / Frame().width();
-            movePart(delta.x() * units, -delta.y() * units, first, snap);
+            movePart(framing_.PlaneDelta(delta.x() * units, -delta.y() * units), first, snap);
         }
     }
 
@@ -400,7 +451,7 @@ private:
     int current_ = -1;
     QImage image_;
     QPoint press_, last_;
-    bool pressed_ = false, orbit_ = false, front_ = false;
+    bool pressed_ = false, orbit_ = false;
 
     void Invalidate()
     {
@@ -412,8 +463,10 @@ private:
 
     QRect Frame() const
     {
-        const int margin = view_.flatLayers ? 32 : 0;
-        const int side = std::max(1, std::min(width(), height()) - 2 * margin);
+        // Render through the full pane. A square inscribed in a wide window
+        // would cut off zoomed models while their handles remained visible.
+        const int side = view_.flatLayers ? std::max(1, std::min(width(), height()) - 64)
+                                          : std::max(width(), height());
         return {(width() - side) / 2, (height() - side) / 2, side, side};
     }
 
@@ -427,9 +480,14 @@ private:
 
     void Render()
     {
-        view_.size = orbit_ || picking_.holdFrame ? 168 : std::min(448, Frame().width());
-        const auto picture = RenderPicture(objects_, view_, &picking_);
+        const int side = Frame().width();
+        const int limit = view_.flatLayers ? 448 : 576;
+        view_.size = orbit_ || panning_ || picking_.holdFrame ? (view_.flatLayers ? 168 : 192) : std::min(limit, side);
+        auto camera = framing_;
+        if (!view_.flatLayers) camera.zoom *= double(std::min(width(), height())) / side;
+        const auto picture = RenderPicture(objects_, view_, &picking_, camera);
         if (picture.rgba8.empty()) return;
+        if (!framing_.fit.empty()) framing_.eye = picking_.eye;
         const int n = view_.size;
         image_ = QImage(picture.rgba8.data(), n, n, QImage::Format_RGBA8888).copy();
         if (current_ < 0 || current_ >= int(objects_.size())) return;
@@ -482,7 +540,7 @@ private:
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
         const auto frame = Frame();
         painter.drawImage(frame, image_);
-        if (HasHandles() && !orbit_) gizmo_.Paint(painter);
+        if (HasHandles() && !orbit_ && !panning_) gizmo_.Paint(painter);
         if (!handles_) return;
         const auto& box = *handles_;
         painter.setPen(QPen(QColor(222, 69, 158), 1.5, Qt::DashLine));
@@ -548,9 +606,35 @@ private:
         setCursor(cursors[(sector + 4) % 4]);
     }
 
+    void wheelEvent(QWheelEvent* e) override
+    {
+        if (view_.flatLayers || objects_.empty()) { QWidget::wheelEvent(e); return; }
+        e->accept();
+        if (pressed_) return;
+        const auto frame = Frame();
+        const auto cursor = (e->position() - frame.topLeft()) / frame.width();
+        const double steps = e->pixelDelta().y() ? e->pixelDelta().y() / 80.0 : e->angleDelta().y() / 120.0;
+        if (steps == 0) return;
+        if (framing_.fit.empty()) framing_.fit = objects_;
+        framing_.ZoomAt(std::exp2(std::clamp(steps, -12.0, 12.0) / 4), cursor.x(), cursor.y());
+        setFocus(Qt::MouseFocusReason);
+        Invalidate();
+    }
+
     void mousePressEvent(QMouseEvent* e) override
     {
-        if (pressed_ || objects_.empty() || e->button() != Qt::LeftButton) return;
+        if (pressed_ || objects_.empty()) return;
+        if (!view_.flatLayers && e->button() == Qt::MiddleButton)
+        {
+            pressed_ = panning_ = true;
+            press_ = e->pos();
+            panStart_ = {framing_.panX, framing_.panY};
+            startedFit_ = framing_.fit.empty();
+            if (startedFit_) framing_.fit = objects_;
+            setCursor(Qt::ClosedHandCursor);
+            return;
+        }
+        if (e->button() != Qt::LeftButton) return;
         if (image_.isNull()) Render();
         press_ = last_ = e->pos();
         hit_ = {};
@@ -590,7 +674,7 @@ private:
         }
         else
         {
-            if (front_ && hit_.object >= 0 && !selectedRows.contains(hit_.object) && pick)
+            if (framing_.axis && hit_.object >= 0 && !selectedRows.contains(hit_.object) && pick)
                 pick(hit_.object, false);
             pressed_ = true;
         }
@@ -609,6 +693,7 @@ private:
             }
             return;
         }
+        if (panning_) { Pan(e->pos()); return; }
         if (!orbit_ && !picking_.holdFrame && (e->pos() - press_).manhattanLength() < 4) return;
         if (gesture_)
         {
@@ -616,19 +701,30 @@ private:
             dragLayer(*gesture_, e->position(), e->modifiers());
             return;
         }
-        if (front_ || gizmo_.Active())
+        if (framing_.axis || gizmo_.Active())
         {
             UpdatePart(e);
             return;
         }
         orbit_ = true;
+        framing_.eye.reset();
         const auto d = e->pos() - last_;
         last_ = e->pos();
-        Camera(view_.yawDegrees - d.x() * 0.6f, std::clamp(view_.pitchDegrees + d.y() * 0.6f, -85.f, 85.f));
+        view_.yawDegrees -= d.x() * 0.6f;
+        view_.pitchDegrees = std::clamp(view_.pitchDegrees + d.y() * 0.6f, -85.f, 85.f);
+        Invalidate();
     }
 
     void mouseReleaseEvent(QMouseEvent* e) override
     {
+        if (panning_)
+        {
+            if (e->button() != Qt::MiddleButton) return;
+            Pan(e->pos());
+            panning_ = pressed_ = false;
+            setCursor(Qt::OpenHandCursor);
+            return;
+        }
         if (!pressed_ || e->button() != Qt::LeftButton) return;
         if (gesture_)
         {
@@ -637,7 +733,7 @@ private:
             EndLayerDrag(false);
             return;
         }
-        if (gizmo_.Active() || (front_ && (picking_.holdFrame || (e->pos() - press_).manhattanLength() >= 4)))
+        if (gizmo_.Active() || (framing_.axis && (picking_.holdFrame || (e->pos() - press_).manhattanLength() >= 4)))
             UpdatePart(e);
         const bool select = !orbit_ && !gizmo_.Active() && !picking_.holdFrame && hit_.object >= 0;
         EndPartDrag(false);
@@ -660,6 +756,8 @@ private:
             switch (event->key())
             {
                 case Qt::Key_Q: chooseTool(0); return;
+                case Qt::Key_F: Fit(true); return;
+                case Qt::Key_Home: Fit(false); return;
                 case Qt::Key_1: case Qt::Key_W: chooseTool(1); return;
                 case Qt::Key_2: case Qt::Key_E: chooseTool(2); return;
                 case Qt::Key_3: case Qt::Key_R: chooseTool(3); return;
@@ -736,6 +834,7 @@ struct AssemblyDialog::State
     QPushButton *back = nullptr, *forward = nullptr, *add = nullptr, *copy = nullptr, *remove = nullptr, *save = nullptr;
     QPushButton *draw = nullptr, *edit = nullptr, *up = nullptr, *down = nullptr;
     QPushButton* drop = nullptr;
+    QPushButton *focus = nullptr, *fit = nullptr;
     QWidget *fields = nullptr, *alignment = nullptr;
     QDoubleSpinBox* values[3][3]{};
 
@@ -984,6 +1083,8 @@ struct AssemblyDialog::State
             for (auto* value : values[row]) value->setEnabled(!group);
         alignment->setEnabled(active && draft.parts.size() > copies);
         if (drop) drop->setEnabled(active && draft.parts.size() > copies);
+        if (focus) focus->setEnabled(active);
+        if (fit) fit->setEnabled(ready && !draft.parts.empty());
         UpdateSave();
         count->setText(group ? QString("%1 selected").arg(rows.size()) :
                        QString(draft.layers ? "Layers  ·  %1" : "Parts  ·  %1").arg(draft.parts.size()));
@@ -1457,30 +1558,14 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     auto* views = new QHBoxLayout;
     auto* guide = new QLabel("Click to select. Drag to orbit.", this);
     guide->setWordWrap(true);
-    views->addWidget(guide, 1);
-    auto* front = button("Front", "Front");
-    auto* iso = button("3D", "ThreeD");
-    views->addWidget(front);
-    views->addWidget(iso);
     left->addLayout(views);
-    connect(front, &QPushButton::clicked, this, [&s, guide]
-    {
-        s.preview->Camera(0, 0);
-        guide->setText("Drag to move. Hold Shift to snap to 0.1 units.");
-    });
-    connect(iso, &QPushButton::clicked, this, [&s, guide]
-    {
-        s.preview->Camera(28, 16);
-        guide->setText("Click to select. Drag to orbit.");
-    });
+    left->addWidget(guide);
 
     s.preview->pick = [&s](int row, bool toggle) { s.Pick(row, toggle); };
     s.preview->selectAll = [&s] { if (s.list->isEnabled()) s.list->selectAll(); };
     if (s.draft.layers)
     {
         s.preview->Layers();
-        front->hide();
-        iso->hide();
         guide->setText("Ctrl-click to select layers. Drag corners to resize or the circle to rotate. "
                        "Shift snaps to the grid or 15 degrees. Alt skips guides.");
         s.preview->dragLayer = [&s](const AssemblyPreview::LayerGesture& drag, QPointF at, Qt::KeyboardModifiers mods)
@@ -1491,7 +1576,7 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         auto* modes = new QButtonGroup(this);
         const QStringList labels{"Select", "Move", "Rotate", "Scale"};
         const QStringList hints{"Ctrl-click to select multiple parts. Drag to orbit.",
-            "Ctrl-click to select parts. Shift snaps moves to 0.1 units.",
+            "Ctrl-click to select parts. Scroll to zoom. Middle-drag to pan.",
             "Drag a ring to rotate around the selection center. Shift snaps to 15 degrees.",
             "Drag an axis or the center. Multiple parts always scale proportionally."};
         for (int index = 0; index < labels.size(); ++index)
@@ -1524,15 +1609,43 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         };
         choose(1);
         connect(modes, &QButtonGroup::idClicked, this, choose);
-        connect(front, &QPushButton::clicked, this, [modes]
+        auto* directions = new QButtonGroup(this);
+        views->setSpacing(4);
+        const auto view = [&](const QString& label, std::optional<AxisSnap> axis)
         {
-            for (auto* tool : modes->buttons()) tool->setEnabled(false);
-        });
-        connect(iso, &QPushButton::clicked, this, [modes, choose]
-        {
-            for (auto* tool : modes->buttons()) tool->setEnabled(true);
-            choose(modes->checkedId());
-        });
+            auto* b = button(label, axis ? label : "ThreeD");
+            b->setProperty("kind", "chip");
+            b->setCheckable(true);
+            b->setChecked(!axis);
+            b->setToolTip(axis ? label + " view. Drag parts in the screen plane." : "Perspective view. Drag to orbit.");
+            directions->addButton(b);
+            views->addWidget(b);
+            connect(b, &QPushButton::clicked, this, [&s, axis, modes, guide, choose]
+            {
+                s.preview->Camera(axis);
+                for (auto* tool : modes->buttons()) tool->setEnabled(!axis);
+                if (axis) guide->setText("Drag to move. Shift snaps to 0.1 units. Scroll to zoom. Middle-drag to pan.");
+                else choose(modes->checkedId());
+            });
+            return b;
+        };
+        auto* iso = view("3D", {});
+        view("Front", AxisSnap::Front);
+        view("Back", AxisSnap::Back);
+        view("Left", AxisSnap::Left);
+        view("Right", AxisSnap::Right);
+        view("Top", AxisSnap::Top);
+        view("Bottom", AxisSnap::Bottom);
+        views->addStretch();
+        auto* focus = s.focus = button("Focus", "Focus");
+        auto* fit = s.fit = button("Fit all", "Fit");
+        focus->setToolTip("Frame the selected parts (F in preview)");
+        fit->setToolTip("Fit the whole assembly (Home in preview)");
+        views->addWidget(focus);
+        views->addWidget(fit);
+        connect(focus, &QPushButton::clicked, this, [&s] { s.preview->Fit(true); });
+        connect(fit, &QPushButton::clicked, this, [&s] { s.preview->Fit(false); });
+        s.preview->setToolTip("Scroll to zoom at the cursor. Middle-drag to pan. F focuses the selection. Home fits all parts.");
         s.preview->chooseTool = [modes, iso, choose](int index)
         {
             if (!modes->button(index)->isEnabled()) iso->click();
@@ -1597,15 +1710,15 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     connect(s.add, &QPushButton::clicked, this, [&s] { s.Request(); });
     connect(s.copy, &QPushButton::clicked, this, [&s] { s.Duplicate(); });
     connect(s.remove, &QPushButton::clicked, this, [&s] { s.Remove(); });
-    s.preview->movePart = [&s](double dx, double dy, bool first, bool snap)
+    s.preview->movePart = [&s](std::array<double, 3> delta, bool first, bool snap)
     {
         if (s.current < 0 || !s.Ready()) return;
         if (first) s.StartPartDrag();
         if (!s.dragStart) return;
         auto next = s.rows.size() > 1 ? s.groupStart : s.dragStart->parts[s.current].transform;
         const auto move = [snap](double v) { return std::clamp(snap ? std::round(v * 10) / 10 : v, -1e5, 1e5); };
-        next.position[0] = move(next.position[0] + dx);
-        next.position[1] = move(next.position[1] + dy);
+        for (int i = 0; i < 3; ++i)
+            if (delta[i] != 0) next.position[i] = move(next.position[i] + delta[i]);
         s.DragPart(next);
     };
     connect(s.list, &QListWidget::itemSelectionChanged, this, [&s]
