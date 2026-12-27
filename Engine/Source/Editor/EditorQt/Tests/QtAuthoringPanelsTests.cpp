@@ -4638,7 +4638,7 @@ TEST(QtAuthoringPanelsTests, TheSceneBarPaintsAndErasesTilesInA2DScene)
     ASSERT_NE(erase, nullptr);
     EXPECT_FALSE(paint->isVisibleTo(frame)) << "tiles are painted in a 2D scene";
     EXPECT_FALSE(erase->isVisibleTo(frame));
-    ASSERT_TRUE(SagaEditor::SceneDocumentTransaction(*scene, journal).SetDimension(SagaEditor::SceneDimension::TwoD));
+    ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::TwoD));
     QApplication::processEvents();
     EXPECT_TRUE(paint->isVisibleTo(frame));
     EXPECT_TRUE(erase->isVisibleTo(frame));
@@ -4712,7 +4712,7 @@ TEST(QtAuthoringPanelsTests, TheSceneBarPaintsAndErasesTilesInA2DScene)
     journal.Undo();
     EXPECT_EQ(scene->Entities().size(), count);
 
-    ASSERT_TRUE(SagaEditor::SceneDocumentTransaction(*scene, journal).SetDimension(SagaEditor::SceneDimension::ThreeD));
+    ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::ThreeD));
     QApplication::processEvents();
     EXPECT_FALSE(paint->isVisibleTo(frame));
 }
@@ -4752,7 +4752,7 @@ TEST(QtAuthoringPanelsTests, TheKitsTilesTabPaintsWithTheTileClickedInA2DScene)
     };
     EXPECT_FALSE(tabNames().contains(QStringLiteral("Tiles"))) << "a 3D scene has no tiles to paint";
 
-    ASSERT_TRUE(SagaEditor::SceneDocumentTransaction(*scene, journal).SetDimension(SagaEditor::SceneDimension::TwoD));
+    ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::TwoD));
     QApplication::processEvents();
     const auto names = tabNames();
     ASSERT_TRUE(names.contains(QStringLiteral("Tiles"))) << names.join(", ").toStdString();
@@ -4800,7 +4800,7 @@ TEST(QtAuthoringPanelsTests, TheKitsTilesTabPaintsWithTheTileClickedInA2DScene)
     click({400, 300});
     EXPECT_TRUE(tilemap()->cells.empty());
 
-    ASSERT_TRUE(SagaEditor::SceneDocumentTransaction(*scene, journal).SetDimension(SagaEditor::SceneDimension::ThreeD));
+    ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::ThreeD));
     QApplication::processEvents();
     EXPECT_FALSE(tabNames().contains(QStringLiteral("Tiles")));
     EXPECT_FALSE(viewport.TileBrush().has_value()) << "a 3D scene ends painting";
