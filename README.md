@@ -1,13 +1,12 @@
 # SagaEngine
 
-**From your first block to your own server.**
+**Multiplayer isn't a plugin here.**
 
-Saga is an open-source game engine for building multiplayer games
-with Visual Blocks and C#.
-
-Our vision is to give creators the freedom to start small, build
-their own systems, distribute standalone games and run their own
-servers. All within the same project.
+Saga is an open-source game engine for co-op and multiplayer games.
+The server, the shared game state and multiplayer testing are part
+of the engine, so you build your game instead of wiring up networking.
+Start with Visual Blocks, grow into real C#, and ship your game with
+its own server.
 
 [Download](#try-saga) ·
 [Documentation](https://ardaonly.github.io/SagaEngine/) ·
@@ -20,31 +19,34 @@ servers. All within the same project.
 > workflows and experimental features. Multiplayer, standalone
 > distribution and self-hosting are still evolving.
 
-## Why Saga?
+## Who Saga is for
 
-Making a game should be easy to start and rewarding to master.
+**Solo developers and small teams making games to play with friends.**
+Co-op horror, party games, arenas, heists. The kind of game a few
+people make in months and thousands of people play together.
 
-You might begin by placing objects in a scene, connecting blocks
-and pressing Play. Later, you might want to write custom movement,
-design a competitive multiplayer game or build an entirely new
-gameplay system.
+**Creators who want to own what they make.** If you have built games
+on a platform and want your own game, your own players and your own
+server, Saga gives you the tools without the platform.
 
-You should be able to do all of that without starting over.
+**People who are learning.** Start by connecting blocks, read the C#
+they write, then write your own. You never have to switch tools.
 
-That's the idea behind Saga.
+Saga can also make single-player games and 2D or 3D projects.
+Multiplayer is simply where it puts its effort first.
 
-## One project, three ways to work
+## Why multiplayer is hard, and what Saga does about it
 
-Saga adapts its workspace to the way you want to create.
+Small teams that add online play to their game tend to hit the same
+walls.
 
-| Work mode | Experience |
+| The usual problem | What Saga does |
 | --- | --- |
-| **Quick** | Build scenes with ready-made objects, visual blocks and a focused set of tools. |
-| **Balanced** | Work with Visual Blocks and C# side by side. |
-| **Full Control** | Work directly in C# with advanced tools, diagnostics and project settings. |
-
-Switch between work modes as your needs change.
-Your scenes, scripts and project files stay with you.
+| Players see different things because state drifts out of sync. | The server owns the game. Shared values are ordinary C# fields marked `[Sync]`, and players who join late get the current values. |
+| A player's machine can cheat because it is trusted. | Game rules can run only on the server. A player asks, the server decides. |
+| Testing means building, copying and launching several windows by hand. | Choose **Play > Server + 2 Players** and the editor starts a server and two player windows. |
+| The networking layer is a separate plugin with its own rules. | Multiplayer is in the engine, the editor and the samples from the start. |
+| Your game depends on someone else's servers. | An exported game includes its own server folder with start and stop scripts. |
 
 ## Visual Blocks, real C#
 
@@ -74,24 +76,14 @@ behaviors can be written directly in code.
 
 [Learn how Visual Blocks work](SagaWiki/library/editor/csharp-and-visual-blocks.md)
 
-## Multiplayer from the beginning
-
-Multiplayer is a central part of Saga's design.
-
-The engine includes foundations for server-authoritative simulation,
-player ownership, replicated state, movement prediction and
-local multiplayer testing.
-
-### Inside a multiplayer game
+## A multiplayer game in a few files
 
 [Coin Rush Arena](Samples/CoinRushArena/) is a small multiplayer
 game where up to four players compete to collect coins during
 a 60-second round.
 
-Each player controls a character. The server manages the round,
-decides who collects each coin and shares the scores with everyone.
-
-The game keeps its shared state in ordinary C# fields.
+The server runs the round and decides who collects each coin.
+The scores reach every player through ordinary C# fields.
 
 ```csharp
 [Sync] public RoundState Round;
@@ -126,25 +118,25 @@ The content pipeline and editing tools are under active development.
 
 ## Your game, your infrastructure
 
-We believe creators should have control over where their games
-run and how they reach their players.
-
-Saga is being built around four principles.
-
-- **Local projects.** Keep your scenes, assets and source code in
+- **Local projects.** Your scenes, assets and source code live in
   files you can inspect, edit and version.
 - **Open source.** Explore the engine, understand its internals
   and modify it to fit your needs.
-- **Standalone distribution.** Build games that can run
-  independently of the editor.
-- **Self-hosting.** Run multiplayer games on infrastructure
-  you control.
+- **Standalone distribution.** Build games that run without the editor.
+- **Self-hosting.** Run multiplayer games on infrastructure you control.
+- **No account, no revenue share.** Saga does not ask for either.
 
-Our long-term goal is to make it possible to create, distribute
-and operate a game without depending on a mandatory hosting
-platform.
+## What Saga doesn't do yet
 
-Single-player games remain part of that vision.
+Being honest about the gaps helps you decide.
+
+- Friends outside your network need a forwarded port to join.
+  There is no join code or Steam integration yet.
+- Windows and Linux only. No macOS, web or mobile builds.
+- One developer works on Saga today.
+
+See [known limitations](SagaWiki/library/governance/non-claims.md)
+for the full list.
 
 ## Try Saga
 
