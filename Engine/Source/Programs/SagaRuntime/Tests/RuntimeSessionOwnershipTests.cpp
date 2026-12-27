@@ -997,6 +997,223 @@ Play::RuntimeInputMapArtifact ProfileMap()
 }
 }
 
+TEST(RuntimeScriptSessionTests, VerifiedKeyboardReadsShareMoveWithoutDispatchingExtraActions)
+{
+    using namespace SagaRuntimeApp;
+    using namespace SagaEngine::Input;
+    using State = SagaEngine::Scripting::ScriptLogicalInputState;
+    ScopedFiles files;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    RuntimePlayArtifacts artifacts;
+    WriteScriptInputLaunch(files, envelope, artifacts,
+        R"({"schemaVersion":4,"behaviors":[{"behaviorId":"game","stateAccesses":[],)"
+        R"("inputAccesses":[{"key":"W","operation":"Pressed","valueType":"Bool"},)"
+        R"({"key":"W","operation":"Held","valueType":"Bool"},)"
+        R"({"key":"W","operation":"Released","valueType":"Bool"},)"
+        R"({"key":"w","operation":"Held","valueType":"Bool"},)"
+        R"({"key":"Move","operation":"GetVector","valueType":"Vector2"},)"
+        R"({"key":"Jump","operation":"Pressed","valueType":"Bool"},)"
+        R"({"key":"Space","operation":"Pressed","valueType":"Bool"}]}]})");
+    artifacts.input.contexts = {{"Global", 200, true, false}};
+    artifacts.input.actions = {
+        {"Move", "Move", "Gameplay", {{"Keyboard", "W", "W", "Keyboard W", "PositiveY"},
+            {"Keyboard", "S", "S", "Keyboard S", "NegativeY"}}, "Global", true, "Axis2D"},
+        {"Jump", "Jump", "Gameplay", {{"Keyboard", "Space", "Space", "Keyboard Space"}}, "Global"}};
+    RuntimeScriptContracts contracts;
+    ASSERT_FALSE(contracts.Read(envelope, artifacts));
+    EXPECT_TRUE(contracts.warnings.empty());
+    RuntimeScriptInputPort port(std::move(contracts.inputReads));
+    ASSERT_TRUE(port.Configure(artifacts.input));
+    EXPECT_EQ(port.EffectiveMap().actions.size(), 2U);
+    SagaEngine::Scripting::ScriptStateContext caller{};
+    caller.behaviorId = "game";
+    RawInputFrame raw;
+    const auto poll = [&]
+    {
+        const auto& input = port.Poll(raw, false, "");
+        EXPECT_FALSE(input.ValueType("W"));
+        EXPECT_FALSE(input.Held().contains("W"));
+        port.Advance({input.Presses().begin(), input.Presses().end()}, input.Held(), input.Released());
+        raw.Clear();
+    };
+    raw.keys = {{KeyCode::W, true}};
+    poll();
+    EXPECT_TRUE(port.Query(caller, "W", State::Pressed).value);
+    EXPECT_TRUE(port.Query(caller, "w", State::Held).value);
+    EXPECT_EQ(port.GetVector(caller, "Move").y, 1);
+    EXPECT_FALSE(port.GetValue(caller, "W").succeeded);
+    caller.behaviorId = "unrelated";
+    EXPECT_FALSE(port.Query(caller, "W", State::Held).succeeded);
+    caller.behaviorId = "game";
+    port.ClearEdges();
+    EXPECT_FALSE(port.Query(caller, "W", State::Pressed).value);
+    EXPECT_TRUE(port.Query(caller, "W", State::Held).value);
+    raw.keys = {{KeyCode::W, true, true}, {KeyCode::S, true}, {KeyCode::Space, true}};
+    poll();
+    EXPECT_FALSE(port.Query(caller, "W", State::Pressed).value);
+    EXPECT_TRUE(port.Query(caller, "W", State::Held).value);
+    EXPECT_EQ(port.GetVector(caller, "Move").y, 0);
+    EXPECT_TRUE(port.Query(caller, "Space", State::Pressed).value);
+    EXPECT_TRUE(port.Query(caller, "Jump", State::Pressed).value);
+    raw.keys = {{KeyCode::W, false}};
+    poll();
+    EXPECT_TRUE(port.Query(caller, "W", State::Released).value);
+    EXPECT_FALSE(port.Query(caller, "W", State::Held).value);
+    EXPECT_EQ(port.GetVector(caller, "Move").y, -1);
+    poll();
+    EXPECT_FALSE(port.Query(caller, "W", State::Released).value);
+}
+
+TEST(RuntimeScriptSessionTests, UnboundKeysWorkWithoutAMapAndOnlyForButtonReads)
+{
+    using namespace SagaRuntimeApp;
+    using namespace SagaEngine::Input;
+    using State = SagaEngine::Scripting::ScriptLogicalInputState;
+    ScopedFiles files;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    RuntimePlayArtifacts artifacts;
+    WriteScriptInputLaunch(files, envelope, artifacts,
+        R"({"schemaVersion":3,"behaviors":[{"behaviorId":"game","stateAccesses":[],)"
+        R"("inputAccesses":[{"key":" E ","operation":"Pressed","valueType":"Bool"},)"
+        R"({"key":" E ","operation":"Released","valueType":"Bool"},)"
+        R"({"key":"Shift","operation":"Held","valueType":"Bool"},)"
+        R"({"key":"F12","operation":"Pressed","valueType":"Bool"},)"
+        R"({"key":"A","operation":"GetValue","valueType":"Double"},)"
+        R"({"key":"D","operation":"GetVector","valueType":"Vector2"},)"
+        R"({"key":"F13","operation":"Held","valueType":"Bool"}]}]})");
+    RuntimeScriptContracts contracts;
+    ASSERT_FALSE(contracts.Read(envelope, artifacts));
+    EXPECT_EQ(contracts.warnings.size(), 3U);
+    const auto& reads = contracts.inputReads.at("game");
+    EXPECT_FALSE(reads.contains("A"));
+    EXPECT_FALSE(reads.contains("D"));
+    EXPECT_FALSE(reads.contains("F13"));
+    RuntimeScriptInputPort port(std::move(contracts.inputReads));
+    ASSERT_TRUE(port.Configure(artifacts.input));
+    SagaEngine::Scripting::ScriptStateContext caller{};
+    caller.behaviorId = "game";
+    RawInputFrame raw;
+    const auto poll = [&]
+    {
+        const auto& input = port.Poll(raw, false, "");
+        EXPECT_TRUE(input.Presses().empty());
+        port.Accumulate({}, {}, {});
+        raw.Clear();
+    };
+    raw.keys = {{KeyCode::E, true}, {KeyCode::E, false}, {KeyCode::LShift, true}, {KeyCode::F12, true}};
+    poll();
+    raw.keys = {{KeyCode::RShift, true}, {KeyCode::LShift, false}};
+    poll();
+    EXPECT_TRUE(port.Query(caller, " E ", State::Pressed).value);
+    EXPECT_TRUE(port.Query(caller, " E ", State::Released).value);
+    EXPECT_FALSE(port.Query(caller, "E", State::Pressed).succeeded);
+    EXPECT_TRUE(port.Query(caller, "F12", State::Pressed).value);
+    EXPECT_TRUE(port.Query(caller, "Shift", State::Held).value);
+    port.ClearEdges();
+    raw.keys = {{KeyCode::RShift, false}};
+    poll();
+    EXPECT_FALSE(port.Query(caller, " E ", State::Pressed).value);
+    EXPECT_FALSE(port.Query(caller, "Shift", State::Held).value);
+}
+
+TEST(RuntimeScriptSessionTests, AuthoredActionsAndInteractionsWinOverKeyNames)
+{
+    using namespace SagaRuntimeApp;
+    using namespace SagaEngine::Input;
+    using State = SagaEngine::Scripting::ScriptLogicalInputState;
+    ScopedFiles files;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    RuntimePlayArtifacts artifacts;
+    WriteScriptInputLaunch(files, envelope, artifacts,
+        R"({"schemaVersion":4,"behaviors":[{"behaviorId":"game","stateAccesses":[],)"
+        R"("inputAccesses":[{"key":"W","operation":"Pressed","valueType":"Bool"},)"
+        R"({"key":"Space","operation":"Pressed","valueType":"Bool"},)"
+        R"({"key":"Left","operation":"Held","valueType":"Bool"},)"
+        R"({"key":"Q","operation":"Pressed","valueType":"Bool"}]}]})");
+    artifacts.input.actions = {
+        {"W", "Custom", "Gameplay", {{"Keyboard", "E", "E", "Keyboard E"}}},
+        {"Left", "Axis", "Gameplay", {{"Keyboard", "A", "A", "Keyboard A", "NegativeX"}}, "", true, "Axis1D"},
+        {"Q", "Empty", "Gameplay", {}}};
+    artifacts.input.interactions = {{"Space", "Tap", {"W"}, 200}};
+    RuntimeScriptContracts contracts;
+    ASSERT_FALSE(contracts.Read(envelope, artifacts));
+    EXPECT_EQ(contracts.warnings.size(), 1U);
+    EXPECT_FALSE(contracts.inputReads.at("game").contains("Left"));
+    RuntimeScriptInputPort port(std::move(contracts.inputReads));
+    ASSERT_TRUE(port.Configure(artifacts.input));
+    SagaEngine::Scripting::ScriptStateContext caller{};
+    caller.behaviorId = "game";
+    RawInputFrame raw;
+    const auto poll = [&]
+    {
+        const auto& input = port.Poll(raw, false, "");
+        port.Advance({input.Presses().begin(), input.Presses().end()}, input.Held(), input.Released());
+    };
+    raw.keys = {{KeyCode::W, true}, {KeyCode::Space, true}, {KeyCode::Q, true}, {KeyCode::Left, true}};
+    poll();
+    EXPECT_FALSE(port.Query(caller, "W", State::Pressed).value);
+    EXPECT_FALSE(port.Query(caller, "Space", State::Pressed).value);
+    EXPECT_FALSE(port.Query(caller, "Q", State::Pressed).value);
+    raw.keys = {{KeyCode::E, true, false, {}, 1000}, {KeyCode::E, false, false, {}, 2000}};
+    poll();
+    EXPECT_TRUE(port.Query(caller, "W", State::Pressed).value);
+    EXPECT_TRUE(port.Query(caller, "Space", State::Pressed).value);
+}
+
+TEST(RuntimeScriptSessionTests, RebindingMovesTheActionButNotTheKeyAndCaptureStaysPrivate)
+{
+    using namespace SagaEngine::Input;
+    using State = SagaEngine::Scripting::ScriptLogicalInputState;
+    using Op = RuntimeScriptInputPort::Operation;
+    RuntimeScriptInputPort port({{"game", {"W", "Z", "T", "Move", "Use"}}},
+                                {{"game", {{"Menu", {Op::Push, Op::Pop}}}}});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    SagaEngine::Scripting::ScriptStateContext caller{};
+    caller.behaviorId = "game";
+    RawInputFrame raw;
+    const auto poll = [&]
+    {
+        const auto& input = port.Poll(raw, false, "");
+        port.Advance({input.Presses().begin(), input.Presses().end()}, input.Held(), input.Released());
+        raw.Clear();
+    };
+    ASSERT_EQ(port.Profile(ProfileOperation::Rebind, "Move", "Keyboard", "W", "Z").status, ProfileStatus::Ok);
+    raw.keys = {{KeyCode::W, true}};
+    poll();
+    EXPECT_TRUE(port.Query(caller, "W", State::Pressed).value);
+    EXPECT_EQ(port.GetVector(caller, "Move").y, 0);
+    raw.keys = {{KeyCode::W, false}, {KeyCode::Z, true}};
+    poll();
+    EXPECT_TRUE(port.Query(caller, "Z", State::Pressed).value);
+    EXPECT_EQ(port.GetVector(caller, "Move").y, 1);
+
+    ASSERT_TRUE(port.Context(caller, "Menu", Op::Push).value);
+    raw.keys = {{KeyCode::Z, false}, {KeyCode::W, true}};
+    poll();
+    EXPECT_FALSE(port.Query(caller, "W", State::Pressed).value);
+    ASSERT_TRUE(port.Context(caller, "Menu", Op::Pop).value);
+    poll();
+    EXPECT_FALSE(port.Query(caller, "W", State::Held).value);
+    raw.keys = {{KeyCode::W, false}};
+    poll();
+
+    ASSERT_EQ(port.Profile(ProfileOperation::BeginCapture, "Use", "Keyboard", "E").status, ProfileStatus::Waiting);
+    raw.keys = {{KeyCode::T, true}};
+    poll();
+    EXPECT_EQ(port.Profile(ProfileOperation::Status).status, ProfileStatus::Ok);
+    EXPECT_FALSE(port.Query(caller, "T", State::Pressed).value);
+    poll();
+    EXPECT_FALSE(port.Query(caller, "T", State::Held).value);
+    raw.keys = {{KeyCode::T, false}, {KeyCode::T, true}};
+    poll();
+    EXPECT_TRUE(port.Query(caller, "Use", State::Pressed).value);
+    EXPECT_TRUE(port.Query(caller, "T", State::Pressed).value);
+    port.Poll({}, true, "");
+    port.Clear();
+    poll();
+    EXPECT_FALSE(port.Query(caller, "T", State::Held).value);
+}
+
 TEST(RuntimeInputProfileTests, LocalZoneAcknowledgesRealFramesAndSavesAnEquivalentReplay)
 {
     using namespace SagaEngine::Input;

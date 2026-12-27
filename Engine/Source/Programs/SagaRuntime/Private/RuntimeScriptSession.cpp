@@ -315,15 +315,22 @@ bool RuntimeAnimationPort::TakeEvent(const Scripting::ScriptEntityHandle entity,
     return found.state != nullptr && Play::TakeSpriteEvent(*found.state, name);
 }
 
-bool RuntimeScriptInputPort::Compile(const InputMap& input, Compiled& compiled)
+bool RuntimeScriptInputPort::Compile(const InputMap& input, Compiled& compiled) const
 {
     auto& [actions, vectors, primary] = compiled;
+    std::set<std::string> authored;
+    std::set<std::string> keyContexts{""};
     for (const auto& context : input.contexts)
         if (!actions.DefineContext(context.contextId, context.priority, context.exclusive, context.enabled))
             return false;
     for (const auto& action : input.actions)
     {
         using namespace SagaEngine::Input;
+        authored.insert(action.actionId);
+        // Share the game's initial layers (for example Global with WASD).
+        // Temporary exclusive overlays such as a pause menu keep their input.
+        if (action.runtimeRole == "Gameplay" && actions.IsContextActive(action.context))
+            keyContexts.insert(action.context);
         if (action.valueType == "Axis2D") vectors.insert(action.actionId);
         else if (action.valueType != "Button" && action.valueType != "Axis1D") return false;
         for (const auto& binding : action.bindings)
@@ -347,10 +354,21 @@ bool RuntimeScriptInputPort::Compile(const InputMap& input, Compiled& compiled)
     }
     for (const auto& interaction : input.interactions)
     {
+        authored.insert(interaction.actionId);
         const auto type = SagaEngine::Input::ParseInteractionType(interaction.type);
         if (!type || !actions.BindInteraction(interaction.actionId, *type, interaction.inputs,
                                                interaction.durationMs, interaction.windowMs)) return false;
     }
+    // Rebuild the same set of observations when a player rebinds an action.
+    // Empty authored actions also reserve their names. Nothing is added to
+    // the project's input map, the dispatch list or the network profile.
+    for (const auto& entry : policy_)
+        for (const auto& name : entry.second)
+        {
+            if (authored.contains(name) || actions.IsObservedKey(name)) continue;
+            const auto keys = SagaEngine::Input::ParseKeyboardKeys(name);
+            if (keys && !actions.ObserveKey(name, *keys, keyContexts)) return false;
+        }
     return true;
 }
 
@@ -441,6 +459,7 @@ const SagaEngine::Input::InputActionSet& RuntimeScriptInputPort::Poll(
     const SagaEngine::Input::RawInputFrame* physical, std::span<const std::string> buttons)
 {
     sampled_ = !cancel;
+    keysPending_ = !cancel && !capture_;
     if (network_) network_->timestampUs = raw.frameTimestampUs;
     if (cancel)
     {
@@ -501,6 +520,10 @@ Scripting::ScriptStateBoolResult RuntimeScriptInputPort::Context(
 void RuntimeScriptInputPort::Advance(
     std::set<std::string> pressed, std::set<std::string> held, std::set<std::string> released)
 {
+    // One poll can span several ticks, or several polls can precede a tick.
+    // Feed the same pending-edge accumulator used by logical buttons.
+    if (std::exchange(keysPending_, false))
+        actions_.AppendObservedKeys(pressed, held, released);
     std::set_difference(held_.begin(), held_.end(), held.begin(), held.end(),
         std::inserter(released, released.end()));
     pressed_ = std::move(pressed);
@@ -528,6 +551,7 @@ void RuntimeScriptInputPort::Clear()
 {
     if (network_) network_->stream.CancelInput();
     sampled_ = false;
+    keysPending_ = false;
     ClearEdges();
     held_.clear();
     clicked_ = {};
@@ -558,7 +582,7 @@ Scripting::ScriptStateDoubleResult RuntimeScriptInputPort::GetValue(
     const Scripting::ScriptStateContext& context, const std::string& action) const
 {
     Scripting::ScriptStateDoubleResult result;
-    if (!Allowed(context, action) || vectors_.contains(action)) return result;
+    if (!Allowed(context, action) || vectors_.contains(action) || actions_.IsObservedKey(action)) return result;
     result.succeeded = true;
     const auto axis = actions_.Axis(action);
     result.value = axis ? (sampled_ ? axis->x : 0.0) : (held_.contains(action) ? 1.0 : 0.0);

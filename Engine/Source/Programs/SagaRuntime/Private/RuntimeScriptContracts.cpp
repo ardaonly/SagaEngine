@@ -177,12 +177,16 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::ReadInputPolicy(
                     !(vector || value || button))
                     return RuntimePlayError{"Runtime.Script.InputContractInvalid",
                         "Behavior logical-input policy contains an unsupported entry.", "ScriptLoadFailure"};
-                // A read the controls file can't answer is granted nothing, so it
-                // reads as not pressed and zero. A missing or renamed action is an
-                // everyday edit, not a reason to stop the whole game.
+                // An exact action or interaction always wins, even on a type
+                // mismatch. Only a verified button read may name a keyboard key.
                 const auto found = authoredInputActions.find(actionId);
                 if (found == authoredInputActions.end())
                 {
+                    if (button && SagaEngine::Input::ParseKeyboardKeys(actionId))
+                    {
+                        actions.insert(actionId);
+                        continue;
+                    }
                     Warn(BehaviorName(behavior) + " reads the input action \"" + actionId +
                          "\", which the project's controls file does not have. It reads as " +
                          (vector || value ? "zero." : "not pressed."));

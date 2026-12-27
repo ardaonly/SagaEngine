@@ -59,6 +59,51 @@ std::optional<DigitalControl> ParseDigitalControl(std::string_view device, std::
     return Lookup(keys, name);
 }
 
+std::optional<KeyboardKeys> ParseKeyboardKeys(std::string_view name)
+{
+    const auto first = name.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos) return {};
+    name = name.substr(first, name.find_last_not_of(" \t\r\n") - first + 1);
+    if (name.size() > 16) return {};
+    const auto upper = [](char c) { return c >= 'a' && c <= 'z' ? char(c - 'a' + 'A') : c; };
+    std::string key(name);
+    std::transform(key.begin(), key.end(), key.begin(), upper);
+    if (key.size() == 1)
+    {
+        if (const auto control = ParseDigitalControl("Keyboard", key))
+            return KeyboardKeys{std::get<KeyCode>(*control)};
+        return {};
+    }
+    if (key == "ESC") key = "ESCAPE";
+    if (key == "RETURN") key = "ENTER";
+    if (key == "SPACEBAR") key = "SPACE";
+    if (key == "ARROWUP" || key == "ARROWDOWN" || key == "ARROWLEFT" || key == "ARROWRIGHT")
+        key.erase(0, 5);
+    for (const auto& entry : keys)
+        if (std::equal(key.begin(), key.end(), entry.name.begin(), entry.name.end(),
+                       [upper](char a, char b) { return a == upper(b); }))
+            return KeyboardKeys{std::get<KeyCode>(entry.control)};
+
+    if (key == "SHIFT") return KeyboardKeys{KeyCode::LShift, KeyCode::RShift};
+    if (key == "CTRL" || key == "CONTROL") return KeyboardKeys{KeyCode::LCtrl, KeyCode::RCtrl};
+    if (key == "ALT") return KeyboardKeys{KeyCode::LAlt, KeyCode::RAlt};
+    static constexpr ControlName extra[] = {
+        {"LSHIFT", KeyCode::LShift}, {"RSHIFT", KeyCode::RShift},
+        {"LCTRL", KeyCode::LCtrl}, {"RCTRL", KeyCode::RCtrl},
+        {"LALT", KeyCode::LAlt}, {"RALT", KeyCode::RAlt},
+        {"HOME", KeyCode::Home}, {"END", KeyCode::End}, {"INSERT", KeyCode::Insert},
+        {"DELETE", KeyCode::Delete}, {"PAGEUP", KeyCode::PageUp}, {"PAGEDOWN", KeyCode::PageDown}
+    };
+    if (const auto control = Lookup(extra, key)) return KeyboardKeys{std::get<KeyCode>(*control)};
+    if (key.size() >= 2 && key[0] == 'F' && key[1] >= '1' && key[1] <= '9')
+    {
+        if (key.size() == 2) return KeyboardKeys{static_cast<KeyCode>(int(KeyCode::F1) + key[1] - '1')};
+        if (key.size() == 3 && key[1] == '1' && key[2] >= '0' && key[2] <= '2')
+            return KeyboardKeys{static_cast<KeyCode>(int(KeyCode::F10) + key[2] - '0')};
+    }
+    return {};
+}
+
 std::optional<std::string> CaptureDigitalControl(const RawInputFrame& raw, std::string_view device)
 {
     using Type = RawInputFrame::DesktopEvent::Type;
@@ -218,11 +263,43 @@ bool InputActionSet::Bind(std::string action, DigitalControl control,
     if (axes_.contains(action)) return false;
     const auto found = std::find_if(sources_.begin(), sources_.end(),
         [&](const Source& source) { return source.name == action; });
-    if (found != sources_.end() && found->derived) return false;
+    if (found != sources_.end() && (found->derived || found->observer)) return false;
     const auto id = static_cast<InputActionId>(found - sources_.begin() + 1);
     if (!target->second.map->BindExclusive(id, chord, consumeInput)) return false;
     if (found == sources_.end()) sources_.push_back({std::move(action)});
     return true;
+}
+
+bool InputActionSet::ObserveKey(std::string name, KeyboardKeys keysToWatch, const std::set<std::string>& contexts)
+{
+    if (name.empty() || keysToWatch.first == KeyCode::Unknown || keysToWatch.first >= KeyCode::COUNT ||
+        keysToWatch.second >= KeyCode::COUNT || contexts.empty() ||
+        ValueType(name) || IsObservedKey(name)) return false;
+    for (const auto& context : contexts)
+        if (!contexts_.contains(context)) return false;
+
+    // BindExclusive still enforces one owner per authored chord. A passive
+    // listener can share W with a direction of Move, including when W and S
+    // cancel each other on that axis. The resolver ORs routes with the same id.
+    const auto id = static_cast<InputActionId>(sources_.size() + 1);
+    for (const auto& context : contexts)
+    {
+        auto& map = *contexts_.at(context).map;
+        map.Bind(id, KeyChord{keysToWatch.first}, false);
+        if (keysToWatch.second != KeyCode::Unknown) map.Bind(id, KeyChord{keysToWatch.second}, false);
+    }
+    observedNames_.insert(name);
+    sources_.push_back({std::move(name)});
+    sources_.back().observer = true;
+    return true;
+}
+
+void InputActionSet::AppendObservedKeys(std::set<std::string>& pressed, std::set<std::string>& held,
+                                        std::set<std::string>& released) const
+{
+    pressed.insert(keyPresses_.begin(), keyPresses_.end());
+    held.insert(keysHeld_.begin(), keysHeld_.end());
+    released.insert(keysReleased_.begin(), keysReleased_.end());
 }
 
 bool InputActionSet::BindInteraction(std::string action, InteractionType type,
@@ -237,7 +314,7 @@ bool InputActionSet::BindInteraction(std::string action, InteractionType type,
     {
         const auto source = std::find_if(sources_.begin(), sources_.end(),
             [&](const Source& entry) { return entry.name == name; });
-        if (source == sources_.end() || source->axis || source->derived) return false;
+        if (source == sources_.end() || source->axis || source->derived || source->observer) return false;
         rule.inputs.push_back(static_cast<InputActionId>(source - sources_.begin() + 1));
     }
     if (!resolver_.BindInteraction(std::move(rule))) return false;
@@ -295,7 +372,7 @@ std::optional<ActionValueType> InputActionSet::ValueType(std::string_view name) 
     const auto axis = axes_.find(name);
     if (axis != axes_.end()) return axis->second.type;
     for (const auto& source : sources_)
-        if (source.name == name) return ActionValueType::Button;
+        if (!source.observer && source.name == name) return ActionValueType::Button;
     return std::nullopt;
 }
 
@@ -311,6 +388,20 @@ void InputActionSet::Publish()
     for (const auto& event : events_)
     {
         auto& source = sources_.at(event.id - 1);
+        if (source.observer)
+        {
+            if (event.state == ActionState::Pressed)
+            {
+                keysHeld_.insert(source.name);
+                keyPresses_.insert(source.name);
+            }
+            else if (event.state == ActionState::Released)
+            {
+                keysHeld_.erase(source.name);
+                keysReleased_.insert(source.name);
+            }
+            continue;
+        }
         if (source.axis)
         {
             source.sample = {event.value, event.valueY};
@@ -358,6 +449,8 @@ void InputActionSet::Publish()
 
 void InputActionSet::Cancel()
 {
+    keyPresses_.clear();
+    keysReleased_.clear();
     presses_.clear();
     released_.clear();
     releaseEdges_.clear();
@@ -374,7 +467,7 @@ void InputActionSet::Tap(DigitalControl control)
 
 bool InputActionSet::TriggerButton(const std::string& action)
 {
-    if (stack_.m_muted || axes_.contains(action) || held_.contains(action) ||
+    if (stack_.m_muted || IsObservedKey(action) || axes_.contains(action) || held_.contains(action) ||
         std::find(presses_.begin(), presses_.end(), action) != presses_.end()) return false;
     for (auto it = stack_.m_stack.rbegin(); it != stack_.m_stack.rend(); ++it)
     {
@@ -399,7 +492,7 @@ bool InputActionSet::CompatibleControls(const InputActionSet& candidate) const
     {
         const auto& a = sources_[n];
         const auto& b = candidate.sources_[n];
-        if (a.name != b.name || a.direction != b.direction || a.derived != b.derived ||
+        if (a.name != b.name || a.direction != b.direction || a.derived != b.derived || a.observer != b.observer ||
             bool(a.axis) != bool(b.axis) || (a.axis && a.axis->type != b.axis->type)) return false;
     }
     for (const auto& [name, context] : contexts_)
@@ -434,6 +527,8 @@ void InputActionSet::Advance(const RawInputFrame& raw, bool muted)
         stack_.m_muted = muted;
         ++stack_.m_revision;
     }
+    keyPresses_.clear();
+    keysReleased_.clear();
     presses_.clear();
     released_.clear();
     releaseEdges_.clear();

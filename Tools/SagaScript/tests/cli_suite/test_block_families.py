@@ -159,6 +159,10 @@ def test_one_block_for_one_job() -> None:
         messages.append(_request(44, "blocks/plan", root, **identity, payload={**exact, "operation": otherwise}))
         messages.append(_request(45, "blocks/plan", root, **identity, payload={**exact, "operation": {
             "kind": "swap", "blockId": "Lab/OnUpdate/17", "templateId": "control.if"}}))
+        key_edits = [(46, "W"), (47, "Space"), (48, "e")]
+        for request_id, key in key_edits:
+            messages.append(_request(request_id, "blocks/plan", root, **identity, payload={
+                **exact, "operation": {"kind": "setSlot", "blockId": "Lab/OnUpdate/0", "slot": 0, "value": key}}))
         messages.append(_request(50, "shutdown", root))
         responses, stderr, code = _run(messages)
         assert code == 0, stderr
@@ -221,6 +225,10 @@ def test_one_block_for_one_job() -> None:
         assert added.get("accepted") is True, added
         assert ("        if (Self.Active)\n        {\n        }\n        else\n        {\n        }\n        if (Self.Active)\n"
                 in added["candidateText"]), added["candidateText"]
+        for request_id, key in key_edits:
+            edit = by_id[request_id]["payload"]
+            assert edit.get("accepted") is True, edit
+            assert edit["candidateText"] == FAMILY_SOURCE.replace('Input.IsPressed("Jump")', f'Input.IsPressed("{key}")')
         removed = by_id[45]["payload"]
         assert removed.get("accepted") is True, removed
         assert ("            Log.Info(\"on\");\n        }\n    }\n" in removed["candidateText"]), removed["candidateText"]

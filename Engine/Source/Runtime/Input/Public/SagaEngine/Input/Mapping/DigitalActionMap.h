@@ -17,6 +17,14 @@ namespace SagaEngine::Input
 // deliberately absent from bindings and are resolved when events arrive.
 std::optional<DigitalControl> ParseDigitalControl(std::string_view device, std::string_view control);
 
+// Friendly key names for scripts. Project binding tokens stay strict.
+struct KeyboardKeys
+{
+    KeyCode first;
+    KeyCode second = KeyCode::Unknown; // Either side of Shift, Ctrl or Alt.
+};
+[[nodiscard]] std::optional<KeyboardKeys> ParseKeyboardKeys(std::string_view name);
+
 // First supported press in event order. Escape cancels on every device.
 std::optional<std::string> CaptureDigitalControl(const RawInputFrame& raw, std::string_view device);
 
@@ -51,6 +59,12 @@ public:
     bool SetContextPriority(std::string_view name, int priority);
     bool Bind(std::string action, DigitalControl control, std::string_view context = {},
               bool consumeInput = true);
+    // Register after the authored controls. Observations share their layer's
+    // routing but never consume a chord or appear as dispatchable actions.
+    bool ObserveKey(std::string name, KeyboardKeys keysToWatch, const std::set<std::string>& contexts);
+    void AppendObservedKeys(std::set<std::string>& pressed, std::set<std::string>& held,
+                            std::set<std::string>& released) const;
+    bool IsObservedKey(std::string_view name) const { return observedNames_.contains(name); }
     bool BindInteraction(std::string action, InteractionType type, const std::vector<std::string>& inputs,
                          uint32_t durationMs = 0, uint32_t windowMs = 0);
     bool BindAxis(std::string action, ActionValueType type, AxisBinding binding,
@@ -107,10 +121,13 @@ private:
         AxisDirection direction = AxisDirection::Analog;
         AxisValue sample{};
         bool derived = false;
+        bool observer = false;
     };
     std::map<std::string, AxisState, std::less<>> axes_;
     std::vector<Source> sources_;
     std::vector<InputActionEvent> events_;
+    std::set<std::string, std::less<>> observedNames_;
+    std::set<std::string> keyPresses_, keysHeld_, keysReleased_;
     std::vector<std::string> presses_;
     std::vector<std::string> releaseEdges_;
     std::set<std::string> held_;

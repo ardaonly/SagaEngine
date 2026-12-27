@@ -570,6 +570,10 @@ method "When Jump happens", and each of the behavior's own methods as
   at any frame rate. Their boxes show the amount per second; C# written as
   `N * deltaTime` shows as the same block. Picking "once" instead moves or
   turns once each time the block runs, which in "Forever" is every frame.
+- In **When Jump is pressed**, type a key such as `W` in place of `Jump`
+  or use the arrow beside it. Choose **held** to run every update while
+  the key stays down. [Input maps](input-maps.md) lists the supported
+  keys and explains how project actions take priority.
 - One block for one job: blocks that do the same job in slightly different
   ways are one block, and a word on it picks the way. "when Jump is pressed"
   becomes held or released, "move ... once" becomes each second, "if a is

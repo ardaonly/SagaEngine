@@ -49,6 +49,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -2604,6 +2605,7 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
     };
     if (quoted) addQuote("\xE2\x80\x9C", "\"");
     ValueDropTarget* valueDrop = nullptr;
+    QToolButton* keyPicker = nullptr;
     // A sentence says yes or no where C# says true or false.
     const auto shownValue = [this, &slot]
     {
@@ -2668,7 +2670,41 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
         else if (slot.kind == "Name") line->setToolTip(QStringLiteral("A name for the new variable"));
         // The variables this block can read are offered as the creator types.
         const auto* owner = slot.kind == "Name" ? nullptr : FindBehaviorBlock(projection_, ownerId);
-        if (owner && !owner->scope.empty())
+        const bool inputSlot = owner && slot.kind == "Text" && slot.name == "action" &&
+            (owner->templateId == "control.if-pressed" || owner->templateId == "control.if-held" ||
+             owner->templateId == "control.if-released");
+        if (inputSlot)
+        {
+            line->setToolTip(QStringLiteral("Type a key like W, Space or Shift, or an action like Jump. "
+                                            "A project action with the same name takes priority."));
+            keyPicker = new QToolButton(box);
+            keyPicker->setObjectName(QStringLiteral("saga.blocks.keyPicker"));
+            keyPicker->setText(QStringLiteral("\u25BE"));
+            keyPicker->setAccessibleName(QStringLiteral("Choose a keyboard key"));
+            keyPicker->setToolTip(QStringLiteral("Choose a key or type an action in the box"));
+            keyPicker->setStyleSheet(QStringLiteral("QToolButton { %1 padding: 0; }"
+                " QToolButton::menu-indicator { image: none; }").arg(colorStyle));
+            keyPicker->setCursor(Qt::PointingHandCursor);
+            keyPicker->setPopupMode(QToolButton::InstantPopup);
+            auto* keys = new QMenu(keyPicker);
+            const auto addKeys = [keys](QMenu* group, std::initializer_list<const char*> labels)
+            {
+                if (group == keys && !keys->actions().isEmpty()) keys->addSeparator();
+                for (const auto* label : labels) group->addAction(QString::fromLatin1(label));
+            };
+            addKeys(keys, {"W", "A", "S", "D", "Space"});
+            addKeys(keys, {"Up", "Down", "Left", "Right"});
+            addKeys(keys->addMenu(QStringLiteral("More keys")), {"Enter", "Escape", "Tab", "Backspace",
+                "Shift", "Ctrl", "Alt", "Delete", "Home", "End", "PageUp", "PageDown"});
+            QObject::connect(keys, &QMenu::triggered, line, [line](QAction* action)
+            {
+                if (action->menu() || action->isSeparator()) return;
+                line->setText(action->text());
+                Q_EMIT line->editingFinished();
+            });
+            keyPicker->setMenu(keys);
+        }
+        else if (owner && !owner->scope.empty())
         {
             QStringList names;
             for (const auto& entry : owner->scope) names << QString::fromStdString(entry.name);
@@ -2907,6 +2943,7 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
         }
     }
     if (quoted) addQuote("\xE2\x80\x9D", "\"");
+    if (keyPicker) layout->addWidget(keyPicker);
     if (valueDrop)
         for (auto* typing : box->findChildren<QLineEdit*>()) valueDrop->Watch(*typing);
     return box;

@@ -7,10 +7,31 @@ reviewed_against: 0.0.11-post-cutover
 
 # Input maps
 
-A game reads actions, not keys. The project's input map, usually
+The project's input map, usually
 `Input/Input.saga.json`, gives each action a name and lists the keys, buttons,
 sticks and mouse moves that drive it. Scripts then ask about the name, so a
 player can rebind a key without anyone changing code.
+
+## Using a key in a block
+
+In **when Jump is pressed**, replace `Jump` with `W` or choose a key from
+the arrow beside the field. Pick **pressed** for one update when the key
+goes down, **held** for every update while it stays down, or **released**
+for one update when it comes up. A block for continuous movement usually
+wants **held**. Use an event that runs every frame.
+
+The same rules apply to `Input.IsPressed("W")`, `Input.IsHeld("W")` and
+`Input.IsReleased("W")`. An exact project action or interaction name wins.
+Otherwise these three button queries accept a keyboard name, ignoring case
+and surrounding whitespace. The literal key stays on that key when the player
+rebinds an action. A key such as W can move the player and run a block at
+the same time. Reading a key adds no entry to the project file.
+
+Supported names include A–Z, 0–9, Space, Enter, Escape, Tab, Backspace,
+Up, Down, Left, Right, Shift, Ctrl, Alt, F1–F12, Home, End, Insert, Delete,
+PageUp and PageDown. Shift, Ctrl and Alt each accept either side. Use LShift
+or RShift for a specific side. For gamepad support or player rebinding,
+use a named action such as Jump.
 
 The project file points to the map, and the map's `inputMapId` must match the
 id there:

@@ -291,7 +291,7 @@ private:
         std::set<std::string> vectors;
         std::map<std::string, SagaEngine::Input::DigitalControl, std::less<>> primary;
     };
-    static bool Compile(const InputMap&, Compiled&);
+    bool Compile(const InputMap&, Compiled&) const;
     ProfileStatus Build(const Overrides&, InputMap&, Compiled&) const;
     bool Load(Profiles&) const;
     bool Save(const Profiles&) const;
@@ -319,6 +319,7 @@ private:
     SagaEngine::Input::InputActionSet actions_;
     std::set<std::string> vectors_;
     bool sampled_ = false;
+    bool keysPending_ = false;
     bool cursorLocked_ = false;
     SagaEngine::Scripting::ScriptEntityHandle clicked_{};
     std::map<std::string, SagaEngine::Input::DigitalControl, std::less<>> primary_;

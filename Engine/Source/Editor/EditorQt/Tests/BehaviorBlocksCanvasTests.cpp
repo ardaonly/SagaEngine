@@ -1001,6 +1001,41 @@ TEST(BehaviorBlocksCanvasTests, OneBlockForOneJobPicksHowItWorksByItsWord)
     EXPECT_EQ(applied[0].templateId, "control.if-held");
 }
 
+TEST(BehaviorBlocksCanvasTests, KeyChoiceAndTypingBothEditTheExistingActionSlot)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kFamilyProjection));
+    auto* line = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Lab/OnUpdate/0.0"));
+    auto* picker = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.keyPicker"));
+    ASSERT_TRUE(line && picker && picker->menu());
+    EXPECT_EQ(line->text(), QStringLiteral("Jump"));
+    EXPECT_TRUE(line->toolTip().contains(QStringLiteral("Space")));
+    for (auto* action : picker->menu()->actions())
+        if (action->text() == QStringLiteral("W")) action->trigger();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(applied.size(), 1U);
+    EXPECT_EQ(applied[0].kind, "setSlot");
+    EXPECT_EQ(applied[0].blockId, "Lab/OnUpdate/0");
+    EXPECT_EQ(applied[0].slot, 0);
+    EXPECT_EQ(applied[0].value, "W");
+    line->setText(QStringLiteral("e"));
+    Q_EMIT line->editingFinished();
+    Q_EMIT line->editingFinished();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(applied.size(), 2U);
+    EXPECT_EQ(applied[1].value, "e");
+    line->setText(QStringLiteral("Jump"));
+    Q_EMIT line->editingFinished();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(applied.size(), 3U);
+    EXPECT_EQ(applied[2].value, "Jump");
+}
+
 TEST(BehaviorBlocksCanvasTests, ABlockWithTwoWordsToPickListsEachWordsOwnWays)
 {
     (void)Application();
