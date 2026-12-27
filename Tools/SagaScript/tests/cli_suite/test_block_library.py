@@ -326,7 +326,7 @@ def test_physics_package_blocks_read_in_both_levels() -> None:
             assert palette[template]["category"] == "Physics", (template, palette[template])
         assert palette[jump]["label"] == "jump {meters} meters high" and palette[jump]["level"] == "High"
         assert palette[jump]["code"] == "Physics.Jump({0});"
-        # Everyday blocks name their low-level version; the editor shows it outside Quick.
+        # Only blocks with a low-level alternative name it in the projection.
         assert palette[jump]["faster"] == "Bodies.SetVelocity"
         assert "faster" not in palette[near]
         assert palette[near]["level"] == "Low" and palette[impulse]["level"] == "Low"

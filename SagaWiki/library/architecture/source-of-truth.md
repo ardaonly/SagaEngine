@@ -31,10 +31,10 @@ C# remains the canonical high-level gameplay behavior. Controlled Visual
 Blocks are a projection and bounded editing surface over supported C# syntax.
 They do not define a separate Blocks VM or behavior graph.
 
-Qt6 Widgets is the Editor frontend. Work modes and workspace layout are user
-presentation state, not project gameplay truth. Editor and Runtime remain
-separate processes; Runtime consumes hash-verified artifacts at their declared
-boundary.
+The editor uses Qt 6 Widgets and opens in Saga Studio. Each user can customize
+the layout without changing project files or game behavior. The editor and
+runtime run in separate processes. The runtime consumes hash-verified artifacts
+at their declared boundary.
 
 Standalone construction follows:
 

@@ -2,6 +2,7 @@
 #include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/Settings/MemoryEditorSettingsStore.h"
+#include "SagaEditor/Workspaces/LegacyLayoutIds.h"
 #include <gtest/gtest.h>
 #include <algorithm>
 
@@ -9,6 +10,9 @@ namespace SagaEditor
 {
 namespace
 {
+const std::string kLegacyPreferences =
+    std::string("Editor/Preferences/Mode/") + LegacyLayout::PreferenceSource + "/";
+
 const StudioDockGroup* Group(const StudioLayout& studio, const char* area)
 {
     for (const auto& candidate : studio.docks.groups)
@@ -103,29 +107,37 @@ TEST(StudioLayoutTests, OpensTheKitObjectsSceneAndProperties)
         "saga.panel.inspector"}));
 }
 
-TEST(StudioLayoutTests, MigrationDropsWorkModesAndKeepsTheStudioChoices)
+TEST(StudioLayoutTests, MigrationKeepsCompatiblePreferencesAndRemovesObsoleteKeys)
 {
     MemoryEditorSettingsStore settings;
-    settings.SetString("Editor/WorkMode/v1", "full-control");
+    settings.SetString("Editor/WorkMode/v1", LegacyLayout::Ids[0]);
     settings.SetString("Editor/AuthoringMode/v1", "level3");
     settings.SetString("profile.activeId", "saga.profile.creator");
-    settings.SetString("Editor/Preferences/Mode/balanced/CodeBoxView", "split");
-    settings.SetString("Editor/Preferences/Mode/balanced/TechnicalDetails", "on");
-    settings.SetString("Editor/Preferences/Mode/full-control/BlockDepth", "low");
-    settings.SetString("Editor/WorkModeLayout/balanced/version", "5");
+    settings.SetString(kLegacyPreferences + "CodeBoxView", "split");
+    settings.SetString(kLegacyPreferences + "TechnicalDetails", "on");
+    for (const std::string id : LegacyLayout::Ids)
+    {
+        if (id != LegacyLayout::PreferenceSource)
+            settings.SetString("Editor/Preferences/Mode/" + id + "/BlockDepth", "low");
+        settings.SetString("Editor/WorkModeLayout/" + id + "/version", "5");
+    }
 
     MigrateLegacyEditorPreferences(settings);
 
-    for (const char* gone : {"Editor/WorkMode/v1", "Editor/AuthoringMode/v1",
-             "profile.activeId", "Editor/Preferences/Mode/balanced/CodeBoxView",
-             "Editor/Preferences/Mode/full-control/BlockDepth",
-             "Editor/WorkModeLayout/balanced/version"})
-        EXPECT_FALSE(settings.Has(gone)) << gone;
-    // Saga Studio was the work mode called balanced, so its choices stay.
+    EXPECT_FALSE(settings.Has("Editor/WorkMode/v1"));
+    EXPECT_FALSE(settings.Has("Editor/AuthoringMode/v1"));
+    EXPECT_FALSE(settings.Has("profile.activeId"));
+    EXPECT_FALSE(settings.Has(kLegacyPreferences + "CodeBoxView"));
+    EXPECT_FALSE(settings.Has(kLegacyPreferences + "TechnicalDetails"));
+    for (const std::string id : LegacyLayout::Ids)
+    {
+        EXPECT_FALSE(settings.Has("Editor/Preferences/Mode/" + id + "/BlockDepth")) << id;
+        EXPECT_FALSE(settings.Has("Editor/WorkModeLayout/" + id + "/version")) << id;
+    }
     EXPECT_EQ(settings.GetString(EditorPreferencesService::CodeBoxViewSettingKey, {}), "split");
     EXPECT_EQ(settings.GetString(EditorPreferencesService::TechnicalDetailsSettingKey, {}), "on");
     EXPECT_FALSE(settings.Has(EditorPreferencesService::BlockDepthSettingKey))
-        << "another mode's choice is not carried over";
+        << "incompatible layout preferences must be ignored";
     EXPECT_EQ(settings.GetString(PreferenceMigrationVersionKey, {}), "4");
 }
 
@@ -164,9 +176,9 @@ TEST(StudioLayoutTests, MigrationRunsOnceAndAnUnknownPersonaSetsNoTheme)
     EXPECT_EQ(settings.GetString(PreferenceMigrationVersionKey, {}), "4");
 
     // Once done, a setting that appears later is left alone.
-    settings.SetString("Editor/Preferences/Mode/balanced/CodeBoxView", "code");
+    settings.SetString(kLegacyPreferences + "CodeBoxView", "code");
     MigrateLegacyEditorPreferences(settings);
-    EXPECT_TRUE(settings.Has("Editor/Preferences/Mode/balanced/CodeBoxView"));
+    EXPECT_TRUE(settings.Has(kLegacyPreferences + "CodeBoxView"));
     EXPECT_FALSE(settings.Has(EditorPreferencesService::CodeBoxViewSettingKey));
 }
 

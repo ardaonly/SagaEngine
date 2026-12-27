@@ -443,8 +443,6 @@ struct KitPanel::Impl
     std::function<void(const std::string&, const std::string&)> paintTiles;
     std::string chosenTile; ///< The Tiles card last clicked, kept chosen.
 
-    /// In Quick the scene's objects are the first tab of the strip: the
-    /// same cards, selection, Duplicate and Delete as the Hierarchy's.
     /// What was typed in the search box on each tab.
     std::map<int, QString> searchTexts;
     int shownSection = kLibraryTab;

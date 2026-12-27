@@ -2,8 +2,10 @@
 #include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Settings/MemoryEditorSettingsStore.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
+#include "SagaEditor/Workspaces/LegacyLayoutIds.h"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -166,26 +168,38 @@ TEST(UserWorkspaceTests, MarkerReentryRetainsLegacyBytesThatNoLongerMatchCanonic
     std::filesystem::remove_all(root);
 }
 
-TEST(UserWorkspaceTests, OlderWorkModeFilesStillLoadAsSagaStudio)
+TEST(UserWorkspaceTests, LegacyWorkspacesLoadAndSaveWithOnlyTheStudioLayout)
 {
-    const auto root = TemporaryRoot("saga-workmode-file");
+    for (const char* id : LegacyLayout::Ids)
     {
-        std::ofstream output(root / "workspaces-v1.json");
-        output << R"({"schemaVersion":1,"workspaces":[{"id":"mine","displayName":"Mine",)"
-                  R"("modeId":"full-control","docks":[],"splitters":[],)"
-                  R"("activeAuthoringSurface":"","machinePlacementState":"0a"}],)"
-                  R"("overlays":[{"workspaceId":"mode:balanced","dockOverrides":[],)"
-                  R"("activeAuthoringSurface":"","machinePlacementState":"0b"}]})";
+        SCOPED_TRACE(id);
+        Fixture fixture;
+        const auto path = fixture.service.StoragePath();
+        {
+            std::ofstream output(path);
+            const nlohmann::json personal = {{"id", "mine"}, {"displayName", "Mine"},
+                {"modeId", id}, {"machinePlacementState", "0a"}};
+            const nlohmann::json overlay = {{"workspaceId", std::string("mode:") + id},
+                {"machinePlacementState", "0b"}};
+            output << nlohmann::json{{"schemaVersion", 1}, {"workspaces", {personal}},
+                {"overlays", {overlay}}};
+            ASSERT_TRUE(output.good());
+        }
+        UserWorkspaceService service;
+        ASSERT_TRUE(service.Init(fixture.settings, fixture.root, SagaStudioLayout()));
+        ASSERT_FALSE(service.State().recoveredFromCorruption);
+        ASSERT_EQ(service.State().namedWorkspaces.size(), 1U);
+        EXPECT_EQ(service.State().namedWorkspaces.front().layoutId, "studio");
+        EXPECT_TRUE(service.Effective().machinePlacementState.empty());
+
+        ASSERT_TRUE(service.Rename("mine", "My workspace"));
+        const auto saved = nlohmann::json::parse(std::ifstream(path));
+        const auto& workspace = saved.at("workspaces").at(0);
+        EXPECT_EQ(workspace.at("layout"), "studio");
+        EXPECT_EQ(workspace.at("machinePlacementState"), "0a");
+        EXPECT_FALSE(workspace.contains("modeId"));
+        EXPECT_TRUE(saved.at("overlays").empty());
     }
-    MemoryEditorSettingsStore settings;
-    UserWorkspaceService service;
-    ASSERT_TRUE(service.Init(settings, root, SagaStudioLayout()));
-    EXPECT_FALSE(service.State().recoveredFromCorruption);
-    ASSERT_EQ(service.State().namedWorkspaces.size(), 1U);
-    EXPECT_EQ(service.State().namedWorkspaces.front().layoutId, "studio");
-    // The old mode's own placement is not carried into Saga Studio.
-    EXPECT_TRUE(service.Effective().machinePlacementState.empty());
-    std::filesystem::remove_all(root);
 }
 
 TEST(UserWorkspaceTests, CorruptionIsQuarantinedAndDefaultsRecover)

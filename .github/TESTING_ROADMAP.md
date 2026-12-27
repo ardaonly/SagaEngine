@@ -117,7 +117,7 @@ the remaining items below are still required before test workflows return.
 - Reproducibility tests that build twice from one immutable snapshot and distinguish canonical differences from inspected publication-only metadata.
 - Package visibility and atomic language reconfiguration tests for SagaProjectKit, SagaScript, and SagaPackager.
 - Product lifecycle tests for launch, project open, Play, Stop, Play again, standalone publication, and graceful or forced shutdown.
-- UI tests for workspace migration, work-mode preservation, controlled Blocks, conversion history, asynchronous build responsiveness, and cancellation.
+- UI tests for workspace migration, personal layout persistence, controlled Blocks, conversion history, asynchronous build responsiveness, and cancellation.
 - Flaky-test detection through fixed-seed repetition, randomized-order scheduled runs, duration tracking, and first-failure preservation.
 - Static analysis using the repository `.clang-tidy` policy on changed native ownership areas, with findings reported separately from compiler failures.
 - Dependency and supply-chain checks for pinned Actions, Conan lock or graph drift, managed dependencies, licenses, and known vulnerabilities.

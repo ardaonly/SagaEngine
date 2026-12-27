@@ -406,7 +406,7 @@ TEST(BehaviorBlocksCanvasTests, AChosenValueIsBoxedInItsLineOfCSharp)
     EXPECT_EQ(canvas.ChosenPlace(), QStringLiteral("Door.cs / OnUpdate / Line 8"));
 }
 
-TEST(BehaviorBlocksCanvasTests, BlocksReadNamesAsWordsAndFullControlKeepsTheCSharpName)
+TEST(BehaviorBlocksCanvasTests, HighAndMixedShowReadableNamesAndLowShowsCSharpIdentifiers)
 {
     (void)Application();
     std::string projection = kProjection;

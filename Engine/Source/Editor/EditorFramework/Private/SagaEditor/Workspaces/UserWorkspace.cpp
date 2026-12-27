@@ -3,6 +3,7 @@
 /// @brief Versioned personal workspace store and precedence resolver.
 
 #include "SagaEditor/Workspaces/UserWorkspace.h"
+#include "SagaEditor/Workspaces/LegacyLayoutIds.h"
 
 #include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Settings/IEditorSettingsStore.h"
@@ -577,8 +578,7 @@ bool UserWorkspaceService::Read()
             WorkspaceDefinition definition;
             definition.id = value.value("id", "");
             definition.displayName = value.value("displayName", "");
-            // Files written before Saga Studio name the work mode a layout
-            // belonged to; each of those layouts now opens in Saga Studio.
+            // Older workspace files stored the layout under "modeId".
             definition.layoutId = KnownLayoutId(value.contains("layout")
                 ? value.value("layout", "") : value.value("modeId", ""));
             definition.docks = DocksFromJson(value.value("docks", Json::array()));
@@ -616,8 +616,7 @@ bool UserWorkspaceService::Read()
                 !IsHexState(overlay.machinePlacementState) ||
                 FindOverlay(overlay.workspaceId))
                 throw std::runtime_error("Workspace overlay is invalid.");
-            // Placements kept for the work modes of editors before Saga
-            // Studio; Saga Studio starts from its own defaults instead.
+            // Discard obsolete panel placements and keep personal workspaces.
             if (overlay.workspaceId.rfind("mode:", 0) == 0)
                 continue;
             overlays_.push_back(std::move(overlay));
@@ -703,10 +702,9 @@ bool UserWorkspaceService::SelectLayoutDefault()
 
 std::string UserWorkspaceService::KnownLayoutId(const std::string& id) const
 {
-    if (id == layout_.id)
-        return id;
-    for (const char* earlier : {"quick-production", "balanced", "full-control",
-             "level1", "level2", "level3"})
+    if (id == layout_.id || id == "level1" || id == "level2" || id == "level3")
+        return layout_.id;
+    for (const char* earlier : LegacyLayout::Ids)
         if (id == earlier)
             return layout_.id;
     return {};

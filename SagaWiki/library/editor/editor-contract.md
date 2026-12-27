@@ -13,12 +13,10 @@ The editor is a composition of owned modules rather than one undifferentiated ap
 
 Editor operations should express semantic changes to project-owned source: create an entity, change a property, apply a script patch, or update an asset reference. UI widgets are views and command initiators. They should not become a hidden second store for project behavior.
 
-The personal editor view includes exactly one `level1` / `level2` / `level3`
-Authoring Mode, a separate saved layout for each mode, panel visibility,
-selection, filters, and other per-user presentation state. Shared project state
-includes authored entities, assets, scripts, and semantic transactions.
-Authoring Mode is not stored in `.sagaproj`; switching it must not mutate shared
-project source.
+Saga Studio is the editor's only built-in layout. Panel placement, visibility,
+selection and filters are personal settings. Changing them leaves `.sagaproj`
+and shared project source untouched. Shared project state includes authored
+entities, assets, scripts and semantic transactions.
 
 ## Qt boundary
 

@@ -5,6 +5,7 @@ saga_add_editor_module(EditorFramework
     PRIVATE_DEPS nlohmann_json::nlohmann_json
     SOURCES
         Private/SagaEditor/Shell/StudioLayout.cpp
+        Private/SagaEditor/Workspaces/LegacyLayoutIds.h
         Private/SagaEditor/Workspaces/UserWorkspace.cpp
         Private/SagaEditor/Preferences/EditorPreferences.cpp
         Private/SagaEditor/Composition/EditorCompositionArtifactLoader.cpp

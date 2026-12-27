@@ -57,10 +57,9 @@ public sealed class SagaBlockAttribute : Attribute
     public string Description { get; init; } = "";
 
     /// <summary>
-    /// For an everyday block, the low-level call that does the same work for
-    /// many objects in one go, such as <c>"Bodies.SetVelocity"</c>. The editor
-    /// names it in Balanced and Full Control, where people look for speed;
-    /// Quick keeps the palette simple.
+    /// The low-level call that performs this operation on many objects at
+    /// once, such as <c>Bodies.SetVelocity</c>. The palette shows this hint
+    /// at Mixed and Low block depth.
     /// </summary>
     public string Faster { get; init; } = "";
 

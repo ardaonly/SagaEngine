@@ -114,9 +114,6 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - Saga Assets ship with Saga. Saga's own art is CC BY 4.0 (credit "Saga
   Assets by Arda Koyuncu"); the Kenney and KayKit pieces are CC0. Each copied
   asset brings an `asset.json` with its credit.
-- Quick shows your objects as cards in a strip under the scene: a big icon
-  and the name, click to select, right-click to add, duplicate or delete.
-  Balanced and Full Control keep the Hierarchy tree on the left.
 - One object can run several C# scripts. Inspector > Add Component >
   New Behavior... stays available after the first one, each script gets its
   own section titled with its name, and Remove takes away only that script.
@@ -169,8 +166,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - Opening the Blocks tab gives a short docked Code box room to show the
   blocks, and the C# under the blocks can be dragged shut.
 
-- New home screen: a sidebar with Projects, Learn and Settings, template
-  cards, a depth choice (Quick, Balanced, Full Control) and recent projects.
+- The new home screen shows template cards and recent projects, with
+  Projects, Learn and Settings in the sidebar.
 - New project window: name, location (default `Documents\Saga Projects`) and
   template in one step, with the problem shown before you create.
 - The editor bundles its fonts (Inter, JetBrains Mono), so it looks the
@@ -196,9 +193,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   undo step.
 - Add menu in the Hierarchy: Cube, Plane, Camera and Light. Cube and Plane
   come with the engine, so a project needs no asset file for them.
-- Inspector: add or remove a component (Shape, Camera, Light) and edit its
-  values with number boxes, checkboxes and text fields. Quick mode hides
-  ids and other technical fields.
+- Add or remove a component (Shape, Camera, Light) in Properties and edit
+  its values with number boxes, checkboxes and text fields. Turn on
+  technical details to see IDs and other technical fields.
 - Simpler C# for behaviors: write `Self.Position += Vector3.Up * Time.Delta`,
   `Self.Rotate(0, 90, 0)`, `Self.Color = Color.Gold` or `Self.Visible = false`
   directly in a behavior, with `Time`, `Input`, `World`, `Random` and `Log`
@@ -216,6 +213,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Changed
 
+- Saga Studio now has one default layout. The Kit sits on the left, Objects
+  and Properties sit on the right, and the Code Box opens below the scene.
 - Changing the project file without changing its packages (adding a scene,
   say) no longer stops Play: Saga writes the package lock again by itself.
 
@@ -273,8 +272,6 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   Split, and uses a monospace font.
 - Problems no longer says "Layout and shortcut changes are off because
   Saga's editor setup did not load" on every start.
-- Object cards in Quick are sized to the font, so names such as Ground and
-  MainCamera are no longer cut to "Grou...".
 - A number typed with a decimal, such as 0.1, showed in its block as
   0.10000000149011612.
 - The category chips above the block palette wrap onto a second row in a

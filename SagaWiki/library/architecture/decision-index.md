@@ -21,7 +21,7 @@ process. Implementation and tests remain stronger evidence than this summary.
 | Managed tools | Saga uses a pinned private .NET runtime in product distributions; a global runtime is not a product fallback. | Managed runtime manifest and distribution checks |
 | Standalone builds | One immutable input snapshot flows through private tools, owned staging, verification, and recoverable publication. | [Build, package, and publish](../toolchain/build-package-publish.md) |
 | Reproducibility | Semantic content identity is content-addressed and distinct from publication-local envelope bytes. | Standalone manifest and reproducibility contracts |
-| Workspace state | Work mode and layout are presentation state, not project gameplay truth. | Workspace service and Qt workflow tests |
+| Workspace state | Saga Studio has one built-in layout. Personal workspace changes leave game behavior unchanged. | Workspace service and Qt workflow tests |
 | Conversion history | Controlled conversion history is separate from global Editor Undo/Redo. | Script projection/conversion contracts |
 | Retired SDE | SystemDefinitionEngine/SDE/SagaSdeCompiler must not return as a tool, target, or dependency. | Distribution denylist and architecture policy |
 | Test authority | CMake/CTest owns native tests and suites; Python and future workflow YAML only orchestrate. | `cmake/testing/SagaTestSuites.cmake` and testing roadmap |

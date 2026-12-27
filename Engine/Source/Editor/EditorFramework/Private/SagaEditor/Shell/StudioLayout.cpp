@@ -5,6 +5,7 @@
 #include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Settings/IEditorSettingsStore.h"
 #include "SagaEditor/Themes/BuiltinThemes.h"
+#include "SagaEditor/Workspaces/LegacyLayoutIds.h"
 
 #include <algorithm>
 #include <cctype>
@@ -75,11 +76,6 @@ StudioLayout MakeSagaStudioLayout()
     return studio;
 }
 
-// Older editors kept a set of preferences for each of their work modes.
-// Saga Studio was carried by the one called "balanced", so its choices
-// become the person's own.
-constexpr const char* kLegacyStudioPreferences = "Editor/Preferences/Mode/balanced/";
-constexpr const char* kLegacyModes[] = {"quick-production", "balanced", "full-control"};
 constexpr const char* kPreferenceNames[] = {
     "CodeBoxView", "BlockDepth", "TechnicalDetails", "Toolbar", "NetworkCost"};
 constexpr const char* kMissing = "\x1f" "saga-missing-preference" "\x1f";
@@ -102,18 +98,19 @@ void MigrateLegacyEditorPreferences(IEditorSettingsStore& settings)
         if (!theme.empty())
             settings.SetString(AppearanceSettingKey, theme);
     }
+    const std::string prefix = "Editor/Preferences/Mode/";
+    const std::string source = prefix + LegacyLayout::PreferenceSource + "/";
     for (const char* name : kPreferenceNames)
     {
         const std::string current = std::string("Editor/Preferences/") + name + "/v1";
-        const std::string legacy = settings.GetString(
-            std::string(kLegacyStudioPreferences) + name, kMissing);
+        const std::string legacy = settings.GetString(source + name, kMissing);
         if (legacy != kMissing && settings.GetString(current, kMissing) == kMissing)
             settings.SetString(current, legacy);
-        for (const char* mode : kLegacyModes)
-            settings.Remove(std::string("Editor/Preferences/Mode/") + mode + "/" + name);
+        for (const char* id : LegacyLayout::Ids)
+            settings.Remove(prefix + id + "/" + name);
     }
-    for (const char* mode : kLegacyModes)
-        settings.Remove(std::string("Editor/WorkModeLayout/") + mode + "/version");
+    for (const char* id : LegacyLayout::Ids)
+        settings.Remove(std::string("Editor/WorkModeLayout/") + id + "/version");
     // Workspace/layout bytes are deliberately retained here. Their opaque
     // state belongs to UserWorkspaceService's independently versioned,
     // verified migration.

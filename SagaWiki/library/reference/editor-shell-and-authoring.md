@@ -14,7 +14,7 @@ This reference defines the durable editor shell, project inspection, authoring t
 The post-cutover editor is divided deliberately:
 
 - `EditorCore` owns editor-neutral commands, identifiers, base state, and low-level editor contracts.
-- `EditorFramework` owns shell composition, panels, docking, mode-scoped layouts, workspaces, notifications, localization, themes, customization, and host orchestration without owning Qt ABI.
+- `EditorFramework` owns shell composition, panels, docking, the Saga Studio layout, personal workspaces, notifications, localization, themes, customization, and host orchestration without owning Qt ABI.
 - `EditorQt` owns Qt-specific application/window/widget and adapter implementation.
 - `Engine/Source/Editor/EditorQtRender` owns the single Qt native-surface/renderer lifecycle bridge;
   renderer device, context, swapchain, and GPU resources remain renderer-owned.
@@ -111,7 +111,7 @@ Shared state is not automatically collaborative or remote. It can be local files
 
 ## Personal view state
 
-Personal state includes the selected `level1` / `level2` / `level3` Authoring Mode, per-mode panel visibility and dock arrangement, window geometry, local selection, focus, recent navigation, density/theme, shortcuts, and personal workspace presets unless a policy explicitly promotes a field into project source.
+Saga Studio provides one built-in layout. The Kit starts on the left, Objects and Properties share the right side, and the Code Box opens below the scene. Panel visibility, docking, window geometry, selection, focus, recent navigation, density, theme, shortcuts and saved workspaces are personal to each user.
 
 Personal state must not alter build/runtime behavior. A hidden diagnostics panel does not suppress diagnostics. Hiding a project slice in a personal view does not remove it from the manifest. A local shortcut override does not change a shared semantic command id.
 
@@ -119,7 +119,7 @@ Personal overlays should be stored outside canonical project source or in a clea
 
 ## Editor composition
 
-Editor composition artifacts describe panels, actions, menus, toolbars, shortcuts, workspace layouts, and modes using editor-owned values. A resolver combines the base composition with supported overlays and yields a resolved immutable snapshot. A diff explains what an overlay changes.
+Editor composition artifacts describe panels, actions, menus, toolbars, shortcuts and workspaces using editor-owned values. A resolver combines the base composition with supported overlays and yields a resolved immutable snapshot. A diff explains what an overlay changes.
 
 Resolution is deterministic. Duplicate ids, missing action references, invalid menu/toolbar entries, shortcut conflicts, unknown panels, and unsupported capabilities produce diagnostics. The resolver does not instantiate Qt widgets or execute arbitrary code while merely reading composition metadata.
 
@@ -179,9 +179,9 @@ Visual Blocks are not executed as a second runtime graph. The editor must not si
 
 ## Customization model
 
-Customization can cover personal layout, panel visibility, shortcuts, toolbar visibility/order, theme, and density. Exactly three built-in Authoring Modes (`level1`, `level2`, `level3`) provide the production authoring-depth axis, with separate personal layout state for each mode. Legacy Profile and Persona settings are one-time migration inputs, not parallel product systems. Each capability is advertised explicitly by the current catalog. Unsupported customization remains unavailable rather than stored and ignored.
+The editor starts with Saga Studio defaults and applies the user's saved workspace, if selected, followed by local changes to that workspace. Users can adjust the Code Box view, block depth and technical details independently. These preferences leave project files and game behavior unchanged.
 
-Resolution order is deliberate: stable base composition, selected personal Authoring Mode, then its personal layout overlay. Shared project truth is not overridden by a personal UI preference. Team-shared layout would require its own schema and authority; it is not implied by the presence of workspace types.
+The customization catalog lists supported changes. The editor imports compatible preferences from older versions once. Personal workspaces stay local to the user.
 
 Shortcut changes bind to semantic action ids. Conflicts, reserved shortcuts, unknown actions, and duplicate bindings produce feedback. The session can preview before storing the personal override.
 
@@ -189,7 +189,7 @@ Shortcut changes bind to semantic action ids. Conflicts, reserved shortcuts, unk
 
 `Saga` Home routes successful project selection into the typed in-process Editor Workspace. The workspace can route validation, scripting, package preparation and verified Play while preserving owner and report identity. It is not itself a compiler, package builder, runtime engine, or server. Normal product use does not route to an external `SagaEditor` process.
 
-A workflow record includes project and personal authoring mode, step id, invoked owner/command, start/end/exit state, report path or structured result, diagnostics, and non-claims. Reference-only steps are labeled not executed. A missing report is a failure/limitation, not success.
+A workflow record identifies the project, step and invoked command. It records the start, end and exit state, the report path or structured result, diagnostics and limitations. Reference-only steps are marked as unexecuted. A missing report prevents the step from being counted as successful.
 
 Runtime play can be a bounded smoke or interactive host depending on the actual command. Script/blocks can be a CLI/test-level chain. Server evidence can be ServerAuthority library smoke. Package preflight can fail honestly when inputs are missing. UI wording preserves those distinctions.
 

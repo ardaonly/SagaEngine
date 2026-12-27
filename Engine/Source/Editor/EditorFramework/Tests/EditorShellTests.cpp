@@ -17,6 +17,7 @@
 #include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
+#include "SagaEditor/Workspaces/LegacyLayoutIds.h"
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -745,8 +746,9 @@ TEST(EditorStudioShellTest, TechnicalDetailsChangePresentationOnly)
     EXPECT_EQ(window.title, "Saga");
     EXPECT_EQ(window.status.rfind("Add parts from the Kit", 0), 0u)
         << "the status bar says how Saga Studio is used";
-    // The old work mode commands are gone.
-    EXPECT_FALSE(host.GetCommandDispatcher().Dispatch("saga.command.authoring.full-control"));
+    // Retired layout switches must stay unavailable, even via a saved shortcut.
+    for (const std::string id : LegacyLayout::Ids)
+        EXPECT_FALSE(host.GetCommandDispatcher().Dispatch("saga.command.authoring." + id)) << id;
     EXPECT_FALSE(host.GetCommandDispatcher().Dispatch("saga.command.authoring.level1"));
     const auto viewMenu = [&window]
     {

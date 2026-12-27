@@ -73,15 +73,9 @@ The script decides what that action does. Try changing the key while keeping the
 
 ### Visual Blocks and C#
 
-Visual Blocks edit the underlying C# file for [supported operations](SagaWiki/library/editor/csharp-and-visual-blocks.md).
-You can keep writing C# when a behavior goes beyond what the blocks can express.
-Changing the workspace keeps the same project, scenes and scripts.
-
-| Workspace | What to try |
-| --- | --- |
-| **Quick** | Place a player, a coin and a jump pad from the Library. |
-| **Balanced** | Edit a behavior with Visual Blocks and inspect its C# source. |
-| **Full Control** | Write a custom interaction in C# and inspect diagnostics. |
+Build scenes, edit behaviors with Visual Blocks and write C# in the same editor.
+For [supported operations](SagaWiki/library/editor/csharp-and-visual-blocks.md), Visual Blocks update the underlying C# file.
+You can edit that file directly to add behavior the blocks can't express.
 
 **Bring in a model.** Drop a local `.glb` or `.obj` file up to 32 MiB onto a surface in the 3D viewport.
 The placement marker follows the snap settings. Use **Import 3D** to place a model at the center of the view.

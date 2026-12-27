@@ -11,9 +11,9 @@ Programs assemble owned modules into local entry points. They can coordinate val
 
 | Program | Current bounded role |
 | --- | --- |
-| `Saga` | Permanent Qt desktop product: Home, personal Level 1/2/3 Authoring Mode selection, and the typed in-process Editor Workspace. It opens canonical projects and orchestrates verified Play without becoming a source/tool authority. |
+| `Saga` | Qt desktop application. Home opens projects in Saga Studio within the same process. The editor coordinates verified Play in a separate runtime process. |
 | `SagaRuntime` | Thin runtime application entry and artifact-only Play host. It validates a canonical launch manifest/local envelope and consumes cooked scene, input, script, package, bridge, and render artifacts without parsing project source. |
-| `SagaEditorLab` | Development scenarios for editor host/shell, panels, authoring modes, customization, and deterministic checks. |
+| `SagaEditorLab` | Development scenarios for the editor host and shell, the Saga Studio layout, panels, customization and deterministic checks. |
 | `SagaSandbox` | Manual and development scenarios for runtime subsystems, probes, rendering, and diagnostics. |
 
 ## Product workflow routing

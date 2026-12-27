@@ -32,13 +32,13 @@ TEST(SagaAppConfigTest, ParsesCanonicalDesktopProject)
 
 TEST(SagaAppConfigTest, AuthoringModeIsNoLongerPartOfTheProductCli)
 {
-    const char* argvRaw[] = {"Saga", "--authoring-mode", "full-control"};
+    const char* argvRaw[] = {"Saga", "--authoring-mode", "studio"};
     auto* argv = const_cast<char**>(argvRaw);
 
     const SagaConfigResult result = ParseSagaAppConfig(3, argv);
 
     EXPECT_FALSE(result.ok);
-    EXPECT_NE(result.error.find("unknown argument"), std::string::npos);
+    EXPECT_NE(result.error.find("unknown argument '--authoring-mode'"), std::string::npos);
 }
 
 TEST(SagaAppConfigTest, AProfileOnlyNamesTheWorkflowProfile)

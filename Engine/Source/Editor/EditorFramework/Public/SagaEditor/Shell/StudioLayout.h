@@ -58,9 +58,7 @@ inline constexpr const char* AppearanceSettingKey = "Editor/Appearance/v1";
 inline constexpr const char* PreferenceMigrationVersionKey =
     "Editor/PreferenceMigration/version";
 
-/// One-time, idempotent clean-up of older editor settings: earlier editors
-/// kept a work mode and per-mode preferences; Saga Studio keeps one set.
-/// A theme picked from an old persona is carried over.
+/// Import compatible preferences and the user's theme into Saga Studio once.
 void MigrateLegacyEditorPreferences(IEditorSettingsStore& settings);
 
 /// Readable name of a product panel, e.g. "Code Box" for saga.panel.code_box.

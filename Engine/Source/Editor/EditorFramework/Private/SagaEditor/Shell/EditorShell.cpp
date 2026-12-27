@@ -1914,8 +1914,7 @@ void EditorShell::ApplyUserWorkspace(bool restoreLayout)
                 "Workspace placement was unsupported; logical docking was restored.");
         }
     }
-    // A mode always opens its own panels: a saved placement keeps sizes and
-    // spots, never a panel that was opened once and left open.
+    // Restore panel sizes and positions, then apply Saga Studio's visibility settings.
     for (const auto& panel : m_panels)
         m_window->SetPanelVisible(panel->GetPanelId(),
             visible.contains(panel->GetPanelId()));
