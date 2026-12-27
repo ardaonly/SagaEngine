@@ -155,7 +155,7 @@ TEST_F(ToolchainDoctorTests, StableReadOnlyReportDoesNotRunHostOrDisclosePaths)
     EXPECT_EQ(report.at("scope"), "static");
     EXPECT_EQ(report.at("resolution"), "test");
     EXPECT_EQ(report.at("status"), "pass");
-    EXPECT_EQ(report.at("checks").size(), 8U);
+    EXPECT_EQ(report.at("checks").size(), 9U) << "one more for the 2D template";
     EXPECT_EQ(health.ToText().find("saga doctor private"), std::string::npos);
     EXPECT_EQ(health.ToJson().find("saga doctor private"), std::string::npos);
 }
