@@ -58,6 +58,9 @@ def bare_environment(environment: dict[str, str]) -> dict[str, str]:
     # Saga looks here for a C++ linker; a clean machine has none.
     for name in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
         bare[name] = r"C:\No Programs"
+    # Saga checks a new machine on its first start; the tests here check it
+    # themselves, with SagaCheck --setup, and the window test must stay quiet.
+    bare["SAGA_SKIP_SETUP_CHECK"] = "1"
     return bare
 
 
@@ -279,6 +282,7 @@ def test_play(args: argparse.Namespace, work: Path) -> None:
     if result.returncode == 0 and details:
         print(f"Play worked in {saga.name}: the game ran and stopped cleanly.")
         check_game(saga, project)
+        check_setup(saga, project.parent / "Saga Projects")
         return
     problem = ""
     if details:
@@ -296,6 +300,20 @@ def check_game(saga: Path, project: Path) -> None:
     print(output)
     if result.returncode != 0:
         raise Failure(f"Saga Check found something in the packaged StarterArena "
+                      f"(code {result.returncode}): {output[-800:]}")
+
+
+def check_setup(saga: Path, folder: Path) -> None:
+    """SagaCheck --setup as a new creator would meet it: a new project in a
+    folder with letters outside the ANSI code page is created, opened and
+    played."""
+    result = subprocess.run(
+        [str(saga / "bin/SagaCheck.exe"), "--setup", "--projects-folder", str(folder)],
+        capture_output=True, encoding="utf-8", errors="replace", timeout=900)
+    output = (result.stdout + result.stderr).strip()
+    print(output)
+    if result.returncode != 0:
+        raise Failure(f"Saga's setup check is not ready in {folder.name} "
                       f"(code {result.returncode}): {output[-800:]}")
 
 
