@@ -77,7 +77,8 @@ public:
     void SetInspectorBinder(InspectorBinder* binder) noexcept;
     void SetDocumentWorkspace(EditorDocumentWorkspace* workspace) noexcept;
     void SetUndoRedoStack(UndoRedoStack* journal) noexcept;
-    void SetEditAppearanceHandler(std::function<void(const std::string&)> edit);
+    void SetEditAppearanceHandler(std::function<void(const std::string&)> edit,
+                                  std::function<void()> refreshCanvas = {});
     /// Called with the C# file "Add Behavior" made or reused, so the shell
     /// can show it in the Code box.
     void SetOpenScriptHandler(std::function<void(CSharpSourceDocument&)> handler);

@@ -422,6 +422,8 @@ struct KitPanel::Impl
     QLabel* replaceText = nullptr;
     QToolButton* placeModel = nullptr;
     QToolButton* copyCanvas = nullptr;
+    QWidget* drawingActions = nullptr;
+    QToolButton* applyDrawing = nullptr;
     std::string previewedId;
     QLabel* previewKicker = nullptr;
     QLabel* previewUse = nullptr;
@@ -922,6 +924,39 @@ struct KitPanel::Impl
             if (const auto* part = CurrentPart()) AddCanvasCopy(part->key);
         });
         use->addWidget(copyCanvas);
+        drawingActions = new QWidget(preview);
+        drawingActions->setObjectName("SagaKitDrawingActions");
+        auto* shortcuts = new QHBoxLayout(drawingActions);
+        shortcuts->setContentsMargins(0, 0, 0, 0);
+        auto* edit = new QToolButton(drawingActions);
+        edit->setObjectName("SagaKitOpenCanvas");
+        edit->setText("Edit drawing");
+        edit->setToolTip("Open this drawing in Canvas. A drawing in use opens as a copy.");
+        edit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        QObject::connect(edit, &QToolButton::clicked, preview, [this]
+        {
+            const auto id = ProjectDrawingId();
+            if (!id.empty()) Use("model/" + id);
+        });
+        shortcuts->addWidget(edit);
+        applyDrawing = new QToolButton(drawingActions);
+        applyDrawing->setObjectName("SagaKitUseCanvas");
+        applyDrawing->setText("Use on...");
+        applyDrawing->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        applyDrawing->setPopupMode(QToolButton::InstantPopup);
+        auto* targets = new QMenu(applyDrawing);
+        applyDrawing->setMenu(targets);
+        QObject::connect(targets, &QMenu::aboutToShow, preview, [this, targets]
+        {
+            targets->clear();
+            const auto id = ProjectDrawingId();
+            if (!id.empty()) AddCanvasActions(*targets, "model/" + id, nullptr);
+            if (targets->isEmpty())
+                targets->addAction("Choose an object with a visible part")->setEnabled(false);
+        });
+        shortcuts->addWidget(applyDrawing);
+        drawingActions->hide();
+        use->addWidget(drawingActions);
         use->addStretch(1);
         auto* useBox = new QWidget(preview);
         useBox->setLayout(use);
@@ -975,7 +1010,14 @@ struct KitPanel::Impl
     {
         PictureView view{static_cast<int>(previewPicture->width() - 12), previewYaw};
         std::optional<SagaModelImage> picture;
-        if (const auto* part = CurrentPart())
+        if (const auto id = ProjectDrawingId(); !id.empty())
+        {
+            KitItem model;
+            model.objects.push_back({id, R"([{"type":"MeshRenderer","meshAssetId":")" +
+                id + R"(.mesh"}])", std::nullopt});
+            picture = RenderPartPicture(model, Meshes(), view);
+        }
+        else if (const auto* part = CurrentPart())
         {
             view.tint = part->cardTint;
             picture = RenderPartPicture(PictureOf(*part), Meshes(), view);
@@ -1035,8 +1077,56 @@ struct KitPanel::Impl
         copyCanvas->setEnabled(scene);
     }
 
+    std::string ProjectDrawingId() const
+    {
+        if (Current() != kProjectTab || !cards->currentItem()) return {};
+        const auto key = cards->currentItem()->data(kKeyRole).toString().toStdString();
+        if (!key.starts_with("model/drawing.")) return {};
+        const auto id = key.substr(6);
+        return EditorDocumentWorkspace::IsStaticModelId(id) ? id : std::string{};
+    }
+
+    void ShowDrawingPreview(const std::string& id)
+    {
+        preview->show();
+        previewKicker->setText("CANVAS");
+        previewUse->setText("Use this drawing");
+        previewTitle->setText(Q(id.substr(8)));
+        previewKind->setText("Project drawing");
+        previewCredit->clear();
+        previewCredit->setToolTip({});
+        previewNote->hide();
+        newChoice->hide();
+        replaceChoice->hide();
+        copyCanvas->hide();
+        drawingActions->show();
+        const bool scene = workspace && workspace->ActiveScene() && journal;
+        drawingActions->setEnabled(workspace && workspace->IsOpen());
+        placeModel->setText("Add to scene");
+        placeModel->setEnabled(scene);
+        const bool selected = scene && selection && selection->Count() == 1 && !SelectedEntity().empty();
+        applyDrawing->setEnabled(selected);
+        applyDrawing->setToolTip(selected ? "Change only the selected object's appearance"
+                                          : "Select one scene object to use this drawing on it");
+        if (previewedId != "model/" + id)
+        {
+            previewedId = "model/" + id;
+            previewYaw = 35.0f;
+            previewTurned = false;
+            const int side = previewPicture->width() - 12;
+            previewPicture->setPixmap(cards->currentItem()->icon().pixmap(side, side));
+            DrawTurnedPreview();
+        }
+    }
+
     void UpdatePreview()
     {
+        if (drawingActions)
+        {
+            const auto id = ProjectDrawingId();
+            if (!id.empty()) { ShowDrawingPreview(id); return; }
+            drawingActions->hide();
+        }
         const auto* item = CurrentModel();
         if (!item)
         {
@@ -1118,6 +1208,11 @@ struct KitPanel::Impl
 
     void UseModel()
     {
+        if (const auto id = ProjectDrawingId(); !id.empty())
+        {
+            AddDrawing(id);
+            return;
+        }
         if (const auto* part = CurrentModel() ? nullptr : CurrentPart())
         {
             const auto key = part->key;
@@ -3080,12 +3175,15 @@ void KitPanel::SetPictureContent(const std::filesystem::path& root)
         else if (const auto* part = kit.FindPart(key))
             card->setIcon(kit.PartIcon(*part));
     }
-    if (const auto* part = kit.CurrentPart())
+    const auto drawingId = kit.ProjectDrawingId();
+    const auto* part = kit.CurrentPart();
+    if (!drawingId.empty() || part)
     {
         const bool turned = kit.previewTurned;
         const auto yaw = kit.previewYaw;
         kit.previewedId.clear();
-        kit.UpdatePartPreview(*part);
+        if (!drawingId.empty()) kit.ShowDrawingPreview(drawingId);
+        else kit.UpdatePartPreview(*part);
         if (turned)
         {
             kit.previewTurned = true;
@@ -3118,6 +3216,11 @@ void KitPanel::SetSelectionManager(SelectionManager* selection)
 void KitPanel::EditAppearance(const std::string& entityId)
 {
     m_impl->EditAppearance(entityId);
+}
+
+void KitPanel::RefreshCanvas()
+{
+    m_impl->RefreshAppearance();
 }
 
 void KitPanel::SetCommandRunner(std::function<void(const std::string&)> run)

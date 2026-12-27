@@ -804,6 +804,10 @@ void EditorShell::RegisterDefaultPanels()
     {
         if (auto* panel = dynamic_cast<KitPanel*>(FindPanel("saga.panel.kit")))
             panel->EditAppearance(entityId);
+    }, [this]
+    {
+        if (auto* panel = dynamic_cast<KitPanel*>(FindPanel("saga.panel.kit")))
+            panel->RefreshCanvas();
     });
     auto* inspectorPanel = inspector.get();
     RegisterPanel(std::move(inspector), UIDockArea::Right);

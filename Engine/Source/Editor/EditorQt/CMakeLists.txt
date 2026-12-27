@@ -93,6 +93,7 @@ saga_register_module_tests(EditorQt
     PRIVATE_DEPS
         nlohmann_json::nlohmann_json
     SOURCES
+        Tests/CanvasWorkflowTests.cpp
         Tests/BehaviorBlocksCanvasTests.cpp
         Tests/CodeMinimapTests.cpp
         Tests/DrawingDialogTests.cpp

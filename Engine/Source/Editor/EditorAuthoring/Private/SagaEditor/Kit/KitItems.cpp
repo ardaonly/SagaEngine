@@ -696,6 +696,36 @@ bool CanCopyKitCanvas(const KitItem& item)
 
 namespace
 {
+std::optional<std::set<std::string>> CanvasNames(const EditorDocumentWorkspace& workspace)
+{
+    const auto* manifest = workspace.ProjectSource();
+    if (!manifest) return {};
+    std::set<std::string> taken;
+    for (const auto& entry : workspace.SourceListing()) taken.insert(FoldCanvasId(entry.id));
+    const auto project = Json::parse(manifest->Text(), nullptr, false);
+    if (!project.is_object()) return {};
+    for (const auto& list : project)
+        if (list.is_array())
+            for (const auto& entry : list)
+                if (entry.contains("id") && entry["id"].is_string())
+                    taken.insert(FoldCanvasId(entry["id"].get<std::string>()));
+    // Don't accidentally repair an unrelated missing reference with our copy.
+    for (const auto& open : workspace.Scenes())
+        for (const auto& entity : open->Entities())
+            for (const auto& component : entity.components)
+            {
+                if (component.type != "MeshRenderer") continue;
+                const auto fields = Json::parse(component.canonicalProperties, nullptr, false);
+                for (const auto* key : {"meshAssetId", "materialAssetId"})
+                    if (fields.contains(key) && fields[key].is_string())
+                    {
+                        const auto& ref = fields[key].get_ref<const std::string&>();
+                        taken.insert(FoldCanvasId(ref.substr(0, ref.rfind('.'))));
+                    }
+            }
+    return taken;
+}
+
 // A target replaces an existing renderer. A parent gets a separate subtree.
 // Both share the same source reservation, registration and rollback as Place.
 KitPlacement CopyCanvas(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
@@ -732,35 +762,14 @@ KitPlacement CopyCanvas(EditorDocumentWorkspace& workspace, UndoRedoStack& journ
     const auto revision = scene->Snapshot().inMemoryRevision;
     const auto projectRoot = workspace.Project()->rootPath;
     const auto folder = fs::path(projectRoot) / "Content" / "Models";
-    std::set<std::string> taken;
-    for (const auto& entry : workspace.SourceListing()) taken.insert(FoldCanvasId(entry.id));
-    const auto project = Json::parse(manifest->Text(), nullptr, false);
-    if (!project.is_object()) return {{}, {}, "The project file could not be read."};
-    for (const auto& list : project)
-        if (list.is_array())
-            for (const auto& entry : list)
-                if (entry.contains("id") && entry["id"].is_string())
-                    taken.insert(FoldCanvasId(entry["id"].get<std::string>()));
-    for (const auto& model : item.models) taken.insert(FoldCanvasId(model.id));
-    // Don't accidentally repair an unrelated missing reference with our copy.
-    for (const auto& open : workspace.Scenes())
-        for (const auto& entity : open->Entities())
-            for (const auto& component : entity.components)
-            {
-                if (component.type != "MeshRenderer") continue;
-                const auto fields = Json::parse(component.canonicalProperties, nullptr, false);
-                for (const auto* key : {"meshAssetId", "materialAssetId"})
-                    if (fields.contains(key) && fields[key].is_string())
-                    {
-                        const auto& ref = fields[key].get_ref<const std::string&>();
-                        taken.insert(FoldCanvasId(ref.substr(0, ref.rfind('.'))));
-                    }
-            }
+    auto names = CanvasNames(workspace);
+    if (!names) return {{}, {}, "The project file could not be read."};
+    for (const auto& model : item.models) names->insert(FoldCanvasId(model.id));
 
     std::map<std::string, std::string> renamed, bytes;
     for (auto& [id, model] : art->models)
     {
-        const auto next = CopyId(id, folder, taken);
+        const auto next = CopyId(id, folder, *names);
         if (!next) return {{}, {}, "Could not reserve a new drawing name. Check Content/Models."};
         renamed.emplace(id, *next);
         model["assetId"] = *next;
@@ -857,6 +866,89 @@ KitPlacement PlaceKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStac
                                  const KitItem& item, std::optional<KitPlacementAt> at)
 {
     return CopyCanvas(workspace, journal, item, at, {}, {});
+}
+
+std::optional<CanvasColorEdit> OpenCanvasColor(const EditorDocumentWorkspace& workspace,
+                                                const std::string& selection)
+{
+    const auto* scene = workspace.ActiveScene();
+    if (!scene) return {};
+    const auto targets = DrawingTargets(workspace, selection);
+    if (targets.size() != 1 || !targets.front().modelId.starts_with("drawing.")) return {};
+    auto drawing = workspace.OpenDrawing(targets.front().modelId);
+    if (!drawing) return {};
+    const auto model = Json::parse(drawing->source, nullptr, false);
+    if (!model.contains("geometry") || !model.contains("material")) return {};
+    const auto& geometry = model["geometry"];
+    const auto& material = model["material"];
+    // Painted shapes, textures and surface maps have their own color tools.
+    if ((!geometry.contains("profile") && !geometry.contains("quadMesh")) ||
+        material.contains("albedo") || material.contains("surface") ||
+        !material.contains("shaderDependency") || material["shaderDependency"] != "renderer.solid" ||
+        !material.contains("baseColor")) return {};
+    const auto& rgba = material["baseColor"];
+    if (!rgba.is_array() || rgba.size() != 4 || rgba[3] != 1) return {};
+    CanvasColorEdit edit;
+    edit.target = targets.front();
+    edit.selection = selection;
+    edit.source = std::move(drawing->source);
+    edit.sceneRevision = scene->Snapshot().inMemoryRevision;
+    for (std::size_t channel = 0; channel < edit.rgb.size(); ++channel)
+    {
+        if (!rgba[channel].is_number()) return {};
+        const double value = rgba[channel].get<double>();
+        if (!std::isfinite(value) || value < 0 || value > 1) return {};
+        edit.rgb[channel] = value;
+    }
+    for (const auto& object : scene->Entities())
+    {
+        if (object.entityId == edit.target.entityId) continue;
+        for (const auto& component : object.components)
+        {
+            if (component.type != "MeshRenderer" ||
+                component.canonicalProperties.find(edit.target.material) == std::string::npos) continue;
+            const auto fields = Json::parse(component.canonicalProperties, nullptr, false);
+            if (fields.contains("materialAssetId") && fields["materialAssetId"] == edit.target.material)
+            {
+                ++edit.otherUses;
+                break;
+            }
+        }
+    }
+    return edit;
+}
+
+std::string ApplyCanvasColor(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+    const CanvasColorEdit& edit, const std::array<double, 3>& rgb,
+    std::function<void(const std::string&)> onReplay)
+{
+    for (const auto channel : rgb)
+        if (!std::isfinite(channel) || channel < 0 || channel > 1) return "Choose a valid color.";
+    if (edit.rgb == rgb) return {};
+    const auto current = OpenCanvasColor(workspace, edit.selection);
+    if (!workspace.Project() || !current || current->target.generation != edit.target.generation ||
+        current->target.sceneId != edit.target.sceneId || current->sceneRevision != edit.sceneRevision ||
+        current->target.entityId != edit.target.entityId || current->source != edit.source)
+        return "The object or drawing changed. Open Color again.";
+
+    auto names = CanvasNames(workspace);
+    if (!names) return "The project file could not be read.";
+    const auto folder = fs::path(workspace.Project()->rootPath) / "Content" / "Models";
+    auto stem = current->target.modelId;
+    // Repeated color edits should not produce names like sign-copy-copy-copy.
+    const auto suffix = stem.rfind("-copy");
+    if (suffix != std::string::npos && suffix > 8 &&
+        (suffix + 5 == stem.size() || (suffix + 6 < stem.size() && stem[suffix + 5] == '-' &&
+            stem.find_first_not_of("0123456789", suffix + 6) == std::string::npos)))
+        stem.resize(suffix);
+    const auto next = CopyId(stem, folder, *names);
+    if (!next) return "Could not reserve a name for the new color.";
+    auto model = Json::parse(current->source);
+    model["assetId"] = *next;
+    auto& rgba = model["material"]["baseColor"];
+    for (std::size_t channel = 0; channel < rgb.size(); ++channel) rgba[channel] = rgb[channel];
+    return ApplyDrawingAppearance(workspace, journal, current->target, *next, model.dump() + "\n",
+                                  current->source, std::move(onReplay));
 }
 
 KitPlacement AttachKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,

@@ -5,7 +5,12 @@
 
 #pragma once
 
+#include "SagaEditor/Kit/DrawingAppearance.h"
+
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -16,7 +21,6 @@ namespace SagaEditor
 
 class EditorDocumentWorkspace;
 class UndoRedoStack;
-struct DrawingTarget;
 class CSharpSourceDocument;
 
 /// Where a part comes from, as the Kit's sections show it.
@@ -149,6 +153,26 @@ struct KitPlacementAt
 /// still share a source. Undo removes the tree and keeps the new drawings.
 [[nodiscard]] KitPlacement PlaceKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                                               const KitItem& item, std::optional<KitPlacementAt> at = std::nullopt);
+
+/// One solid profile or face model under the selection, captured before
+/// showing a color picker. Other uses are counted in the active scene.
+struct CanvasColorEdit
+{
+    DrawingTarget target;
+    std::string selection, source;
+    std::array<double, 3> rgb{};
+    std::size_t otherUses = 0;
+    std::uint64_t sceneRevision = 0;
+};
+
+[[nodiscard]] std::optional<CanvasColorEdit> OpenCanvasColor(
+    const EditorDocumentWorkspace& workspace, const std::string& selection);
+
+/// Create a local color variant and assign it to just the captured renderer.
+/// The original model and its other uses remain unchanged.
+[[nodiscard]] std::string ApplyCanvasColor(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+    const CanvasColorEdit& edit, const std::array<double, 3>& rgb,
+    std::function<void(const std::string&)> onReplay = {});
 
 /// Attach a fresh drawing or group at the local origin of a World object.
 /// No behavior, collider or renderer on the parent is changed.
