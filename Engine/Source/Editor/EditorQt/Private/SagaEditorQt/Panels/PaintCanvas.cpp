@@ -850,7 +850,7 @@ public:
 
 std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const QJsonObject& model,
                                  const QString& name, bool copy, const QString& target, const PaintPreview& preview,
-                                 DrawingDialog::Save save, bool& dirty)
+                                 DrawingDialog::Save save, bool& dirty, bool forScene)
 {
     auto* host = &dialog;
     const bool applying = !target.isEmpty();
@@ -918,7 +918,16 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
         QObject::connect(back,&QPushButton::clicked,host,&QDialog::reject);
         return {};
     }
-    auto* field = new QLineEdit(name,host);
+    auto* field = new QLineEdit(forScene ? QString{} : name,host);
+    if (forScene)
+    {
+        field->setPlaceholderText("Name (optional)");
+        field->setToolTip("Leave blank to use " + name);
+    }
+    const auto drawingName = [field,forScene,name]
+    {
+        return forScene && field->text().trimmed().isEmpty() ? name : field->text();
+    };
     field->setObjectName("DrawingName");
     field->setAccessibleName("Drawing name");
     field->setMaxLength(48);
@@ -944,7 +953,7 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
     }
     else
     {
-        header->addWidget(label("Kit   ›   Drawing   ›","paintTitle"));
+        header->addWidget(label(forScene ? "Draw" : "Kit   ›   Drawing   ›","paintTitle"));
         header->addWidget(field,2);
     }
     header->addStretch(1);
@@ -966,10 +975,13 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
     auto* redo = historyButton("Redo",EditorIcon::Redo,"Ctrl+Y");
     header->addWidget(rule(true));
     auto* cancel = button(header,"Cancel","DrawingCancel");
+    auto* saveOnly = forScene ? button(header,"Save only","DrawingSaveOnly") : nullptr;
+    if (saveOnly) saveOnly->setToolTip("Save in this project without adding to the scene (Ctrl+S)");
     QString shortName = dialog.fontMetrics().elidedText(target,Qt::ElideRight,157);
     auto* commit = button(header,applying ? "Apply to " + shortName.replace("&","&&") :
-                          copy ? "Save copy" : "Save drawing","DrawingSave");
+                          forScene ? "Add to scene" : copy ? "Save copy" : "Save drawing","DrawingSave");
     commit->setFixedHeight(36);
+    if (forScene) commit->setToolTip("Save this drawing and add it to the current scene");
     if (applying) commit->setToolTip("Save a new drawing and apply it only to " + target);
 
     auto* surface = new Paper(host,*initial);
@@ -1189,14 +1201,16 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
     surface->changed = [=,&dirty]
     {
         static const QRegularExpression pattern("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$");
-        const bool named = pattern.match(field->text()).hasMatch();
+        const auto currentName = drawingName();
+        const bool named = pattern.match(currentName).hasMatch();
         const bool selected = surface->selected();
         const bool idle = !surface->busy();
         const bool modified = surface->state.marks != *initial;
-        dirty = modified || field->text() != name;
+        dirty = modified || currentName != name;
         undo->setEnabled(idle && !surface->undo.empty());
         redo->setEnabled(idle && !surface->redo.empty());
         commit->setEnabled(named && idle && !surface->state.marks.isEmpty() && (!applying || modified));
+        if (saveOnly) saveOnly->setEnabled(commit->isEnabled());
         group->button(int(surface->tool))->setChecked(true);
         for (const auto& choice : Tools)
             if (choice.tool == surface->tool) status->setText(choice.hint);
@@ -1245,12 +1259,16 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
     };
     QObject::connect(undo,&QPushButton::clicked,host,[surface] { surface->history(true); });
     QObject::connect(redo,&QPushButton::clicked,host,[surface] { surface->history(false); });
-    QObject::connect(field,&QLineEdit::textChanged,host,[surface] { surface->refresh(); });
+    QObject::connect(field,&QLineEdit::textChanged,host,[surface]
+    {
+        surface->message.clear();
+        surface->refresh();
+    });
     QObject::connect(cancel,&QPushButton::clicked,host,&QDialog::reject);
-    QObject::connect(commit,&QPushButton::clicked,host,[=]
+    const auto finish = [=](int result)
     {
         if (!commit->isEnabled()) return;
-        const auto id = "drawing." + field->text().toStdString();
+        const auto id = "drawing." + drawingName().toStdString();
         const auto error = save(id,Write(surface->state.marks,model,id));
         if (!error.empty())
         {
@@ -1258,11 +1276,17 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
             surface->refresh();
             return;
         }
-        host->accept();
+        host->done(result);
+    };
+    QObject::connect(commit,&QPushButton::clicked,host,[finish,forScene]
+    {
+        finish(forScene ? DrawingDialog::AddToScene : int(QDialog::Accepted));
     });
+    if (saveOnly)
+        QObject::connect(saveOnly,&QPushButton::clicked,host,[finish] { finish(QDialog::Accepted); });
     new QShortcut(QKeySequence::Undo,host,[undo] { undo->click(); });
     new QShortcut(QKeySequence::Redo,host,[redo] { redo->click(); });
-    new QShortcut(QKeySequence::Save,host,[commit] { commit->click(); });
+    new QShortcut(QKeySequence::Save,host,[saveButton = saveOnly ? saveOnly : commit] { saveButton->click(); });
     surface->choose(Tool::Brush);
     return [surface] { return surface->cancel(); };
 }

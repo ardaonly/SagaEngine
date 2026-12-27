@@ -1476,10 +1476,11 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     const bool applying = !targetName.empty();
     const bool layer = start == Start::Layer;
     const auto model = QJsonDocument::fromJson(QByteArray::fromStdString(source)).object();
-    if ((source.empty() && start == Start::Paint) || model["geometry"].toObject().contains("paint"))
+    const bool forScene = source.empty() && !copy && !applying && start == Start::PaintForScene;
+    if (forScene || (source.empty() && start == Start::Paint) || model["geometry"].toObject().contains("paint"))
     {
         cancelGesture_ = Canvas::BuildPaint(*this, *body, model, QString::fromStdString(name),
-            copy, QString::fromStdString(targetName), paintPreview, std::move(save), dirty_);
+            copy, QString::fromStdString(targetName), paintPreview, std::move(save), dirty_, forScene);
         return;
     }
     const bool solid = model["geometry"].toObject().contains("quadMesh") || (source.empty() && start == Start::Box);

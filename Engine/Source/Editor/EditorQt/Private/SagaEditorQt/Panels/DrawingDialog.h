@@ -12,7 +12,10 @@ namespace SagaEditor
 class DrawingDialog final : public QDialog
 {
 public:
-    enum class Start { Drawing, Box, Cylinder, Layer, Paint };
+    enum class Start { Drawing, Box, Cylinder, Layer, Paint, PaintForScene };
+    // A new painting can also request placement. The source is saved in both
+    // cases. Only the caller knows the scene and owns its undo history.
+    static constexpr int AddToScene = QDialog::Accepted + 1;
     using Save = std::function<std::string(const std::string& id, const std::string& bytes)>;
     DrawingDialog(QWidget* parent, const std::string& name, const std::string& source,
                   bool copy, Save save, Start start = Start::Drawing,

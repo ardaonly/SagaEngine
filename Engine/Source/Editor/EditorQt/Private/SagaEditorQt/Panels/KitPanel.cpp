@@ -575,15 +575,14 @@ struct KitPanel::Impl
         top->addWidget(sorting);
         drawing = new QToolButton(widget);
         drawing->setObjectName("SagaKitNewDrawing");
-        drawing->setText("New drawing");
-        drawing->setToolTip("Paint with a brush, lines and shapes. Use the arrow for outlines and layers.");
+        drawing->setText("Draw");
+        drawing->setToolTip("Draw with a brush or shapes. Use the arrow for more tools.");
         drawing->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         BindThemedIcon(drawing, [this](const QIcon& icon) { drawing->setIcon(icon); }, EditorIcon::Add,
                        EditorIconSurface::Theme, EditorIconColor::Mono);
         auto* drawingMenu = new QMenu(drawing);
         drawing->setMenu(drawingMenu);
         drawing->setPopupMode(QToolButton::MenuButtonPopup);
-        drawingMenu->addAction("Paint...", [this] { EditDrawing({}, DrawingDialog::Start::Paint); });
         drawingMenu->addAction("Outline and depth...", [this] { EditDrawing({}); });
         auto* layers = drawingMenu->addAction("2D layers...", [this]
         {
@@ -592,10 +591,6 @@ struct KitPanel::Impl
             else ShowNotice("Open a 2D scene to arrange layers.");
         });
         layers->setObjectName("SagaKitNewLayers");
-        QObject::connect(drawingMenu, &QMenu::aboutToShow, widget, [this, layers]
-        {
-            layers->setEnabled(journal && SceneIsTwoDimensional().value_or(false));
-        });
         top->addWidget(drawing);
         newModel = new QToolButton(widget);
         newModel->setObjectName("SagaKitNewModel");
@@ -610,6 +605,17 @@ struct KitPanel::Impl
             ->setObjectName("SagaKitNewBox");
         solids->addAction("Cylinder", [this] { EditDrawing({}, DrawingDialog::Start::Cylinder); })
             ->setObjectName("SagaKitNewCylinder");
+        // In 2D keep the same solid tools within reach without a second create button.
+        auto* shapes = drawingMenu->addMenu("3D shapes");
+        shapes->setObjectName("SagaKitSolidShapes");
+        shapes->addActions(solids->actions());
+        QObject::connect(drawingMenu, &QMenu::aboutToShow, widget, [this, layers, shapes]
+        {
+            const bool twoD = SceneIsTwoDimensional().value_or(false);
+            layers->setVisible(twoD);
+            layers->setEnabled(journal && twoD);
+            shapes->menuAction()->setVisible(newModel->isHidden());
+        });
         solids->addSeparator();
         auto* assemble = solids->addAction("Assemble parts...", [this]
         {
@@ -701,7 +707,7 @@ struct KitPanel::Impl
         layout->addLayout(body, 1);
         // Under the scene the Kit is a wide strip: one header row, and the
         // asset preview beside the cards in three columns. In a tall column
-        // the header takes two rows, its buttons show only their icons and
+        // the header keeps Draw readable beside the compact buttons and
         // the preview stands under the cards, one part above the next, so
         // the Kit fits beside the scene, as in the editor design.
         widget->installEventFilter(new KitShapeWatcher(widget,
@@ -722,11 +728,13 @@ struct KitPanel::Impl
                     QBoxLayout* row = !tall ? top : browsing ? browseRow : findRow;
                     row->addWidget(item, item == search || (tall && item == category) ? 1 : 0);
                 }
+                search->setMinimumWidth(tall ? 84 : 130);
                 search->setMaximumWidth(tall ? QWIDGETSIZE_MAX : 220);
                 column = tall;
                 divider->setVisible(!tall);
                 caption->setVisible(!tall);
-                for (QToolButton* button : {drawing, newModel, save, importPart, packages})
+                drawing->setToolButtonStyle(tall ? Qt::ToolButtonTextOnly : Qt::ToolButtonTextBesideIcon);
+                for (QToolButton* button : {newModel, save, importPart, packages})
                     button->setToolButtonStyle(tall ? Qt::ToolButtonIconOnly
                                                     : Qt::ToolButtonTextBesideIcon);
             }));
@@ -1816,9 +1824,9 @@ struct KitPanel::Impl
         // Saving belongs to My Kit, where the saved parts show.
         save->setVisible(Current() == kMineTab);
         save->setEnabled(canSave);
-        drawing->setVisible(Current() == kLibraryTab || Current() == kProjectTab);
         drawing->setEnabled(workspace && workspace->IsOpen());
-        newModel->setVisible(Current() == kLibraryTab || Current() == kProjectTab);
+        newModel->setVisible(!SceneIsTwoDimensional().value_or(false) &&
+                             (Current() == kLibraryTab || Current() == kProjectTab));
         newModel->setEnabled(drawing->isEnabled());
         importPart->setVisible(Current() == kMineTab);
     }
@@ -2015,6 +2023,12 @@ struct KitPanel::Impl
                 preview.scene = Q(scene->SceneId());
             }
         }
+        const auto* scene = workspace->ActiveScene();
+        const auto* historyAtOpen = journal;
+        const bool forScene = id.empty() && !target && start == DrawingDialog::Start::Paint &&
+                              scene && historyAtOpen;
+        const auto root = ProjectRoot();
+        auto savedGeneration = generation;
         std::string saved;
         DrawingDialog dialog(widget, name, opened ? opened->source : std::string{}, copy,
             [&](const std::string& next, const std::string& bytes) -> std::string
@@ -2033,10 +2047,31 @@ struct KitPanel::Impl
                     ? ApplyDrawingAppearance(*workspace, *journal, *target, next, bytes,
                                              opened->source, AppearanceReplay())
                     : workspace->SaveDrawing(next, opened && !copy ? opened->source : std::string{}, bytes);
-                if (problem.empty()) saved = next;
+                if (problem.empty())
+                {
+                    saved = next;
+                    // Registering a drawing advances the workspace generation.
+                    if (workspace == original) savedGeneration = workspace->Generation();
+                }
                 return problem;
-            }, start, target ? (target->name.empty() ? target->entityId : target->name) : std::string{}, preview);
-        if (dialog.exec() != QDialog::Accepted || saved.empty()) return;
+            }, forScene ? DrawingDialog::Start::PaintForScene : start,
+            target ? (target->name.empty() ? target->entityId : target->name) : std::string{}, preview);
+        const int result = dialog.exec();
+        if (saved.empty() || (result != QDialog::Accepted && result != DrawingDialog::AddToScene)) return;
+        if (forScene && result == DrawingDialog::AddToScene)
+        {
+            // Do not switch tabs or clear a search to place a newly saved drawing.
+            // Save notifications and closing the modal can change the active scene.
+            if (workspace != original || journal != historyAtOpen || ProjectRoot() != root ||
+                workspace->Generation() != savedGeneration || workspace->ActiveScene() != scene)
+            {
+                ShowNotice("Drawing saved. The scene changed, so nothing was added.");
+                return;
+            }
+            AddDrawing(saved, true);
+            RefreshAppearance();
+            return;
+        }
         RefreshAppearance();
         if (target) return;
         Show(kProjectTab);
@@ -2045,10 +2080,10 @@ struct KitPanel::Impl
         for (int row = 0; row < cards->count(); ++row)
             if (cards->item(row)->data(kKeyRole).toString() == Q("model/" + saved))
                 cards->setCurrentRow(row);
-        ShowNotice("Saved " + saved.substr(8) + ". Double-click to edit or right-click to add it to the scene.");
+        ShowNotice("Saved " + saved.substr(8) + " in this project.");
     }
 
-    void AddDrawing(const std::string& id)
+    void AddDrawing(const std::string& id, bool justSaved = false)
     {
         if (!workspace || !journal || !workspace->ActiveScene())
         {
@@ -2061,7 +2096,11 @@ struct KitPanel::Impl
             if (const auto centre = viewCentre())
                 at = KitPlacementAt{*centre, 0.0f, SceneIsTwoDimensional().value_or(false)};
         const auto placed = PlaceKitDrawing(*workspace, *journal, id, at);
-        if (!placed.entityId) { ShowNotice(placed.failure); return; }
+        if (!placed.entityId)
+        {
+            ShowNotice(justSaved ? "Drawing saved in this project. " + placed.failure : placed.failure);
+            return;
+        }
         if (selection && workspace->ActiveScene())
             selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
         ShowNotice(placed.note);
@@ -2659,6 +2698,14 @@ struct KitPanel::Impl
                 std::stable_sort(matches.begin(), matches.end(),
                                  [&rank](const ToolboxEntry* a, const ToolboxEntry* b) { return rank(a) < rank(b); });
             }
+            // An explicit request can start a drawing without opening the Kit.
+            // Keep empty searches and ordinary part suggestions in their usual order.
+            const auto request = text.trimmed().toLower();
+            if (workspace && workspace->IsOpen() && (request == "draw" || request == "paint"))
+            {
+                auto* draw = new QListWidgetItem(drawing->icon(), QStringLiteral("Draw"), found);
+                draw->setData(kKeyRole, QStringLiteral("command/draw"));
+            }
             std::set<std::string> shown;
             for (const auto* entry : matches)
             {
@@ -2680,6 +2727,12 @@ struct KitPanel::Impl
             if (!row) return;
             const auto key = row->data(kKeyRole).toString().toStdString();
             frame->close();
+            if (key == "command/draw")
+            {
+                // Let the popup finish closing before entering the modal event loop.
+                QTimer::singleShot(0, lifetime.get(), [this] { drawing->click(); });
+                return;
+            }
             if (key.rfind("asset/", 0) == 0)
             {
                 std::optional<KitPlacementAt> at;

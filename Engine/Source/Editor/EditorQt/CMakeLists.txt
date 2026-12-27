@@ -105,6 +105,7 @@ saga_register_module_tests(EditorQt
         Tests/EditorIconsTests.cpp
         Tests/EditorProjectInspectionTests.cpp
         Tests/PackageBrowserTests.cpp
+        Tests/CanvasSimpleTests.cpp
         Tests/PanelStageTests.cpp
         Tests/QtAuthoringPanelsTests.cpp
         Tests/PathPlacementPanelTests.cpp

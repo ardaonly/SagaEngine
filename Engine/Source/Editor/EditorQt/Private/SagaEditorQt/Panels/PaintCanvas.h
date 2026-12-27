@@ -11,5 +11,5 @@ namespace SagaEditor::Canvas
 // The owning dialog handles confirmation, project writes and copy semantics.
 std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const QJsonObject& model,
                                  const QString& name, bool copy, const QString& target, const PaintPreview& preview,
-                                 DrawingDialog::Save save, bool& dirty);
+                                 DrawingDialog::Save save, bool& dirty, bool forScene);
 } // namespace SagaEditor::Canvas
