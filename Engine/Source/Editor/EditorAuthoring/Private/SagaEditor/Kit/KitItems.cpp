@@ -4,6 +4,7 @@
 
 #include "SagaEditor/Kit/KitItems.h"
 
+#include "SagaEditor/Kit/DrawingAppearance.h"
 #include "SagaEditor/Kit/KitLibrary.h"
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
@@ -693,14 +694,38 @@ bool CanCopyKitCanvas(const KitItem& item)
     return ReadCanvasSources(item).has_value();
 }
 
-KitPlacement PlaceKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
-                                 const KitItem& item, std::optional<KitPlacementAt> at)
+namespace
+{
+// A target replaces an existing renderer. A parent gets a separate subtree.
+// Both share the same source reservation, registration and rollback as Place.
+KitPlacement CopyCanvas(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                        const KitItem& item, std::optional<KitPlacementAt> at,
+                        std::optional<std::string> parent, std::optional<DrawingTarget> target)
 {
     auto* scene = workspace.ActiveScene();
     auto* manifest = workspace.ProjectSource();
     if (!scene || !workspace.Project() || !manifest) return {{}, {}, "Open a scene first."};
     auto art = ReadCanvasSources(item);
     if (!art) return {{}, {}, "Choose a Canvas drawing or group containing only drawings."};
+    std::string parentName;
+    if (parent)
+    {
+        const auto* object = scene->FindEntity(*parent);
+        if (!object || object->place != "World" || !object->transform)
+            return {{}, {}, "Choose a World object with a transform to attach the copy."};
+        parentName = object->name.empty() ? *parent : object->name;
+    }
+    if (target)
+    {
+        if (item.objects.size() != 1)
+            return {{}, {}, "Attach this group as a child to keep all its parts."};
+        const auto current = DrawingTargets(workspace, target->entityId);
+        if (target->generation != workspace.Generation() || target->sceneId != scene->SceneId() ||
+            current.empty() || current.front().entityId != target->entityId ||
+            current.front().mesh != target->mesh || current.front().material != target->material)
+            return {{}, {}, "The visible part changed. Choose it again."};
+        *target = current.front();
+    }
     if (scene->CheckExternalChange() != DocumentExternalChangeState::Unchanged)
         return {{}, {}, "Reload the scene before adding a copy."};
 
@@ -764,8 +789,8 @@ KitPlacement PlaceKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStac
                 field["meshAssetId"] = next + ".mesh";
                 field["materialAssetId"] = next + ".material";
             }
-            // The view centre is an absolute placement for the new root.
-            if (i == 0 && at && field["type"] == "Transform") field["position"] = {0, 0, 0};
+            // A saved root's former world position is not a local attachment offset.
+            if (i == 0 && (at || parent) && field["type"] == "Transform") field["position"] = {0, 0, 0};
         }
         const bool group = i == 0 && item.objects.size() > 1;
         copy.objects.push_back({item.objects[i].name, fields.dump(), item.objects[i].parent,
@@ -793,9 +818,25 @@ KitPlacement PlaceKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStac
         const auto saved = workspace.OpenDrawing(id);
         if (!saved || saved->source != text) result.failure = id + " changed while adding the copy.";
     }
-    if (result.failure.empty()) result = PlaceKitItem(workspace, journal, copy, std::nullopt, at);
+    if (result.failure.empty() && target)
+    {
+        // RegisterStaticModels advanced the workspace generation. The scene,
+        // its revision and the exact registered bytes were checked above.
+        target->generation = workspace.Generation();
+        const auto& [id, source] = *bytes.begin();
+        result.failure = ApplyDrawingAppearance(workspace, journal, *target, id, {}, source);
+        if (result.failure.empty())
+            return {target->entityId, "Applied " + copy.displayName + " to " + target->name + " only.", {}};
+    }
+    else if (result.failure.empty())
+        result = PlaceKitItem(workspace, journal, copy, parent, at);
     if (result.entityId)
     {
+        if (parent)
+        {
+            result.note = copy.displayName + " attached to " + parentName + ". Move the copy to adjust its offset.";
+            return result;
+        }
         result.note = copy.displayName + " added with " + std::to_string(bytes.size()) +
             (bytes.size() == 1 ? " independent drawing." : " independent drawings.");
         return result;
@@ -808,6 +849,26 @@ KitPlacement PlaceKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStac
             result.failure += " Check " + id + " in Kit.";
     }
     return result;
+}
+
+} // namespace
+
+KitPlacement PlaceKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                 const KitItem& item, std::optional<KitPlacementAt> at)
+{
+    return CopyCanvas(workspace, journal, item, at, {}, {});
+}
+
+KitPlacement AttachKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                 const KitItem& item, const std::string& parentId)
+{
+    return CopyCanvas(workspace, journal, item, {}, parentId, {});
+}
+
+KitPlacement ApplyKitCanvasLook(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                const KitItem& item, const DrawingTarget& target)
+{
+    return CopyCanvas(workspace, journal, item, {}, {}, target);
 }
 
 KitPlacement PlaceKitDrawing(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
@@ -833,6 +894,17 @@ KitPlacement GiveKitItemTo(EditorDocumentWorkspace& workspace, UndoRedoStack& jo
     const auto* entity = scene ? scene->FindEntity(entityId) : nullptr;
     if (!entity) { result.failure = "Select an object in the scene first."; return result; }
     const auto name = entity->name.empty() ? entityId : entity->name;
+    if (CanCopyKitCanvas(item))
+    {
+        // Drops have no target picker. Never add a second renderer to a
+        // behavior root, or silently choose the first of several children.
+        if (item.objects.size() != 1)
+            return {{}, {}, "Use Attach copy in My Kit to keep this group together."};
+        const auto targets = DrawingTargets(workspace, entityId);
+        if (targets.empty()) return {{}, {}, "No visible part. Use Attach copy in My Kit."};
+        if (targets.size() != 1) return {{}, {}, "Choose a specific part in the My Kit menu."};
+        return ApplyKitCanvasLook(workspace, journal, item, targets.front());
+    }
     if (item.objects.empty()) { result.failure = item.displayName + " has no objects."; return result; }
     Json components;
     try { components = Json::parse(item.objects.front().componentsJson); }

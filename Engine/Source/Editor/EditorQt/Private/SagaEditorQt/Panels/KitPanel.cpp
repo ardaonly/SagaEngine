@@ -902,7 +902,20 @@ struct KitPanel::Impl
         copyCanvas->setText("Add independent copy");
         copyCanvas->setToolButtonStyle(Qt::ToolButtonTextOnly);
         copyCanvas->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        copyCanvas->setToolTip("Create new local drawings for this part. Existing drawings and My Kit stay unchanged.");
+        copyCanvas->setToolTip("Add an independent copy, or use the arrow to apply or attach it to the selection.");
+        copyCanvas->setPopupMode(QToolButton::MenuButtonPopup);
+        auto* copyOptions = new QMenu(copyCanvas);
+        copyOptions->setObjectName("SagaKitCopyCanvasOptions");
+        copyOptions->setToolTipsVisible(true);
+        copyCanvas->setMenu(copyOptions);
+        QObject::connect(copyOptions, &QMenu::aboutToShow, preview, [this, copyOptions]
+        {
+            copyOptions->clear();
+            if (const auto* part = CurrentPart(); part && CanCopyKitCanvas(*part))
+                AddCanvasActions(*copyOptions, part->key, part);
+            if (copyOptions->isEmpty())
+                copyOptions->addAction("Select one object in the scene first")->setEnabled(false);
+        });
         copyCanvas->hide();
         QObject::connect(copyCanvas, &QToolButton::clicked, preview, [this]
         {
@@ -2106,6 +2119,107 @@ struct KitPanel::Impl
         ShowNotice(problem);
     }
 
+    // Keep the original selection for a replacement. Attaching selects the
+    // new child instead, so the creator can immediately drag it into place.
+    void AddCanvasActions(QMenu& menu, const std::string& key, const KitItem* part)
+    {
+        if (!workspace || !journal || !selection || selection->Count() != 1) return;
+        const auto selected = SelectedEntity();
+        auto* scene = workspace->ActiveScene();
+        const auto* root = scene ? scene->FindEntity(selected) : nullptr;
+        if (!root || root->place != "World") return;
+        const auto name = Named(*root);
+        menu.setToolTipsVisible(true);
+        const auto revision = scene->Snapshot().inMemoryRevision;
+        const auto generation = workspace->Generation();
+        const auto* original = workspace;
+        const auto current = [this, original, scene, selected, generation, revision]
+        {
+            if (workspace == original && journal && selection && selection->Count() == 1 &&
+                workspace->ActiveScene() == scene && workspace->Generation() == generation &&
+                scene->Snapshot().inMemoryRevision == revision && SelectedEntity() == selected) return true;
+            ShowNotice("The scene or selection changed. Open the menu again.");
+            return false;
+        };
+
+        // A menu can outlive the card list during a library refresh.
+        std::shared_ptr<const KitItem> saved;
+        std::shared_ptr<const std::string> source;
+        std::string id;
+        if (part)
+        {
+            saved = std::make_shared<KitItem>(*part);
+            if (root->transform)
+            {
+                auto* attach = menu.addAction(Q("Attach copy to " + name),
+                    [this, current, original, scene, selected, saved]
+                    {
+                        StopPointing();
+                        if (!current()) return;
+                        const auto added = AttachKitCanvasCopy(*workspace, *journal, *saved, selected);
+                        if (workspace != original || workspace->ActiveScene() != scene) return;
+                        if (!added.entityId) { ShowNotice(added.failure); return; }
+                        Used(saved->key);
+                        if (selection) selection->SetSelection(SceneSelectionId(scene->SceneId(), *added.entityId));
+                        RefreshAppearance();
+                        ShowNotice(added.note);
+                    });
+                attach->setObjectName("SagaKitAttachCanvas");
+                attach->setToolTip("Add an editable child that follows the object. Keep its existing appearance.");
+            }
+            if (part->objects.size() != 1) return;
+        }
+        else
+        {
+            id = key.substr(6); // model/drawing.*
+            auto drawingFile = workspace->OpenDrawing(id);
+            if (!drawingFile) return;
+            source = std::make_shared<std::string>(std::move(drawingFile->source));
+        }
+
+        const auto targets = DrawingTargets(*workspace, selected);
+        if (targets.empty()) return;
+        auto* choices = &menu;
+        if (targets.size() > 1)
+        {
+            choices = menu.addMenu(Q("Choose a part of " + name));
+            choices->setObjectName("SagaKitCanvasTargets");
+            choices->setToolTipsVisible(true);
+        }
+        for (const auto& target : targets)
+        {
+            const auto label = targets.size() > 1 ? target.name + " (" + target.entityId + ")"
+                : target.entityId == selected ? name : name + " / " + target.name;
+            auto* use = choices->addAction(Q("Apply look to " + label),
+                [this, current, original, saved, source, id, target]
+                {
+                    StopPointing();
+                    if (!current()) return;
+                    if (saved)
+                    {
+                        const auto applied = ApplyKitCanvasLook(*workspace, *journal, *saved, target);
+                        if (workspace != original) return;
+                        if (!applied.entityId) { ShowNotice(applied.failure); return; }
+                        Used(saved->key);
+                        ShowNotice(applied.note);
+                    }
+                    else
+                    {
+                        const auto problem = ApplyDrawingAppearance(*workspace, *journal, target,
+                            id, {}, *source, AppearanceReplay());
+                        if (workspace != original) return;
+                        if (!problem.empty()) { ShowNotice(problem); return; }
+                        ShowNotice("Applied " + id.substr(8) + " to " + target.name + " only.");
+                    }
+                    RefreshAppearance();
+                });
+            use->setObjectName("SagaKitApplyCanvasLook");
+            use->setData(Q(target.entityId));
+            use->setEnabled(saved || target.modelId != id);
+            use->setToolTip(Q("Change only the mesh and material. " + KeepsText(*root)));
+        }
+    }
+
     void AddCanvasCopy(std::string key)
     {
         StopPointing();
@@ -2295,6 +2409,7 @@ struct KitPanel::Impl
         if (key.rfind("use/", 0) == 0 || key.rfind("model/", 0) == 0)
         {
             AddProjectActions(menu, key);
+            if (key.starts_with("model/drawing.")) AddCanvasActions(menu, key, nullptr);
             if (!menu.isEmpty()) menu.exec(at);
             return;
         }
@@ -2326,18 +2441,20 @@ struct KitPanel::Impl
         {
             menu.addAction("Add to scene", [this, key] { Place(key); });
             const auto* part = FindPart(key);
-            if (part && CanCopyKitCanvas(*part))
+            const bool canvas = part && CanCopyKitCanvas(*part);
+            if (canvas)
             {
                 auto* independent = menu.addAction("Add independent copy", [this, key] { AddCanvasCopy(key); });
                 independent->setObjectName("SagaKitCopyCanvasAction");
                 independent->setEnabled(workspace && workspace->ActiveScene() && journal);
+                AddCanvasActions(menu, key, part);
             }
             if (part && !part->scripts.empty())
                 menu.addAction("Add without its behavior", [this, key] { PlaceWithoutBehavior(key); });
             const auto target = SelectedEntity();
             const auto* entity = target.empty() || !workspace || !workspace->ActiveScene() ? nullptr
                                  : workspace->ActiveScene()->FindEntity(target);
-            if (part && entity)
+            if (!canvas && part && entity)
                 menu.addAction(Q((part->scripts.empty() ? "Give " + Named(*entity) + " this look"
                                                         : "Give " + Named(*entity) + " this behavior")),
                                [this, key, target] { (void)Give(key, target); });

@@ -16,6 +16,7 @@ namespace SagaEditor
 
 class EditorDocumentWorkspace;
 class UndoRedoStack;
+struct DrawingTarget;
 class CSharpSourceDocument;
 
 /// Where a part comes from, as the Kit's sections show it.
@@ -148,6 +149,16 @@ struct KitPlacementAt
 /// still share a source. Undo removes the tree and keeps the new drawings.
 [[nodiscard]] KitPlacement PlaceKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                                               const KitItem& item, std::optional<KitPlacementAt> at = std::nullopt);
+
+/// Attach a fresh drawing or group at the local origin of a World object.
+/// No behavior, collider or renderer on the parent is changed.
+[[nodiscard]] KitPlacement AttachKitCanvasCopy(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                               const KitItem& item, const std::string& parentId);
+
+/// Replace one existing renderer with an independent My Kit drawing.
+/// The result identifies the visible object, which may be a child of the selection.
+[[nodiscard]] KitPlacement ApplyKitCanvasLook(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                              const KitItem& item, const DrawingTarget& target);
 
 /// Places an existing project drawing on a new object. Undo affects only that object.
 [[nodiscard]] KitPlacement PlaceKitDrawing(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
