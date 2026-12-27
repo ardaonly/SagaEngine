@@ -140,8 +140,11 @@ bool IsFlatDrawing(const std::string& id, const std::string& bytes)
         !model.contains("provenance") || !model["provenance"].contains("origin") ||
         !model["provenance"]["origin"].is_string() ||
         model["provenance"]["origin"].get_ref<const std::string&>().empty() ||
-        !model.contains("geometry") || model["geometry"].size() != 1 ||
-        !model["geometry"].contains("profile")) return false;
+        !model.contains("geometry") || model["geometry"].size() != 1) return false;
+    if (model["geometry"].contains("paint"))
+        return model["geometry"]["paint"].is_object() && model["geometry"]["paint"].contains("shapes") &&
+            model["geometry"]["paint"]["shapes"].is_array() && !model["geometry"]["paint"]["shapes"].empty();
+    if (!model["geometry"].contains("profile")) return false;
     const auto& profile = model["geometry"]["profile"];
     return profile.is_object() && profile.contains("closed") && profile["closed"] == true &&
         profile.contains("points") && profile["points"].is_array() &&

@@ -15,6 +15,7 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QToolButton>
 
 #include <algorithm>
 #include <cmath>
@@ -327,6 +328,87 @@ TEST_F(FaceModelTest, ANarrowOpposingPocketBlocksTheInteriorEvenWhenAllCornersAr
     Button(dialog,"DrawingRedo")->click();
     Button(dialog,"DrawingSave")->click();
     ASSERT_EQ(Geometry()["faces"].toArray().size(),14);
+}
+
+TEST_F(FaceModelTest, StartersAreOneEditAndCanBeReopenedAndShaped)
+{
+    for (const auto* name : {"Bot","Tower","Rocket"})
+    {
+        DrawingDialog dialog(nullptr,name,{},false,save,DrawingDialog::Start::Box);
+        ASSERT_TRUE(Open(dialog,false));
+        EXPECT_TRUE(dialog.isMaximized());
+        auto* start = dialog.findChild<QToolButton*>("CanvasStart"+QString(name));
+        ASSERT_TRUE(start && start->isVisible());
+        start->click();
+        EXPECT_FALSE(start->isVisible());
+        Button(dialog,"DrawingUndo")->click();
+        EXPECT_FALSE(Button(dialog,"DrawingUndo")->isEnabled());
+        EXPECT_TRUE(start->isVisible());
+        Button(dialog,"DrawingRedo")->click();
+        Button(dialog,"DrawingSave")->click();
+        const int faces = int(Geometry()["faces"].toArray().size());
+        ASSERT_GT(faces,6);
+        EXPECT_EQ(Geometry()["vertices"].toArray().size(),faces+2);
+        DrawingDialog edit(nullptr,name,saved,false,save);
+        ASSERT_TRUE(Open(edit,false)->isVisible());
+        EXPECT_FALSE(edit.findChild<QToolButton*>("CanvasStartBot")->isVisible());
+        Button(edit,"FaceInset")->click();
+        Button(edit,"FaceApply")->click();
+        Button(edit,"DrawingSave")->click();
+        EXPECT_EQ(Geometry()["faces"].toArray().size(),faces+4);
+    }
+}
+
+TEST_F(FaceModelTest, ViewsAndGridLeaveTheDraftAndUndoStackAlone)
+{
+    DrawingDialog dialog(nullptr,"views",{},false,save);
+    auto* v = Open(dialog);
+    ASSERT_NE(v,nullptr);
+    for (const auto* side : {"Front","Top","Right","3D"})
+    {
+        auto* camera = dialog.findChild<QToolButton*>("FaceView"+QString(side));
+        ASSERT_NE(camera,nullptr);
+        camera->click();
+        Click(*v,QPointF(v->width()/2.,v->height()/2.));
+        EXPECT_FALSE(Button(dialog,"DrawingUndo")->isEnabled());
+    }
+    dialog.findChild<QCheckBox*>("FaceGrid")->click();
+    EXPECT_FALSE(Button(dialog,"DrawingUndo")->isEnabled());
+    dialog.findChild<QToolButton*>("FaceViewTop")->click();
+    Click(*v,QPointF(v->width()/2.,v->height()/2.));
+    Button(dialog,"FaceApply")->click();
+    Button(dialog,"DrawingSave")->click();
+    ASSERT_EQ(Geometry()["vertices"].toArray().size(),12);
+    EXPECT_NEAR(Geometry()["vertices"].toArray()[8].toArray()[1].toDouble(),1.6,1.e-5);
+}
+
+TEST_F(FaceModelTest, SizeEditsScaleAboutTheOriginAndRejectOutOfBoundsWithoutChangingHistory)
+{
+    DrawingDialog dialog(nullptr,"size",{},false,save);
+    ASSERT_TRUE(Open(dialog));
+    auto* x = dialog.findChild<QDoubleSpinBox*>("FaceSizeX");
+    auto* y = dialog.findChild<QDoubleSpinBox*>("FaceSizeY");
+    auto* z = dialog.findChild<QDoubleSpinBox*>("FaceSizeZ");
+    ASSERT_TRUE(x && y && z);
+    x->setValue(4);
+    EXPECT_DOUBLE_EQ(y->value(),2);
+    EXPECT_FALSE(dialog.findChild<QToolButton*>("CanvasStartTower")->isVisible());
+    dialog.findChild<QCheckBox*>("FaceUniformScale")->click();
+    y->setValue(3);
+    EXPECT_DOUBLE_EQ(x->value(),6);
+    EXPECT_DOUBLE_EQ(z->value(),3);
+    Button(dialog,"DrawingUndo")->click();
+    EXPECT_DOUBLE_EQ(x->value(),4);
+    EXPECT_DOUBLE_EQ(z->value(),2);
+    y->setValue(32768);
+    EXPECT_DOUBLE_EQ(y->value(),2);
+    ASSERT_TRUE(Button(dialog,"DrawingRedo")->isEnabled());
+    Button(dialog,"DrawingRedo")->click();
+    Button(dialog,"DrawingSave")->click();
+    const auto vertices = Geometry()["vertices"].toArray();
+    ASSERT_EQ(vertices.size(),8);
+    EXPECT_EQ(vertices[0].toArray(),(QJsonArray{-3,-1.5,-1.5}));
+    EXPECT_EQ(vertices[6].toArray(),(QJsonArray{3,1.5,1.5}));
 }
 
 TEST_F(FaceModelTest, AnExistingDrawingCannotBeReplacedBySwitchingTools)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "AssemblyDialog.h"
+#include "CanvasWorkspace.h"
 
 #include "AssemblyGizmo.h"
 #include "DrawingDialog.h"
@@ -40,6 +41,57 @@ namespace SagaEditor
 {
 namespace
 {
+// The camera and transform controls must fit beside a restored inspector
+// even on a small monitor. Keep each label readable and wrap whole buttons.
+class ButtonRow final : public QLayout
+{
+public:
+    ButtonRow() { setSpacing(4); setContentsMargins(0,0,0,0); }
+    ~ButtonRow() override { while (!items_.isEmpty()) delete items_.takeLast(); }
+    void addItem(QLayoutItem* item) override { items_.append(item); invalidate(); }
+    int count() const override { return int(items_.size()); }
+    QLayoutItem* itemAt(int i) const override { return items_.value(i); }
+    QLayoutItem* takeAt(int i) override
+    {
+        if (i < 0 || i >= count()) return nullptr;
+        auto* item = items_.takeAt(i);
+        invalidate();
+        return item;
+    }
+    QSize minimumSize() const override
+    {
+        QSize minimum(0,0);
+        for (auto* item : items_) minimum = minimum.expandedTo(item->minimumSize());
+        return minimum;
+    }
+    QSize sizeHint() const override { return minimumSize(); }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int w) const override { return rows({0,0,w,0},false); }
+    void setGeometry(const QRect& r) override { QLayout::setGeometry(r); rows(r,true); }
+
+private:
+    QList<QLayoutItem*> items_;
+    int rows(const QRect& r, bool apply) const
+    {
+        int x = 0, y = 0, line = 0;
+        for (auto* item : items_)
+        {
+            if (item->isEmpty()) continue;
+            const auto size = item->sizeHint();
+            if (x && x + size.width() > r.width())
+            {
+                x = 0;
+                y += line + spacing();
+                line = 0;
+            }
+            if (apply) item->setGeometry(QRect(r.topLeft()+QPoint(x,y),size));
+            line = std::max(line,size.height());
+            x += size.width() + spacing();
+        }
+        return y + line;
+    }
+};
+
 QPointF ProjectPoint(QPointF point, const PicturePicking& camera, const QRectF& frame)
 {
     const auto unit = frame.width() * camera.scale;
@@ -1097,7 +1149,11 @@ struct AssemblyDialog::State
         {
             const auto& part = draft.parts[i];
             auto* row = list->item(i);
-            if (!row) row = new QListWidgetItem(list);
+            if (!row)
+            {
+                row = new QListWidgetItem(list);
+                if (!Existing()) row->setFlags(row->flags() | Qt::ItemIsEditable);
+            }
             row->setText(Text(part.name));
             row->setToolTip(Text(part.modelId));
             if (i != current && !rows.contains(i)) reference->addItem(Text(part.name), i);
@@ -1383,6 +1439,7 @@ struct AssemblyDialog::State
                     const auto pivot = [](const std::string& data)
                     {
                         const auto model = QJsonDocument::fromJson(QByteArray::fromStdString(data)).object();
+                        if (model["geometry"].toObject().contains("paint")) return QPointF{};
                         const auto xy = model["geometry"].toObject()["profile"].toObject()["pivot"].toArray();
                         return QPointF(xy.at(0).toDouble(), xy.at(1).toDouble());
                     };
@@ -1507,7 +1564,6 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     if (s.Existing()) s.current = 0;
     setObjectName("SagaAssemblyDialog");
     setWindowTitle(s.draft.layers ? "2D layers  |  Saga Canvas" : "Assemble parts  |  Saga Canvas");
-    resize(964, 630);
 
     const auto button = [this](const QString& text, const QString& id)
     {
@@ -1526,11 +1582,10 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         return label;
     };
     auto* body = new QVBoxLayout(this);
-    body->setContentsMargins(16, 16, 16, 16);
+    body->setContentsMargins(12, 12, 12, 12);
     body->setSpacing(12);
     auto* top = new QHBoxLayout;
-    top->addWidget(section("Saga Canvas"));
-    top->addSpacing(12);
+    Canvas::Begin(*this,*top,s.draft.layers ? "LAYERS" : "ASSEMBLE");
     s.name = new QLineEdit(Text(s.draft.name), this);
     s.name->setObjectName("AssemblyName");
     s.name->setAccessibleName("Group name");
@@ -1540,6 +1595,7 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     top->addSpacing(12);
     top->addWidget(s.back = button("Undo", "Undo"));
     top->addWidget(s.forward = button("Redo", "Redo"));
+    Canvas::AddViewActions(*this,*top);
     s.back->setShortcut(QKeySequence::Undo);
     s.forward->setShortcut(QKeySequence::Redo);
     connect(s.back, &QPushButton::clicked, this, [&s] { s.Restore(s.undo, s.redo); });
@@ -1547,15 +1603,15 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     body->addLayout(top);
 
     auto* content = new QHBoxLayout;
-    content->setSpacing(16);
+    content->setSpacing(12);
     body->addLayout(content, 1);
     auto* left = new QVBoxLayout;
     content->addLayout(left, 1);
     s.preview = new AssemblyPreview(this);
-    auto* tools = new QHBoxLayout;
+    auto* tools = new ButtonRow;
     left->addLayout(tools);
     left->addWidget(s.preview, 1);
-    auto* views = new QHBoxLayout;
+    auto* views = new ButtonRow;
     auto* guide = new QLabel("Click to select. Drag to orbit.", this);
     guide->setWordWrap(true);
     left->addLayout(views);
@@ -1589,7 +1645,6 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
             modes->addButton(tool, index);
             tools->addWidget(tool);
         }
-        tools->addStretch();
         s.drop = button("Drop to surface", "Drop");
         s.drop->setToolTip("Move down until any selected part touches another part (End in preview).");
         tools->addWidget(s.drop);
@@ -1636,7 +1691,6 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         view("Right", AxisSnap::Right);
         view("Top", AxisSnap::Top);
         view("Bottom", AxisSnap::Bottom);
-        views->addStretch();
         auto* focus = s.focus = button("Focus", "Focus");
         auto* fit = s.fit = button("Fit all", "Fit");
         focus->setToolTip("Frame the selected parts (F in preview)");
@@ -1656,11 +1710,10 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     s.preview->finishDrag = [&s](bool discard) { s.FinishDrag(discard); };
 
     auto* panel = new QWidget(this);
-    panel->setFixedWidth(340);
     auto* side = new QVBoxLayout(panel);
-    side->setContentsMargins(0, 0, 0, 0);
+    side->setContentsMargins(12, 12, 12, 12);
     side->setSpacing(8);
-    content->addWidget(panel);
+    content->addWidget(Canvas::Inspector(panel,380));
     auto* choose = new QHBoxLayout;
     s.models = new QComboBox(this);
     s.models->setObjectName("AssemblyModels");
@@ -1694,6 +1747,31 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     s.list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     s.list->setToolTip("Ctrl-click individual items, Shift-click a range or press Ctrl+A to select all.");
     s.list->setMinimumHeight(84);
+    if (!s.Existing())
+    {
+        s.list->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+        s.list->setToolTip(s.list->toolTip() + (s.draft.layers ? "\n" : "") + "Double-click a name or press F2 to rename.");
+        connect(s.list,&QListWidget::itemChanged,this,[&s](QListWidgetItem* item)
+        {
+            const int i = s.list->row(item);
+            if (i < 0 || i >= int(s.draft.parts.size()) || !s.Ready() || s.dragStart) return;
+            const auto label = item->text().simplified();
+            auto& part = s.draft.parts[i];
+            const auto name = label.toStdString();
+            const bool duplicate = std::any_of(s.draft.parts.begin(),s.draft.parts.end(),
+                [&](const auto& p) { return &p != &part && p.name == name; });
+            if (label.isEmpty() || label.size() > 64 || duplicate || part.name == name)
+            {
+                const QSignalBlocker block(s.list);
+                item->setText(Text(part.name));
+                if (part.name != name) s.status->setText("Use a unique name with 1 to 64 characters.");
+                return;
+            }
+            s.Remember();
+            part.name = name;
+            s.Refresh();
+        });
+    }
     s.list->setSpacing(2);
     side->addWidget(s.list, 1);
     auto* order = new QHBoxLayout;

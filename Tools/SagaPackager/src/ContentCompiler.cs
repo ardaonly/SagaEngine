@@ -229,7 +229,14 @@ internal static partial class ContentCompiler
             return;
         }
         JsonObject meshPayload;
-        if (version == 2)
+        JsonObject? paint = null;
+        if (version == 2 && geometry.TryGetProperty("paint", out _))
+        {
+            paint = CompilePaint(geometry, path, diagnostics);
+            if (paint is null) return;
+            meshPayload = SpriteQuadPayload(4, 3, 0.5, 0.5);
+        }
+        else if (version == 2)
         {
             var compiled = geometry.TryGetProperty("quadMesh", out _)
                 ? CompileQuadMesh(geometry, path, diagnostics)
@@ -293,6 +300,14 @@ internal static partial class ContentCompiler
         }
         var color = NumberArray(material, "baseColor", path, diagnostics);
         var shader = String(material, "shaderDependency", path, diagnostics);
+        if (paint is not null && (material.TryGetProperty("albedo", out _) ||
+            !material.TryGetProperty("surface", out var paintSurface) || paintSurface.ValueKind != JsonValueKind.String ||
+            !paintSurface.ValueEquals("sprite") ||
+            color.Any(channel => channel != 1)))
+        {
+            diagnostics.Add(Error("Asset.Source.PaintInvalid", path, "Paint supplies its own unmodified sprite texture."));
+            return;
+        }
         if (color.Count != 4 || shader != "renderer.solid" ||
             (model && color.Any(channel => channel is < 0 or > 1)))
         {
@@ -371,7 +386,11 @@ internal static partial class ContentCompiler
         {
             materialPayload["clearCoatRoughness"] = clearCoatRoughnessValue;
         }
-        if (model && material.TryGetProperty("albedo", out var albedo))
+        if (paint is not null)
+        {
+            materialPayload["albedo"] = paint;
+        }
+        else if (model && material.TryGetProperty("albedo", out var albedo))
         {
             materialPayload["albedo"] = JsonNode.Parse(albedo.GetRawText());
         }

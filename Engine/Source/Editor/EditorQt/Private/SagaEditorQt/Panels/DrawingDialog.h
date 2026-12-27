@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
+#include "PaintPreview.h"
 #include <QDialog>
 #include <functional>
 #include <string>
@@ -11,11 +12,11 @@ namespace SagaEditor
 class DrawingDialog final : public QDialog
 {
 public:
-    enum class Start { Drawing, Box, Cylinder, Layer };
+    enum class Start { Drawing, Box, Cylinder, Layer, Paint };
     using Save = std::function<std::string(const std::string& id, const std::string& bytes)>;
     DrawingDialog(QWidget* parent, const std::string& name, const std::string& source,
                   bool copy, Save save, Start start = Start::Drawing,
-                  const std::string& targetName = {});
+                  const std::string& targetName = {}, const Canvas::PaintPreview& preview = {});
     void reject() override;
 
 private:

@@ -21,6 +21,7 @@ from visible_slice_suite import TESTS as VISIBLE_SLICE_TESTS
 from package_transaction_suite import run_tests as run_package_transaction_tests
 from profile_suite import check_profiles
 from quad_mesh_suite import check_quad_mesh
+from paint_suite import check_paint
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1447,6 +1448,10 @@ def test_editable_quad_mesh_compiles_to_static_model() -> None:
     check_quad_mesh(run_cli, load, write_json, REPO_ROOT)
 
 
+def test_paint_keeps_marks_and_compiles_a_transparent_sprite() -> None:
+    check_paint(run_cli, load, write_json, REPO_ROOT)
+
+
 def test_static_model_preserves_surface_and_rejects_bad_buffers() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1904,6 +1909,7 @@ def run_all() -> None:
         test_static_model_preserves_surface_and_rejects_bad_buffers,
         test_editable_profiles_compile_to_static_models,
         test_editable_quad_mesh_compiles_to_static_model,
+        test_paint_keeps_marks_and_compiles_a_transparent_sprite,
         test_builtin_primitives_need_no_project_asset,
         test_two_dimensional_scene_uses_an_orthographic_camera,
         test_tilemap_cells_are_checked_as_the_editor_checks_them,

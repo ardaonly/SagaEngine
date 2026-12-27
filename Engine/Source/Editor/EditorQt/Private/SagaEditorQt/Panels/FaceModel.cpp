@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "FaceModel.h"
+#include "CanvasWorkspace.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -18,6 +19,8 @@
 #include <QPainter>
 #include <QPolygonF>
 #include <QPushButton>
+#include <QShortcut>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QToolButton>
 #include <QVector3D>
@@ -28,6 +31,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <set>
 #include <vector>
@@ -47,6 +51,18 @@ struct Solid
     std::vector<Face> faces;
     QColor color{74, 139, 227};
     bool operator==(const Solid&) const = default;
+
+    Vec Dimensions() const
+    {
+        Vec lo = vertices.front(), hi = lo;
+        for (auto v : vertices)
+            for (int i = 0; i < 3; ++i)
+            {
+                lo[i] = std::min(lo[i],v[i]);
+                hi[i] = std::max(hi[i],v[i]);
+            }
+        return hi-lo;
+    }
 
     Vec Normal(const Face& f) const
     {
@@ -257,6 +273,84 @@ QString MakePanel(Solid& mesh, int selected, QRectF area, float depth)
     return ConnectCap(mesh, selected, cap);
 }
 
+// Starters are ordinary connected quads. Build off the draft so a failed
+// operation cannot leave a partial object or several undo steps behind.
+QString StartSolid(Solid& mesh, Canvas::Symbol shape)
+{
+    QString issue;
+    const auto size = [&](Vec scale)
+    {
+        for (auto& p : mesh.vertices) p *= scale;
+    };
+    const auto section = [&](int face, float length, float ratio = 1.f)
+    {
+        const int wall = int(mesh.faces.size());
+        if (issue.isEmpty()) issue = Extend(mesh,face,length,ratio);
+        return wall;
+    };
+    const auto detail = [&](int face, double width, double height, float depth)
+    {
+        if (issue.isEmpty())
+            issue = MakePanel(mesh,face,{(1-width)/2,(1-height)/2,width,height},depth);
+    };
+    constexpr int front = 0, right = 2, left = 3, top = 4, bottom = 5;
+    if (shape == Canvas::Symbol::Bot)
+    {
+        size({1.1f,0.74f,0.74f});
+        detail(front,0.84,0.64,-0.18f);
+        detail(front,0.88,0.7,0.07f);
+        for (int side : {left,right}) detail(side,0.5,0.52,0.22f);
+        detail(top,0.12,0.18,0.38f);
+        section(top,0.09f,1.6f);
+        section(top,0.22f);
+        detail(bottom,0.36,0.36,0.2f);
+        section(bottom,0.18f,2.1f);
+        const int body = section(bottom,1.f);
+        detail(body+2,0.62,0.58,-0.08f);
+        for (int side : {body+1,body+3}) detail(side,0.62,0.8,0.33f);
+        section(bottom,0.19f,0.78f);
+        detail(bottom,0.78,0.78,0.24f);
+        section(bottom,0.15f,1.62f);
+    }
+    else if (shape == Canvas::Symbol::Tower)
+    {
+        size({0.84f,1.44f,0.84f});
+        section(bottom,0.3f,1.2f);
+        section(bottom,0.32f);
+        section(top,0.28f,1.32f);
+        const int deck = section(top,0.88f);
+        for (int side = 0; side < 4; ++side) detail(deck+side,0.78,0.54,-0.2f);
+        section(top,0.12f,1.14f);
+        section(top,0.19f);
+        section(top,0.84f,0.36f);
+        detail(top,0.26,0.26,0.64f);
+        detail(front,0.42,0.82,-0.16f);
+        detail(right,0.24,0.54,-0.16f);
+    }
+    else if (shape == Canvas::Symbol::Rocket)
+    {
+        size({0.68f,1.3f,0.68f});
+        section(top,0.2f,0.9f);
+        section(top,1.44f,0.12f);
+        section(bottom,0.3f,0.7f);
+        section(bottom,0.25f,1.18f);
+        detail(bottom,0.8,0.8,-0.2f);
+        detail(front,0.58,0.32,-0.12f);
+        for (int fin : {left,right})
+        {
+            if (!issue.isEmpty()) break;
+            issue = MakePanel(mesh,fin,{0.4,0.06,0.2,0.48},0.12f);
+            if (!issue.isEmpty()) break;
+            const auto& face = mesh.faces[fin];
+            Corners cap;
+            for (int i = 0; i < 4; ++i)
+                cap[i] = mesh.vertices[face[i]] + mesh.Normal(face)*0.9f - Vec(0,i < 2 ? 0.52f : 1.25f,0);
+            issue = ConnectCap(mesh,fin,cap);
+        }
+    }
+    return issue;
+}
+
 QPushButton* Button(QWidget* parent, const char* text, const char* name)
 {
     auto* b = new QPushButton(text, parent);
@@ -319,7 +413,7 @@ public:
     int percent = 65;
     bool raised = false;
     bool panelSnap = true;
-    bool snap = true, edges = true;
+    bool snap = true, edges = true, grid = true;
     enum class Gesture { None, Orbit, Pan, Edit };
     Gesture gesture = Gesture::None;
     QPointF start, last, axis;
@@ -354,6 +448,66 @@ public:
         camera.zoom = std::clamp(3.55 / std::max(span.x(),span.y()), 0.0001, 500.0);
         camera.pan = {};
         update();
+    }
+    void Look(float yaw, float pitch)
+    {
+        if (gesture != Gesture::None) return;
+        camera.yaw = yaw;
+        camera.pitch = pitch;
+        hover = -1;
+        Frame();
+        setFocus();
+    }
+    void Start(Canvas::Symbol shape)
+    {
+        if (gesture != Gesture::None || !original.isEmpty() || state.mesh.vertices != initial.vertices) return;
+        auto next = state;
+        message = StartSolid(next.mesh,shape);
+        if (message.isEmpty())
+        {
+            next.face = 0;
+            Record(std::move(state));
+            state = std::move(next);
+            Look(0.55f,0.28f);
+        }
+        Notify();
+    }
+    void ResizeModel(int axis, double size, bool uniform)
+    {
+        if (gesture != Gesture::None) return;
+        auto next = state;
+        const auto span = next.mesh.Dimensions()[axis];
+        if (span <= 0) return;
+        const double ratio = size/span;
+        std::set<std::array<float,3>> distinct;
+        // Scale around the model origin. Keep all existing face indices and the pivot.
+        for (auto& point : next.mesh.vertices)
+        {
+            for (int i = 0; i < 3; ++i)
+                if (i == axis || uniform) point[i] = float(point[i] * ratio);
+            if (std::max({std::abs(point.x()),std::abs(point.y()),std::abs(point.z())}) > 16384 ||
+                !distinct.insert({point.x(),point.y(),point.z()}).second)
+            {
+                message = "This size exceeds the model limits.";
+                Notify();
+                return;
+            }
+        }
+        for (const auto& face : next.mesh.faces)
+            if (!ValidFace(next.mesh,face))
+            {
+                message = "This size would collapse a face.";
+                Notify();
+                return;
+            }
+        if (next.mesh != state.mesh)
+        {
+            Record(std::move(state));
+            state = std::move(next);
+            Frame();
+        }
+        message.clear();
+        Notify();
     }
     void Record(State old)
     {
@@ -633,7 +787,7 @@ private:
     // a pulled side hides part of a neighbouring face.
     QImage Raster() const
     {
-        const int factor = (width()*height() < 600000 && gesture == Gesture::None) ? 2 : 1;
+        const int factor = (width()*height() < 1250000 && gesture == Gesture::None) ? 2 : 1;
         const int w = width()*factor, h = height()*factor;
         QImage image(w,h,QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);
@@ -723,7 +877,7 @@ private:
         while (step*camera.scale > 85) step *= 0.5;
         const auto x = camera.Project({float(step),-1,0})-origin;
         const auto z = camera.Project({0,-1,float(step)})-origin;
-        for (int i = -40; i <= 40; ++i)
+        for (int i = -40; grid && i <= 40; ++i)
         {
             p.setPen(QPen(QColor(193,214,240, i==0 ? 50 : 18), 1));
             p.drawLine(origin+x*i-z*40, origin+x*i+z*40);
@@ -767,7 +921,7 @@ FaceModel::FaceModel(QWidget* parent, const std::string& source) : QWidget(paren
     auto* v = view_;
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(0,0,0,0);
-    row->setSpacing(16);
+    row->setSpacing(12);
     v->original = QJsonDocument::fromJson(QByteArray::fromStdString(source)).object();
     auto start = source.empty() ? std::optional<Solid>(Box()) : Read(v->original);
     if (!start)
@@ -779,12 +933,16 @@ FaceModel::FaceModel(QWidget* parent, const std::string& source) : QWidget(paren
     }
     v->state.mesh = v->initial = *start;
     v->Frame();
-    row->addWidget(v, 1);
+    auto* stage = new QVBoxLayout;
+    row->addLayout(stage,1);
+    auto* options = new QHBoxLayout;
+    options->setSpacing(4);
+    stage->addLayout(options);
+    stage->addWidget(v,1);
     auto* rail = new QWidget(this);
-    rail->setFixedWidth(245);
-    row->addWidget(rail);
+    row->addWidget(Canvas::Inspector(rail,324));
     auto* tools = new QVBoxLayout(rail);
-    tools->setContentsMargins(0,0,0,0);
+    tools->setContentsMargins(16,16,16,16);
     tools->setSpacing(10);
     auto heading = [&](const char* text)
     {
@@ -794,25 +952,35 @@ FaceModel::FaceModel(QWidget* parent, const std::string& source) : QWidget(paren
         label->setFont(f);
         tools->addWidget(label);
     };
-    heading("Shape a face");
-    auto* options = new QGridLayout;
-    options->setSpacing(4);
-    tools->addLayout(options);
+    using Canvas::Symbol;
+    auto* starters = Canvas::Starters(rail,{{Symbol::Bot,"Bot"},{Symbol::Tower,"Tower"},{Symbol::Rocket,"Rocket"}},
+                                      [v](Symbol choice) { v->Start(choice); });
+    tools->addWidget(starters);
+    auto* selected = new QLabel(rail);
+    selected->setProperty("role","sectionTitle");
+    tools->addWidget(selected);
     auto* group = new QButtonGroup(this);
     auto* pull = Button(rail,"Pull","FacePull");
     auto* inset = Button(rail,"Inset","FaceInset");
     auto* taper = Button(rail,"Taper","FaceTaper");
     auto* panel = Button(rail,"Panel","FacePanel");
+    const std::array symbols{Symbol::Pull,Symbol::Inset,Symbol::Taper,Symbol::Panel};
     int option = 0;
     for (auto* b : {pull,inset,taper,panel})
     {
         b->setCheckable(true);
+        b->setProperty("kind","chip");
+        b->setIcon(Canvas::Icon(symbols[option]));
+        b->setIconSize(QSize(20,20));
+        b->setToolTip(b->text() + "  (" + QString::number(option+1) + ")");
+        new QShortcut(QKeySequence(Qt::Key_1+option),v,[b] { b->click(); },Qt::WidgetShortcut);
         b->setMinimumWidth(0);
-        b->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        b->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
         group->addButton(b);
-        options->addWidget(b,option/2,option%2);
+        options->addWidget(b);
         ++option;
     }
+    options->addStretch();
     pull->setChecked(true);
     auto* hint = new QLabel(rail);
     hint->setWordWrap(true);
@@ -851,10 +1019,12 @@ FaceModel::FaceModel(QWidget* parent, const std::string& source) : QWidget(paren
     tools->addSpacing(6);
     heading("Model color");
     auto* colors = new QHBoxLayout;
+    colors->setSpacing(3);
     tools->addLayout(colors);
     for (const char* hex : {"#4a8be3","#20ac94","#f29145","#ca6c94","#a782ed","#e1e7ef"})
     {
         auto* chip = new QToolButton(rail);
+        chip->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
         const QColor color(QString::fromLatin1(hex));
         chip->setAccessibleName(hex);
         chip->setToolTip(hex);
@@ -867,13 +1037,67 @@ FaceModel::FaceModel(QWidget* parent, const std::string& source) : QWidget(paren
     }
     auto* color = Button(rail,"Custom color","FaceColor");
     tools->addWidget(color);
+    tools->addSpacing(8);
+    heading("Model size");
+    auto* dimensions = new QGridLayout;
+    dimensions->setHorizontalSpacing(6);
+    tools->addLayout(dimensions);
+    auto* lock = new QCheckBox("Keep proportions",rail);
+    lock->setObjectName("FaceUniformScale");
+    tools->addWidget(lock);
+    std::array<QDoubleSpinBox*,3> extents{};
+    for (int i = 0; i < 3; ++i)
+    {
+        const QString axis = QString("XYZ").mid(i,1);
+        auto* label = new QLabel(axis,rail);
+        label->setProperty("role","kicker");
+        auto* input = extents[i] = new QDoubleSpinBox(rail);
+        input->setObjectName("FaceSize" + axis);
+        input->setAccessibleName("Model size " + axis);
+        input->setToolTip("Size along " + axis + " in scene units. Scales around the origin.");
+        input->setDecimals(5);
+        input->setRange(0.00001,32768);
+        input->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        input->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        input->setKeyboardTracking(false);
+        input->setSingleStep(0.1);
+        label->setBuddy(input);
+        dimensions->addWidget(label,0,i);
+        dimensions->addWidget(input,1,i);
+        dimensions->setColumnStretch(i,1);
+        connect(input,&QDoubleSpinBox::valueChanged,v,[v,lock,i](double value)
+        { v->ResizeModel(i,value,lock->isChecked()); });
+    }
     tools->addStretch();
+    auto* camera = new QHBoxLayout;
+    stage->addLayout(camera);
+    const auto view = [&](const char* label, float yaw, float pitch)
+    {
+        auto* b = new QToolButton(this);
+        b->setObjectName("FaceView" + QString(label));
+        b->setText(label);
+        b->setToolTip("Frame the model from this direction");
+        camera->addWidget(b);
+        connect(b,&QToolButton::clicked,v,[v,yaw,pitch] { v->Look(yaw,pitch); });
+    };
+    constexpr float quarter = std::numbers::pi_v<float> / 2;
+    view("Front",0,0);
+    view("Right",quarter,0);
+    view("Top",0,quarter);
+    view("3D",0.61f,0.46f);
+    camera->addStretch();
+    auto* fit = Button(this,"Frame   F","FaceFrame");
+    fit->setProperty("kind","chip");
+    camera->addWidget(fit);
     auto* wire = new QCheckBox("Show edges",rail);
     wire->setObjectName("FaceEdges");
     wire->setChecked(true);
     tools->addWidget(wire);
-    auto* fit = Button(rail,"Frame model   F","FaceFrame");
-    tools->addWidget(fit);
+    auto* grid = new QCheckBox("Show grid",rail);
+    grid->setObjectName("FaceGrid");
+    grid->setChecked(true);
+    tools->addWidget(grid);
+    connect(grid,&QCheckBox::toggled,this,[v](bool on) { v->grid=on; v->update(); });
     auto* help = new QLabel("Right drag to orbit. Middle drag to pan. Scroll to zoom.",rail);
     help->setWordWrap(true);
     help->setProperty("role","muted");
@@ -925,14 +1149,24 @@ FaceModel::FaceModel(QWidget* parent, const std::string& source) : QWidget(paren
                      : "Pull a face outward while narrowing its end. Set the end size below.");
         apply->setText(isPanel ? "Add centered panel" : tool == Tool::Pull ? "Pull face"
                         : tool == Tool::Inset ? "Inset face" : "Taper face");
+        selected->setText(group->checkedButton()->text() + "   /   Face " + QString::number(v->state.face+1));
         v->setFocus();
     };
     connect(pull,&QPushButton::clicked,this,[choose] { choose(Tool::Pull); });
     connect(inset,&QPushButton::clicked,this,[choose] { choose(Tool::Inset); });
     connect(taper,&QPushButton::clicked,this,[choose] { choose(Tool::Taper); });
     connect(panel,&QPushButton::clicked,this,[choose] { choose(Tool::Panel); });
-    v->refresh = [this,v,color,rail]
+    v->refresh = [this,v,color,rail,starters,selected,group,extents,enabled = source.empty()]
     {
+        starters->setVisible(enabled && v->state.mesh.vertices == v->initial.vertices);
+        const auto span = v->state.mesh.Dimensions();
+        for (int i = 0; i < 3; ++i)
+        {
+            const QSignalBlocker block(extents[i]);
+            extents[i]->setValue(span[i]);
+        }
+        selected->setText(group->checkedButton()->text() + "   /   Face " + QString::number(v->state.face+1));
+        for (auto* button : group->buttons()) button->setEnabled(v->gesture == View::Gesture::None);
         color->setText(v->state.mesh.color.name().toUpper() + "   Edit...");
         rail->setEnabled(v->gesture == View::Gesture::None);
         if (changed) changed();

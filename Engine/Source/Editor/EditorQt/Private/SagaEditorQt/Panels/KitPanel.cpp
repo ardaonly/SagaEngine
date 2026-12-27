@@ -575,14 +575,15 @@ struct KitPanel::Impl
         drawing = new QToolButton(widget);
         drawing->setObjectName("SagaKitNewDrawing");
         drawing->setText("New drawing");
-        drawing->setToolTip("Draw a shape. Use the arrow to combine layers in a 2D scene.");
+        drawing->setToolTip("Paint with a brush, lines and shapes. Use the arrow for outlines and layers.");
         drawing->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         BindThemedIcon(drawing, [this](const QIcon& icon) { drawing->setIcon(icon); }, EditorIcon::Add,
                        EditorIconSurface::Theme, EditorIconColor::Mono);
         auto* drawingMenu = new QMenu(drawing);
         drawing->setMenu(drawingMenu);
         drawing->setPopupMode(QToolButton::MenuButtonPopup);
-        drawingMenu->addAction("Single drawing...", [this] { EditDrawing({}); });
+        drawingMenu->addAction("Paint...", [this] { EditDrawing({}, DrawingDialog::Start::Paint); });
+        drawingMenu->addAction("Outline and depth...", [this] { EditDrawing({}); });
         auto* layers = drawingMenu->addAction("2D layers...", [this]
         {
             if (!workspace || !journal) return;
@@ -780,7 +781,8 @@ struct KitPanel::Impl
         });
         QObject::connect(placeModel, &QToolButton::clicked, [this] { UseModel(); });
         QObject::connect(save, &QToolButton::clicked, [this] { SaveSelected(); });
-        QObject::connect(drawing, &QToolButton::clicked, widget, [this] { EditDrawing({}); });
+        QObject::connect(drawing, &QToolButton::clicked, widget,
+                         [this] { EditDrawing({}, DrawingDialog::Start::Paint); });
         QObject::connect(packages, &QToolButton::clicked, [this]
         { if (runCommand) runCommand("saga.command.view.packages"); });
         BindThemedIcon(cards, [this](const QIcon&) { Populate(); }, EditorIcon::Part);
@@ -1862,7 +1864,8 @@ struct KitPanel::Impl
         const bool copy = opened && (target || opened->copyOnly);
         std::string name = opened ? (id.starts_with("drawing.") ? id.substr(8) : id)
             : start == DrawingDialog::Start::Box ? "box" :
-              start == DrawingDialog::Start::Cylinder ? "cylinder" : "shape";
+              start == DrawingDialog::Start::Cylinder ? "cylinder" :
+              start == DrawingDialog::Start::Paint ? "drawing" : "shape";
         std::replace(name.begin(), name.end(), '.', '-');
         if (copy) name = name.substr(0, 36) + "-copy";
         if (!opened || copy)
@@ -1876,6 +1879,19 @@ struct KitPanel::Impl
         const auto original = workspace;
         const auto generation = workspace->Generation();
         const auto selected = target ? SelectedEntity() : std::string{};
+        Canvas::PaintPreview preview;
+        if (target && opened)
+        {
+            const auto geometry = QJsonDocument::fromJson(QByteArray::fromStdString(opened->source))
+                                      .object()["geometry"].toObject();
+            if (const auto* scene = workspace->ActiveScene(); scene && geometry.contains("paint"))
+            {
+                const auto* entity = scene->FindEntity(target->entityId);
+                if (entity && scene->Dimension() == SceneDimension::TwoD)
+                    preview = Canvas::PaintPreview::Capture(*entity, scene->Entities(), Meshes());
+                preview.scene = Q(scene->SceneId());
+            }
+        }
         std::string saved;
         DrawingDialog dialog(widget, name, opened ? opened->source : std::string{}, copy,
             [&](const std::string& next, const std::string& bytes) -> std::string
@@ -1896,7 +1912,7 @@ struct KitPanel::Impl
                     : workspace->SaveDrawing(next, opened && !copy ? opened->source : std::string{}, bytes);
                 if (problem.empty()) saved = next;
                 return problem;
-            }, start, target ? target->name : std::string{});
+            }, start, target ? (target->name.empty() ? target->entityId : target->name) : std::string{}, preview);
         if (dialog.exec() != QDialog::Accepted || saved.empty()) return;
         RefreshAppearance();
         if (target) return;

@@ -516,14 +516,6 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
                         w0 * a.invZ + w1 * b.invZ + w2 * c.invZ;
                     const std::size_t at = std::size_t(y) * size + x;
                     if (invZ <= depth[at]) continue;
-                    depth[at] = invZ;
-                    // Only the centre subsample writes a hit. Other samples
-                    // smooth the contour without needing a second depth pass.
-                    if (picking && x % kSupersample == kSupersample / 2 && y % kSupersample == kSupersample / 2)
-                    {
-                        auto& hit = picking->hits[std::size_t(y / kSupersample) * view.size + x / kSupersample];
-                        hit = {int(index), ortho ? size / scale : size / (scale * invZ)};
-                    }
                     // Perspective-correct texture place.
                     const float u = ortho ? w0 * a.u + w1 * b.u + w2 * c.u :
                         (w0 * a.u * a.invZ + w1 * b.u * b.invZ + w2 * c.u * c.invZ) / invZ;
@@ -533,11 +525,21 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
                     // A face seen from behind is lit from the front.
                     if (Dot(n, {0, 0, -1}) < 0) n = n * -1.0f;
                     auto albedo = Sample(mesh, u, v);
+                    // A transparent texel cannot cover or pick in front of another layer.
+                    if (albedo[3] <= 0) continue;
+                    depth[at] = invZ;
+                    // Only the centre subsample writes a hit. Other samples
+                    // smooth the contour without needing a second depth pass.
+                    if (picking && x % kSupersample == kSupersample / 2 && y % kSupersample == kSupersample / 2)
+                    {
+                        auto& hit = picking->hits[std::size_t(y / kSupersample) * view.size + x / kSupersample];
+                        hit = {int(index), ortho ? size / scale : size / (scale * invZ)};
+                    }
                     for (int lane = 0; lane < 3; ++lane) albedo[lane] *= view.tint[lane];
                     const float light = 0.40f + 0.62f * std::max(0.0f, Dot(n, key)) +
                                         0.16f * std::max(0.0f, Dot(n, fill)) + 0.08f * (n.y * 0.5f + 0.5f);
                     color[at] = {std::min(1.0f, albedo[0] * light), std::min(1.0f, albedo[1] * light),
-                                 std::min(1.0f, albedo[2] * light), 1.0f};
+                                 std::min(1.0f, albedo[2] * light), albedo[3]};
                 }
         }
     }
@@ -629,7 +631,8 @@ std::unique_ptr<PictureMesh> PictureMeshes::ProjectModel(const fs::path& file, c
             return FromModelData(model.at("geometry"), model.contains("material") ? model.at("material") : empty);
         }
         if (model.at("schemaVersion") != 2 || model.at("kind") != "static-model" || model.at("assetId") != id ||
-            (!model.at("geometry").contains("profile") && !model.at("geometry").contains("quadMesh"))) return nullptr;
+            (!model.at("geometry").contains("profile") && !model.at("geometry").contains("paint") &&
+             !model.at("geometry").contains("quadMesh"))) return nullptr;
         if (!profiles_)
         {
             profiles_ = std::make_unique<Profiles>();

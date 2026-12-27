@@ -126,6 +126,7 @@ bool MatchesModel(const std::string& id, const std::string& bytes)
            model.contains("schemaVersion") && (model["schemaVersion"] == 1 ||
                (model["schemaVersion"] == 2 && model["geometry"].size() == 1 &&
                 ((model["geometry"].contains("profile") && model["geometry"]["profile"].is_object()) ||
+                 (model["geometry"].contains("paint") && model["geometry"]["paint"].is_object()) ||
                  (model["geometry"].contains("quadMesh") && model["geometry"]["quadMesh"].is_object()))));
 }
 
