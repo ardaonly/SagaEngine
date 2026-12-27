@@ -334,6 +334,12 @@ bool SceneDocumentTransaction::RemoveComponent(std::string entityId, std::string
         { return document_.RemoveComponent(entityId, type, attachmentId); });
 }
 
+bool SceneDocumentTransaction::SetTilemapContents(std::string_view entityId, const Tilemap& painted)
+{
+    return PushMutation(journal_, document_, "Paint Terrain",
+        [this, entityId, &painted] { return document_.SetTilemapContents(entityId, painted); });
+}
+
 bool SceneDocumentTransaction::SetComponentProperty(std::string entityId, std::string type,
                                                     std::string property, std::string valueJson,
                                                     std::string attachmentId)

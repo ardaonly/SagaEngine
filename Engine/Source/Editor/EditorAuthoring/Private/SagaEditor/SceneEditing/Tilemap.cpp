@@ -273,8 +273,9 @@ const std::vector<TilemapTile>& SagaTerrainTiles()
     {
         std::vector<TilemapTile> all;
         struct Terrain { const char* id; const char* name; bool solid; };
-        for (const auto& terrain : {Terrain{"grass", "Grass", false}, Terrain{"ground", "Ground", true},
-                                    Terrain{"water", "Water", true}})
+        static constexpr Terrain terrains[] = {
+            {"grass", "Grass", false}, {"ground", "Ground", true}, {"water", "Water", true}};
+        for (const auto& terrain : terrains)
             for (int edges = 0; edges < 16; ++edges)
             {
                 const auto id = std::string(terrain.id) + "-" + std::to_string(edges);

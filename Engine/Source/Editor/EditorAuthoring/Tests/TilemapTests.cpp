@@ -2,6 +2,7 @@
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
+#include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/Tilemap.h"
 #include "SagaEditor/SceneEditing/TilemapBrush.h"
 #include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
@@ -219,7 +220,9 @@ TEST(TilemapTests, TheBrushFollowsTheTilemapsPlaceAndKeepsTo2D)
     SceneDocument scene(path);
     ASSERT_TRUE(scene.Load());
     UndoRedoStack journal;
-    EXPECT_EQ(TilemapBrushTiles(scene, "").size(), DefaultTilemap().tiles.size());
+    // The palette includes three built-in terrains before any are painted.
+    EXPECT_EQ(TilemapBrushTiles(scene, "").size(), tilemap.tiles.size() + 3U);
+    EXPECT_EQ(TilemapIn(scene, "tiles")->tiles.size(), tilemap.tiles.size());
 
     // The tilemap's object stands at x = 10 and its cells are 2 wide.
     TilemapBrush metal("metal");
@@ -295,6 +298,33 @@ TEST(TilemapTests, PaintingATerrainFitsItsEdgesAndCornersAroundIt)
     EXPECT_TRUE(SagaTileColor("saga.primitive.terrain-water-7.mesh").has_value());
 }
 
+TEST(TilemapTests, AnInvalidFirstStrokeDoesNotLeaveNewTilesOrAnUndoEntry)
+{
+    auto original = DefaultTilemap();
+    original.layer = 2;
+    original.order = -3;
+    original.cellSize = 1.5;
+    const auto path = WriteScene(TilemapJson(original));
+    SceneDocument scene(path);
+    ASSERT_TRUE(scene.Load());
+    UndoRedoStack journal;
+    SceneDocumentTransaction edit(scene, journal);
+    auto stroke = original;
+    ASSERT_TRUE(AddSagaTerrain(stroke, "grass"));
+    stroke.cells.push_back({0, 0, "missing"});
+    EXPECT_FALSE(edit.SetTilemapContents("tiles", stroke));
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(TilemapIn(scene, "tiles"), original);
+    stroke.cells.front().tileId = "grass-0";
+    ASSERT_TRUE(edit.SetTilemapContents("tiles", stroke));
+    EXPECT_EQ(TilemapIn(scene, "tiles"), stroke);
+    EXPECT_FALSE(edit.SetTilemapContents("tiles", stroke));
+    journal.Undo();
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(TilemapIn(scene, "tiles"), original);
+    fs::remove(path);
+}
+
 TEST(TilemapTests, TheBrushOffersEachTerrainOnceAndBringsItsTilesInOneStep)
 {
     const auto path = WriteScene(TilemapJson(DefaultTilemap()));
@@ -329,5 +359,10 @@ TEST(TilemapTests, TheBrushOffersEachTerrainOnceAndBringsItsTilesInOneStep)
     journal.Undo();
     EXPECT_EQ(TilemapIn(scene, "tiles")->FindTile("ground-0"), nullptr) << "one step takes the tiles and cells away";
     EXPECT_TRUE(TilemapIn(scene, "tiles")->cells.empty());
+    EXPECT_FALSE(journal.CanUndo());
+    journal.Redo();
+    const auto restored = TilemapIn(scene, "tiles");
+    ASSERT_TRUE(restored);
+    EXPECT_EQ(TilemapJson(*restored), TilemapJson(*painted));
     fs::remove(path);
 }

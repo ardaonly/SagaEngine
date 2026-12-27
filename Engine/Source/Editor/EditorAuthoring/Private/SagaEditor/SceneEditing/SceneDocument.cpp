@@ -1433,6 +1433,28 @@ bool SceneDocument::RemoveComponent(std::string_view entityId, std::string_view 
     return RefreshReadModel();
 }
 
+bool SceneDocument::SetTilemapContents(std::string_view entityId, const Tilemap& painted)
+{
+    auto next = impl_->root;
+    auto* entity = FindEntityJson(next, entityId);
+    if (!entity) return false;
+    for (auto& component : (*entity)["components"])
+    {
+        if (component.value("type", std::string{}) != "Tilemap") continue;
+        // Validate and publish only the complete stroke. Keep the map's
+        // original layer, order and cell size, including implicit defaults.
+        auto fields = Json::parse(TilemapJson(painted), nullptr, false);
+        if (!fields.is_object()) return false;
+        if (component.at("tiles") == fields.at("tiles") && component.at("cells") == fields.at("cells"))
+            return false;
+        component["tiles"] = std::move(fields["tiles"]);
+        component["cells"] = std::move(fields["cells"]);
+        if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
+        return RefreshReadModel();
+    }
+    return false;
+}
+
 bool SceneDocument::SetComponentProperty(std::string_view entityId, std::string_view type,
                                          std::string_view property, std::string_view valueJson,
                                          std::string_view attachmentId)

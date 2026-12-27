@@ -207,12 +207,10 @@ std::optional<std::string> TilemapBrush::Finish(SceneDocument& scene, UndoRedoSt
     SceneDocumentTransaction transaction(scene, journal);
     if (entityId_)
     {
-        if (newTiles && !transaction.SetComponentProperty(*entityId_, "Tilemap", "tiles", TilemapTilesJson(painted)))
-        {
-            message_ = "The tiles could not be changed.";
-            return std::nullopt;
-        }
-        if (!transaction.SetComponentProperty(*entityId_, "Tilemap", "cells", TilemapCellsJson(painted)))
+        const bool changed = newTiles
+            ? transaction.SetTilemapContents(*entityId_, painted)
+            : transaction.SetComponentProperty(*entityId_, "Tilemap", "cells", TilemapCellsJson(painted));
+        if (!changed)
         {
             message_ = "The tiles could not be changed.";
             return std::nullopt;
