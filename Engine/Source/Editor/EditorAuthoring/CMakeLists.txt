@@ -43,6 +43,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Play/NetworkCost.cpp
         Private/SagaEditor/Play/PlayPreparationPipeline.cpp
         Private/SagaEditor/Play/PlayCheck.cpp
+        Private/SagaEditor/Play/SetupCheck.cpp
         Private/SagaEditor/Play/PlayProblemReport.cpp
         Private/SagaEditor/Play/PlaySourceSnapshot.cpp
         Private/SagaEditor/Play/RuntimeProcessController.cpp
@@ -112,6 +113,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Play/NetworkCost.h
         Public/SagaEditor/Play/PlayPreparationPipeline.h
         Public/SagaEditor/Play/PlayCheck.h
+        Public/SagaEditor/Play/SetupCheck.h
         Public/SagaEditor/Play/PlayProblemReport.h
         Public/SagaEditor/Play/PlaySourceSnapshot.h
         Public/SagaEditor/Play/RuntimeProcessController.h
@@ -180,6 +182,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/StandaloneBuildCoordinatorTests.cpp
         Tests/PlayPreparationPipelineTests.cpp
         Tests/PlayCheckTests.cpp
+        Tests/SetupCheckTests.cpp
         Tests/PlayProblemReportTests.cpp
         Tests/LocalSessionTests.cpp
         Tests/NetworkCostTests.cpp
