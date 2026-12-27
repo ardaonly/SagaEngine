@@ -12,13 +12,17 @@
 #include <SagaEngine/Platform/PlatformFactory.h>
 #include <SagaSandbox/Core/SandboxHost.h>
 #include <SagaSandbox/Core/SandboxConfig.h>
+#include <SagaSandbox/Core/SandboxContent.h>
+#include <SagaSandbox/Core/ScenarioRegistry.h>
 
 #include <SDL2/SDL.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iostream>
 #include <new>
 #include <optional>
 #include <string>
@@ -302,15 +306,29 @@ void operator delete[](void* ptr, const std::nothrow_t&) noexcept
 
 int main(int argc, char* argv[])
 {
-    auto& tracker = SagaEngine::Core::MemoryTracker::Instance();
     SagaEngine::Core::Log::Init();
 
+    // Also works on build machines without a window system or a GPU.
+    if (argc == 2 && ArgEquals(argv[1], "--list-scenarios"))
+    {
+        SagaEngine::Core::Log::SetLevel(SagaEngine::Core::Log::Level::Warn);
+        SagaSandbox::ScenarioManager manager;
+        SagaSandbox::ScenarioRegistry::RegisterAll(manager);
+        auto entries = manager.GetAllDescriptors();
+        std::sort(entries.begin(), entries.end(),
+                  [](const auto* a, const auto* b) { return a->id < b->id; });
+        for (const auto* entry : entries)
+            std::cout << entry->id << '\t' << entry->displayName << '\n';
+        return entries.empty() ? 1 : 0;
+    }
+
+    auto& tracker = SagaEngine::Core::MemoryTracker::Instance();
     auto platformFactory = Saga::CreateSDLPlatformFactory();
     Saga::PlatformFactory::Set(platformFactory.get());
 
     SagaSandbox::SandboxConfig config;
-    config.debugFontPath = SAGA_SANDBOX_SOURCE_ROOT
-        "/Engine/Content/Editor/Fonts/JetBrainsMono/JetBrainsMono-Regular.ttf";
+    config.debugFontPath = (SagaSandbox::ResolveSandboxContent().fonts /
+                            "JetBrainsMono/JetBrainsMono-Regular.ttf").string();
     config.windowTitle       = "SagaEngine Sandbox";
     config.initialScenarioId = "render_playground";
     config.renderBackend.preferredAPI = SagaEngine::Render::Backend::GraphicsBackendAPI::kNativePortable;

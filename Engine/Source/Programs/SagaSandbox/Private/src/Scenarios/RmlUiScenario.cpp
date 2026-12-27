@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#include "SagaSandbox/Core/SandboxContent.h"
 #include "SagaSandbox/Core/ScenarioRegistry.h"
 #include "RuntimeUiPreview.h"
 #include "SagaSandbox/Render/ContourBackdrop.h"
@@ -97,7 +98,7 @@ public:
             LOG_ERROR("RmlUiScenario", "A window and a graphics overlay are required.");
             return false;
         }
-        const std::filesystem::path root = SAGA_SANDBOX_SOURCE_ROOT;
+        const auto content = ResolveSandboxContent();
         UI::UiRuntimeBootstrapRequest request;
         request.backend = UI::Backends::CreateRmlUiUiBackend();
         request.overlaySubmission = overlay_.get();
@@ -109,13 +110,13 @@ public:
         const auto mount = [&](const char* name, const std::filesystem::path& path)
         {
             auto result = files->Mount(name,
-                std::make_shared<NativeDirectoryVirtualFileSystemBackend>(root / path));
+                std::make_shared<NativeDirectoryVirtualFileSystemBackend>(path));
             if (!result.Succeeded()) LOG_ERROR("RmlUiScenario", "%s", result.diagnostic.c_str());
             return result.Succeeded();
         };
-        if (!mount("/ui", "Engine/Source/Programs/SagaSandbox/Content/UI") ||
-            !mount("/rows", "Engine/Content/Runtime/UI/Components") ||
-            !mount("/fonts", "Engine/Content/Editor/Fonts/Inter")) return false;
+        if (!mount("/ui", content.ui) ||
+            !mount("/rows", content.components) ||
+            !mount("/fonts", content.fonts / "Inter")) return false;
         const auto catalog = files->ReadFile("/ui/messages.json");
         if (!catalog.Succeeded()) return false;
         try

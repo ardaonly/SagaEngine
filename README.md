@@ -1,207 +1,177 @@
-# SagaEngine
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="Engine/Content/Editor/Brand/saga-logo-dark.svg">
+    <img src="Engine/Content/Editor/Brand/saga-logo-light.svg" width="68" height="68" alt="">
+  </picture>
+</p>
 
-**Multiplayer isn't a plugin here.**
+<h1 align="center">Saga Engine</h1>
 
-Saga is an open-source game engine for co-op and multiplayer games.
-The server, the shared game state and multiplayer testing are part
-of the engine, so you build your game instead of wiring up networking.
-Start with Visual Blocks, grow into real C#, and ship your game with
-its own server.
+<p align="center">
+  <strong>An open-source game engine for co-op and multiplayer games.</strong><br>
+  Build in 2D or 3D with Visual Blocks and C#. Test two players locally and ship your own server.
+</p>
 
-[Download](#try-saga) ·
-[Documentation](https://ardaonly.github.io/SagaEngine/) ·
-[Samples](Samples/) ·
-[Build from source](#build-from-source) ·
-[Contributing](#contributing)
+<p align="center">
+  <a href="https://github.com/ardaonly/SagaEngine/actions/workflows/product.yml"><img src="https://github.com/ardaonly/SagaEngine/actions/workflows/product.yml/badge.svg?branch=main" alt="Product builds"></a>
+  <a href="https://github.com/ardaonly/SagaEngine/actions/workflows/tests.yml"><img src="https://github.com/ardaonly/SagaEngine/actions/workflows/tests.yml/badge.svg?branch=main" alt="Automated tests"></a>
+</p>
+
+<p align="center">
+  <a href="#try-saga"><strong>Download</strong></a> &nbsp;·&nbsp;
+  <a href="#your-first-edit">First edit</a> &nbsp;·&nbsp;
+  <a href="#inside-a-multiplayer-game">Multiplayer</a> &nbsp;·&nbsp;
+  <a href="#sample-projects">Samples</a> &nbsp;·&nbsp;
+  <a href="#sagasandbox">SagaSandbox</a> &nbsp;·&nbsp;
+  <a href="https://ardaonly.github.io/SagaEngine/">Documentation</a> &nbsp;·&nbsp;
+  <a href="#build-from-source">Build from source</a>
+</p>
+
+[![Saga editor showing Sagox on a pier between a lighthouse and a palm tree, with the Library on the left and scene objects on the right](SagaWiki/assets/editor/beacon-bay.png)](SagaWiki/assets/editor/beacon-bay.png)
+
+<p align="center">
+  <strong>Beacon Bay</strong> · A showcase scene built with the models in <a href="Engine/Content/Editor/SagaAssets/">Saga Assets</a>.
+</p>
+
+## Try Saga
+
+Choose **Editor** to make a game or **SagaSandbox** to run individual engine scenarios.
+The downloads below come from the latest successful [Product run on `main`](https://github.com/ardaonly/SagaEngine/actions/workflows/product.yml).
+
+| Platform | Editor and game runtime | Developer tools |
+| --- | --- | --- |
+| Windows x64 | [Portable ZIP](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-windows.zip) · [Installer](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-windows-installer.zip) | [SagaSandbox for Windows](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-sandbox-windows.zip) |
+| Linux x64 | [Editor for Linux](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-linux.zip) | [SagaSandbox for Linux](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-sandbox-linux.zip) |
+
+Extract the download completely, including any inner ZIP or `.tar.gz` archive.
+For the portable editor, launch `bin/Saga.exe` on Windows or `./bin/Saga` on Linux.
+Keep the folders beside `bin` in place.
 
 > [!NOTE]
-> Saga is in early development. Expect breaking changes, incomplete
-> workflows and experimental features. Multiplayer, standalone
-> distribution and self-hosting are still evolving.
+> These are early development builds. Project formats, multiplayer and export workflows can change.
+> GitHub keeps each run’s artifacts for 14 days. For a specific commit, open **Actions → Product → Artifacts** on that run.
+> [Published releases](https://github.com/ardaonly/SagaEngine/releases) · [Known limitations](SagaWiki/library/governance/non-claims.md)
 
-## Who Saga is for
+### Who Saga is for
 
-**Solo developers and small teams making games to play with friends.**
-Co-op horror, party games, arenas, heists. The kind of game a few
-people make in months and thousands of people play together.
+Saga is built for solo developers and small teams making games to play with friends.
+The editor can start a server and two player windows on one machine.
+Try it with [Coin Rush Arena](#inside-a-multiplayer-game) or start with the single-player door below.
+Your projects stay in local files. Saga requires no account or revenue share.
 
-**Creators who want to own what they make.** If you have built games
-on a platform and want your own game, your own players and your own
-server, Saga gives you the tools without the platform.
+## Your first edit
 
-**People who are learning.** Start by connecting blocks, read the C#
-they write, then write your own. You never have to switch tools.
+**Make a door open twice as fast.** [Starter Arena](Samples/StarterArena/) comes with the editor.
 
-Saga can also make single-player games and 2D or 3D projects.
-Multiplayer is simply where it puts its effort first.
+1. Open `samples/StarterArena/StarterArena.sagaproj` from the extracted editor folder.
+2. Press <kbd>F5</kbd> to play. Press <kbd>E</kbd> to raise the door, then press it again to close it.
+3. Stop play. Set `Speed` to `5.0` in **Values**, or change `2.5f` to `5f` in [DoorController.cs](Samples/StarterArena/Scripts/DoorController.cs). Save the change.
+4. Play again. The door travels the same distance in half the time.
 
-## Why multiplayer is hard, and what Saga does about it
+The [input map](Samples/StarterArena/Input/Input.saga.json) binds <kbd>E</kbd> to `Interact`.
+The script decides what that action does. Try changing the key while keeping the door logic intact.
 
-Small teams that add online play to their game tend to hit the same
-walls.
+### Visual Blocks and C#
 
-| The usual problem | What Saga does |
+Visual Blocks edit the underlying C# file for [supported operations](SagaWiki/library/editor/csharp-and-visual-blocks.md).
+You can keep writing C# when a behavior goes beyond what the blocks can express.
+Changing the workspace keeps the same project, scenes and scripts.
+
+| Workspace | What to try |
 | --- | --- |
-| Players see different things because state drifts out of sync. | The server owns the game. Shared values are ordinary C# fields marked `[Sync]`, and players who join late get the current values. |
-| A player's machine can cheat because it is trusted. | Game rules can run only on the server. A player asks, the server decides. |
-| Testing means building, copying and launching several windows by hand. | Choose **Play > Server + 2 Players** and the editor starts a server and two player windows. |
-| The networking layer is a separate plugin with its own rules. | Multiplayer is in the engine, the editor and the samples from the start. |
-| Friends cannot reach your computer without router settings. | The exported server asks your router to open its port and shows a join code to share. |
-| Your game depends on someone else's servers. | An exported game includes its own server folder with start and stop scripts. |
+| **Quick** | Place a player, a coin and a jump pad from the Library. |
+| **Balanced** | Edit a behavior with Visual Blocks and inspect its C# source. |
+| **Full Control** | Write a custom interaction in C# and inspect diagnostics. |
 
-## Visual Blocks, real C#
+**Bring in a model.** Drop a local `.glb` or `.obj` file up to 32 MiB onto a surface in the 3D viewport.
+The placement marker follows the snap settings. Use **Import 3D** to place a model at the center of the view.
+[Model formats and limits](Engine/Content/Editor/SagaAssets/README.md#import-a-3d-model)
 
-Visual Blocks are built directly on top of C# source code.
+## Sample projects
 
-When you make a supported change through blocks, Saga edits the
-underlying C# file. You can open that file, understand how it works
-and continue writing code yourself.
+<table>
+  <tr>
+    <td width="50%"><a href="Samples/TwoWorlds/"><img src="SagaWiki/assets/editor/two-worlds.png" alt="Two Worlds meadow in the 2D editor with a raised platform and a coin"></a></td>
+    <td width="50%"><a href="Samples/CoinRushArena/"><img src="SagaWiki/assets/editor/coin-rush-arena.png" alt="Coin Rush Arena in the 3D editor with four runners and coins"></a></td>
+  </tr>
+  <tr>
+    <td valign="top"><strong><a href="Samples/TwoWorlds/">Two Worlds</a> · 2D and 3D</strong><br>Collect a coin in the meadow, walk into a 3D house, then return. The coin stays collected.</td>
+    <td valign="top"><strong><a href="Samples/CoinRushArena/">Coin Rush Arena</a> · Multiplayer</strong><br>Race up to three other players for 60 seconds. The server awards coins and updates the scoreboard.</td>
+  </tr>
+</table>
 
-Consider the interactive door in [Starter Arena](Samples/StarterArena/).
+Open the `.sagaproj` file in each [sample folder](Samples/) from a repository checkout.
+The portable editor includes Starter Arena and the Empty Project template. The other examples live in the repository.
 
-Its movement speed is defined in
-[DoorController.cs](Samples/StarterArena/Scripts/DoorController.cs).
+| Project | Try this |
+| --- | --- |
+| [Empty Project](Samples/EmptyProject/) | Start with a ground plane, a light, a camera and a player start. |
+| [Retro Raid](Samples/RetroRaid/) | Follow a first-person ray shot from the input to a monster hit in C#. |
+| [Multiplayer Sandbox](Samples/MultiplayerSandbox/) | Pick up the key in one player window and watch the door open for everyone. |
+| [Arena Rush](Samples/ArenaRush/) | Trace how the game combines scripts, assets and packages. |
 
-```csharp
-private const float Speed = 2.5f;
-```
+### Inside a multiplayer game
 
-Change the speed to `5.0` through the Values tab and the door moves
-twice as fast.
+1. Open [CoinRushArena.sagaproj](Samples/CoinRushArena/CoinRushArena.sagaproj) and choose **Play → Server + 2 Players**.
+2. Press <kbd>Space</kbd> to start the round. Use <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to reach a coin in one window.
+3. Watch the score change in both windows. The [server script](Samples/CoinRushArena/Scripts/CoinRushGame.cs) decides who reached the coin.
 
-Want the door to open only when a player has a key?
-Write that rule in the same script.
+A player requests a new round through `[Rpc.Server]`. The server owns the clock and scores.
+`[Sync]` sends changes to each client and gives late joiners the current values.
 
-Visual Blocks support a growing subset of C#. More complex
-behaviors can be written directly in code.
-
-[Learn how Visual Blocks work](SagaWiki/library/editor/csharp-and-visual-blocks.md)
-
-## A multiplayer game in a few files
-
-[Coin Rush Arena](Samples/CoinRushArena/) is a small multiplayer
-game where up to four players compete to collect coins during
-a 60-second round.
-
-The server runs the round and decides who collects each coin.
-The scores reach every player through ordinary C# fields.
-
-```csharp
+~~~csharp
 [Sync] public RoundState Round;
 [Sync] public float TimeLeft = RoundSeconds;
 [Sync] public int RedCoins;
 [Sync] public int BlueCoins;
 [Sync] public int GreenCoins;
 [Sync] public int YellowCoins;
-```
+~~~
 
-Explore the implementation.
+Follow a player from [movement](Samples/CoinRushArena/Scripts/Runner.cs) to the
+[scoreboard](Samples/CoinRushArena/Scripts/CoinRushHud.cs). The
+[play guide](Samples/CoinRushArena/README.md) covers solo play, hosting and current limitations.
 
-- [Game rules and scoring](Samples/CoinRushArena/Scripts/CoinRushGame.cs)
-- [Player movement](Samples/CoinRushArena/Scripts/Runner.cs)
-- [Player interface](Samples/CoinRushArena/Scripts/CoinRushHud.cs)
+### Host a game
 
-The [sample guide](Samples/CoinRushArena/README.md) covers solo
-play, local multiplayer testing, hosting and current limitations.
+Export Coin Rush Arena and open the `Server` folder in the exported game.
+The start and stop scripts run the server on your machine. Friends can select **Join** and enter the
+code shown by the server. The server requests a port mapping through UPnP. If the router refuses,
+you may need manual port forwarding. A shared public address can prevent direct connections.
 
-## Build your world
+## SagaSandbox
 
-Saga brings together tools for creating 2D and 3D scenes, adding
-gameplay behaviors and working with reusable content.
+[SagaSandbox](Engine/Source/Programs/SagaSandbox/) is a standalone scenario runner for engine development.
+For the playable key-and-door game, open [Multiplayer Sandbox](Samples/MultiplayerSandbox/) in the editor.
 
-The Kit provides ready-made objects such as players, doors,
-coins, checkpoints and jump pads.
+Extract `saga-sandbox-windows` or `saga-sandbox-linux` from the [downloads](#try-saga).
+Open the extracted `SagaSandbox` folder and run `bin/SagaSandbox.exe` or `./bin/SagaSandbox`.
+It opens **Render Playground** by default. Use the commands below from the same folder.
 
-[Saga Assets](Engine/Content/Editor/SagaAssets/) includes characters,
-props, buildings and environments with 2D artwork and 3D models.
+| Scenario | Windows PowerShell | Linux |
+| --- | --- | --- |
+| List registered scenarios without opening a window | `.\bin\SagaSandbox.exe --list-scenarios` | `./bin/SagaSandbox --list-scenarios` |
+| Fly through a scene with WASD and inspect render stats | `.\bin\SagaSandbox.exe render_playground` | `./bin/SagaSandbox render_playground` |
+| Scrub recordings and inspect network events | `.\bin\SagaSandbox.exe replay_lab` | `./bin/SagaSandbox replay_lab` |
+| Test menus, keyboard focus and text input | `.\bin\SagaSandbox.exe rml_ui` | `./bin/SagaSandbox rml_ui` |
 
-The content pipeline and editing tools are under active development.
+## Current limits
 
-## Your game, your infrastructure
-
-- **Local projects.** Your scenes, assets and source code live in
-  files you can inspect, edit and version.
-- **Open source.** Explore the engine, understand its internals
-  and modify it to fit your needs.
-- **Standalone distribution.** Build games that run without the editor.
-- **Self-hosting.** Run multiplayer games on infrastructure you control.
-- **No account, no revenue share.** Saga does not ask for either.
-
-## What Saga doesn't do yet
-
-Being honest about the gaps helps you decide.
-
-- Joining with a code needs a router that allows UPnP. Without it,
-  or when your provider shares one address between homes, friends
-  outside your network need a forwarded port. No Steam integration yet.
-- Windows and Linux only. No macOS, web or mobile builds.
-- One developer works on Saga today.
-
-See [known limitations](SagaWiki/library/governance/non-claims.md)
-for the full list.
-
-## Try Saga
-
-Development builds are available for Windows and Linux.
-
-- [Windows x64](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-windows.zip)
-- [Linux x64](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-linux.zip)
-
-These builds come from the latest successful
-[Product workflow](https://github.com/ardaonly/SagaEngine/actions/workflows/product.yml)
-and may lag behind the current `main` branch.
-
-Published versions can be found on the
-[Releases page](https://github.com/ardaonly/SagaEngine/releases).
-
-### Sample projects
-
-| Project | Explore |
-| --- | --- |
-| [Empty Project](Samples/EmptyProject/) | A starting point for your own game. |
-| [Starter Arena](Samples/StarterArena/) | Interactive objects, scripting and gameplay fundamentals. |
-| [Coin Rush Arena](Samples/CoinRushArena/) | Multiplayer gameplay, player ownership and synchronized scores. |
-| [Retro Raid](Samples/RetroRaid/) | A first-person shooter in plain C#: mouse look, ray shots, monsters, keys, doors and sound, plus a pink second episode made only with new settings and colors. |
-| [Arena Rush](Samples/ArenaRush/) | Gameplay systems, packages and authoring workflows. |
-| [Multiplayer Sandbox](Samples/MultiplayerSandbox/) | A yard for two or more players: find the key and the door opens for everyone. |
+Saga is maintained by one developer. The downloadable builds target Windows and Linux x64.
+There are no macOS, web or mobile builds or Steam integration yet.
+See [known limitations](SagaWiki/library/governance/non-claims.md) before planning a release.
 
 ## Under the hood
 
-Saga is built with a modular C++ core, a Qt-based editor and
-a separate game runtime.
+The Qt 6 editor and game runtime run in separate processes. Projects keep scenes, scripts and asset
+descriptions in local files you can version. The runtime loads the prepared game data.
+The engine uses C++20, Diligent Engine for rendering and an entity component system for simulation.
 
-| System | Technology |
-| --- | --- |
-| Engine | C++20 |
-| Gameplay scripting | C# |
-| Visual programming | Source-backed Visual Blocks |
-| Editor | Qt 6 |
-| Rendering | Diligent Engine |
-| Simulation | Entity Component System |
-| Networking | Server authority and state replication |
-| Build system | CMake and Conan |
-
-The editor and game runtime run as separate processes.
-
-Projects describe their source files and dependencies, while
-the runtime consumes prepared game artifacts.
-
+[Architecture](SagaWiki/library/architecture/ownership-and-dependencies.md) ·
 [Repository map](SagaWiki/library/start/repository-map.md) ·
-[Architecture](SagaWiki/library/architecture/ownership-and-dependencies.md)
-
-## Project status
-
-Saga is under active development.
-
-Current priorities include improving the creation experience,
-expanding Visual Blocks and C# integration, strengthening multiplayer
-reliability and making standalone distribution more dependable.
-
-- [Changelog](CHANGELOG.md)
-- [Automated tests](https://github.com/ardaonly/SagaEngine/actions/workflows/tests.yml)
-- [Test results](https://ardaonly.github.io/SagaEngine/status.html)
-- [Known limitations](SagaWiki/library/governance/non-claims.md)
-- [Technical debt](SagaWiki/library/governance/technical-debt.md)
+[Changelog](CHANGELOG.md) ·
+[Test results](https://ardaonly.github.io/SagaEngine/status.html) ·
+[Technical debt](SagaWiki/library/governance/technical-debt.md)
 
 ## Build from source
 
@@ -214,7 +184,7 @@ cd SagaEngine
 
 ### Windows
 
-The primary development environment uses:
+The primary Windows build uses the following tools.
 
 - Visual Studio 2026 Build Tools with Desktop development with C++
 - MSVC v143 14.38 and ATL
@@ -261,7 +231,9 @@ cmake --preset linux-gcc
 cmake --build --preset linux-gcc --parallel 2
 ```
 
-## Repository layout
+<details>
+<summary>Repository layout</summary>
+
 
 | Directory | Contents |
 | --- | --- |
@@ -272,27 +244,19 @@ cmake --build --preset linux-gcc --parallel 2
 | [SagaWiki](SagaWiki/) | Documentation and technical references. |
 | [Config](Config/) | Build profiles and repository configuration. |
 
+</details>
+
 ## Contributing
 
-Saga welcomes contributions from developers, artists, technical
-creators and anyone interested in making game development more
-accessible.
-
-Bug reports, reproducible examples, documentation improvements
-and feedback on the creation experience are welcome.
-
-Start with the [contributing guide](.github/CONTRIBUTING.md)
-and the [repository map](SagaWiki/library/start/repository-map.md).
+Start with the [contributing guide](.github/CONTRIBUTING.md). When reporting a bug, include your
+platform, the build or commit, a small project and the steps that reproduce it.
 
 ## License
 
-SagaEngine is an open-source project with a mixed-license structure.
-
-The core engine uses the [Mozilla Public License 2.0](LICENSE).
+The engine core uses the [Mozilla Public License 2.0](LICENSE).
 Saga-owned sample projects use the [MIT License](Samples/LICENSE).
 
-Bundled artwork and third-party dependencies have their own
-licensing terms.
-
-See [LICENSING.md](LICENSING.md) and
-[Third-Party Notices](LICENSES/THIRD_PARTY_NOTICES.md) for details.
+The editor screenshots show [Saga Assets](Engine/Content/Editor/SagaAssets/README.md).
+Saga Assets by Arda Koyuncu, licensed under [CC BY 4.0](LICENSES/CC-BY-4.0.txt).
+See [Licensing](LICENSING.md) and [Third-party notices](LICENSES/THIRD_PARTY_NOTICES.md)
+for the terms covering other bundled content and dependencies.

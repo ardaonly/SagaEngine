@@ -64,6 +64,88 @@ function(_saga_assert_no_qt_link target_name)
     endwhile()
 endfunction()
 
+function(_saga_install_runtime_dependencies dependency_set component)
+    install(RUNTIME_DEPENDENCY_SET ${dependency_set}
+        DIRECTORIES ${_saga_runtime_dependency_dirs}
+        PRE_EXCLUDE_REGEXES
+            "api-ms-.*"
+            "ext-ms-.*"
+        POST_EXCLUDE_REGEXES
+            "^/lib/.*"
+            "^/lib64/.*"
+            "^/usr/lib/.*"
+            "^/usr/lib64/.*"
+            ".*system32/.*"
+        RUNTIME DESTINATION bin COMPONENT ${component} ${ARGN}
+        LIBRARY DESTINATION lib COMPONENT ${component} ${ARGN}
+        FRAMEWORK DESTINATION lib COMPONENT ${component} ${ARGN}
+    )
+endfunction()
+
+function(_saga_install_notices component)
+    if(EXISTS "${SAGA_ROOT}/LICENSES")
+        install(DIRECTORY "${SAGA_ROOT}/LICENSES/"
+            DESTINATION licenses
+            COMPONENT ${component} ${ARGN}
+        )
+    endif()
+
+    if(EXISTS "${SAGA_ROOT}/LICENSING.md")
+        install(FILES "${SAGA_ROOT}/LICENSING.md"
+            DESTINATION licenses
+            RENAME LICENSE-SAGA.md
+            COMPONENT ${component} ${ARGN}
+        )
+    endif()
+
+    if(EXISTS "${SAGA_ROOT}/LICENSES/THIRD_PARTY_NOTICES.md")
+        install(FILES "${SAGA_ROOT}/LICENSES/THIRD_PARTY_NOTICES.md"
+            DESTINATION licenses
+            COMPONENT ${component} ${ARGN}
+        )
+    endif()
+
+    # The engine in every product carries meshoptimizer's code, so its MIT
+    # notice ships with them.
+    install(FILES "${SAGA_ROOT}/Vendor/meshoptimizer/LICENSE.md"
+        DESTINATION licenses/ThirdParty/meshoptimizer
+        RENAME LICENSE
+        COMPONENT ${component} ${ARGN}
+    )
+    # So does the renderer's embedded XeGTAO shader code.
+    install(FILES "${SAGA_ROOT}/Vendor/XeGTAO/LICENSE"
+        DESTINATION licenses/ThirdParty/XeGTAO
+        COMPONENT ${component} ${ARGN}
+    )
+    # And Box2D, which every product's engine carries for 2D physics.
+    install(FILES "${SAGA_ROOT}/Vendor/box2d/LICENSE"
+        DESTINATION licenses/ThirdParty/box2d
+        COMPONENT ${component} ${ARGN}
+    )
+endfunction()
+
+# A tools-only component. Neither the editor installer nor an unqualified
+# install should pick up the scenario runner or its developer content.
+function(_saga_install_sandbox)
+    install(TARGETS SagaSandbox
+        RUNTIME_DEPENDENCY_SET SagaSandboxRuntimeDeps
+        RUNTIME DESTINATION bin COMPONENT SagaSandboxDistribution EXCLUDE_FROM_ALL
+    )
+    _saga_install_runtime_dependencies(SagaSandboxRuntimeDeps
+        SagaSandboxDistribution EXCLUDE_FROM_ALL)
+    if(MSVC AND CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+        install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
+            DESTINATION bin COMPONENT SagaSandboxDistribution EXCLUDE_FROM_ALL)
+    endif()
+    install(DIRECTORY "${SAGA_ROOT}/Engine/Content/Editor/Fonts/"
+        DESTINATION content/editor/fonts COMPONENT SagaSandboxDistribution EXCLUDE_FROM_ALL)
+    install(DIRECTORY "${SAGA_ROOT}/Engine/Content/Runtime/UI/Components/"
+        DESTINATION content/runtime/ui/components COMPONENT SagaSandboxDistribution EXCLUDE_FROM_ALL)
+    install(DIRECTORY "${SAGA_ROOT}/Engine/Source/Programs/SagaSandbox/Content/UI/"
+        DESTINATION content/sandbox/ui COMPONENT SagaSandboxDistribution EXCLUDE_FROM_ALL)
+    _saga_install_notices(SagaSandboxDistribution EXCLUDE_FROM_ALL)
+endfunction()
+
 function(saga_setup_distribution)
     set(SAGA_DISTRIBUTION_VERSION "${CMAKE_PROJECT_VERSION}"
         CACHE STRING "SAGA candidate distribution version label" FORCE)
@@ -86,13 +168,14 @@ function(saga_setup_distribution)
 
     _saga_assert_no_qt_link(SagaRuntime)
 
+    set(_saga_install_targets ${_saga_product_distribution_targets} SagaSandbox)
     if(UNIX AND NOT APPLE)
-        set_target_properties(${_saga_product_distribution_targets} PROPERTIES
+        set_target_properties(${_saga_install_targets} PROPERTIES
             INSTALL_RPATH "$ORIGIN/../lib"
         )
     endif()
     if(MSVC)
-        foreach(_target IN LISTS _saga_product_distribution_targets)
+        foreach(_target IN LISTS _saga_install_targets)
             target_sources(${_target} PRIVATE
                 "${SAGA_ROOT}/cmake/templates/saga_windows.manifest")
         endforeach()
@@ -226,21 +309,8 @@ function(saga_setup_distribution)
         include(InstallRequiredSystemLibraries)
     endif()
 
-    install(RUNTIME_DEPENDENCY_SET SagaDistributionRuntimeDeps
-        DIRECTORIES ${_saga_runtime_dependency_dirs}
-        PRE_EXCLUDE_REGEXES
-            "api-ms-.*"
-            "ext-ms-.*"
-        POST_EXCLUDE_REGEXES
-            "^/lib/.*"
-            "^/lib64/.*"
-            "^/usr/lib/.*"
-            "^/usr/lib64/.*"
-            ".*system32/.*"
-        RUNTIME DESTINATION bin COMPONENT SagaDistribution
-        LIBRARY DESTINATION lib COMPONENT SagaDistribution
-        FRAMEWORK DESTINATION lib COMPONENT SagaDistribution
-    )
+    _saga_install_runtime_dependencies(SagaDistributionRuntimeDeps SagaDistribution)
+    _saga_install_sandbox()
 
     install(FILES "${_version_json}"
         DESTINATION .
@@ -398,45 +468,7 @@ function(saga_setup_distribution)
         )
     endif()
 
-    if(EXISTS "${SAGA_ROOT}/LICENSES")
-        install(DIRECTORY "${SAGA_ROOT}/LICENSES/"
-            DESTINATION licenses
-            COMPONENT SagaDistribution
-        )
-    endif()
-
-    if(EXISTS "${SAGA_ROOT}/LICENSING.md")
-        install(FILES "${SAGA_ROOT}/LICENSING.md"
-            DESTINATION licenses
-            RENAME LICENSE-SAGA.md
-            COMPONENT SagaDistribution
-        )
-    endif()
-
-    if(EXISTS "${SAGA_ROOT}/LICENSES/THIRD_PARTY_NOTICES.md")
-        install(FILES "${SAGA_ROOT}/LICENSES/THIRD_PARTY_NOTICES.md"
-            DESTINATION licenses
-            COMPONENT SagaDistribution
-        )
-    endif()
-
-    # The engine in every product carries meshoptimizer's code, so its MIT
-    # notice ships with them.
-    install(FILES "${SAGA_ROOT}/Vendor/meshoptimizer/LICENSE.md"
-        DESTINATION licenses/ThirdParty/meshoptimizer
-        RENAME LICENSE
-        COMPONENT SagaDistribution
-    )
-    # So does the renderer's embedded XeGTAO shader code.
-    install(FILES "${SAGA_ROOT}/Vendor/XeGTAO/LICENSE"
-        DESTINATION licenses/ThirdParty/XeGTAO
-        COMPONENT SagaDistribution
-    )
-    # And Box2D, which every product's engine carries for 2D physics.
-    install(FILES "${SAGA_ROOT}/Vendor/box2d/LICENSE"
-        DESTINATION licenses/ThirdParty/box2d
-        COMPONENT SagaDistribution
-    )
+    _saga_install_notices(SagaDistribution)
 
     add_custom_target(SagaDistribution
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${SAGA_DISTRIBUTION_DIR}"

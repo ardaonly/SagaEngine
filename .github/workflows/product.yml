@@ -2,7 +2,8 @@
 #
 # Builds Saga on Windows and Linux and uploads the product, ready to unzip and
 # run, to the run's page (Artifacts: saga-windows, saga-windows-installer,
-# saga-linux; kept 14 days). Not a release: no tag, no version change.
+# saga-linux, saga-sandbox-windows and saga-sandbox-linux). Each artifact
+# is kept for 14 days. This workflow does not publish a release or a tag.
 #
 # Third-party libraries come from the Dependencies workflow's cache and
 # compiled objects from sccache's, so only Saga's changed files are compiled.
@@ -86,9 +87,8 @@ jobs:
 
       - name: Build
         shell: pwsh
-        # Only the shipped programs and the exporter the package tests use;
-        # the Tests workflow builds the tests.
-        run: scripts\build.ps1 -Jobs 4 -- --target SagaProductBuild SagaStandaloneBuild
+        # Build the editor, the package test exporter and the separate scenario runner.
+        run: scripts\build.ps1 -Jobs 4 -- --target SagaProductBuild SagaStandaloneBuild SagaSandbox
 
       - name: Check the executable reports VERSION
         shell: pwsh
@@ -138,14 +138,31 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Stage and check SagaSandbox
+        shell: pwsh
+        run: |
+          cmake --install Build/windows-msvc-14.38 --prefix "$PWD/sandbox-stage/SagaSandbox" --component SagaSandboxDistribution
+          if ($LASTEXITCODE -ne 0) { throw "Failed to install SagaSandbox" }
+          python Tools/Developer/CI/check_sandbox_package.py sandbox-stage/SagaSandbox
+
+      - name: Upload SagaSandbox
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: saga-sandbox-windows
+          path: sandbox-stage/
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Say where the latest build stays
         shell: bash
         run: |
           {
             echo "### Latest main build"
             echo
-            echo "A development build of main, not a release. This link always serves the newest one whose whole Product run passed, no GitHub sign-in needed:"
+            echo "Download the editor or SagaSandbox from the latest successful Product run on main."
             echo "https://nightly.link/${{ github.repository }}/workflows/product/main/saga-windows.zip"
+            echo
+            echo "https://nightly.link/${{ github.repository }}/workflows/product/main/saga-sandbox-windows.zip"
           } >> "$GITHUB_STEP_SUMMARY"
 
   windows-package:
@@ -210,7 +227,7 @@ jobs:
           # Sample evidence is a check, not part of the product: the Tests
           # workflow runs it as its own step.
           cmake --preset linux-gcc -DSAGA_ENABLE_SAMPLE_EXECUTABLE_EVIDENCE=OFF
-          cmake --build --preset linux-gcc --parallel 4 --target SagaProductBuild
+          cmake --build --preset linux-gcc --parallel 4 --target SagaProductBuild SagaSandbox
           build="build/RelWithDebInfo-$SAGA_ENGINE_VERSION"
           out="$("$build/bin/Saga" --version)"
           # Builds that are not releases add "-dev+<commit>" to the version.
@@ -263,14 +280,33 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Stage and check SagaSandbox
+        shell: bash
+        run: |
+          build="build/RelWithDebInfo-$(tr -d '[:space:]' < VERSION)"
+          cmake --install "$build" --prefix sandbox-stage/SagaSandbox --component SagaSandboxDistribution
+          python3 Tools/Developer/CI/check_sandbox_package.py sandbox-stage/SagaSandbox
+          # Preserve the executable bit when Actions wraps the artifact in a zip.
+          tar -C sandbox-stage -czf SagaSandbox-linux-x64.tar.gz SagaSandbox
+
+      - name: Upload SagaSandbox
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: saga-sandbox-linux
+          path: SagaSandbox-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Say where the latest build stays
         shell: bash
         run: |
           {
             echo "### Latest main build"
             echo
-            echo "A development build of main, not a release. This link always serves the newest one whose whole Product run passed, no GitHub sign-in needed:"
+            echo "Download the editor or SagaSandbox from the latest successful Product run on main."
             echo "https://nightly.link/${{ github.repository }}/workflows/product/main/saga-linux.zip"
+            echo
+            echo "https://nightly.link/${{ github.repository }}/workflows/product/main/saga-sandbox-linux.zip"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # The Linux package on machines that never saw a compiler: a bare Ubuntu

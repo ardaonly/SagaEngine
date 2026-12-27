@@ -10,6 +10,7 @@ saga_add_program(SagaSandbox
     TARGET SagaSandbox
     SOURCES
         Private/Launchers/SandboxMain.cpp
+        Private/include/SagaSandbox/Core/SandboxContent.h
         Private/src/Scenarios/RmlUiScenario.cpp
         Private/src/Scenarios/RuntimeUiPreview.h
         Private/include/SagaSandbox/Render/ContourBackdrop.h
