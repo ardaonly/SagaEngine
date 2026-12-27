@@ -254,7 +254,10 @@ def test_play(args: argparse.Namespace, work: Path) -> None:
     download = work / "Saga Download"
     download.mkdir()
     saga = unpack(args.package, download)
-    project = work / "My Games" / "Starter Arena"
+    # A Windows user folder often holds letters outside the ANSI code page,
+    # like the Turkish dotted I in a name such as EMIR. Saga once created such a
+    # project and then could not open it, so the copy lives under one.
+    project = work / "My Games \u0130\u011f\u00fc" / "Starter Arena"
     shutil.copytree(saga / "samples/StarterArena", project)
     report = work / "play.json"
     result = subprocess.run(
