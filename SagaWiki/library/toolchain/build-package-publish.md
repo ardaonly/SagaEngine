@@ -50,11 +50,19 @@ host it on their own computer without an account or a company server.
 `Server/start-server.cmd` (or `start-server.sh`) runs the same runtime headless
 as the server, which owns the rules and the score; `stop-server.cmd` (or
 `stop-server.sh`) asks it to stop cleanly. `server-settings.txt` holds the port
-(27015 by default), the player limit and `player-range`: with a number of
-metres, each player is sent only the objects that near their character (0, the
-default, sends everything). Players double-click `Join.cmd` (or
-`join`) next to `Play.cmd` and type the host's address. Players outside the
-host's network need that port forwarded on the host's router.
+(27015 by default), the player limit, `player-range` and `open-port`. With a
+number of metres, `player-range` sends each player only the objects that near
+their character (0, the default, sends everything).
+
+With `open-port=yes`, the default, the server asks the host's router to forward
+its UDP port (UPnP) and prints a join code, like `K7Q2-9XMB`. The code is the
+router's public address and the port, written short with a check letter; it is
+stored nowhere and needs no service. Players double-click `Join.cmd` (or `join`)
+next to `Play.cmd` and type the code, or the host's address. The server removes
+the forwarding when it stops. When the router has UPnP switched off, or the
+provider shares one public address between many homes (the server says so),
+players outside the host's network need the port forwarded by hand. Set
+`open-port=no` on a rented server, which has no router to ask.
 
 ### Native game code
 

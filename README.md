@@ -46,6 +46,7 @@ walls.
 | A player's machine can cheat because it is trusted. | Game rules can run only on the server. A player asks, the server decides. |
 | Testing means building, copying and launching several windows by hand. | Choose **Play > Server + 2 Players** and the editor starts a server and two player windows. |
 | The networking layer is a separate plugin with its own rules. | Multiplayer is in the engine, the editor and the samples from the start. |
+| Friends cannot reach your computer without router settings. | The exported server asks your router to open its port and shows a join code to share. |
 | Your game depends on someone else's servers. | An exported game includes its own server folder with start and stop scripts. |
 
 ## Visual Blocks, real C#
@@ -130,8 +131,9 @@ The content pipeline and editing tools are under active development.
 
 Being honest about the gaps helps you decide.
 
-- Friends outside your network need a forwarded port to join.
-  There is no join code or Steam integration yet.
+- Joining with a code needs a router that allows UPnP. Without it,
+  or when your provider shares one address between homes, friends
+  outside your network need a forwarded port. No Steam integration yet.
 - Windows and Linux only. No macOS, web or mobile builds.
 - One developer works on Saga today.
 

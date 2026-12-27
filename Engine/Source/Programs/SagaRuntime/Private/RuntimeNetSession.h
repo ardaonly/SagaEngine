@@ -54,6 +54,7 @@
 #include <vector>
 
 namespace SagaEngine::Scripting { class WorldStateScriptWorld; }
+namespace SagaRuntimeApp { class RuntimeRouterPort; }
 
 namespace SagaRuntimeApp
 {
@@ -351,6 +352,7 @@ private:
     RuntimeStateStore& state_;
     std::string gameIdentity_;
     std::unique_ptr<SagaEngine::Networking::GameSession> session_;
+    std::unique_ptr<RuntimeRouterPort> routerPort_;  ///< Server with --net-open-port.
     std::vector<SagaEngine::Networking::GameSessionEvent> events_;
 
     std::string sceneId_;              ///< Server: the scene it moved to; empty in the first one.

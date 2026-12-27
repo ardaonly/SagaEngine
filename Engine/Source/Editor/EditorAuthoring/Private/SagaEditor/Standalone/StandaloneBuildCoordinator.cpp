@@ -495,24 +495,29 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
     const std::string stop = "\"%root%\\" + windows(stopFromRoot) + "\"";
     files.push_back({"Server/start-server.cmd", lines({
         "@echo off",
-        "rem Hosts this game on this computer. Players join with Join.cmd and its address.",
+        "rem Hosts this game on this computer. Players join with Join.cmd and the join code.",
         "rem The port, the player limit and the player range are in server-settings.txt.",
         "setlocal",
         "set \"root=%~dp0..\"",
         "set \"port=27015\"",
         "set \"players=8\"",
         "set \"range=0\"",
+        "set \"openport=yes\"",
         "for /f \"usebackq eol=# tokens=1,* delims==\" %%a in (\"%~dp0server-settings.txt\") do (",
         "    if /i \"%%a\"==\"port\" set \"port=%%b\"",
         "    if /i \"%%a\"==\"max-players\" set \"players=%%b\"",
         "    if /i \"%%a\"==\"player-range\" set \"range=%%b\"",
+        "    if /i \"%%a\"==\"open-port\" set \"openport=%%b\"",
         ")",
+        "set \"open=\"",
+        "if /i \"%openport%\"==\"yes\" set \"open=--net-open-port\"",
         "if exist " + stop + " del " + stop,
         "echo Server running on UDP port %port% for up to %players% players.",
+        "echo The join code for your friends appears below once the router answers.",
         "echo Close this window, or run stop-server.cmd, to stop it.",
         runtime + " --play-envelope " + envelope +
             " --headless --net-server %port% --net-max-players %players%"
-            " --net-interest %range% --net-output-tag server %*",
+            " --net-interest %range% --net-output-tag server %open% %*",
         "set \"code=%errorlevel%\"",
         "if exist " + stop + " del " + stop,
         "rem Keep the window open when the server could not start, so its message can be read.",
@@ -527,11 +532,11 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
         "echo Stop requested."})});
     files.push_back({"Join.cmd", lines({
         "@echo off",
-        "rem Joins a game server. Usage: Join.cmd <address>[:port] [your name]",
+        "rem Joins a game server. Usage: Join.cmd <join code or address[:port]> [your name]",
         "setlocal",
         "set \"root=%~dp0.\"",
         "set \"address=%~1\"",
-        "if \"%address%\"==\"\" set /p \"address=Server address (like 192.168.1.20 or 192.168.1.20:27015): \"",
+        "if \"%address%\"==\"\" set /p \"address=Join code or server address (like K7Q2-9XMB or 192.168.1.20): \"",
         "if \"%address%\"==\"\" exit /b 1",
         "set \"name=%~2\"",
         "if \"%name%\"==\"\" set \"name=%USERNAME%\"",
@@ -539,8 +544,11 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
             " --net-join %address% --player-name \"%name:~0,32%\" --net-output-tag player-%RANDOM%"})});
     files.push_back({"Server/server-settings.txt", lines({
         "# Server settings for this game. Change a value, then start the server again.",
-        "# The UDP port players connect to. Forward it on your router to host over the internet.",
+        "# The UDP port players connect to.",
         "port=27015",
+        "# yes: ask the router to forward the port by itself (UPnP) and show a join code.",
+        "# no: forward the port on your router by hand, for example on a rented server.",
+        "open-port=yes",
         "# How many players may join at once (1 to 64).",
         "max-players=8",
         "# Each player is sent only the objects this many metres from their character,",
@@ -553,10 +561,13 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
         "This folder is the server. It needs no account, no subscription and no company's servers.",
         "",
         "1. Double-click start-server.cmd on the computer that hosts the game.",
-        "2. Each player double-clicks Join.cmd in their own copy of the game and types",
-        "   the host's address. On the same network that is the host's local IP,",
-        "   like 192.168.1.20. Over the internet, forward the UDP port on the host's",
-        "   router and use its public address.",
+        "2. The server window shows a join code, like K7Q2-9XMB. Each player",
+        "   double-clicks Join.cmd in their own copy of the game and types it.",
+        "   The server asks the router to forward the game's port by itself (UPnP).",
+        "   When the router does not allow it, the window says so: then players on",
+        "   the same network type the host's local IP, like 192.168.1.20, and over",
+        "   the internet you forward the UDP port on the router by hand and share",
+        "   its public address.",
         "3. Close the server window, or run stop-server.cmd, to stop the game.",
         "",
         "The server runs the rules and keeps the score, so a player cannot change them.",
@@ -569,13 +580,14 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
         "here=\"$(cd \"$here\" && pwd)\"\n";
     files.push_back({"Server/start-server.sh",
         "#!/bin/sh\n"
-        "# Hosts this game on this computer. Players join with ./join and its address.\n"
+        "# Hosts this game on this computer. Players join with ./join and the join code.\n"
         "# The port, the player limit and the player range are in server-settings.txt.\n" +
         locate +
         "root=\"$(dirname \"$here\")\"\n"
         "port=27015\n"
         "players=8\n"
         "range=0\n"
+        "openport=yes\n"
         "if [ -f \"$here/server-settings.txt\" ]; then\n"
         "    while IFS='=' read -r key value || [ -n \"$key\" ]; do\n"
         "        value=$(printf '%s' \"$value\" | tr -d '\\r ')\n"
@@ -583,16 +595,20 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
         "            port) port=\"$value\" ;;\n"
         "            max-players) players=\"$value\" ;;\n"
         "            player-range) range=\"$value\" ;;\n"
+        "            open-port) openport=\"$value\" ;;\n"
         "        esac\n"
         "    done < \"$here/server-settings.txt\"\n"
         "fi\n"
         "stop=\"$root/" + stopFromRoot + "\"\n"
         "rm -f \"$stop\"\n"
         "echo \"Server running on UDP port $port for up to $players players.\"\n"
+        "open=\n"
+        "[ \"$openport\" = yes ] && open=--net-open-port\n"
+        "echo \"The join code for your friends appears below once the router answers.\"\n"
         "echo \"Press Ctrl+C, or run stop-server.sh, to stop it.\"\n"
         "\"$root/bin/" + runtimeName.string() + "\" --play-envelope \"$root/" + envelopeFromRoot +
             "\" --headless --net-server \"$port\" --net-max-players \"$players\""
-            " --net-interest \"$range\" --net-output-tag server \"$@\"\n"
+            " --net-interest \"$range\" --net-output-tag server $open \"$@\"\n"
         "code=$?\n"
         "rm -f \"$stop\"\n"
         "exit $code\n", true});
@@ -604,10 +620,10 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
         "echo \"Stop requested.\"\n", true});
     files.push_back({"join",
         "#!/bin/sh\n"
-        "# Joins a game server. Usage: ./join <address>[:port] [your name]\n" + locate +
+        "# Joins a game server. Usage: ./join <join code or address[:port]> [your name]\n" + locate +
         "address=\"$1\"\n"
         "if [ -z \"$address\" ]; then\n"
-        "    printf 'Server address (like 192.168.1.20 or 192.168.1.20:27015): '\n"
+        "    printf 'Join code or server address (like K7Q2-9XMB or 192.168.1.20): '\n"
         "    read -r address\n"
         "fi\n"
         "[ -n \"$address\" ] || exit 1\n"
@@ -617,8 +633,11 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
             "\" --net-join \"$address\" --player-name \"$name\" --net-output-tag \"player-$$\"\n", true});
     files.push_back({"Server/server-settings.txt",
         "# Server settings for this game. Change a value, then start the server again.\n"
-        "# The UDP port players connect to. Forward it on your router to host over the internet.\n"
+        "# The UDP port players connect to.\n"
         "port=27015\n"
+        "# yes: ask the router to forward the port by itself (UPnP) and show a join code.\n"
+        "# no: forward the port on your router by hand, for example on a rented server.\n"
+        "open-port=yes\n"
         "# How many players may join at once (1 to 64).\n"
         "max-players=8\n"
         "# Each player is sent only the objects this many metres from their character,\n"
@@ -632,10 +651,13 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
         "\n"
         "1. Run ./start-server.sh on the computer that hosts the game. It also runs\n"
         "   on a rented Linux server built for the same system as this copy.\n"
-        "2. Each player runs ./join in their own copy of the game with the host's\n"
-        "   address. On the same network that is the host's local IP, like\n"
-        "   192.168.1.20. Over the internet, forward the UDP port on the host's\n"
-        "   router and use its public address.\n"
+        "2. The server shows a join code, like K7Q2-9XMB. Each player runs ./join\n"
+        "   in their own copy of the game and types it. The server asks the\n"
+        "   router to forward the game's port by itself (UPnP). When the router\n"
+        "   does not allow it, or on a rented server with no router, players on\n"
+        "   the same network use the host's local IP, like 192.168.1.20, and over\n"
+        "   the internet you forward the UDP port by hand (or set open-port=no)\n"
+        "   and share the public address.\n"
         "3. Press Ctrl+C, or run ./stop-server.sh, to stop the game.\n"
         "\n"
         "The server runs the rules and keeps the score, so a player cannot change them.\n"
