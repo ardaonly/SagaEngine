@@ -189,6 +189,10 @@ TEST_F(StandaloneBuildCoordinatorTests, CapturesMaterializesAndPublishesOneImmut
     EXPECT_NE(serverText.find("--net-interest"), std::string::npos);
     EXPECT_NE(Read(request.outputDirectory / "Server/server-settings.txt").find("player-range=0"),
               std::string::npos);
+    // The exported server asks the router to forward its port and shows a join code.
+    EXPECT_NE(Read(request.outputDirectory / "Server/server-settings.txt").find("open-port=yes"),
+              std::string::npos);
+    EXPECT_NE(serverText.find("--net-open-port"), std::string::npos);
 #ifdef _WIN32
     EXPECT_NE(serverText.find("standalone-test\\stop-request-v1.json"), std::string::npos);
 #else

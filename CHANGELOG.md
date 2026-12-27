@@ -12,6 +12,12 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- Friends can join with a join code. An exported server asks your router to
+  forward its port (UPnP) and shows a short code, like `K7Q2-9XMB`; friends
+  type it in `Join` instead of an address. The code is your public address
+  written short, so it needs no account or service. When the router does not
+  allow it, the server says why and the address still works. Set
+  `open-port=no` in `server-settings.txt` on a rented server.
 - The Kit's Library: Saga's ready-made parts and the Saga Assets in one
   list, sorted into Gameplay, Basics, Models, Characters and Images with
   their subcategories. It opens on a first page with your favorites, what you

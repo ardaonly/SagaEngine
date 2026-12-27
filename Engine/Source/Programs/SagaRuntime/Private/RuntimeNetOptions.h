@@ -30,6 +30,9 @@ struct RuntimeNetOptions
     RuntimeNetRole role = RuntimeNetRole::Offline;
     /// Server: the UDP port to listen on. Client: the server's port.
     std::uint16_t port = kDefaultGamePort;
+    /// Server: ask the home router to forward the port (UPnP) and show a
+    /// join code. Off for editor play tests, on for an exported server.
+    bool openRouterPort = false;
     /// Client: the server's IPv4 address or host name.
     std::string host = "127.0.0.1";
     /// Client: the name other players see.

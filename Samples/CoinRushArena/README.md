@@ -16,7 +16,7 @@ Up to four players race around a walled arena for 60 seconds and pick up spinnin
 
 - **Alone:** press Play in the editor. You are the red runner and the round has no rivals.
 - **With others on one computer:** choose Play > Server + 2 Players. The editor starts a server and two player windows.
-- **With friends:** export the game. The exported folder has a `Server` folder with start and stop scripts and `server-settings.txt` (port 27015). Start the server, forward the port, and each friend opens the game with `Join`.
+- **With friends:** export the game. The exported folder has a `Server` folder with start and stop scripts and `server-settings.txt` (port 27015). Start the server and give friends the join code it shows; each friend opens the game with `Join` and types it. If the server says the router would not forward the port, forward it by hand.
 
 Controls: WASD or the arrow keys move, Space starts a round, Escape leaves. A gamepad works too.
 

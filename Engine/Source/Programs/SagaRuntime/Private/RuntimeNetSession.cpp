@@ -18,6 +18,7 @@
 /// with the number of the scene they were sent in, and others are dropped.
 
 #include "RuntimeNetSession.h"
+#include "RuntimeRouterPort.h"
 
 #include <SagaEngine/Core/Log/Log.h>
 #include <SagaEngine/Scripting/WorldStateScriptWorld.hpp>
@@ -220,6 +221,7 @@ std::optional<std::string> RuntimeNetSession::Start(std::unique_ptr<Net::IDatagr
         if (!session_->Host(std::move(socket))) return std::string("Could not start the server.");
         LOG_INFO(kTag, "Server is open for up to %u players on UDP port %u.",
                  config.maxPlayers, static_cast<unsigned>(port));
+        if (options_.openRouterPort) routerPort_ = std::make_unique<RuntimeRouterPort>(port);
         return std::nullopt;
     }
 
@@ -309,6 +311,7 @@ WorldRecordResult RuntimeNetSession::FinishRecording(const Scripting::WorldState
 void RuntimeNetSession::Stop()
 {
     if (session_) session_->Close();
+    routerPort_.reset();
 }
 
 bool RuntimeNetSession::Ready() const noexcept

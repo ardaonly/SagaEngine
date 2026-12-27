@@ -9,6 +9,7 @@
 
 #include <SagaEngine/Core/Log/Log.h>
 #include <SagaEngine/ECS/StandardComponents.h>
+#include <SagaEngine/Networking/JoinCode.h>
 #include <SagaEngine/Replay/MultiplayerRecording.h>
 #include <SagaEngine/Replay/WorldPlayback.h>
 #include <SagaEngine/Replay/ReplayTest.h>
@@ -169,9 +170,19 @@ std::uint16_t ParseNetPort(const std::string& text, const char* option)
     return static_cast<std::uint16_t>(ParseWholeNumber(text, option, 1, 65535));
 }
 
-/// `host` or `host:port`, as typed after --net-join.
+/// `host`, `host:port` or a join code, as typed after --net-join.
 void ParseNetAddress(const std::string& text, SagaRuntimeApp::RuntimeNetOptions& net)
 {
+    // An address has a dot or a colon; a join code has neither.
+    if (text.find_first_of(".:") == std::string::npos)
+    {
+        if (const auto code = SagaEngine::Networking::ReadJoinCode(text))
+        {
+            net.host = code->host;
+            net.port = code->port;
+            return;
+        }
+    }
     const auto colon = text.rfind(':');
     net.host = colon == std::string::npos ? text : text.substr(0, colon);
     if (colon != std::string::npos) net.port = ParseNetPort(text.substr(colon + 1), "--net-join");
@@ -249,6 +260,10 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
                 throw std::invalid_argument("Choose --net-server or --net-join, not both.");
             commandLine.net.role = SagaRuntimeApp::RuntimeNetRole::Server;
             commandLine.net.port = ParseNetPort(argv[++i], "--net-server");
+        }
+        else if (arg == "--net-open-port")
+        {
+            commandLine.net.openRouterPort = true;
         }
         else if (arg == "--net-join" && i + 1 < argc)
         {
@@ -338,8 +353,11 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
                 "proof\n"
                 "  --net-server <port>   Host a multiplayer game on this UDP port (usually with "
                 "--headless)\n"
-                "  --net-join <host[:port]>\n"
-                "                         Join a multiplayer game; the port defaults to 27015\n"
+                "  --net-open-port       With --net-server: ask the router to forward the port\n"
+                "                         (UPnP) and show a join code for friends\n"
+                "  --net-join <host[:port]|code>\n"
+                "                         Join a multiplayer game by address or join code; the\n"
+                "                         port defaults to 27015\n"
                 "  --player-name <name>  Name shown to other players when joining\n"
                 "  --net-max-players <n> Players a server lets in, 1 to 64 (default 8)\n"
                 "  --net-interest <metres>\n"
@@ -397,7 +415,8 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
 {
     return argument == "--headless" || argument == "-h" ||
            argument == "--local-zone" || argument == "--smoke-interactions" ||
-           argument == "--net-cost" || argument == "--help" || argument == "--?";
+           argument == "--net-cost" || argument == "--net-open-port" || argument == "--help" ||
+           argument == "--?";
 }
 
 [[nodiscard]] bool ValidateArguments(int argc,
