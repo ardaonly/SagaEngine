@@ -36,3 +36,16 @@ function(saga_compute_version_string)
         set(${ARG_OUT_KIND} "${_kind}" PARENT_SCOPE)
     endif()
 endfunction()
+
+# Keep the editor's preview channel independent of Git tags and build IDs.
+function(saga_editor_preview_label channel output)
+    string(STRIP "${channel}" _label)
+    if(_label STREQUAL "Stable")
+        set(_label "")
+    elseif(NOT _label MATCHES "^(Pre-Alpha|Alpha|Beta|RC) [1-9][0-9]*$")
+        message(FATAL_ERROR
+            "Config/ReleaseChannel.txt must contain Stable or a numbered preview "
+            "(Pre-Alpha 1, Alpha 1, Beta 1, RC 1).")
+    endif()
+    set(${output} "${_label}" PARENT_SCOPE)
+endfunction()

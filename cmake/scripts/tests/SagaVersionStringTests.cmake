@@ -62,3 +62,23 @@ foreach(_bad IN ITEMS "1.2" "v1.2.3" "1.2.3-rc1" "1.2.3 " "")
     endif()
 endforeach()
 file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/_saga_version_bad.cmake")
+
+saga_editor_preview_label("Stable\n" label)
+expect("stable hides the preview" "${label}" "")
+foreach(_preview IN ITEMS "Pre-Alpha 1" "Alpha 2" "Beta 10" "RC 1")
+    saga_editor_preview_label(" ${_preview}\r\n" label)
+    expect("preview label" "${label}" "${_preview}")
+endforeach()
+
+foreach(_bad IN ITEMS "" "Pre-Alpha" "Beta 0" "Stable 1" "Beta 1\nRC 2")
+    set(_script "${CMAKE_CURRENT_BINARY_DIR}/_saga_bad_channel.cmake")
+    file(WRITE "${_script}"
+        "include(\"${CMAKE_CURRENT_LIST_DIR}/../SagaVersionString.cmake\")\n"
+        "saga_editor_preview_label(\"${_bad}\" label)\n")
+    execute_process(COMMAND ${CMAKE_COMMAND} -P "${_script}"
+        RESULT_VARIABLE _result OUTPUT_QUIET ERROR_QUIET)
+    file(REMOVE "${_script}")
+    if(_result EQUAL 0)
+        message(SEND_ERROR "invalid preview channel '${_bad}' was accepted")
+    endif()
+endforeach()

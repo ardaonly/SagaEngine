@@ -193,6 +193,17 @@ Saga has one version number, in the root `VERSION` file (for example
 `0.0.11`). Nothing else holds the engine version: CMake, Conan, the
 executables and the package metadata all read it from there.
 
+### Editor preview channel
+
+Set the single line in `Config/ReleaseChannel.txt` and rebuild. Use
+`Pre-Alpha 1`, `Pre-Alpha 2`, `Alpha 1`, `Beta 1` or `RC 1` for a numbered
+preview. Use `Stable` to turn off the welcome notice and both badges.
+Each user confirms once per numeric version and preview. Rebuilding the
+same preview keeps that choice. Closing the notice cancels startup.
+
+The channel applies to the editor only. It leaves `Saga --version`,
+package names, Git tags, GitHub release status and exported games alone.
+
 ### Development builds and releases
 
 - `VERSION` always names the **next** release being worked on.

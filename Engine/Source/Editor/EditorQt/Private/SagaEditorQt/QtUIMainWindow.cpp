@@ -316,6 +316,7 @@ struct QtUIMainWindow::Impl
     std::unordered_map<std::string, QDockWidget*> dockMap;
     std::unordered_map<std::string, QWidget*>     widgetMap;
     CommandCallback                               onCommand;
+    std::function<void()>                         onFeedback;
     WorkflowStateCallback                         onWorkflowStatePoll;
     QToolBar*                                     mainToolbar = nullptr;
     QObject*                                      editorContext = nullptr;
@@ -1053,6 +1054,15 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
             bar->addWidget(options);
         }
     }
+    if (impl.onFeedback)
+    {
+        auto* spacer = new QWidget(bar);
+        spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        bar->addWidget(spacer);
+        auto* feedback = bar->addAction(QStringLiteral("Feedback"));
+        feedback->setObjectName(QStringLiteral("SagaEditorFeedback"));
+        QObject::connect(feedback, &QAction::triggered, impl.commandContext, impl.onFeedback);
+    }
     if (customize)
         addIconCommand(*customize);
 
@@ -1557,6 +1567,11 @@ void QtUIMainWindow::SetOnClose(CloseCallback cb)
 {
     if (auto* owned = dynamic_cast<QtMainWindowWidget*>(m_impl->window))
         owned->onClose = std::move(cb);
+}
+
+void QtUIMainWindow::SetOnFeedback(std::function<void()> callback)
+{
+    m_impl->onFeedback = std::move(callback);
 }
 
 void QtUIMainWindow::SetOnCommand(CommandCallback cb)

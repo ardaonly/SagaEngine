@@ -4,12 +4,16 @@
 
 #include "SagaLauncherUiTestSupport.h"
 
+#include "Launcher/SagaFeedbackDialog.h"
 #include "Launcher/SagaNewProjectDialog.h"
+#include "Launcher/SagaReleaseNotice.h"
+#include "SagaEditor/Settings/MemoryEditorSettingsStore.h"
 
 #include "SagaEditor/Shell/ShellLayout.h"
 #include "SagaEditor/Workspace/ProjectViewState.h"
 #include "SagaEditorQt/EditorStyle.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QFrame>
@@ -19,6 +23,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QTreeWidget>
+#include <QUrlQuery>
 
 #include <memory>
 
@@ -123,6 +128,91 @@ SagaEditor::ProjectToolResult CreateEmptyProject(SagaProduct::SagaMainWindow& wi
     return window.CreateProject(root, "Roundtrip", SagaEditor::ProjectTemplateId::Empty);
 }
 
+TEST(SagaHomeUiTest, PreviewNoticeRequiresContinueOncePerVersionAndChannel)
+{
+    SagaEditor::MemoryEditorSettingsStore settings;
+    QWidget parent;
+    const auto check = [&](const SagaProduct::SagaEditorRelease& release, bool accept, bool expectDialog)
+    {
+        bool shown = false;
+        QTimer responder;
+        responder.setSingleShot(true);
+        QObject::connect(&responder, &QTimer::timeout, &parent, [&]
+        {
+            auto* dialog = parent.findChild<QDialog*>("SagaReleaseNotice");
+            if (!dialog)
+                return;
+            shown = true;
+            auto* button = dialog->findChild<QPushButton*>("SagaReleaseContinue");
+            EXPECT_NE(button, nullptr);
+            if (accept && button)
+                button->click();
+            else
+                dialog->reject();
+        });
+        responder.start(0);
+        EXPECT_EQ(release.Confirm(parent, settings), !expectDialog || accept);
+        EXPECT_EQ(shown, expectDialog);
+    };
+    const SagaProduct::SagaEditorRelease first{"1.2.3", "Pre-Alpha 1"};
+    check({"1.2.3", {}}, false, false);
+    check(first, false, true);
+    check(first, true, true);
+    check(first, false, false);
+    check({"1.2.3", "Pre-Alpha 2"}, true, true);
+    check({"1.2.4", "Pre-Alpha 1"}, true, true);
+    check(first, false, false);
+}
+
+TEST(SagaHomeUiTest, FeedbackDraftsNeverAttachDiagnostics)
+{
+    QList<QUrl> opened;
+    SagaProduct::SagaFeedbackDialog dialog(nullptr, [&](const QUrl& url)
+    {
+        opened.append(url);
+        return opened.size() != 1;
+    });
+    EXPECT_TRUE(opened.empty());
+    auto* report = dialog.findChild<QPushButton*>("SagaReportBug");
+    auto* suggest = dialog.findChild<QPushButton*>("SagaSuggestFeature");
+    auto* issues = dialog.findChild<QPushButton*>("SagaKnownIssues");
+    auto* fallback = dialog.findChild<QLineEdit*>("SagaFeedbackLink");
+    auto* summary = dialog.findChild<QLabel*>("SagaDiagnostics");
+    auto* copy = dialog.findChild<QPushButton*>("SagaCopyDiagnostics");
+    ASSERT_TRUE(report && suggest && issues && fallback && summary && copy);
+    EXPECT_TRUE(summary->text().contains(SagaProduct::SagaEditorRelease::Current().version));
+    EXPECT_TRUE(summary->text().contains(QStringLiteral("Qt ")));
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen"))
+    {
+        copy->click();
+        EXPECT_EQ(QGuiApplication::clipboard()->text(), summary->text());
+    }
+    EXPECT_TRUE(opened.empty());
+    report->click();
+    ASSERT_EQ(opened.size(), 1);
+    EXPECT_FALSE(fallback->isHidden());
+    EXPECT_EQ(QUrl(fallback->text()), opened.first());
+    EXPECT_TRUE(fallback->text().contains(QStringLiteral("%0A")));
+    EXPECT_TRUE(fallback->text().contains(QStringLiteral("%23%23")));
+    suggest->click();
+    EXPECT_TRUE(fallback->isHidden());
+    issues->click();
+    ASSERT_EQ(opened.size(), 3);
+    EXPECT_EQ(opened.last(), QUrl("https://github.com/ardaonly/SagaEngine/issues"));
+    for (int index = 0; index < 2; ++index)
+    {
+        const auto& url = opened.at(index);
+        EXPECT_EQ(url.adjusted(QUrl::RemoveQuery), QUrl("https://github.com/ardaonly/SagaEngine/issues/new"));
+        const QUrlQuery query(url);
+        ASSERT_EQ(query.queryItems().size(), 2);
+        EXPECT_TRUE(query.queryItemValue("title").startsWith(index == 0 ? "[Bug]" : "[Feature]"));
+        const auto body = query.queryItemValue("body", QUrl::FullyDecoded);
+        EXPECT_TRUE(body.contains(index == 0 ? "Steps to reproduce" : "Suggested change"));
+        EXPECT_FALSE(body.contains(SagaProduct::SagaEditorRelease::Current().version));
+        EXPECT_FALSE(body.contains(QStringLiteral("Qt ")));
+    }
+}
+
 TEST(SagaHomeUiTest, PermanentHomeActionsExist)
 {
     SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
@@ -130,6 +220,12 @@ TEST(SagaHomeUiTest, PermanentHomeActionsExist)
 
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Home);
     EXPECT_NE(window.findChild<QWidget*>("SagaHomePage"), nullptr);
+    EXPECT_NE(window.findChild<QPushButton*>("SagaHomeFeedback"), nullptr);
+    const auto preview = SagaProduct::SagaEditorRelease::Current().preview;
+    auto* badge = window.findChild<QLabel*>("SagaHomePreview");
+    EXPECT_EQ(badge != nullptr, !preview.isEmpty());
+    if (badge)
+        EXPECT_EQ(badge->text(), preview.toUpper());
     EXPECT_NE(window.findChild<QPushButton*>("SagaHomeNewProject"), nullptr);
     EXPECT_NE(window.findChild<QPushButton*>("SagaHomeOpenProject"), nullptr);
     EXPECT_NE(window.findChild<QListWidget*>("SagaHomeRecentProjects"), nullptr);
@@ -223,6 +319,8 @@ TEST(SagaHomeUiTest, FailedOpenStaysHomeAndEditorCanUnmountAndRemount)
     EXPECT_EQ(window.findChildren<QTimer*>(kDockChromeTimerObjectName).size(), 1);
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Editor);
     EXPECT_EQ(window.windowTitle(), "Saga — StarterArena");
+    const int badges = SagaProduct::SagaEditorRelease::Current().preview.isEmpty() ? 0 : 1;
+    EXPECT_EQ(window.findChildren<QLabel*>("SagaEditorPreview").size(), badges);
     EXPECT_NE(window.findChild<QDockWidget*>("saga.panel.hierarchy"), nullptr);
     EXPECT_NE(window.findChild<QDockWidget*>("saga.panel.inspector"), nullptr);
 
@@ -231,9 +329,11 @@ TEST(SagaHomeUiTest, FailedOpenStaysHomeAndEditorCanUnmountAndRemount)
     QApplication::processEvents();
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Home);
     EXPECT_EQ(window.windowTitle(), "Saga");
+    EXPECT_EQ(window.findChild<QLabel*>("SagaEditorPreview"), nullptr);
     EXPECT_TRUE(window.findChildren<QDockWidget*>().empty());
 
     ASSERT_TRUE(window.OpenProject(project));
+    EXPECT_EQ(window.findChildren<QLabel*>("SagaEditorPreview").size(), badges);
     EXPECT_EQ(window.findChildren<QTimer*>(kDockChromeTimerObjectName).size(), 1);
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Editor);
     window.ReturnHome();
@@ -648,6 +748,34 @@ TEST(SagaHomeUiTest, QueuedMenuCommandCannotReachNextEditor)
     ASSERT_NE(current, nullptr);
     current->trigger();
     EXPECT_EQ(newCalls, 1);
+}
+
+TEST(SagaHomeUiTest, FeedbackActionOnlyRunsOnTheCurrentToolbar)
+{
+    QMainWindow owner;
+    auto* stack = new QStackedWidget(&owner);
+    owner.setCentralWidget(stack);
+    int clicks = 0;
+    SagaEditor::QtUIMainWindow editorWindow(owner, *stack);
+    SagaEditor::ShellLayout header;
+    header.mainToolbarItems.push_back({"Play", "saga.command.world.play", {}, false});
+    editorWindow.ApplyShellLayout(header);
+    EXPECT_EQ(owner.findChild<QAction*>("SagaEditorFeedback"), nullptr);
+    editorWindow.SetOnFeedback([&] { ++clicks; });
+    editorWindow.ApplyShellLayout(header);
+    QPointer<QAction> first = owner.findChild<QAction*>("SagaEditorFeedback");
+    ASSERT_TRUE(first);
+    first->trigger();
+    EXPECT_EQ(clicks, 1);
+    editorWindow.ApplyShellLayout(header);
+    if (first)
+        first->trigger();
+    EXPECT_EQ(clicks, 1);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    const auto actions = owner.findChildren<QAction*>("SagaEditorFeedback");
+    ASSERT_EQ(actions.size(), 1);
+    actions.first()->trigger();
+    EXPECT_EQ(clicks, 2);
 }
 
 TEST(SagaHomeUiTest, DetachingHeaderRestoresTheBorrowedMenuBar)

@@ -6,6 +6,7 @@
 
 #include "SagaEditor/UI/IUIMainWindow.h"
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -28,6 +29,9 @@ public:
     /// EditorWorkspaceSession::CanCloseWorkspace() from its closeEvent.
     QtUIMainWindow(QMainWindow& window, QStackedWidget& centralStack);
     ~QtUIMainWindow() override;
+
+    /// Set before mounting the editor to offer the host's feedback dialog.
+    void SetOnFeedback(std::function<void()> callback);
 
     // ─── IUIMainWindow ────────────────────────────────────────────────────────
 

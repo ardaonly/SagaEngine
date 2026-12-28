@@ -230,6 +230,8 @@ int SagaApp::Run(int argc,
     SagaMainWindow window(config.executablePath, config.workflowProjectPath);
     window.show();
     ShowUnseenCrashReports(&window);
+    if (!window.StartInteractiveSession())
+        return kExitOk;
     return qtApp.exec();
 }
 

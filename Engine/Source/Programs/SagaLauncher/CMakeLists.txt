@@ -17,6 +17,8 @@ saga_add_program(SagaLauncher
         Private/App/SagaAppConfig.h
         Private/App/SagaProductHost.cpp
         Private/App/SagaProductHost.h
+        Private/Launcher/SagaFeedbackDialog.cpp
+        Private/Launcher/SagaFeedbackDialog.h
         Private/Launcher/SagaLauncherController.cpp
         Private/Launcher/SagaLauncherController.h
         Private/Launcher/SagaLauncherModel.cpp
@@ -27,6 +29,8 @@ saga_add_program(SagaLauncher
         Private/Launcher/SagaNewProjectDialog.h
         Private/Launcher/SagaProjectsPage.cpp
         Private/Launcher/SagaProjectsPage.h
+        Private/Launcher/SagaReleaseNotice.cpp
+        Private/Launcher/SagaReleaseNotice.h
         Private/Processes/SagaProcessLauncher.cpp
         Private/Processes/SagaProcessLauncher.h
         Private/Processes/SagaProcessService.cpp

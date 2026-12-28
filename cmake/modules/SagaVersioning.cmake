@@ -23,6 +23,12 @@ function(_saga_version_watch_git_path git_path)
 endfunction()
 
 function(saga_init_versioning)
+    set(_channel_file "${CMAKE_SOURCE_DIR}/Config/ReleaseChannel.txt")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/VERSION" "${_channel_file}")
+    file(READ "${_channel_file}" _channel)
+    saga_editor_preview_label("${_channel}" SAGA_EDITOR_PREVIEW_LABEL)
+
     set(_commit "")
     set(_tags "")
 

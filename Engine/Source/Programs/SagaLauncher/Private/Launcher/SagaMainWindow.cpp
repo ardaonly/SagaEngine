@@ -2,8 +2,10 @@
 #include "Launcher/SagaMainWindow.h"
 
 #include "App/SagaAppConfig.h"
+#include "Launcher/SagaFeedbackDialog.h"
 #include "Launcher/SagaNewProjectDialog.h"
 #include "Launcher/SagaProjectsPage.h"
+#include "Launcher/SagaReleaseNotice.h"
 #include "Projects/SagaProjectCatalog.h"
 #include "SagaEditor/Shell/StudioLayout.h"
 #include "SagaEditor/Commands/CommandRegistry.h"
@@ -206,10 +208,17 @@ SagaMainWindow::SagaMainWindow(std::filesystem::path productExecutable,
     stack_ = new QStackedWidget(this);
     setCentralWidget(stack_);
     BuildHome();
-    // Open the startup project once the event loop runs, so a failure dialog
-    // has a visible parent window instead of appearing before it.
+}
+
+bool SagaMainWindow::StartInteractiveSession()
+{
+    // A modal dialog runs its own event loop. Queue the project only after
+    // the user has finished reading startup reports and the preview notice.
+    if (!SagaEditorRelease::Current().Confirm(*this, *settings_))
+        return false;
     if (!initialProject_.empty())
         QTimer::singleShot(0, this, [this] { (void)OpenProject(initialProject_); });
+    return true;
 }
 
 SagaMainWindow::~SagaMainWindow()
@@ -273,6 +282,14 @@ void SagaMainWindow::BuildHome()
         QString::fromLatin1(SagaBuildVersionString())), "sidebarMuted", sidebar);
     version->setContentsMargins(16, 2, 16, 0);
     side->addWidget(version);
+    const auto preview = SagaEditorRelease::Current().preview;
+    if (!preview.isEmpty())
+    {
+        auto* badge = RoleLabel(preview.toUpper(), "sidebarMuted", sidebar);
+        badge->setObjectName(QStringLiteral("SagaHomePreview"));
+        badge->setContentsMargins(16, 4, 16, 0);
+        side->addWidget(badge);
+    }
     side->addSpacing(24);
 
     auto* pages = new QStackedWidget(home_);
@@ -301,6 +318,16 @@ void SagaMainWindow::BuildHome()
     side->addWidget(addNav(QStringLiteral("Learn"), SagaEditor::EditorIcon::Learn,
         "SagaHomeNavLearn", BuildLearnPage(pages)));
     side->addStretch();
+    auto* feedback = new QPushButton(QStringLiteral("Feedback"), sidebar);
+    feedback->setObjectName(QStringLiteral("SagaHomeFeedback"));
+    feedback->setIcon(SagaEditor::MakeEditorIcon(SagaEditor::EditorIcon::Info,
+        SagaEditor::EditorIconSurface::Dark, SagaEditor::EditorIconColor::Mono));
+    SagaEditor::SetButtonKind(feedback, "sidebar");
+    QObject::connect(feedback, &QPushButton::clicked, this, [this]
+    {
+        SagaFeedbackDialog(this).exec();
+    });
+    side->addWidget(feedback);
     side->addWidget(addNav(QStringLiteral("Settings"), SagaEditor::EditorIcon::Settings,
         "SagaHomeNavSettings", BuildSettingsPage(pages)));
     projectsNav->setChecked(true);
@@ -628,6 +655,7 @@ bool SagaMainWindow::OpenProject(const std::filesystem::path& project)
     config.projectWorkflowPrompts = MakeProjectWorkflowPrompts(this);
     editorDirty_ = false;
     auto window = std::make_unique<SagaEditor::QtUIMainWindow>(*this, *stack_);
+    window->SetOnFeedback([this] { SagaFeedbackDialog(this).exec(); });
     if (!candidate->Mount(std::move(window),
                           std::make_unique<SagaEditor::QtSettingsStore>(), config))
     {
@@ -664,6 +692,13 @@ bool SagaMainWindow::OpenProject(const std::filesystem::path& project)
     editor_ = std::move(candidate);
     RefreshEditorProjectPresentation();
     state_ = SagaMainWindowState::Editor;
+    const auto preview = SagaEditorRelease::Current().preview;
+    if (!preview.isEmpty() && !editorPreview_)
+    {
+        editorPreview_ = RoleLabel(preview.toUpper(), "statusMessage", statusBar());
+        editorPreview_->setObjectName(QStringLiteral("SagaEditorPreview"));
+        statusBar()->addPermanentWidget(editorPreview_);
+    }
     // Ask about edits a crash left behind once the editor is on screen.
     QTimer::singleShot(0, this, [this]
     {
@@ -717,6 +752,8 @@ void SagaMainWindow::ReturnHome()
     state_ = SagaMainWindowState::ReturningHome;
     editor_->Unmount();
     editor_.reset();
+    delete editorPreview_;
+    editorPreview_ = nullptr;
     editorDirty_ = false;
     menuBar()->clear();
     setWindowTitle("Saga");

@@ -37,6 +37,7 @@ public:
                    QWidget* parent = nullptr);
     ~SagaMainWindow() override;
 
+    [[nodiscard]] bool StartInteractiveSession();
     [[nodiscard]] SagaMainWindowState State() const noexcept;
     [[nodiscard]] bool OpenProject(const std::filesystem::path& project);
     [[nodiscard]] SagaEditor::ProjectToolResult CreateProject(
@@ -69,6 +70,7 @@ private:
     QStackedWidget* stack_ = nullptr;
     QWidget* home_ = nullptr;
     SagaProjectsPage* projects_ = nullptr;
+    QLabel* editorPreview_ = nullptr;
     QButtonGroup* themes_ = nullptr;
     std::unique_ptr<SagaEditor::ThemeRegistry> themeRegistry_;
     std::unique_ptr<SagaEditor::QtSettingsStore> settings_;

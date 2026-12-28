@@ -12,6 +12,11 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- Preview builds show a one-time backup reminder and links to known issues
+  and feedback. Home and the editor show the preview number.
+- Open Feedback from Home or the editor to draft a GitHub issue, suggest
+  a feature or copy the version and system details you choose to share.
+
 - Friends can join with a join code. An exported server asks your router to
   forward its port (UPnP) and shows a short code, like `K7Q2-9XMB`; friends
   type it in `Join` instead of an address. The code is your public address
