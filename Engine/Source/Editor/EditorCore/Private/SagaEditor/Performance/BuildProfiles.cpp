@@ -181,6 +181,8 @@ BuildProfilesLoadResult BuildProfiles::Load(const fs::path& profilePath,
                 return result;
             }
             const auto development = settings.value("development", Json::object());
+            options.packContent = settings.value("packContent", true);
+            options.developmentPackContent = development.value("packContent", false);
             options.developmentZip = development.value("createZip", false);
             options.developmentConsole = development.value("consoleMode", "Always");
             if (!GameExportOptions::ValidConsoleMode(options.consoleMode) ||

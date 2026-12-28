@@ -94,6 +94,7 @@ struct RuntimeRenderSession::Impl
 {
     RuntimeWorld* world;
     const std::map<std::string, std::filesystem::path>& artifacts;
+    std::shared_ptr<const Play::ContentPack> contentPack;
     std::vector<Play::RuntimeDiagnostic>& diagnostics;
     std::unique_ptr<Saga::PlatformFactory> platform;
     std::unique_ptr<Saga::IWindow> window;
@@ -241,8 +242,8 @@ struct RuntimeRenderSession::Impl
     Impl(RuntimeWorld& sourceWorld,
          const std::map<std::string, std::filesystem::path>& sourceArtifacts,
          std::vector<Play::RuntimeDiagnostic>& sourceDiagnostics,
-         std::filesystem::path capturePath)
-        : world(&sourceWorld), artifacts(sourceArtifacts), diagnostics(sourceDiagnostics),
+         std::filesystem::path capturePath, std::shared_ptr<const Play::ContentPack> pack)
+        : world(&sourceWorld), artifacts(sourceArtifacts), contentPack(std::move(pack)), diagnostics(sourceDiagnostics),
           evidence(std::move(capturePath)) {}
 
     bool Fail(std::string code)
@@ -264,17 +265,40 @@ struct RuntimeRenderSession::Impl
                 for (const auto& clip : entity.spriteAnimation->clips)
                     for (const auto& frame : clip.frames) pictures.push_back(&frame);
         }
+        // Many entities and animation frames share the same object. Verify
+        // and decode it once per upload, but check every referencing hash.
+        std::map<std::string, std::string> checked;
         for (const auto* picture : pictures)
         {
             const auto& renderer = *picture;
+            if (renderer.mesh.logicalId == renderer.material.logicalId)
+                return Fail("Runtime.Render.AssetHashMismatch");
+            std::string meshBytes, materialBytes;
             for (const auto& identity : {renderer.mesh, renderer.material})
             {
+                const auto [prior, first] = checked.emplace(identity.logicalId, identity.hash);
+                if (!first)
+                {
+                    if (prior->second != identity.hash ||
+                        (identity.logicalId == renderer.mesh.logicalId
+                            ? !meshes.contains(identity.logicalId) : !materials.contains(identity.logicalId)))
+                        return Fail("Runtime.Render.AssetHashMismatch");
+                    continue;
+                }
                 const auto found = artifacts.find(identity.logicalId);
                 Json artifact;
                 try
                 {
                     if (found == artifacts.end()) throw std::runtime_error("asset path missing");
-                    artifact = Json::parse(RuntimeLaunchSession::ReadFile(found->second));
+                    auto& bytes = identity.logicalId == renderer.mesh.logicalId ? meshBytes : materialBytes;
+                    if (contentPack)
+                    {
+                        std::error_code error;
+                        bytes = contentPack->Read(found->second, error);
+                        if (error) return Fail("Runtime.Render.AssetHashMismatch");
+                    }
+                    else bytes = RuntimeLaunchSession::ReadFile(found->second);
+                    artifact = Json::parse(bytes);
                 }
                 catch (const std::exception&) { return Fail("Runtime.Render.AssetHashMismatch"); }
                 if (artifact.value("artifactId", std::string{}) != identity.logicalId ||
@@ -284,7 +308,7 @@ struct RuntimeRenderSession::Impl
             if (!meshes.contains(renderer.mesh.logicalId))
             {
                 const auto loaded = SagaEngine::Render::LoadCookedMeshArtifact(
-                    artifacts.at(renderer.mesh.logicalId));
+                    artifacts.at(renderer.mesh.logicalId), meshBytes);
                 if (!loaded.Succeeded()) return Fail("Runtime.Render.MeshInvalid");
                 const auto handle = backend->CreateMesh(loaded.asset);
                 if (handle == SagaEngine::Render::World::MeshId::kInvalid)
@@ -295,7 +319,7 @@ struct RuntimeRenderSession::Impl
             {
                 auto loaded = SagaEngine::Render::LoadCookedMaterialArtifact(
                     artifacts.at(renderer.material.logicalId),
-                    static_cast<SagaEngine::Render::ShaderTemplateHandle>(1));
+                    static_cast<SagaEngine::Render::ShaderTemplateHandle>(1), materialBytes);
                 if (!loaded.Succeeded()) return Fail("Runtime.Render.MaterialInvalid");
                 if (!loaded.UploadAlbedo(*backend, albedoTextures))
                     return Fail("Runtime.Render.AlbedoUploadFailed");
@@ -311,8 +335,9 @@ struct RuntimeRenderSession::Impl
 
 RuntimeRenderSession::RuntimeRenderSession(RuntimeWorld& world,
     const std::map<std::string, std::filesystem::path>& artifacts,
-    std::vector<Play::RuntimeDiagnostic>& diagnostics, std::filesystem::path capturePath)
-    : impl_(std::make_unique<Impl>(world, artifacts, diagnostics, std::move(capturePath))) {}
+    std::vector<Play::RuntimeDiagnostic>& diagnostics, std::filesystem::path capturePath,
+    std::shared_ptr<const Play::ContentPack> pack)
+    : impl_(std::make_unique<Impl>(world, artifacts, diagnostics, std::move(capturePath), std::move(pack))) {}
 
 RuntimeRenderSession::~RuntimeRenderSession() { Shutdown(); }
 

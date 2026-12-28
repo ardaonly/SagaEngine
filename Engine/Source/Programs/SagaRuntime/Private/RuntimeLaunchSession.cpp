@@ -74,7 +74,7 @@ RuntimeLaunchReadResult RuntimeLaunchSession::ReadEnvelope(
     if (!Exact(root, {"artifacts", "canonicalManifestHash", "canonicalManifestPath",
                       "environment", "logPath", "playSessionId", "resultPath",
                       "runtimeExecutable", "schemaVersion", "startupReadyPath",
-                      "stopPath", "workingDirectory"}) ||
+                      "stopPath", "workingDirectory", "contentIndexHash"}) ||
         root.value("schemaVersion", -1) != 1 || !root.contains("artifacts") ||
         !root["artifacts"].is_object() || !root.contains("environment") ||
         !root["environment"].is_object())
@@ -115,6 +115,16 @@ RuntimeLaunchReadResult RuntimeLaunchSession::ReadEnvelope(
     auto validation = Play::ValidateLocalEnvelope(envelope,
         {buildRoot, buildRoot.parent_path(), envelope.runtimeExecutable.parent_path()});
     result.diagnostics.insert(result.diagnostics.end(), validation.begin(), validation.end());
+    if (result.diagnostics.empty() && root.contains("contentIndexHash"))
+    {
+        const auto& hash = root.at("contentIndexHash");
+        if (!buildRoot.empty() && hash.is_string())
+            envelope.contentPack = Play::ContentPack::Open(buildRoot.parent_path() / "Content.pak",
+                envelope.workingDirectory / "Content/objects", hash.get_ref<const std::string&>());
+        if (!envelope.contentPack)
+            result.diagnostics.push_back({"Runtime.Content.IndexInvalid",
+                "The game content pack is missing or its index is damaged.", "Content.pak"});
+    }
     if (!outputTag.empty())
         for (auto* output : {&envelope.resultPath, &envelope.startupReadyPath, &envelope.logPath})
             if (!output->empty())

@@ -44,7 +44,7 @@ struct GameZipResult
 
 /// Packs an exported game's folder into one zip beside it, so it can be sent
 /// as a single file: unpacked, it is the same folder, with `howToPlay` added
-/// as "How to play.txt". The files are stored as they are, without
+/// as "Data/How to play.txt" (at the root for flat exports). Files are stored without
 /// compression, and keep whether they can be run. An older zip of the same
 /// game is replaced only once the new one is complete.
 [[nodiscard]] GameZipResult ZipExportedGame(const std::filesystem::path& gameFolder,

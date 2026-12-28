@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace SagaEngine::Render
@@ -51,7 +52,7 @@ struct CookedMaterialLoadResult
 };
 
 [[nodiscard]] CookedMeshLoadResult LoadCookedMeshArtifact(
-    const std::filesystem::path& artifactPath);
+    const std::filesystem::path& artifactPath, std::string_view bytes = {});
 
 /// Surface values a renderer.solid material gets when its payload leaves
 /// out `metallic` or `roughness`.
@@ -64,6 +65,6 @@ inline constexpr float kSolidDefaultRoughness = 0.5f;
 /// albedo image, uploaded by the host before creating its material.
 [[nodiscard]] CookedMaterialLoadResult LoadCookedMaterialArtifact(
     const std::filesystem::path& artifactPath,
-    ShaderTemplateHandle solidShaderHandle);
+    ShaderTemplateHandle solidShaderHandle, std::string_view bytes = {});
 
 } // namespace SagaEngine::Render

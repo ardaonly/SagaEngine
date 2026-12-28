@@ -72,6 +72,8 @@ struct DocumentSnapshot
 };
 
 [[nodiscard]] std::string HashDocumentBytes(const std::string& bytes);
+/// Hash a file incrementally, including archives larger than available memory.
+[[nodiscard]] std::string HashDocumentFile(const std::filesystem::path& path, std::error_code& error);
 [[nodiscard]] std::string ReadDocumentBytes(const std::filesystem::path& path,
                                             std::error_code& error);
 [[nodiscard]] bool AtomicWriteDocument(const std::filesystem::path& path,

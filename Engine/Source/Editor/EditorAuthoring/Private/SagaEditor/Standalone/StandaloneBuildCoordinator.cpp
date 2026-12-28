@@ -7,6 +7,7 @@
 #include "SagaEditor/Project/GenerationPaths.h"
 
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
+#include "SagaRuntime/Play/RuntimePlayContracts.hpp"
 
 #include "SagaEngine/Core/Platform/ErrorText.h"
 #include "SagaEngine/Core/Platform/ProcessPaths.h"
@@ -34,12 +35,6 @@ using Json = nlohmann::ordered_json;
 DocumentDiagnostic Diagnostic(std::string code, std::string message,
                               std::filesystem::path path = {})
 { return {std::move(code), std::move(message), std::move(path), 0, 0}; }
-
-std::string HashFile(const std::filesystem::path& path, std::error_code& error)
-{
-    const auto bytes = ReadDocumentBytes(path, error);
-    return error ? std::string{} : HashDocumentBytes(bytes);
-}
 
 std::string ContentId(std::string_view bytes)
 {
@@ -243,6 +238,7 @@ Json SnapshotJson(const BuildInputSnapshot& snapshot)
     Json json = {{"configuration", snapshot.configuration}, {"files", std::move(files)},
         {"exportMode", GameExportModeName(snapshot.exportMode)},
         {"distribution", DistributionName(snapshot.distribution)},
+        {"packContent", snapshot.packContent},
         {"server", {{"port", snapshot.server.port}, {"maxPlayers", snapshot.server.maxPlayers},
             {"playerRange", snapshot.server.playerRange}, {"openPort", snapshot.server.openPort}}},
         {"lockHash", snapshot.lockHash},
@@ -304,16 +300,31 @@ bool AddFile(BuildInputSnapshot& snapshot, const std::filesystem::path& source,
     return true;
 }
 
+enum class CopyScope { All, LooseSession, PackedSession };
+
 bool CopyTree(const std::filesystem::path& source,
-              const std::filesystem::path& destination, std::error_code& error)
+              const std::filesystem::path& destination, std::error_code& error,
+              CopyScope scope = CopyScope::All)
 {
     std::filesystem::create_directories(destination, error);
     if (error) return false;
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(source, error))
+    std::filesystem::recursive_directory_iterator it(source, error), end;
+    for (; !error && it != end; it.increment(error))
     {
-        if (error || entry.is_symlink()) return false;
-        const auto relative = std::filesystem::relative(entry.path(), source, error);
-        if (error) return false;
+        const auto& entry = *it;
+        if (entry.is_symlink()) return false;
+        const auto relative = entry.path().lexically_relative(source);
+        if (relative.empty() || *relative.begin() == "..") return false;
+        if (scope != CopyScope::All && relative == "Transport/content-result.json") continue;
+        if (scope == CopyScope::PackedSession)
+        {
+            if (relative == "Content/objects")
+            {
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (relative == "Content/manifests/current.json") continue;
+        }
         const auto target = destination / relative;
         if (entry.is_directory()) std::filesystem::create_directories(target, error);
         else if (entry.is_regular_file())
@@ -324,7 +335,7 @@ bool CopyTree(const std::filesystem::path& source,
         }
         if (error) return false;
     }
-    return true;
+    return !error;
 }
 
 /// Collects every absolute path the launch envelope names inside the project.
@@ -399,7 +410,7 @@ bool CompileGameCodeAhead(const std::filesystem::path& productRoot,
         }
         std::error_code error;
         const nlohmann::json manifest = {{"schemaVersion", 1},
-            {"libraryHash", HashFile(library, error)},
+            {"libraryHash", HashDocumentFile(library, error)},
             {"compiledFrom", {
                 {"scriptAssembly", launchArtifacts.at("scriptAssembly").at("hash")},
                 {"scriptRuntimeConfig", launchArtifacts.at("scriptRuntimeConfig").at("hash")},
@@ -434,12 +445,13 @@ bool CompileGameCodeAhead(const std::filesystem::path& productRoot,
 bool PublishRuntimeClosure(const std::filesystem::path& materialized,
                            const StandaloneBuildExecution& execution,
                            const std::filesystem::path& destination,
-                           std::error_code& error)
+                           bool packed, std::error_code& error)
 {
     const auto session = execution.preparedRoot.lexically_normal().lexically_relative(
         materialized.lexically_normal());
     if (session.empty() || *session.begin() == ".." ||
-        !CopyTree(execution.preparedRoot, destination / session, error))
+        !CopyTree(execution.preparedRoot, destination / session, error,
+                  packed ? CopyScope::PackedSession : CopyScope::LooseSession))
         return false;
     if (execution.localEnvelopePath.empty()) return true;
     nlohmann::json envelope;
@@ -448,6 +460,10 @@ bool PublishRuntimeClosure(const std::filesystem::path& materialized,
     CollectProjectPaths(envelope, materialized, named);
     for (const auto& relative : named)
     {
+        // Session files were already handled by CopyTree, including the
+        // objects deliberately left out of a packed export.
+        const auto inside = relative.lexically_relative(session);
+        if (!inside.empty() && *inside.begin() != "..") continue;
         const auto source = materialized / relative;
         if (!std::filesystem::is_regular_file(source, error)) continue;
         std::filesystem::create_directories((destination / relative).parent_path(), error);
@@ -457,6 +473,82 @@ bool PublishRuntimeClosure(const std::filesystem::path& materialized,
     }
     error.clear();
     return true;
+}
+
+bool StageContent(const std::filesystem::path& project, StandaloneBuildExecution& execution,
+                  nlohmann::json& envelope, StandaloneBuildResult& result, std::error_code& error,
+                  const std::function<bool()>& cancelled)
+{
+    namespace fs = std::filesystem;
+    using SagaRuntime::Play::ContentPack;
+    const bool packed = result.snapshot.packContent;
+    auto& artifacts = envelope.at("artifacts");
+    if (!artifacts.contains("content.current")) return !packed;
+    const auto root = execution.preparedRoot / "Content";
+    const auto objects = root / "objects";
+    const auto current = root / "manifests/current.json";
+    nlohmann::json manifest;
+    if (fs::path(artifacts.at("content.current").get<std::string>()).lexically_normal() !=
+            current.lexically_normal() ||
+        !ReadJson(current, manifest) || manifest.value("schemaVersion", 0) != 1 ||
+        !manifest.contains("artifacts") || !manifest.at("artifacts").is_array()) return false;
+    std::set<std::string> hashes;
+    std::set<std::string> ids;
+    for (const auto& item : manifest.at("artifacts"))
+    {
+        if (cancelled && cancelled()) return false;
+        const auto hash = item.value("fileHash", "");
+        const auto id = item.value("artifactId", "");
+        if (id.empty() || !ids.insert(id).second || !SagaRuntime::Play::IsSha256(hash)) return false;
+        const auto name = hash.substr(7) + ".json";
+        const auto path = objects / name;
+        if (item.value("path", "") != "objects/" + name || !artifacts.contains(id) ||
+            fs::path(artifacts.at(id).get<std::string>()).lexically_normal() != path.lexically_normal() ||
+            !Contained(objects, path)) return false;
+        if (!hashes.insert(hash).second) continue;
+        const auto size = fs::file_size(path, error);
+        if (error) return false;
+        result.contentBytes += size;
+    }
+    result.contentObjects = hashes.size();
+    if (!packed) return true;
+    const auto file = project / "Content.pak";
+    for (const auto& [id, value] : artifacts.items())
+    {
+        const auto path = fs::path(value.get<std::string>()).lexically_normal();
+        if (path.parent_path() == objects.lexically_normal() && !ids.contains(id)) return false;
+    }
+    const auto indexHash = ContentPack::Write(file, objects, hashes, cancelled);
+    const auto check = ContentPack::Open(file, objects, indexHash);
+    if (!check || check->Count() != hashes.size()) return false;
+    for (const auto& hash : hashes)
+    {
+        if (cancelled && cancelled()) return false;
+        if (check->Read(objects / (hash.substr(7) + ".json"), error).empty() || error)
+            return false;
+    }
+    result.packBytes = fs::file_size(file, error);
+    if (error) return false;
+    artifacts.erase("content.current");
+    envelope["contentIndexHash"] = indexHash;
+    execution.hashes["contentIndex"] = indexHash;
+    return true;
+}
+
+bool MeasureDistribution(const std::filesystem::path& folder, StandaloneBuildResult& result)
+{
+    std::error_code error;
+    std::filesystem::recursive_directory_iterator it(folder, error), end;
+    for (; !error && it != end; it.increment(error))
+    {
+        if (it->is_directory(error) && !error) continue;
+        if (error || !it->is_regular_file(error) || error) return false;
+        const auto bytes = it->file_size(error);
+        if (error) return false;
+        result.totalBytes += bytes;
+        ++result.totalFiles;
+    }
+    return !error;
 }
 
 // Keep debugger files out of the runtime artifact list. Only the single
@@ -480,7 +572,7 @@ bool StageDevelopment(const std::filesystem::path& materialized,
     const auto assembly = project / relative;
     if (relative.empty() || relative.has_root_path() || *relative.begin() == ".." ||
         relative.extension() != ".dll" || !Contained(project, assembly) ||
-        HashFile(assembly, error) != assemblyHash->second || error) return false;
+        HashDocumentFile(assembly, error) != assemblyHash->second || error) return false;
     const auto bytes = ReadDocumentBytes(execution.scriptSymbols, error);
     auto pdb = assembly;
     pdb.replace_extension(".pdb");
@@ -530,9 +622,11 @@ constexpr const char* locateLauncher =
         "case \"$0\" in */*) here=\"${0%/*}\" ;; *) here=. ;; esac\n"
         "here=\"$(cd \"$here\" && pwd)\"\n";
 
-std::string UnixLauncher(GameDistribution distribution, const std::string& envelope)
+std::string UnixLauncher(GameDistribution distribution, const std::string& envelope,
+                         bool insideData = false)
 {
-    const std::string prefix = std::string("#!/bin/sh\n") + locateLauncher + "root=\"$here\"\n";
+    const std::string prefix = std::string("#!/bin/sh\n") + locateLauncher +
+        (insideData ? "root=\"$here\"\n" : "root=\"$here/Data\"\n");
     if (distribution == GameDistribution::DedicatedServer)
         return prefix + "exec \"$root/Server/start-server.sh\" \"$@\"\n";
     const auto command = "exec \"$root/bin/SagaRuntime\" --play-envelope \"$root/" + envelope + "\"";
@@ -570,7 +664,7 @@ std::vector<DistributionFile> DistributionFiles(const StandaloneBuildRequest& re
     if (combined)
         files.push_back({"join", UnixLauncher(GameDistribution::Client,
             "Project/Build/Editor/Play/" + request.source.playSessionId +
-            "/Transport/local-launch-envelope-v1.json"), true});
+            "/Transport/local-launch-envelope-v1.json", true), true});
 #endif
     if (!IncludesServer(distribution)) return files;
     const auto& settings = request.server;
@@ -638,11 +732,7 @@ std::vector<DistributionFile> DistributionFiles(const StandaloneBuildRequest& re
 
 std::filesystem::path StandaloneDataDirectory(const std::filesystem::path& root)
 {
-#ifdef _WIN32
     return root / "Data";
-#else
-    return root;
-#endif
 }
 
 std::filesystem::path StandaloneRuntimeFileName()
@@ -673,7 +763,7 @@ std::filesystem::path StandaloneServerLauncherPath()
 #ifdef _WIN32
     return StandaloneDataDirectory({}) / "Server/Start Server.exe";
 #else
-    return std::filesystem::path("Server") / "start-server.sh";
+    return StandaloneDataDirectory({}) / "Server/start-server.sh";
 #endif
 }
 
@@ -720,6 +810,7 @@ std::optional<BuildInputSnapshot> StandaloneBuildCoordinator::Capture(
     snapshot.profileHash = request.profileHash;
     snapshot.exportMode = request.exportMode;
     snapshot.distribution = request.distribution;
+    snapshot.packContent = request.packContent;
     snapshot.server = request.server;
     snapshot.target = request.target;
     snapshot.runtimeIdentifier = request.runtimeIdentifier;
@@ -782,7 +873,7 @@ std::optional<BuildInputSnapshot> StandaloneBuildCoordinator::Capture(
         }
         closureRoot = descriptor.trustedRoot;
         closureDescriptor = descriptor;
-        const auto hash = HashFile(descriptor.dll, error);
+        const auto hash = HashDocumentFile(descriptor.dll, error);
         if (error || hash.empty())
         {
             diagnostics.push_back(Diagnostic("Build.Snapshot.PrivateToolMissing",
@@ -948,28 +1039,28 @@ std::optional<BuildInputSnapshot> StandaloneBuildCoordinator::Capture(
             generationRoot));
         return std::nullopt;
     }
-    if (HashFile(request.runtimeExecutable, error) != snapshot.runtimeHash)
+    if (HashDocumentFile(request.runtimeExecutable, error) != snapshot.runtimeHash)
     {
         diagnostics.push_back(Diagnostic("Build.Snapshot.RuntimeChanged",
             "The private native runtime changed during snapshot capture."));
         return std::nullopt;
     }
     for (const auto& library : snapshot.runtimeLibraries)
-        if (HashFile(library.sourcePath, error) != library.hash)
+        if (HashDocumentFile(library.sourcePath, error) != library.hash)
         {
             diagnostics.push_back(Diagnostic("Build.Snapshot.RuntimeChanged",
                 "A runtime library changed during snapshot capture.", library.sourcePath));
             return std::nullopt;
         }
     for (const auto& file : snapshot.files)
-        if (HashFile(file.sourcePath, error) != file.hash)
+        if (HashDocumentFile(file.sourcePath, error) != file.hash)
         {
             diagnostics.push_back(Diagnostic("Build.Snapshot.InputChanged",
                 "A project input changed during snapshot capture.", file.sourcePath));
             return std::nullopt;
         }
     for (const auto& entry : snapshot.managedRuntimeClosure.entries)
-        if (HashFile(entry.sourcePath, error) != entry.hash)
+        if (HashDocumentFile(entry.sourcePath, error) != entry.hash)
         {
             diagnostics.push_back(Diagnostic("Build.Snapshot.ClosureChanged",
                 "The managed runtime closure changed during snapshot capture.",
@@ -999,6 +1090,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
     StandaloneBuildResult result;
     result.snapshot.exportMode = request.exportMode;
     result.snapshot.distribution = request.distribution;
+    result.snapshot.packContent = request.packContent;
     result.outputDirectory = request.outputDirectory;
     result.diagnostics.push_back({"Export.Internal.Error",
         "Export stopped because Saga hit an internal error: " + reason,
@@ -1012,6 +1104,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     StandaloneBuildResult result;
     result.snapshot.exportMode = request.exportMode;
     result.snapshot.distribution = request.distribution;
+    result.snapshot.packContent = request.packContent;
     result.outputDirectory = request.outputDirectory;
     const auto launchFile = GameLauncherFile(request.launcherName);
     if (launchFile.empty())
@@ -1096,7 +1189,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
             }
             error = std::make_error_code(std::errc::io_error);
         }
-        if (error || HashFile(destination, error) != file.hash)
+        if (error || HashDocumentFile(destination, error) != file.hash)
         {
             result.diagnostics.push_back(Diagnostic("Build.Materialize.VerificationFailed",
                 "A materialized input failed byte verification.", destination));
@@ -1117,7 +1210,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         std::filesystem::create_directories(destination.parent_path(), error);
         if (error || !entry.ownedBytes || !AtomicWriteDocument(destination, *entry.ownedBytes,
                 result.snapshot.snapshotId, error) ||
-            HashFile(destination, error) != entry.hash)
+            HashDocumentFile(destination, error) != entry.hash)
         {
             result.diagnostics.push_back(Diagnostic(
                 "Build.Materialize.ClosureVerificationFailed",
@@ -1210,6 +1303,12 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         cleanup(); return result;
     }
     const bool development = request.exportMode == GameExportMode::Development;
+    if (request.packContent && execution.localEnvelopePath.empty())
+    {
+        result.diagnostics.push_back(Diagnostic("Build.Content.Missing",
+            "The game content could not be packaged without a launch envelope."));
+        cleanup(); return result;
+    }
     if (development && execution.localEnvelopePath.empty())
     {
         result.diagnostics.push_back(Diagnostic("Build.Development.EnvelopeMissing",
@@ -1229,7 +1328,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     // play session and the files its launch envelope names. Sources, source
     // maps, block projections, scenes, the project manifest and build
     // settings stay behind.
-    if (!PublishRuntimeClosure(materialized, execution, candidate / "Project", error))
+    if (!PublishRuntimeClosure(materialized, execution, candidate / "Project", request.packContent, error))
     {
         result.diagnostics.push_back(Diagnostic("Build.Stage.CopyFailed",
             error ? SagaEngine::Core::ErrorText(error) : "The prepared play session could not be published.",
@@ -1297,6 +1396,22 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
                 cleanup(); return result;
             }
         }
+        Report(request, StandaloneBuildState::Building, 0, 0,
+            request.packContent ? "Pack and verify game content" : "Check loose game content");
+        if (!StageContent(candidate / "Project", execution, envelope, result, error,
+                          request.cancellationRequested))
+        {
+            if (request.cancellationRequested && request.cancellationRequested())
+            {
+                result.state = StandaloneBuildState::Cancelled;
+                cleanup(); return result;
+            }
+            result.diagnostics.push_back(Diagnostic("Build.Content.Invalid",
+                error ? SagaEngine::Core::ErrorText(error) :
+                    "Cooked content is missing, changed, or exceeds the pack limits. Check the project or export loose files.",
+                request.buildProfilesPath));
+            cleanup(); return result;
+        }
         const auto envelopeDirectory = execution.localEnvelopePath.parent_path();
         const auto runtimeRelative = (std::filesystem::path("bin") / runtimeName)
             .lexically_relative(std::filesystem::path("Project") /
@@ -1327,7 +1442,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     }
 
     result.artifactHashes = execution.hashes;
-    result.artifactHashes["executable"] = HashFile(publishedRuntime, error);
+    result.artifactHashes["executable"] = HashDocumentFile(publishedRuntime, error);
     result.artifactHashes["snapshot"] = result.snapshot.snapshotId;
     if (error || result.artifactHashes["executable"] != result.snapshot.runtimeHash)
     {
@@ -1340,6 +1455,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     Json run = {{"arguments", Json::array({"--play-envelope", envelopeFromRoot})},
         {"exportMode", GameExportModeName(request.exportMode)},
         {"distribution", DistributionName(request.distribution)},
+        {"packContent", request.packContent},
         {"scriptBackend", result.nativeGameCode ? "NativeAOT" : "Managed"},
         {"title", game.title}, {"version", game.version}, {"company", game.company},
         {"executable", "bin/" + runtimeName.string()}, {"schemaVersion", 1}};
@@ -1360,14 +1476,32 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
             package / launchFile));
         cleanup(); return result;
     }
-    result.artifactHashes["launcher"] = HashFile(package / launchFile, error);
+#else
+    const auto launcher = UnixLauncher(request.distribution, envelopeFromRoot);
+    if (!AtomicWriteDocument(package / launchFile, launcher,
+            result.snapshot.snapshotId, error))
+    {
+        result.diagnostics.push_back(Diagnostic("Build.Stage.LauncherFailed",
+            "Could not write the Linux game launcher.", package / launchFile));
+        cleanup(); return result;
+    }
+    std::filesystem::permissions(package / launchFile,
+        std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec |
+        std::filesystem::perms::others_exec, std::filesystem::perm_options::add, error);
+    if (error)
+    {
+        result.diagnostics.push_back(Diagnostic(
+            "Build.Stage.LauncherPermissionsFailed", SagaEngine::Core::ErrorText(error), package / launchFile));
+        cleanup(); return result;
+    }
+#endif
+    result.artifactHashes["launcher"] = HashDocumentFile(package / launchFile, error);
     if (error || result.artifactHashes["launcher"].empty())
     {
         result.diagnostics.push_back(Diagnostic("Build.Verify.LauncherUnreadable",
             "Could not verify the completed game launcher.", package / launchFile));
         cleanup(); return result;
     }
-#endif
     const auto runBytes = run.dump(2) + "\n";
     if (!AtomicWriteDocument(candidate / "StandaloneRun.saga.json",
             runBytes, result.snapshot.snapshotId, error))
@@ -1380,14 +1514,13 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     Json identity = {{"artifacts", result.artifactHashes},
         {"exportMode", GameExportModeName(request.exportMode)},
         {"distribution", DistributionName(request.distribution)},
+        {"packContent", request.packContent},
         {"configuration", result.snapshot.configuration},
         // The snapshot id stands for the inputs: their names stay home too.
         {"profileHash", result.snapshot.profileHash}, {"profileId", result.snapshot.profileId},
         {"runtimeIdentifier", result.snapshot.runtimeIdentifier}, {"schemaVersion", 1},
         {"snapshotId", result.snapshot.snapshotId}, {"target", result.snapshot.target}};
-#ifdef _WIN32
     identity["launcher"] = SagaEngine::Core::PathToUtf8(launchFile);
-#endif
     const auto identityBytes = identity.dump() + "\n";
     result.manifestHash = ContentId(identityBytes);
     const auto generatedAt = std::chrono::duration_cast<std::chrono::seconds>(
@@ -1403,21 +1536,6 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     if (!AtomicWriteDocument(candidate / "StandalonePublication.saga.json",
         publicationMetadata.dump(2) + "\n", result.snapshot.snapshotId, error))
     { cleanup(); return result; }
-#ifndef _WIN32
-    const auto launcher = UnixLauncher(request.distribution, envelopeFromRoot);
-    if (!AtomicWriteDocument(candidate / launchFile, launcher,
-            result.snapshot.snapshotId, error))
-    { cleanup(); return result; }
-    std::filesystem::permissions(candidate / launchFile,
-        std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec |
-        std::filesystem::perms::others_exec, std::filesystem::perm_options::add, error);
-    if (error)
-    {
-        result.diagnostics.push_back(Diagnostic(
-            "Build.Stage.LauncherPermissionsFailed", SagaEngine::Core::ErrorText(error), candidate / launchFile));
-        cleanup(); return result;
-    }
-#endif
     // Keep multiplayer utilities beside the relative paths they use.
     for (const auto& file : DistributionFiles(request,
              "Project/Build/Editor/Play/" + source.playSessionId + "/Transport/server-launch-v1.json",
@@ -1458,7 +1576,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     for (const auto& helper : helpers)
     {
         if (!std::filesystem::copy_file(package / launchFile, helper, error) ||
-            HashFile(helper, error) != result.artifactHashes.at("launcher") || error)
+            HashDocumentFile(helper, error) != result.artifactHashes.at("launcher") || error)
         {
             result.diagnostics.push_back(Diagnostic("Build.Stage.UtilityFailed",
                 "Could not copy or verify a multiplayer launcher.", helper));
@@ -1467,6 +1585,12 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     }
 #endif
 
+    if (!MeasureDistribution(package, result))
+    {
+        result.diagnostics.push_back(Diagnostic("Build.Stage.MeasureFailed",
+            "The staged game files could not be measured.", package));
+        cleanup(); return result;
+    }
     if (request.beforePublish) request.beforePublish();
     if (request.cancellationRequested && request.cancellationRequested())
     { result.state = StandaloneBuildState::Cancelled; cleanup(); return result; }
@@ -1557,6 +1681,9 @@ std::string StandaloneBuildCoordinator::SerializeReport(
     return Json{{"buildState", buildState(result.state)},
         {"exportMode", GameExportModeName(result.snapshot.exportMode)},
         {"distribution", DistributionName(result.snapshot.distribution)},
+        {"packContent", result.snapshot.packContent},
+        {"size", {{"contentObjects", result.contentObjects}, {"contentBytes", result.contentBytes},
+            {"packBytes", result.packBytes}, {"totalBytes", result.totalBytes}, {"files", result.totalFiles}}},
         {"scriptBackend", !result.published ? "None" : result.nativeGameCode ? "NativeAOT" : "Managed"},
         {"diagnostics", std::move(diagnostics)},
         {"managedRuntimeClosure", {{"entryCount",
@@ -1593,7 +1720,7 @@ ReproducibilityComparison StandaloneBuildCoordinator::CompareReproducibility(
             if (error || entry.is_symlink()) return false;
             if (!entry.is_regular_file()) continue;
             const auto relative = std::filesystem::relative(entry.path(), root, error);
-            const auto hash = error ? std::string{} : HashFile(entry.path(), error);
+            const auto hash = error ? std::string{} : HashDocumentFile(entry.path(), error);
             if (error) return false;
             output[relative] = hash;
         }

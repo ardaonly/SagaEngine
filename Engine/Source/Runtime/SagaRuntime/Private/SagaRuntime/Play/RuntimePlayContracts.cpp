@@ -644,10 +644,12 @@ const RuntimeScriptBehavior* FindScriptBehavior(
 }
 
 ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
-    const std::filesystem::path& path)
+    const std::filesystem::path& path, const ContentPack* pack)
 {
     std::error_code error;
-    const auto bytes = ReadFile(path, error);
+    const auto bytes = pack ? pack->Read(path, error) : ReadFile(path, error);
+    if (error && pack) return ArtifactFailure<RuntimeSceneArtifact>(
+        "Runtime.Content.ObjectInvalid", "Content.pak has a missing or damaged object.", path);
     if (error) return ArtifactFailure<RuntimeSceneArtifact>("Runtime.Scene.ReadFailed", SagaEngine::Core::ErrorText(error), path);
     Json root;
     try { root = Json::parse(bytes); }
@@ -1301,10 +1303,12 @@ static bool ReadInteraction(const Json& rule, const std::set<std::string>& butto
 }
 
 ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
-    const std::filesystem::path& path)
+    const std::filesystem::path& path, const ContentPack* pack)
 {
     std::error_code error;
-    const auto bytes = ReadFile(path, error);
+    const auto bytes = pack ? pack->Read(path, error) : ReadFile(path, error);
+    if (error && pack) return ArtifactFailure<RuntimeInputMapArtifact>(
+        "Runtime.Content.ObjectInvalid", "Content.pak has a missing or damaged object.", path);
     if (error) return ArtifactFailure<RuntimeInputMapArtifact>("Runtime.Input.ReadFailed", SagaEngine::Core::ErrorText(error), path);
     Json root;
     try { root = Json::parse(bytes); }
@@ -1454,10 +1458,12 @@ ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
 }
 
 ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
-    const std::filesystem::path& path)
+    const std::filesystem::path& path, const ContentPack* pack)
 {
     std::error_code error;
-    const auto bytes = ReadFile(path, error);
+    const auto bytes = pack ? pack->Read(path, error) : ReadFile(path, error);
+    if (error && pack) return ArtifactFailure<RuntimeUiSetArtifact>(
+        "Runtime.Content.ObjectInvalid", "Content.pak has a missing or damaged object.", path);
     if (error) return ArtifactFailure<RuntimeUiSetArtifact>(
         "Runtime.UI.ReadFailed", SagaEngine::Core::ErrorText(error), path);
     Json root;
@@ -1735,10 +1741,12 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
 }
 
 ArtifactLoadResult<RuntimeAudioSetArtifact> LoadRuntimeAudioSetArtifact(
-    const std::filesystem::path& path)
+    const std::filesystem::path& path, const ContentPack* pack)
 {
     std::error_code error;
-    const auto bytes = ReadFile(path, error);
+    const auto bytes = pack ? pack->Read(path, error) : ReadFile(path, error);
+    if (error && pack) return ArtifactFailure<RuntimeAudioSetArtifact>(
+        "Runtime.Content.ObjectInvalid", "Content.pak has a missing or damaged object.", path);
     if (error) return ArtifactFailure<RuntimeAudioSetArtifact>(
         "Runtime.Audio.ReadFailed", SagaEngine::Core::ErrorText(error), path);
     Json root;

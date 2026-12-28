@@ -30,12 +30,6 @@ constexpr std::string_view NamespaceName = ".saga-publish";
 DocumentDiagnostic Diagnostic(std::string code, std::string message, fs::path path = {})
 { return {std::move(code), std::move(message), std::move(path), 0, 0}; }
 
-std::string HashFile(const fs::path& path, std::error_code& error)
-{
-    const auto bytes = ReadDocumentBytes(path, error);
-    return error ? std::string{} : HashDocumentBytes(bytes);
-}
-
 bool ReadJson(const fs::path& path, Json& value)
 {
     std::ifstream input(path, std::ios::binary);
@@ -105,7 +99,7 @@ bool InventoryTree(const fs::path& root, Inventory& inventory)
         if (entry.is_directory()) continue;
         if (!entry.is_regular_file()) return false;
         const auto relative = GenericPathToUtf8(fs::relative(entry.path(), root, error));
-        const auto hash = error ? std::string{} : HashFile(entry.path(), error);
+        const auto hash = error ? std::string{} : HashDocumentFile(entry.path(), error);
         if (error || relative.empty() || !IsHash(hash)) return false;
         inventory.emplace(relative, hash);
     }
@@ -179,11 +173,15 @@ bool VerifyManifest(const fs::path& root, std::string_view snapshotId,
     if (data != root)
     {
         const auto name = identity->value("launcher", "");
+#ifdef _WIN32
         if (!name.ends_with(".exe")) return false;
         const auto launcher = GameLauncherFile(name.substr(0, name.size() - 4));
+#else
+        const auto launcher = GameLauncherFile(name);
+#endif
         if (launcher.empty() || GenericPathToUtf8(launcher) != name ||
             HasSymlink(root, root / launcher) ||
-            artifacts->value("launcher", "") != HashFile(root / launcher, error) || error ||
+            artifacts->value("launcher", "") != HashDocumentFile(root / launcher, error) || error ||
             !artifacts->contains("run")) return false;
         // A parent folder with unrelated files must never be replaced just
         // because it happens to contain a copied Data directory.
@@ -192,9 +190,9 @@ bool VerifyManifest(const fs::path& root, std::string_view snapshotId,
         if (error) return false;
     }
     if (artifacts->contains("run") &&
-        (artifacts->value("run", "") != HashFile(data / "StandaloneRun.saga.json", error) || error))
+        (artifacts->value("run", "") != HashDocumentFile(data / "StandaloneRun.saga.json", error) || error))
         return false;
-    return artifacts->value("executable", "") == HashFile(data / "bin" / StandaloneRuntimeFileName(), error) &&
+    return artifacts->value("executable", "") == HashDocumentFile(data / "bin" / StandaloneRuntimeFileName(), error) &&
         !error;
 }
 

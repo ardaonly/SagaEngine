@@ -124,6 +124,13 @@ struct GameExportOptions final
     std::string developmentConsole = "Always";
     GameDistribution distribution = GameDistribution::GameOnly;
     GameServerSettings server{};
+    bool packContent = true;
+    bool developmentPackContent = false;
+
+    [[nodiscard]] bool Packed() const
+    {
+        return mode == GameExportMode::Development ? developmentPackContent : packContent;
+    }
 
     [[nodiscard]] bool ZipEnabled() const
     {

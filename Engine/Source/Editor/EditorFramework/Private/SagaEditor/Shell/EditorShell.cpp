@@ -1715,14 +1715,14 @@ std::string EditorShell::BeginGameExport(GameExportSettings& settings)
 #ifndef _WIN32
                 instructions = "Extract the whole folder. Run ./" + activity->launcher;
                 if (request.distribution == GameDistribution::DedicatedServer)
-                    instructions += " to host the game. Run ./Server/stop-server.sh to stop it.\n";
+                    instructions += " to host the game. Run ./Data/Server/stop-server.sh to stop it.\n";
                 else if (request.distribution == GameDistribution::Client)
                     instructions += " with a join code or address and an optional player name.\n";
                 else
                 {
                     instructions += " to play.\n";
                     if (request.distribution == GameDistribution::GameAndServer)
-                        instructions += "Run ./Server/start-server.sh to host or ./join to connect.\n";
+                        instructions += "Run ./Data/Server/start-server.sh to host or ./Data/join to connect.\n";
                 }
 #endif
                 zip = ZipExportedGame(build.outputDirectory, instructions, request.cancellationRequested);
@@ -1781,7 +1781,18 @@ void EditorShell::FinishGameExport()
         return;
     }
     const bool opened = m_window->RevealFolder(result.outputDirectory.parent_path());
-    std::string launch = ". Open " + activity->launcher;
+    const auto sizeLabel = [](std::uint64_t bytes)
+    {
+        if (bytes < 1024) return std::to_string(bytes) + " B";
+        if (bytes < 1024 * 1024) return std::to_string(bytes / 1024) + " KiB";
+        const auto tenths = bytes * 10 / (1024 * 1024);
+        return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " MiB";
+    };
+    std::string launch = ". " + sizeLabel(result.totalBytes) + " across " +
+        std::to_string(result.totalFiles) + " files. " +
+        (result.snapshot.packContent ? "Content.pak " + sizeLabel(result.packBytes)
+                                     : "Loose content " + sizeLabel(result.contentBytes)) +
+        ". Open " + activity->launcher;
     switch (result.snapshot.distribution)
     {
     case GameDistribution::GameOnly: launch += " to play."; break;

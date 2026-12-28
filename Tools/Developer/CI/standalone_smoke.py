@@ -156,6 +156,14 @@ def game_data(output: Path) -> Path:
     return output / "Data" if (output / "Data").is_dir() else output
 
 
+def unix_launcher(output: Path) -> Path | None:
+    entries = list(output.iterdir())
+    executables = [p for p in entries if p.is_file() and os.access(p, os.X_OK)]
+    if len(entries) != 2 or len(executables) != 1 or not (output / "Data").is_dir():
+        return None
+    return executables[0]
+
+
 def windows_launcher(output: Path) -> Path | None:
     """A player should find only one GUI executable and Data at the top."""
     entries = list(output.iterdir())
@@ -217,6 +225,56 @@ def load_launch(output: Path) -> tuple[list[str], dict, Path]:
 def resolve(envelope_dir: Path, value: str) -> Path:
     path = Path(value)
     return path if path.is_absolute() else (envelope_dir / path)
+
+
+def verify_content_pack(file: Path, index_hash: str, names: set[str]) -> bool:
+    """Read the on-disk format independently of the C++ writer and loader."""
+    with file.open("rb") as stream:
+        header = stream.read(16)
+        count = int.from_bytes(header[8:], "little")
+        if header[:8] != b"GCPACK01" or not 0 < count <= 262144 or count != len(names):
+            return False
+        records = stream.read(count * 72)
+        if len(records) != count * 72 or "sha256:" + hashlib.sha256(header + records).hexdigest() != index_hash:
+            return False
+        for i, name in enumerate(sorted(names)):
+            record = records[i * 72:(i + 1) * 72]
+            remaining = int.from_bytes(record[64:], "little")
+            if not 0 < remaining <= 512 * 1024 * 1024:
+                return False
+            digest = hashlib.sha256()
+            while remaining:
+                chunk = stream.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    return False
+                digest.update(chunk)
+                remaining -= len(chunk)
+            if digest.hexdigest().encode() != record[:64] or name != digest.hexdigest() + ".json":
+                return False
+        return stream.read(1) == b""
+
+
+def check_content(report: Report, data: Path, envelope: dict, envelope_dir: Path) -> bool:
+    file = data / "Project/Content.pak"
+    try:
+        run = json.loads((data / "StandaloneRun.saga.json").read_bytes())
+        packed = run["exportMode"] == "Release"
+        objects = (resolve(envelope_dir, envelope["workingDirectory"]) / "Content/objects").resolve()
+        paths = {k: resolve(envelope_dir, v).resolve() for k, v in envelope["artifacts"].items()}
+        names = {p.name for p in paths.values() if p.parent == objects}
+        valid = (run["packContent"] is packed and bool(names)
+                 and not (envelope_dir / "content-result.json").exists())
+        if packed:
+            valid = (valid and not objects.exists() and "content.current" not in paths
+                     and verify_content_pack(file, envelope["contentIndexHash"], names))
+        else:
+            valid = (valid and not file.exists() and "contentIndexHash" not in envelope
+                     and paths["content.current"].is_file()
+                     and all((objects / name).is_file() for name in names))
+        report.metrics.update(contentObjects=len(names), packBytes=file.stat().st_size if packed else 0)
+        return report.check("game content", valid, f"{len(names)} objects, packed={packed}")
+    except (KeyError, ValueError, OSError) as error:
+        return report.check("game content", False, str(error))
 
 
 def check_export_profile(report: Report, data: Path, envelope: dict, envelope_dir: Path,
@@ -558,15 +616,12 @@ def main(argv: list[str] | None = None) -> int:
                             f"exported in {report.metrics['exportSeconds']} s" if exported
                             else tail(built.stderr) or "Missing launch settings"):
             return finish(report, args.report)
-        launcher = None
-        if sys.platform == "win32":
-            output = output.rename(work / "Moved Game")
-            launcher = windows_launcher(output)
-            if not report.check("Windows game layout", launcher is not None,
-                                "one GUI executable and Data after moving the game"):
-                return finish(report, args.report)
+        output = output.rename(work / "Moved Game")
+        launcher = windows_launcher(output) if sys.platform == "win32" else unix_launcher(output)
+        if not report.check("game layout", launcher is not None, "one launcher and Data after moving the game"):
+            return finish(report, args.report)
         data = game_data(output)
-        if launcher:
+        if sys.platform == "win32":
             run = json.loads((data / "StandaloneRun.saga.json").read_bytes())
             fields = windows_version_fields(launcher)
             expected = {"ProductName": run["title"], "FileDescription": run["title"],
@@ -581,13 +636,15 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.check_libraries:
             missing = missing_libraries(data / "bin", system_folder())
-            if launcher:
+            if sys.platform == "win32":
                 missing.update(missing_libraries(output, system_folder(), recursive=False))
             report.check("libraries", not missing, "the game brings every DLL it needs" if not missing
                          else "missing " + ", ".join(sorted(missing)))
 
         command, envelope, envelope_dir = load_launch(output)
         if not check_export_profile(report, data, envelope, envelope_dir, args.export_mode):
+            return finish(report, args.report)
+        if not check_content(report, data, envelope, envelope_dir):
             return finish(report, args.report)
         if not check_distribution(report, data, envelope_dir, args.multiplayer):
             return finish(report, args.report)
@@ -598,12 +655,12 @@ def main(argv: list[str] | None = None) -> int:
             check_match(report, play_match(command, envelope, envelope_dir, working_dir, work,
                                            seconds=5.0, timeout=120, data=data))
         else:
-            # Exercise the player's EXE from an unrelated working directory.
+            # Exercise the player's launcher from an unrelated working directory.
             # Free play below measures the runtime process itself.
-            smoke = play([str(launcher)] if launcher else command,
+            smoke = play([str(launcher)],
                          ["--headless", "--smoke-interactions"], envelope, envelope_dir,
-                         work if launcher else working_dir, stop_after=None, timeout=300)
-            if launcher:
+                         work, stop_after=None, timeout=300)
+            if sys.platform == "win32":
                 smoke["peakMemoryMb"] = None  # The launcher is not the game process.
             runs.append(smoke)
             result = smoke["result"] or {}
@@ -641,6 +698,18 @@ def main(argv: list[str] | None = None) -> int:
         report.budget("peak memory", bool(memories) and max(memories) <= args.max_memory_mb,
                       f"{max(memories):.0f} MiB (budget {args.max_memory_mb:g} MiB)" if memories
                       else "could not be measured")
+        if report.passed and "contentIndexHash" in envelope:
+            # Only damage the disposable copy, after every normal game run.
+            with (working_dir / "Content.pak").open("r+b") as stream:
+                stream.seek(16)
+                byte = stream.read(1)[0]
+                stream.seek(16)
+                stream.write(bytes([byte ^ 1]))
+            damaged = play(command, ["--headless", "--smoke-interactions"], envelope,
+                           envelope_dir, working_dir, stop_after=None, timeout=60)
+            codes = [item["code"] for item in (damaged["result"] or {}).get("runtimeDiagnostics", [])]
+            report.check("rejects corrupted pack", damaged["exitCode"] != 0
+                         and "Runtime.Content.IndexInvalid" in codes, f"diagnostics: {codes}")
         return finish(report, args.report)
     finally:
         shutil.rmtree(work, ignore_errors=True)

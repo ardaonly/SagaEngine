@@ -16,6 +16,7 @@ saga_add_runtime_module(SagaRuntime
         Private/SagaRuntime/RuntimeStartupPreflight.cpp
         Private/SagaRuntime/RuntimeStartupSession.cpp
         Private/SagaRuntime/Play/RuntimePlayContracts.cpp
+        Private/SagaRuntime/Play/ContentPack.cpp
         Private/SagaRuntime/Play/CanonicalGameplayState.cpp
         Public/SagaEngine/Startup/RuntimeStartupGate.hpp
         Public/SagaRuntime/RuntimeAssetBootstrap.hpp
@@ -29,6 +30,7 @@ saga_add_runtime_module(SagaRuntime
         Public/SagaRuntime/RuntimeStartupPreflight.hpp
         Public/SagaRuntime/RuntimeStartupSession.hpp
         Public/SagaRuntime/Play/RuntimePlayContracts.hpp
+        Public/SagaRuntime/Play/ContentPack.hpp
 )
 
 saga_register_module_tests(SagaRuntime

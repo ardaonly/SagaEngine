@@ -72,6 +72,7 @@ struct BuildInputSnapshot
     GameExportMode exportMode = GameExportMode::Release;
     GameDistribution distribution = GameDistribution::GameAndServer;
     GameServerSettings server{};
+    bool packContent = false;
     std::string target;
     std::string runtimeIdentifier;
     std::string configuration;
@@ -148,6 +149,7 @@ struct StandaloneBuildRequest
     // and CLI always supply the project's explicit distribution.
     GameDistribution distribution = GameDistribution::GameAndServer;
     GameServerSettings server{};
+    bool packContent = false;
 };
 
 struct StandaloneBuildExecution
@@ -181,6 +183,11 @@ struct StandaloneBuildResult
     /// Microsoft's C++ Build Tools were the missing piece; Saga can start
     /// their installer for the creator.
     bool nativeGameCodeNeedsCppTools = false;
+    std::uint64_t contentObjects = 0;
+    std::uint64_t contentBytes = 0;
+    std::uint64_t packBytes = 0;
+    std::uint64_t totalBytes = 0;
+    std::uint64_t totalFiles = 0;
     [[nodiscard]] bool Succeeded() const noexcept
     { return state == StandaloneBuildState::Succeeded && published; }
 };

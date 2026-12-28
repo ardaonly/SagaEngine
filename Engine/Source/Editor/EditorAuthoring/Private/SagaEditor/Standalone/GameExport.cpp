@@ -197,6 +197,9 @@ GameZipResult ZipExportedGame(const std::filesystem::path& gameFolder, const std
     };
     const std::string root = SagaEngine::Core::GenericPathToUtf8(folderName);
     bool ok = true;
+    const std::string instructions = fs::exists(gameFolder / "Data", error) &&
+                                     fs::is_directory(gameFolder / "Data", error)
+        ? "Data/How to play.txt" : "How to play.txt";
     bool hasHowTo = false;
     for (const auto& file : files)
     {
@@ -204,12 +207,12 @@ GameZipResult ZipExportedGame(const std::filesystem::path& gameFolder, const std
             SagaEngine::Core::GenericPathToUtf8(fs::relative(file, gameFolder, error));
         if (error) { ok = false; break; }
         const std::string name = root + "/" + relative;
-        if (relative == "How to play.txt") hasHowTo = true;
+        if (relative == instructions) hasHowTo = true;
         const auto size = fs::file_size(file, error);
         if (error || !add(name, fromFile(file), size, UnixMode(file))) { ok = false; break; }
     }
     if (ok && !hasHowTo && !howToPlay.empty())
-        ok = add(root + "/How to play.txt", [&howToPlay](const auto& sink)
+        ok = add(root + "/" + instructions, [&howToPlay](const auto& sink)
                  { sink(howToPlay.data(), howToPlay.size()); return true; },
                  howToPlay.size(), 0100644U);
 
@@ -367,6 +370,7 @@ GameExportPlan PlanGameExport(const EditorDocumentWorkspace& workspace,
     request.launcherName = GameLauncherStem(options, project->name);
     request.exportMode = options.mode;
     request.distribution = options.distribution;
+    request.packContent = options.Packed();
     request.server = options.server;
     request.consoleMode = options.ConsoleMode();
     request.identity = ResolveGameIdentity(options, project->name);

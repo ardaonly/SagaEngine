@@ -38,7 +38,7 @@ folder. Your absolute output path stays out of the project settings.
 
 Choose a **Build profile** in the **General** tab. The two profiles share
 the launcher name, icon, title, studio and version. Each remembers its own
-Windows console and ZIP settings.
+Windows console, content packaging and ZIP settings.
 
 | Profile | Example output folder | Windows console default | ZIP default | Game scripts |
 | --- | --- | --- | --- | --- |
@@ -52,10 +52,9 @@ Use Development for private testing. The PDB beside the game assembly
 contains source document names and line mappings. Keep it with the DLL
 when moving the game. The exporter leaves the C# source files behind.
 
-Development writes `Project/Diagnostics/build.json` with the snapshot ID,
+Development writes `Data/Project/Diagnostics/build.json` with the snapshot ID,
 the symbol path and the hashes of the DLL and PDB. Look in that directory
 for `startup-ready-v1.json` and `runtime-result-v1.json` after running the game.
-On Windows these files are under `Data/Project/Diagnostics`.
 
 On Windows, a game called `My game 12` produces `My game 12.exe` and a
 `Data` directory. Keep them together. The EXE runs the game directly without
@@ -84,10 +83,32 @@ for Development.
 For example, in PowerShell run `& '.\My game 12.exe' --console` to see
 diagnostics on demand. Other game arguments pass through to the runtime.
 On Linux the default launcher is `run` and the shell controls the terminal.
+Keep the launcher beside `Data` on both platforms. The ZIP includes a short
+guide at `Data/How to play.txt`.
 
 The optional ZIP sits beside the export folder. Extract the entire archive
 before playing. A ZIP error, including the 4 GB limit, leaves the game folder
 intact. Export failures appear in Problems under `export`.
+
+### Content packaging
+
+Choose **Pack game content into Content.pak** on the General tab. Release
+enables it by default. Development leaves cooked objects as individual files
+for inspection. These choices are independent of ZIP creation.
+
+The export stores each unique cooked object once in `Data/Project/Content.pak`.
+This includes scenes, input maps, meshes, materials and the descriptions of
+UI and audio sets. UI resource files, sound banks, clips and game libraries
+remain separate so their loaders can open them by path. Loose files still
+have to match the game's manifest. This option does not enable arbitrary
+mod overrides.
+
+The exporter checks the source hashes, writes a sorted index and reads each
+object back before publishing. The runtime checks the index at launch and
+checks each requested object's SHA-256 before decoding it. A packed game
+does not extract objects or fall back to loose copies. The pack holds up to
+262144 objects of at most 512 MiB each. It stores uncompressed bytes.
+These checks detect corruption and provide no encryption or signature.
 
 ### Distribution and multiplayer
 
@@ -100,7 +121,7 @@ suffix. The launcher name can be customized independently.
 | Distribution | Example folder | Windows entry point | Linux entry point |
 | --- | --- | --- | --- |
 | Game Only | `My game 12` | `My game 12.exe` | `./run` |
-| Game + Server | `My game 12 (Host)` | `My game 12.exe`, `Data/Join.exe` and `Data/Server/Start Server.exe` | `./run`, `./join` and `./Server/start-server.sh` |
+| Game + Server | `My game 12 (Host)` | `My game 12.exe`, `Data/Join.exe` and `Data/Server/Start Server.exe` | `./run`, `./Data/join` and `./Data/Server/start-server.sh` |
 | Dedicated Server | `My game 12 (Server)` | `My game 12 Server.exe` | `./start-server` |
 | Join Server (Client) | `My game 12 (Client)` | `My game 12.exe` opens the join window | `./run` prompts for the address |
 
@@ -112,14 +133,13 @@ and which tools ship. Keep the complete export together.
 **Joining a game.** Enter a code or server address and a player name in the
 Windows join window. For unattended use, pass `--net-join 192.168.1.20:27015
 --player-name Ada` to the client EXE or `Data/Join.exe`. On Linux, run
-`./join 192.168.1.20:27015 Ada` in the combined package or
+`./Data/join 192.168.1.20:27015 Ada` in the combined package or
 `./run 192.168.1.20:27015 Ada` in the client package.
 
 **Hosting a game.** The **Server** tab is available for both hosting options.
 It sets the UDP port (1–65535, default 27015), player limit (1–64, default 8)
 and visibility range (0–100000 metres, default 0 for all objects).
-Hosts can edit `Server/server-settings.txt` under `Data` on Windows or in
-the export root on Linux and then restart the server.
+Hosts can edit `Data/Server/server-settings.txt` and restart the server.
 
 Automatic port forwarding starts disabled. To request forwarding from a
 compatible router, enable **Request automatic port forwarding (UPnP)** or
@@ -129,7 +149,7 @@ IP address and port directly.
 
 On Windows, the server requests its own console when **Game console** is
 **On demand** or **Always open**. Choose **Disabled** to hide it. Use
-`Data/Server/Stop Server.exe` or `./Server/stop-server.sh` for a graceful
+`Data/Server/Stop Server.exe` or `./Data/Server/stop-server.sh` for a graceful
 shutdown. The stop request only targets the host.
 
 ### Native game code
@@ -178,7 +198,12 @@ saved profile for this invocation. Use a separate `--output` for each profile.
 The command uses that exact path and refuses to replace a build from the
 other profile. `--profile` selects the named project build entry and
 `--configuration` describes the engine configuration. The JSON report
-includes `exportMode`, `distribution` and `scriptBackend`.
+includes `exportMode`, `distribution`, `scriptBackend` and `packContent`.
+Use `--content packed` or `--content loose` to override content packaging
+for a single export. The `size` object reports `contentObjects` and
+`contentBytes` for unique cooked objects, `packBytes` for the archive
+(zero for loose files), and `files` and `totalBytes` for the complete
+game folder before creating a ZIP.
 
 The optional `--distribution` override accepts `GameOnly`, `GameAndServer`,
 `DedicatedServer` or `Client`. Use a different `--output` for each distribution.
@@ -188,13 +213,13 @@ if you want to reuse their previous location for Game Only.
 
 On Windows the game launcher defaults to `MyGame-build\MyGame.exe` for
 a project named MyGame. The runtime lives at `Data\bin\SagaRuntime.exe`.
-On Linux the launcher and `bin` remain at the top level.
+On Linux the launcher defaults to `MyGame-build/run` and the runtime lives at `Data/bin/SagaRuntime`.
 
 Failures are printed on standard error. The JSON report goes to standard
 output. The compiled project artifacts live in `Project` beside `bin`.
 Managed builds carry a private `runtime/dotnet` alongside them.
 `StandaloneRun.saga.json` records the runtime and envelope paths relative
-to its own directory. On Windows that directory is `Data`.
+to its own directory, `Data`.
 
 The launch envelope records its paths relative to its own folder and the
 launcher uses paths relative to itself, so a published build can be moved or

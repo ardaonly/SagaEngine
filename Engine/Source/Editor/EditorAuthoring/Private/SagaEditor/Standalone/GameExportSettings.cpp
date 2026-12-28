@@ -125,6 +125,9 @@ fs::path GameLauncherFile(const std::string& name)
 #endif
     }
     const auto lower = Lower(name);
+#ifndef _WIN32
+    if (lower == "data") return {};
+#endif
     if (!PortableName(name) || lower == "join" || lower == "server" || lower == "bin" ||
         lower == "project" || lower == "runtime" || lower == "how to play.txt" ||
         lower.ends_with(".saga.json") || lower.ends_with(".cmd") || lower.ends_with(".exe"))
@@ -186,6 +189,8 @@ std::string SaveGameExportSettings(const fs::path& projectRoot, GameExportSettin
     options["gameName"] = settings.options.gameName;
     options["launcherName"] = settings.options.launcherName;
     options["createZip"] = settings.options.createZip;
+    options["packContent"] = settings.options.packContent;
+    options["development"]["packContent"] = settings.options.developmentPackContent;
     options["consoleMode"] = settings.options.consoleMode;
     options["mode"] = GameExportModeName(settings.options.mode);
     options["distribution"] = DistributionName(settings.options.distribution);

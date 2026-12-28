@@ -179,6 +179,12 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     });
 #endif
     form->addSpacing(4);
+    pack_ = new QCheckBox(tr("Pack game content into Content.pak"));
+    pack_->setObjectName("exportPackContent");
+    pack_->setToolTip(tr("Stores cooked objects together. Leave unchecked for loose files. "
+                         "Sound banks and UI resources stay accessible as files."));
+    pack_->setChecked(settings_.options.Packed());
+    form->addWidget(pack_);
     zip_ = new QCheckBox(tr("Also create a ZIP to share"));
     zip_->setObjectName("exportZip");
     zip_->setChecked(settings_.options.ZipEnabled());
@@ -337,11 +343,8 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     folder_->setIcon(0, folderIcon);
     play_ = new QTreeWidgetItem(folder_);
     play_->setIcon(0, style()->standardIcon(QStyle::SP_MediaPlay));
-    auto* data = folder_;
-#ifdef _WIN32
-    data = new QTreeWidgetItem(folder_, QStringList{QStringLiteral("Data")});
+    auto* data = new QTreeWidgetItem(folder_, QStringList{QStringLiteral("Data")});
     data->setIcon(0, folderIcon);
-#endif
     const auto item = [&](const QString& label, const QIcon& icon)
     {
         auto* child = new QTreeWidgetItem(data, QStringList{label});
@@ -351,6 +354,8 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     join_ = item(DisplayPath(StandaloneJoinFileName()), fileIcon);
     item("bin", folderIcon);
     auto* project = item("Project", folderIcon);
+    packItem_ = new QTreeWidgetItem(project, QStringList{QStringLiteral("Content.pak")});
+    packItem_->setIcon(0, fileIcon);
     diagnosticsFolder_ = new QTreeWidgetItem(project, QStringList{QStringLiteral("Diagnostics")});
     diagnosticsFolder_->setIcon(0, folderIcon);
     server_ = item("Server", folderIcon);
@@ -409,6 +414,13 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     });
     for (auto* edit : {name_, launcher_, location_, title_, company_, version_})
         connect(edit, &QLineEdit::textChanged, this, &GameExportDialog::Refresh);
+    connect(pack_, &QCheckBox::toggled, this, [this](bool enabled)
+    {
+        auto& options = settings_.options;
+        if (options.mode == GameExportMode::Development) options.developmentPackContent = enabled;
+        else options.packContent = enabled;
+        Refresh();
+    });
     connect(zip_, &QCheckBox::toggled, this, [this](bool enabled)
     {
         auto& options = settings_.options;
@@ -420,6 +432,8 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     {
         auto& options = settings_.options;
         options.mode = static_cast<GameExportMode>(mode->currentData().toInt());
+        const QSignalBlocker blockPack(pack_);
+        pack_->setChecked(options.Packed());
         const QSignalBlocker blockZip(zip_);
         zip_->setChecked(options.ZipEnabled());
 #ifdef _WIN32
@@ -485,6 +499,7 @@ void GameExportDialog::Refresh()
                                                             settings_.options.distribution));
     folder_->setText(0, outputName);
     diagnosticsFolder_->setHidden(!development);
+    packItem_->setHidden(!settings_.options.Packed());
     const auto distribution = settings_.options.distribution;
     server_->setHidden(!IncludesServer(distribution));
     join_->setHidden(distribution != GameDistribution::GameAndServer);

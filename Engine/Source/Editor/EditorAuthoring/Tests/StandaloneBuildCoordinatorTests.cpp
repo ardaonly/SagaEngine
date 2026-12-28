@@ -118,6 +118,23 @@ protected:
         StandaloneBuildExecution execution{true, false, session, session / "launch/runtime-launch-v2.json",
             session / "Transport/local-launch-envelope-v1.json",
             {{"launchManifest", std::string(64, 'e')}}, {}};
+        if (build.packContent)
+        {
+            using Json = nlohmann::json;
+            const std::string bytes = R"({"asset":"demo"})";
+            const auto hash = HashDocumentBytes(bytes);
+            const auto name = "objects/" + hash.substr(7) + ".json";
+            const auto current = session / "Content/manifests/current.json";
+            const auto object = session / "Content" / name;
+            Write(object, bytes);
+            Write(current, Json{{"schemaVersion", 1}, {"artifacts", Json::array({
+                Json{{"artifactId", "scene.demo"}, {"path", name}, {"fileHash", hash}}})}}.dump());
+            auto envelope = Json::parse(Read(execution.localEnvelopePath));
+            envelope["artifacts"]["scene.demo"] = object.string();
+            envelope["artifacts"]["content.current"] = current.string();
+            Write(execution.localEnvelopePath, envelope.dump());
+            Write(session / "Transport/content-result.json", "editor-only");
+        }
         if (build.exportMode == GameExportMode::Development)
         {
             execution.scriptSymbols = scripts / "c/game.pdb";
@@ -170,6 +187,10 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     settings.options.mode = GameExportMode::Development;
     settings.options.distribution = GameDistribution::DedicatedServer;
     settings.options.server = {30123, 32, 120, true};
+    EXPECT_TRUE(settings.options.packContent);
+    EXPECT_FALSE(settings.options.Packed());
+    settings.options.packContent = false;
+    settings.options.developmentPackContent = true;
     settings.options.developmentZip = true;
     settings.options.developmentConsole = "Disabled";
     settings.exportsRoot = root / "Private Folder";
@@ -193,6 +214,8 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     EXPECT_FALSE(reopened.options.createZip);
     EXPECT_EQ(reopened.options.mode, GameExportMode::Development);
     EXPECT_TRUE(reopened.options.ZipEnabled());
+    EXPECT_FALSE(reopened.options.packContent);
+    EXPECT_TRUE(reopened.options.Packed());
     EXPECT_EQ(reopened.options.distribution, GameDistribution::DedicatedServer);
     EXPECT_EQ(reopened.options.server.port, 30123);
     EXPECT_EQ(reopened.options.server.maxPlayers, 32);
@@ -201,6 +224,10 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     EXPECT_EQ(reopened.options.ConsoleMode(), "Disabled");
     EXPECT_EQ(reopened.profileRevision, settings.profileRevision);
     auto invalid = doc;
+    invalid["gameExport"]["packContent"] = 1;
+    Write(path, invalid.dump());
+    EXPECT_FALSE(ReadGameExportSettings(project, "First Game", reopened).empty());
+    invalid = doc;
     invalid["gameExport"]["distribution"] = "Unknown";
     Write(path, invalid.dump());
     EXPECT_FALSE(ReadGameExportSettings(project, "First Game", reopened).empty());
@@ -260,6 +287,67 @@ TEST_F(StandaloneBuildCoordinatorTests, InvalidNamesCannotEscapeOrReplaceOtherLa
     ASSERT_FALSE(result.diagnostics.empty());
     EXPECT_EQ(result.diagnostics.front().code, "Build.Launcher.NameInvalid");
     EXPECT_FALSE(fs::exists(request.outputDirectory));
+}
+
+TEST_F(StandaloneBuildCoordinatorTests, StreamingInventoryMatchesDocumentHashesAcrossChunkBoundaries)
+{
+    const auto path = root / "archive.bin";
+    std::error_code error;
+    EXPECT_TRUE(HashDocumentFile(path, error).empty());
+    EXPECT_TRUE(error);
+    for (const auto size : {0, 65535, 65536, 131073})
+    {
+        std::string bytes(static_cast<std::size_t>(size), '\0');
+        if (!bytes.empty()) bytes.back() = 'x';
+        Write(path, bytes);
+        EXPECT_EQ(HashDocumentFile(path, error), HashDocumentBytes(bytes));
+        EXPECT_FALSE(error);
+    }
+}
+
+TEST_F(StandaloneBuildCoordinatorTests, PacksContentAndRejectsAChangedObjectBeforePublication)
+{
+    request.packContent = true;
+    const auto publish = [&](bool corrupt)
+    {
+        return StandaloneBuildCoordinator{}.Build(request,
+            [&](const auto& source, const auto& candidate, const auto& build)
+            {
+                auto execution = Execute(source, candidate, build);
+                if (corrupt)
+                {
+                    const nlohmann::json paths = nlohmann::json::parse(Read(execution.localEnvelopePath));
+                    Write(paths["artifacts"]["scene.demo"].get<std::string>(), "changed");
+                }
+                return execution;
+            });
+    };
+    const auto result = publish(false);
+    ASSERT_TRUE(result.Succeeded()) << (result.diagnostics.empty() ? "" : result.diagnostics.front().message);
+    const auto data = request.outputDirectory / "Data";
+    const auto session = data / "Project/Build/Editor/Play/standalone-test";
+    const auto file = data / "Project/Content.pak";
+    ASSERT_TRUE(fs::is_regular_file(file));
+    EXPECT_FALSE(fs::exists(session / "Content/objects"));
+    EXPECT_FALSE(fs::exists(session / "Content/manifests/current.json"));
+    EXPECT_FALSE(fs::exists(session / "Transport/content-result.json"));
+    EXPECT_EQ(result.contentObjects, 1U);
+    EXPECT_EQ(result.contentBytes, std::string_view(R"({"asset":"demo"})").size());
+    EXPECT_EQ(result.packBytes, fs::file_size(file));
+    EXPECT_GT(result.totalBytes, result.packBytes);
+    EXPECT_GT(result.totalFiles, 1U);
+    for (const auto* name : {"local-launch-envelope-v1.json", "server-launch-v1.json"})
+    {
+        const auto envelope = nlohmann::json::parse(Read(session / "Transport" / name));
+        EXPECT_FALSE(envelope["artifacts"].contains("content.current"));
+        EXPECT_EQ(envelope.at("contentIndexHash"), result.artifactHashes.at("contentIndex"));
+    }
+    const auto before = Hash(file);
+    const auto failed = publish(true);
+    EXPECT_FALSE(failed.Succeeded());
+    ASSERT_FALSE(failed.diagnostics.empty());
+    EXPECT_EQ(failed.diagnostics.front().code, "Build.Content.Invalid");
+    EXPECT_EQ(Hash(file), before);
 }
 
 TEST_F(StandaloneBuildCoordinatorTests, DevelopmentStagesVerifiedSymbolsAndProtectsTheLastGoodBuild)
@@ -486,10 +574,10 @@ TEST_F(StandaloneBuildCoordinatorTests, CapturesMaterializesAndPublishesOneImmut
     EXPECT_EQ(nlohmann::json::parse(Read(data / "StandalonePublication.saga.json"))["destination"], ".");
 #ifdef _WIN32
     EXPECT_EQ(run["consoleMode"], "OnDemand");
+#endif
     EXPECT_EQ(data, request.outputDirectory / "Data");
     EXPECT_EQ(std::distance(fs::directory_iterator(request.outputDirectory),
                             fs::directory_iterator{}), 2);
-#endif
     // The game ships what the runtime reads, never the creator's sources.
     EXPECT_FALSE(fs::exists(data / "Project/BuildInputSnapshot.json"));
     EXPECT_FALSE(fs::exists(data / "Project/Scripts/Game.cs"));
@@ -873,7 +961,8 @@ TEST(GameZipTests, PacksTheExportedFolderIntoOneZipBesideIt)
     EXPECT_EQ(static_cast<unsigned char>(bytes[end + 10]), 3U);
     // Unpacked, it is the game's own folder.
     EXPECT_NE(bytes.find("Coin Rush/Data/level.json"), std::string::npos);
-    EXPECT_NE(bytes.find("Coin Rush/How to play.txt"), std::string::npos);
+    EXPECT_NE(bytes.find("Coin Rush/Data/How to play.txt"), std::string::npos);
+    EXPECT_EQ(bytes.find("Coin Rush/How to play.txt"), std::string::npos);
     EXPECT_NE(bytes.find("Double-click Play."), std::string::npos);
     EXPECT_FALSE(fs::exists(root / "Coin Rush.zip.partial"));
 

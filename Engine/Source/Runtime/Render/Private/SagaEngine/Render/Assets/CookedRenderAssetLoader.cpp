@@ -135,17 +135,19 @@ template <typename Result>
     const std::filesystem::path& path,
     std::string_view expectedType,
     nlohmann::json& document,
-    Result& result)
+    Result& result, std::string_view bytes)
 {
-    std::ifstream input(path, std::ios::binary);
-    if (!input)
+    std::ifstream input;
+    if (bytes.empty()) input.open(path, std::ios::binary);
+    if (bytes.empty() && !input)
     {
         Fail(result, "RenderArtifact.FileMissing", "Cooked render artifact cannot be opened.");
         return false;
     }
     try
     {
-        input >> document;
+        if (bytes.empty()) input >> document;
+        else document = nlohmann::json::parse(bytes);
     }
     catch (const nlohmann::json::exception& exception)
     {
@@ -265,11 +267,11 @@ bool CookedMaterialLoadResult::UploadAlbedo(Backend::IRenderBackend& backend,
     return true;
 }
 
-CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifactPath)
+CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifactPath, std::string_view bytes)
 {
     CookedMeshLoadResult result;
     nlohmann::json document;
-    if (!ReadArtifact(artifactPath, "renderer.mesh", document, result))
+    if (!ReadArtifact(artifactPath, "renderer.mesh", document, result, bytes))
         return result;
 
     const auto& payload = document["payload"];
@@ -386,11 +388,11 @@ CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifac
 
 CookedMaterialLoadResult LoadCookedMaterialArtifact(
     const std::filesystem::path& artifactPath,
-    ShaderTemplateHandle solidShaderHandle)
+    ShaderTemplateHandle solidShaderHandle, std::string_view bytes)
 {
     CookedMaterialLoadResult result;
     nlohmann::json document;
-    if (!ReadArtifact(artifactPath, "renderer.material", document, result))
+    if (!ReadArtifact(artifactPath, "renderer.material", document, result, bytes))
         return result;
 
     const auto& payload = document["payload"];

@@ -49,6 +49,8 @@ private:
     QPushButton* removeIcon_ = nullptr;
     bool iconValid_ = true;
     QCheckBox* zip_;
+    QCheckBox* pack_;
+    QTreeWidgetItem* packItem_;
     QTreeWidgetItem* folder_;
     QTreeWidgetItem* play_;
     QTreeWidgetItem* runtimeFolder_;

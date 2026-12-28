@@ -120,7 +120,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
     const bool opening = !session;
     if (opening)
         session = std::make_unique<RuntimeRenderSession>(world, envelope.artifacts, diagnostics,
-            envelope.workingDirectory / "captures");
+            envelope.workingDirectory / "captures", envelope.contentPack);
     auto& render = *session;
     // Evidence runs draw at the defaults on every computer, so their pictures
     // compare; a played game uses and keeps the player's own settings.

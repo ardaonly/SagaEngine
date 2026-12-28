@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 
 #ifdef _WIN32
@@ -18,17 +19,52 @@
 namespace SagaEditor
 {
 
+namespace
+{
+std::string FormatDocumentHash(const std::array<unsigned char, 32>& digest)
+{
+    std::ostringstream out;
+    out << "sha256:" << std::hex << std::setfill('0');
+    for (const auto byte : digest)
+        out << std::setw(2) << static_cast<unsigned int>(byte);
+    return out.str();
+}
+} // namespace
+
 std::string HashDocumentBytes(const std::string& bytes)
 {
     std::array<unsigned char, 32> digest{};
     unsigned int size = 0;
-    if (EVP_Digest(bytes.data(), bytes.size(), digest.data(), &size, EVP_sha256(), nullptr) != 1)
+    if (EVP_Digest(bytes.data(), bytes.size(), digest.data(), &size, EVP_sha256(), nullptr) != 1 ||
+        size != digest.size()) return {};
+    return FormatDocumentHash(digest);
+}
+
+std::string HashDocumentFile(const std::filesystem::path& path, std::error_code& error)
+{
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+    {
+        error = std::make_error_code(std::errc::no_such_file_or_directory);
         return {};
-    std::ostringstream out;
-    out << "sha256:" << std::hex << std::setfill('0');
-    for (unsigned int i = 0; i < size; ++i)
-        out << std::setw(2) << static_cast<unsigned int>(digest[i]);
-    return out.str();
+    }
+    error = std::make_error_code(std::errc::io_error);
+    const std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!context || EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr) != 1) return {};
+    std::array<char, 64 * 1024> buffer;
+    while (input)
+    {
+        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        const auto bytes = input.gcount();
+        if (bytes > 0 && EVP_DigestUpdate(context.get(), buffer.data(),
+                static_cast<std::size_t>(bytes)) != 1) return {};
+    }
+    std::array<unsigned char, 32> digest{};
+    unsigned int size = 0;
+    if (input.bad() || !input.eof() ||
+        EVP_DigestFinal_ex(context.get(), digest.data(), &size) != 1 || size != digest.size()) return {};
+    error.clear();
+    return FormatDocumentHash(digest);
 }
 
 std::string ReadDocumentBytes(const std::filesystem::path& path,

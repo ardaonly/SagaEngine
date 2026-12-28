@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "SagaRuntime/Play/ContentPack.hpp"
+
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -231,6 +233,7 @@ struct ResolvedLocalLaunchEnvelope
     std::filesystem::path logPath;
     std::filesystem::path stopPath;
     std::filesystem::path startupReadyPath;
+    std::shared_ptr<const ContentPack> contentPack{};
 };
 
 [[nodiscard]] std::vector<RuntimeDiagnostic> ValidateLocalEnvelope(
@@ -690,13 +693,13 @@ struct ArtifactLoadResult
 };
 
 [[nodiscard]] ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
-    const std::filesystem::path& path);
+    const std::filesystem::path& path, const ContentPack* pack = nullptr);
 [[nodiscard]] ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
-    const std::filesystem::path& path);
+    const std::filesystem::path& path, const ContentPack* pack = nullptr);
 [[nodiscard]] ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
-    const std::filesystem::path& path);
+    const std::filesystem::path& path, const ContentPack* pack = nullptr);
 [[nodiscard]] ArtifactLoadResult<RuntimeAudioSetArtifact> LoadRuntimeAudioSetArtifact(
-    const std::filesystem::path& path);
+    const std::filesystem::path& path, const ContentPack* pack = nullptr);
 
 class INamedActionTarget
 {

@@ -66,10 +66,10 @@ TEST(GameExportDialogTests, OpensPreviewsAndClosesWithoutStartingOrSaving)
     version->setText("2.1.0.5");
     EXPECT_TRUE(submit->isEnabled());
     tabs->setCurrentIndex(0);
-#ifdef _WIN32
     ASSERT_EQ(preview->topLevelItem(0)->childCount(), 2);
-    EXPECT_EQ(preview->topLevelItem(0)->child(0)->text(0), "Blue Valley.exe");
     EXPECT_EQ(preview->topLevelItem(0)->child(1)->text(0), "Data");
+#ifdef _WIN32
+    EXPECT_EQ(preview->topLevelItem(0)->child(0)->text(0), "Blue Valley.exe");
     auto* console = dialog.findChild<QComboBox*>("exportConsole");
     ASSERT_NE(console, nullptr);
     EXPECT_EQ(console->count(), 3);
@@ -155,12 +155,18 @@ TEST(GameExportDialogTests, KeepsConsoleAndArchiveChoicesSeparateWhileSwitchingP
     ASSERT_NE(preview, nullptr);
     ASSERT_EQ(mode->count(), 2);
     EXPECT_EQ(mode->currentData().toInt(), static_cast<int>(GameExportMode::Release));
+    auto* pack = dialog.findChild<QCheckBox*>("exportPackContent");
+    ASSERT_NE(pack, nullptr);
+    EXPECT_TRUE(pack->isChecked());
+    pack->setChecked(false);
     const auto originalLauncher = preview->topLevelItem(0)->child(0)->text(0);
     zip->setChecked(false);
     mode->setCurrentIndex(mode->findData(static_cast<int>(GameExportMode::Development)));
     EXPECT_FALSE(zip->isChecked());
     EXPECT_EQ(preview->topLevelItem(0)->text(0), "Blue Valley (Dev)");
     EXPECT_EQ(preview->topLevelItem(0)->child(0)->text(0), originalLauncher);
+    EXPECT_FALSE(pack->isChecked());
+    pack->setChecked(true);
     zip->setChecked(true);
     EXPECT_EQ(preview->topLevelItem(1)->text(0), "Blue Valley (Dev).zip");
 #ifdef _WIN32
@@ -172,11 +178,13 @@ TEST(GameExportDialogTests, KeepsConsoleAndArchiveChoicesSeparateWhileSwitchingP
     mode->setCurrentIndex(mode->findData(static_cast<int>(GameExportMode::Release)));
     EXPECT_EQ(preview->topLevelItem(0)->text(0), "Blue Valley");
     EXPECT_FALSE(zip->isChecked());
+    EXPECT_FALSE(pack->isChecked());
 #ifdef _WIN32
     EXPECT_EQ(console->currentData().toString(), "OnDemand");
 #endif
     mode->setCurrentIndex(mode->findData(static_cast<int>(GameExportMode::Development)));
     EXPECT_TRUE(zip->isChecked());
+    EXPECT_TRUE(pack->isChecked());
 #ifdef _WIN32
     EXPECT_EQ(console->currentData().toString(), "Disabled");
 #endif

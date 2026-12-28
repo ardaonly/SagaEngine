@@ -23,6 +23,7 @@ struct Arguments
     std::string configuration = "RelWithDebInfo";
     std::optional<SagaEditor::GameExportMode> exportMode;
     std::optional<SagaEditor::GameDistribution> distribution;
+    std::optional<bool> packContent;
 };
 
 bool Parse(int argc, char* argv[], Arguments& result)
@@ -44,6 +45,12 @@ bool Parse(int argc, char* argv[], Arguments& result)
             if (result.exportMode || !SagaEditor::ParseGameExportMode(argv[++index], mode))
                 return false;
             result.exportMode = mode;
+        }
+        else if (option == "--content")
+        {
+            const std::string value = argv[++index];
+            if (result.packContent || (value != "packed" && value != "loose")) return false;
+            result.packContent = value == "packed";
         }
         else if (option == "--distribution")
         {
@@ -72,7 +79,7 @@ int main(int argc, char* argv[])
         std::cerr << "Usage: SagaStandaloneBuild --project <file> --profile <id> "
                      "--output <directory> --runtime <SagaRuntime> --rid <runtime-id> "
                      "[--configuration <name>] [--export-mode Release|Development] "
-                     "[--distribution GameOnly|GameAndServer|DedicatedServer|Client]\n";
+                     "[--distribution GameOnly|GameAndServer|DedicatedServer|Client] [--content packed|loose]\n";
         return 2;
     }
 
@@ -128,6 +135,7 @@ int main(int argc, char* argv[])
     if (arguments.distribution) options.distribution = *arguments.distribution;
     request.exportMode = options.mode;
     request.distribution = options.distribution;
+    request.packContent = arguments.packContent.value_or(options.Packed());
     request.server = options.server;
     request.launcherName = SagaEditor::GameLauncherStem(options, workspace.Project()->name);
     request.consoleMode = options.ConsoleMode();

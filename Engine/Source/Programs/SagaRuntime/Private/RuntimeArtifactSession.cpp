@@ -70,7 +70,7 @@ void VerifyDependencies(const Play::ResolvedLocalLaunchEnvelope& envelope,
         nativeScriptLibrary = native->second;
     }
     std::vector<Play::ArtifactIdentity> launchArtifacts{
-        launch.scene, launch.scriptAssemblyManifest,
+        launch.scriptAssemblyManifest,
         launch.scriptReferenceManifest, launch.behaviors,
         launch.namedActions, launch.capabilities};
     if (nativeScriptLibrary.empty())
@@ -78,10 +78,26 @@ void VerifyDependencies(const Play::ResolvedLocalLaunchEnvelope& envelope,
         launchArtifacts.push_back(launch.scriptAssembly);
         launchArtifacts.push_back(launch.scriptRuntimeConfig);
     }
-    for (const auto& scene : launch.otherScenes) launchArtifacts.push_back(scene.artifact);
-    if (hasInput) launchArtifacts.push_back(launch.input);
-    if (hasUi) launchArtifacts.push_back(launch.uiSet);
-    if (!launch.audioSet.logicalId.empty()) launchArtifacts.push_back(launch.audioSet);
+    const auto verifyContent = [&](const Play::ArtifactIdentity& identity)
+    {
+        if (!envelope.contentPack)
+        {
+            launchArtifacts.push_back(identity);
+            return;
+        }
+        // Bind the canonical identity before decoding. ContentPack verifies
+        // the bytes against this digest when the object is read.
+        const auto it = envelope.artifacts.find(identity.logicalId);
+        if (it == envelope.artifacts.end() || !envelope.contentPack->Owns(it->second) ||
+            !Play::IsSha256(identity.hash) || it->second.filename() != identity.hash.substr(7) + ".json")
+            diagnostics.push_back({"Runtime.Content.BindingMismatch",
+                "A packed object does not match the launch manifest.", identity.logicalId});
+    };
+    verifyContent(launch.scene);
+    for (const auto& scene : launch.otherScenes) verifyContent(scene.artifact);
+    if (hasInput) verifyContent(launch.input);
+    if (hasUi) verifyContent(launch.uiSet);
+    if (!launch.audioSet.logicalId.empty()) verifyContent(launch.audioSet);
     if (launch.schemaVersion >= 3)
     {
         launchArtifacts.push_back(launch.behaviorModules);
@@ -174,35 +190,43 @@ std::optional<RuntimePlayError> RuntimeArtifactSession::Load(
     const bool hasInput = !launch.input.logicalId.empty();
     const bool hasUi = launch.schemaVersion >= 2 && !launch.uiSet.logicalId.empty();
     auto sceneResult = Play::LoadRuntimeSceneArtifact(
-        envelope.artifacts.at(launch.scene.logicalId));
+        envelope.artifacts.at(launch.scene.logicalId), envelope.contentPack.get());
     auto inputResult = hasInput
-        ? Play::LoadRuntimeInputMapArtifact(envelope.artifacts.at(launch.input.logicalId))
+        ? Play::LoadRuntimeInputMapArtifact(envelope.artifacts.at(launch.input.logicalId), envelope.contentPack.get())
         : Play::ArtifactLoadResult<Play::RuntimeInputMapArtifact>{
               Play::RuntimeInputMapArtifact{}, {}};
     auto uiResult = hasUi
-        ? Play::LoadRuntimeUiSetArtifact(envelope.artifacts.at(launch.uiSet.logicalId))
+        ? Play::LoadRuntimeUiSetArtifact(envelope.artifacts.at(launch.uiSet.logicalId), envelope.contentPack.get())
         : Play::ArtifactLoadResult<Play::RuntimeUiSetArtifact>{};
     if (!sceneResult.Succeeded() || !inputResult.Succeeded() ||
         (hasUi && !uiResult.Succeeded()))
+    {
+        for (const auto* errors : {&sceneResult.diagnostics, &inputResult.diagnostics, &uiResult.diagnostics})
+            diagnostics.insert(diagnostics.end(), errors->begin(), errors->end());
         return RuntimePlayError{"Runtime.Play.ArtifactLoadFailed",
             "Runtime scene, input, or UI artifact failed strict loading.", "ArtifactFailure", false};
+    }
     artifacts.scene = std::move(*sceneResult.value);
     artifacts.scenes.push_back({launch.sceneName, artifacts.scene});
     for (const auto& scene : launch.otherScenes)
     {
         auto loaded = Play::LoadRuntimeSceneArtifact(
-            envelope.artifacts.at(scene.artifact.logicalId));
+            envelope.artifacts.at(scene.artifact.logicalId), envelope.contentPack.get());
         if (!loaded.Succeeded())
+        {
+            diagnostics.insert(diagnostics.end(), loaded.diagnostics.begin(), loaded.diagnostics.end());
             return RuntimePlayError{"Runtime.Play.ArtifactLoadFailed",
                 "The runtime artifact of scene \"" + scene.name + "\" failed strict loading.",
                 "ArtifactFailure", false};
+        }
         artifacts.scenes.push_back({scene.name, std::move(*loaded.value)});
     }
     artifacts.input = std::move(*inputResult.value);
     artifacts.ui = std::move(uiResult.value);
     if (!launch.audioSet.logicalId.empty())
     {
-        auto audioResult = Play::LoadRuntimeAudioSetArtifact(envelope.artifacts.at(launch.audioSet.logicalId));
+        auto audioResult = Play::LoadRuntimeAudioSetArtifact(
+            envelope.artifacts.at(launch.audioSet.logicalId), envelope.contentPack.get());
         if (!audioResult.Succeeded())
         {
             diagnostics.insert(diagnostics.end(),

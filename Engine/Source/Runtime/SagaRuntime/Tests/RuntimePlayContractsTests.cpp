@@ -118,6 +118,63 @@ std::string RuntimeResultBytes(std::string session = "session",
         {"startupDiagnostics", Json::array()}, {"status", std::move(status)}}).dump(2) + "\n";
 }
 
+TEST(ContentPackTests, LoadsWithoutLooseFilesAndRejectsCorruptOrUnboundBytes)
+{
+    const auto root = Temporary("packed");
+    const auto objects = root / "Content/objects";
+    const auto file = root / "Content.pak";
+    const auto scene = ArtifactBytes("game.scene", "runtime.scene", ScenePayload());
+    const auto hash = Sha256Bytes(scene);
+    const auto path = objects / (hash.substr(7) + ".json");
+    const auto otherHash = Sha256Bytes("other");
+    const auto other = objects / (otherHash.substr(7) + ".json");
+    Write(path, scene);
+    Write(other, "other");
+    const auto index = ContentPack::Write(file, objects, {hash, otherHash, hash});
+    ASSERT_TRUE(IsSha256(index));
+    EXPECT_TRUE(ContentPack::Write(root / "cancelled.pak", objects, {hash}, [] { return true; }).empty());
+    EXPECT_FALSE(std::filesystem::exists(root / "cancelled.pak"));
+    EXPECT_EQ(index, ContentPack::Write(root / "copy.pak", objects, {otherHash, hash}));
+    EXPECT_FALSE(ContentPack::Open(file, objects, Sha256Bytes("wrong index")));
+    const auto pack = ContentPack::Open(file, objects, index);
+    ASSERT_TRUE(pack);
+    EXPECT_EQ(pack->Count(), 2U);
+    std::filesystem::remove_all(objects);
+    ASSERT_TRUE(LoadRuntimeSceneArtifact(path, pack.get()).Succeeded());
+    EXPECT_FALSE(LoadRuntimeSceneArtifact(path).Succeeded());
+    std::error_code error;
+    EXPECT_EQ(pack->Read(other, error), "other");
+    EXPECT_FALSE(error);
+    EXPECT_TRUE(pack->Read(objects / ".." / path.filename(), error).empty());
+    EXPECT_TRUE(error);
+
+    // A valid loose copy must never mask damage to the selected pack.
+    Write(path, scene);
+    Write(other, "other");
+    const auto size = std::filesystem::file_size(file);
+    {
+        std::fstream out(file, std::ios::binary | std::ios::in | std::ios::out);
+        out.seekp(-1, std::ios::end);
+        out.put('\0');
+        ASSERT_TRUE(out);
+    }
+    const auto changed = ContentPack::Open(file, objects, index);
+    ASSERT_TRUE(changed);
+    EXPECT_TRUE(changed->Read(hash > otherHash ? path : other, error).empty());
+    EXPECT_TRUE(error);
+    EXPECT_FALSE(changed->Read(hash > otherHash ? other : path, error).empty());
+    EXPECT_FALSE(error);
+    std::filesystem::resize_file(file, size + 1);
+    EXPECT_FALSE(ContentPack::Open(file, objects, index));
+    std::filesystem::resize_file(file, size - 1);
+    EXPECT_FALSE(ContentPack::Open(file, objects, index));
+    Write(file, "GCPACK01" + std::string(8, static_cast<char>(0xff)));
+    EXPECT_FALSE(ContentPack::Open(file, objects, index));
+    Write(path, "modified");
+    EXPECT_TRUE(ContentPack::Write(file, objects, {hash}).empty());
+    std::filesystem::remove_all(root);
+}
+
 TEST(RuntimeLaunchCompatibilityTests, WrongRuntimeBridgeAbiIsRejectedByRuntimeContract)
 {
     auto launch = Launch();

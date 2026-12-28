@@ -234,6 +234,66 @@ class MatchTests(GameTest):
         self.assertFalse(report.passed)
 
 
+class ContentTests(unittest.TestCase):
+    def test_checks_every_object_and_the_index_independently(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "Content.pak"
+            blobs = sorted((hashlib.sha256(b).hexdigest(), b) for b in [b"scene", b"mesh"])
+            index = b"GCPACK01" + len(blobs).to_bytes(8, "little")
+            index += b"".join(h.encode() + len(b).to_bytes(8, "little") for h, b in blobs)
+            expected = "sha256:" + hashlib.sha256(index).hexdigest()
+            names = {h + ".json" for h, _ in blobs}
+            pack = index + b"".join(b for _, b in blobs)
+            file.write_bytes(pack)
+            self.assertTrue(smoke.verify_content_pack(file, expected, names))
+            self.assertFalse(smoke.verify_content_pack(file, expected, {"wrong.json"}))
+            self.assertFalse(smoke.verify_content_pack(file, "wrong", names))
+            for damaged in [pack[:15], pack[:-1], pack + b"x", pack[:-1] + b"x",
+                            b"GCPACK01" + b"\xff" * 8, pack[:16] + b"x" + pack[17:]]:
+                file.write_bytes(damaged)
+                self.assertFalse(smoke.verify_content_pack(file, expected, names))
+
+    def test_packed_game_requires_virtual_objects_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            session = data / "Project/Build/Editor/Play/demo"
+            transport = session / "Transport"
+            transport.mkdir(parents=True)
+            (data / "StandaloneRun.saga.json").write_text('{"packContent":true,"exportMode":"Release"}')
+            digest = hashlib.sha256(b"scene").hexdigest()
+            index = b"GCPACK01" + (1).to_bytes(8, "little") + digest.encode() + (5).to_bytes(8, "little")
+            (data / "Project/Content.pak").write_bytes(index + b"scene")
+            envelope = {"workingDirectory": "..", "contentIndexHash": "sha256:" + hashlib.sha256(index).hexdigest(),
+                        "artifacts": {"scene": f"../Content/objects/{digest}.json"}}
+            report = smoke.Report("Game")
+            self.assertTrue(smoke.check_content(report, data, envelope, transport))
+            self.assertEqual(report.metrics["packBytes"], len(index) + 5)
+            (session / "Content/objects").mkdir(parents=True)
+            self.assertFalse(smoke.check_content(report, data, envelope, transport))
+
+    def test_loose_profile_requires_all_objects_and_no_pack(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            session = data / "Project/Build/Editor/Play/demo"
+            transport = session / "Transport"
+            transport.mkdir(parents=True)
+            (data / "StandaloneRun.saga.json").write_text('{"packContent":false,"exportMode":"Development"}')
+            envelope = {"workingDirectory": "..", "artifacts": {
+                "content.current": "../Content/manifests/current.json",
+                "scene": "../Content/objects/demo.json"}}
+            for value in envelope["artifacts"].values():
+                path = transport / value
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{}")
+            report = smoke.Report("Game")
+            self.assertTrue(smoke.check_content(report, data, envelope, transport))
+            (data / "Project/Content.pak").touch()
+            self.assertFalse(smoke.check_content(report, data, envelope, transport))
+            (data / "Project/Content.pak").unlink()
+            (session / "Content/objects/demo.json").unlink()
+            self.assertFalse(smoke.check_content(report, data, envelope, transport))
+
+
 class LaunchAndReportTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "Windows version resources")
     def test_version_info_uses_the_binaries_translation_table(self) -> None:

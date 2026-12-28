@@ -33,7 +33,8 @@ public:
     RuntimeRenderSession(RuntimeWorld& world,
         const std::map<std::string, std::filesystem::path>& artifacts,
         std::vector<SagaRuntime::Play::RuntimeDiagnostic>& diagnostics,
-        std::filesystem::path capturePath);
+        std::filesystem::path capturePath,
+        std::shared_ptr<const SagaRuntime::Play::ContentPack> pack = {});
     ~RuntimeRenderSession();
 
     /// Before Initialize: use and keep the player's graphics settings in

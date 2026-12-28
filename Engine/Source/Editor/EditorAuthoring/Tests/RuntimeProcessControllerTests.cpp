@@ -1193,6 +1193,7 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
         SagaEditor::DiscoverScriptAnalysisToolchain(), exports);
     ASSERT_TRUE(plan.request.has_value()) << (plan.diagnostics.empty() ? "" :
         plan.diagnostics.front().code + ": " + plan.diagnostics.front().message);
+    EXPECT_TRUE(plan.request->packContent);
     EXPECT_EQ(plan.request->outputDirectory, exports / "Blocks Game");
     EXPECT_EQ(plan.request->identity.title, "Blocks Game");
 #ifdef _WIN32
@@ -1214,6 +1215,7 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
         std::filesystem::path(SAGA_BUILD_ROOT) / "bin" / SagaEditor::StandaloneRuntimeFileName(),
         SagaEditor::DiscoverScriptAnalysisToolchain(), exports);
     ASSERT_TRUE(plan.request.has_value());
+    EXPECT_FALSE(plan.request->packContent);
     EXPECT_EQ(plan.request->exportMode, SagaEditor::GameExportMode::Development);
     EXPECT_EQ(plan.request->outputDirectory, exports / "Shared Game (Server) (Dev)");
     EXPECT_EQ(plan.request->distribution, SagaEditor::GameDistribution::DedicatedServer);
@@ -1247,6 +1249,7 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
     const auto launcher = moved / SagaEditor::GameLauncherFile("Start Here");
     ASSERT_TRUE(std::filesystem::is_regular_file(launcher));
     const auto data = SagaEditor::StandaloneDataDirectory(moved);
+    ASSERT_TRUE(std::filesystem::is_regular_file(data / "Project/Content.pak"));
     const auto runtime = data / "bin" / SagaEditor::StandaloneRuntimeFileName();
     ASSERT_TRUE(std::filesystem::is_regular_file(runtime));
 #ifdef _WIN32
@@ -1307,8 +1310,8 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
         const auto command = "\"\"" + launcher.string() +
             "\" --headless --console > \"" + log.string() + "\" 2>&1\"";
 #else
-        const auto command = "\"" + runtime.string() + "\" --headless --play-envelope \"" +
-            envelope.string() + "\" > \"" + log.string() + "\" 2>&1";
+        const auto command = "\"" + launcher.string() + "\" --headless > \"" +
+            log.string() + "\" 2>&1";
 #endif
         (void)std::system(command.c_str());
     });

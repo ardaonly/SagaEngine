@@ -20,7 +20,8 @@ nlohmann::json RunPublishedStandalone(
     const SagaEditor::StandaloneBuildResult& build)
 {
     using Json = nlohmann::json;
-    const auto runPath = build.outputDirectory / "StandaloneRun.saga.json";
+    const auto data = SagaEditor::StandaloneDataDirectory(build.outputDirectory);
+    const auto runPath = data / "StandaloneRun.saga.json";
     std::ifstream runInput(runPath, std::ios::binary);
     const auto run = Json::parse(runInput);
     if (!run["arguments"].is_array() || run["arguments"].size() < 2U)
@@ -28,7 +29,7 @@ nlohmann::json RunPublishedStandalone(
         ADD_FAILURE() << "Standalone run envelope arguments are invalid.";
         return {};
     }
-    const auto envelopePath = std::filesystem::path(
+    const auto envelopePath = data / std::filesystem::path(
         run["arguments"][1].get<std::string>());
     std::ifstream envelopeInput(envelopePath, std::ios::binary);
     const auto envelope = Json::parse(envelopeInput);
@@ -36,12 +37,11 @@ nlohmann::json RunPublishedStandalone(
     // The published launcher is the product entry point. No engine checkout
     // path and no .NET location is passed: the build must carry its own.
     SagaEditor::ToolProcessRequest request;
-    request.executable = build.outputDirectory / "run";
-    EXPECT_TRUE(std::filesystem::is_directory(
-        build.outputDirectory / "runtime/dotnet/host/fxr"));
+    request.executable = build.outputDirectory / SagaEditor::StandaloneLauncherFileName();
+    if (!build.nativeGameCode) EXPECT_TRUE(std::filesystem::is_directory(data / "runtime/dotnet/host/fxr"));
     request.arguments.push_back("--headless");
     request.arguments.push_back("--smoke-interactions");
-    request.workingDirectory = build.outputDirectory / "Project";
+    request.workingDirectory = data / "Project";
     request.inheritEnvironment = false;
     if (envelope.contains("environment") && envelope["environment"].is_object())
         for (const auto& [name, value] : envelope["environment"].items())
@@ -55,7 +55,7 @@ nlohmann::json RunPublishedStandalone(
     EXPECT_TRUE(process.Succeeded()) << process.diagnosticCode << ": "
         << process.diagnosticMessage << "\n" << process.standardError;
     if (!process.Succeeded()) return {};
-    std::ifstream resultInput(envelope["resultPath"].get<std::string>(),
+    std::ifstream resultInput(envelopePath.parent_path() / envelope["resultPath"].get<std::string>(),
         std::ios::binary);
     return Json::parse(resultInput);
 }
