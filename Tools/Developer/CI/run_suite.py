@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import signal
@@ -22,8 +23,7 @@ import xml.etree.ElementTree as ET
 SCHEMA_VERSION = 1
 WINDOWS_PRESET = "windows-msvc-14.38"
 LINUX_PRESET = "linux-gcc"
-# Windows is the primary development host; Linux is the secondary platform.
-DEFAULT_PRESET = WINDOWS_PRESET if os.name == "nt" else LINUX_PRESET
+NATIVE_PRESETS = {"Windows": WINDOWS_PRESET, "Linux": LINUX_PRESET}
 DEFAULT_CONFIGURATION = "RelWithDebInfo"
 CATALOG_RELATIVE_PATH = Path("generated/SagaTestSuites.json")
 
@@ -183,10 +183,12 @@ class Xvfb:
                 self.process.wait(timeout=5)
 
 
-def default_build_dir(root: Path) -> Path:
-    if os.name == "nt":
+def default_build_dir(root: Path, preset: str) -> Path:
+    if preset == WINDOWS_PRESET:
         # Matches the binaryDir of the windows-msvc-14.38 configure preset.
         return root / "Build" / WINDOWS_PRESET
+    if preset != LINUX_PRESET:
+        raise ValueError(f"No default build directory for {preset}")
     version = (root / "VERSION").read_text(encoding="utf-8").strip()
     return root / "build" / f"RelWithDebInfo-{version}"
 
@@ -217,8 +219,8 @@ def parse_args(argv: list[str], root: Path) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", nargs="?", help="CMake-owned suite name")
     parser.add_argument("--list", action="store_true", help="list configured suites")
-    parser.add_argument("--preset", default=DEFAULT_PRESET)
-    parser.add_argument("--build-dir", type=Path, default=default_build_dir(root))
+    parser.add_argument("--preset", help="native CMake preset (custom presets require --build-dir)")
+    parser.add_argument("--build-dir", type=Path)
     parser.add_argument("--config", default=DEFAULT_CONFIGURATION)
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--manifest", type=Path)
@@ -227,6 +229,22 @@ def parse_args(argv: list[str], root: Path) -> argparse.Namespace:
         parser.error("--jobs must be positive")
     if not args.list and not args.suite:
         parser.error("provide a suite name or --list")
+    # An existing catalog can be inspected without a native toolchain.
+    if args.list and args.build_dir and (args.build_dir / CATALOG_RELATIVE_PATH).is_file():
+        return args
+    system, machine = platform.system(), platform.machine()
+    native = NATIVE_PRESETS.get(system)
+    if args.preset and args.preset not in NATIVE_PRESETS.values():
+        if not args.build_dir:
+            parser.error("custom presets require an explicit --build-dir")
+        return args
+    if not native or machine.lower() not in {"amd64", "x86_64", "x64"}:
+        parser.error(f"no native Saga test preset for {system}/{machine} (supported: Windows x64, Linux x64)")
+    if args.preset and args.preset != native:
+        parser.error(f"{args.preset} does not match {system}/{machine}, expected {native}")
+    args.preset = native
+    if not args.build_dir:
+        args.build_dir = default_build_dir(root, native)
     return args
 
 
@@ -260,6 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     manifest: dict[str, object] = {
         "schemaVersion": SCHEMA_VERSION,
         "repositoryHead": capture(["git", "rev-parse", "HEAD"], root),
+        "host": {"system": platform.system(), "machine": platform.machine()},
         "suite": args.suite,
         "preset": args.preset,
         "configureBuildDirectory": str(build_dir),
