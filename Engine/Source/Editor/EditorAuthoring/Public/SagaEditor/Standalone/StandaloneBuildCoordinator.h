@@ -136,6 +136,7 @@ struct StandaloneBuildRequest
     /// callers leave it empty; false preserves the prior valid output.
     std::function<bool()> publicationAllowed;
     std::function<bool(StandalonePublicationBoundary)> publicationTransitionAllowed;
+    std::string launcherName; // Optional file stem from BuildProfiles.saga.json.
 };
 
 struct StandaloneBuildExecution

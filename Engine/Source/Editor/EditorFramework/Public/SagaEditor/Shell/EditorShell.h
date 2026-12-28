@@ -162,8 +162,9 @@ private:
     [[nodiscard]] LocalPlaySession CurrentPlaySession() const;
     /// Asks for a name and adds a 2D or 3D scene to the project, then shows it.
     void NewScene(SceneDimension dimension);
-    /// Starts Export Game in the background; one export at a time.
+    /// Opens settings without changing the project. Only Export starts work.
     void StartGameExport();
+    std::string BeginGameExport(GameExportSettings& settings);
     /// Finishes a background export once it is done: open the folder or show why not.
     void FinishGameExport();
     /// Shows a list of problems under one Problems source and jumps to the first line.
@@ -226,7 +227,9 @@ private:
     /// True while the Code Box is in view under the scene.
     bool m_codeBoxShown = false;
     std::filesystem::path m_runtimeExecutable;
-    /// Valid while an export runs: the build, then the zip made from it.
+    struct ExportActivity;
+    std::shared_ptr<ExportActivity> m_exportActivity;
+    /// Valid while an export runs: the build, then the optional zip made from it.
     std::future<std::pair<StandaloneBuildResult, GameZipResult>> m_gameExport;
 };
 

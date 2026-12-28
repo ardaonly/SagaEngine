@@ -104,6 +104,7 @@ int main(int argc, char* argv[])
     request.buildProfilesPath = root / "BuildProfiles.saga.json";
     request.profileId = verified.profileId;
     request.profileHash = verified.profileHash;
+    request.launcherName = profiles.document.gameExport.launcherName;
     request.runtimeIdentifier = arguments.runtimeIdentifier;
     request.configuration = arguments.configuration;
     request.runtimeExecutable = arguments.runtime;

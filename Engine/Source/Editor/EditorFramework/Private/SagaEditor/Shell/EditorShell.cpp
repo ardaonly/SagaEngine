@@ -26,6 +26,7 @@
 #include "SagaEditor/Play/NetworkCost.h"
 #include "SagaEditor/Play/RuntimeProcessController.h"
 #include "SagaEditor/Standalone/GameExport.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 #include "SagaEditor/Standalone/NativeAotCompiler.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
 #include "SagaEditor/Shell/ShellCommands.h"
@@ -35,6 +36,8 @@
 #include "SagaEditor/Documents/SourceDocuments.h"
 
 #include <algorithm>
+#include <atomic>
+#include <mutex>
 #include <cctype>
 #include <string_view>
 #include <unordered_set>
@@ -167,6 +170,15 @@ constexpr const char* kStudioHint =
 } // namespace
 
 // ─── Construction ─────────────────────────────────────────────────────────────
+
+// Workers only touch this state. The normal workflow timer owns all UI calls.
+struct EditorShell::ExportActivity
+{
+    std::atomic_bool cancelled{false};
+    std::mutex mutex;
+    StandaloneBuildProgress progress;
+    std::string launcher;
+};
 
 EditorShell::EditorShell()  = default;
 EditorShell::~EditorShell() = default;
@@ -564,6 +576,13 @@ bool EditorShell::Init(EditorHost&                    host,
 
 void EditorShell::Shutdown()
 {
+    if (m_exportActivity) m_exportActivity->cancelled = true;
+    if (m_gameExport.valid())
+    {
+        m_gameExport.wait();
+        m_gameExport = {};
+    }
+    m_exportActivity.reset();
     if (m_host && m_window)
         m_host->GetExtensionHost().ShutdownAll();
     if (m_window)
@@ -1597,62 +1616,148 @@ void EditorShell::PollGameCheck()
 void EditorShell::StartGameExport()
 {
     if (!m_host || !m_window || m_gameExport.valid()) return;
-    auto& workspace = m_host->GetDocumentWorkspace();
-    if (!workspace.IsOpen())
+    const auto* project = m_host->GetDocumentWorkspace().Project();
+    if (!project || project->rootPath.empty())
     {
         m_window->SetStatusMessage("Open a project before exporting a game.");
         return;
     }
-    // Export ships what is on screen, like Play: unsaved edits are saved first.
-    if (!workspace.DirtyDocumentIds().empty() && !workspace.SaveAll())
+    GameExportSettings settings;
+    const auto root = project->rootPath;
+    const auto problem = ReadGameExportSettings(SagaEngine::Core::PathFromUtf8(root),
+                                                 project->name, settings);
+    if (!problem.empty())
     {
-        m_window->SetStatusMessage("Could not save before exporting. Open Problems to see why.");
+        ShowProblems(kExportDiagnosticSource, {{"Export.Settings.Invalid", problem,
+            SagaEngine::Core::PathFromUtf8(root) / "BuildProfiles.saga.json"}}, "Export stopped");
         return;
     }
+    const auto key = "Editor/Export/Folder/" + HashDocumentBytes(root);
+    settings.exportsRoot = SagaEngine::Core::PathFromUtf8(m_host->GetSettingsStore().GetString(
+        key, SagaEngine::Core::PathToUtf8(settings.exportsRoot)));
+    m_window->ShowGameExport(settings, [this, root, key](GameExportSettings& options) -> std::string
+    {
+        const auto* current = m_host->GetDocumentWorkspace().Project();
+        if (!current || current->rootPath != root) return "The open project changed. Reopen Export Game.";
+        try
+        {
+            auto error = BeginGameExport(options);
+            if (error.empty())
+            {
+                auto& store = m_host->GetSettingsStore();
+                store.SetString(key, SagaEngine::Core::PathToUtf8(options.exportsRoot));
+                store.Flush();
+            }
+            return error;
+        }
+        catch (const std::exception& error) { return error.what(); }
+    }, [this] { if (m_exportActivity) m_exportActivity->cancelled = true; });
+}
+
+std::string EditorShell::BeginGameExport(GameExportSettings& settings)
+{
+    if (m_gameExport.valid()) return "Another export is in progress.";
+    auto& workspace = m_host->GetDocumentWorkspace();
+    const auto root = SagaEngine::Core::PathFromUtf8(workspace.Project()->rootPath);
+    if (auto problem = CheckGameExportSettings(settings); !problem.empty()) return problem;
+    if (!workspace.DirtyDocumentIds().empty() && !workspace.SaveAll())
+        return "Could not save before exporting. Open Problems to see why.";
+    if (auto problem = SaveGameExportSettings(root, settings); !problem.empty()) return problem;
     m_host->GetEditorDiagnosticsService().ClearSource(kExportDiagnosticSource);
     auto plan = PlanGameExport(workspace, m_runtimeExecutable,
-                               DiscoverScriptAnalysisToolchain());
+                               DiscoverScriptAnalysisToolchain(), settings.exportsRoot);
     if (!plan.request)
     {
+        const auto reason = plan.diagnostics.empty() ? std::string("Could not prepare the export.")
+                                                     : plan.diagnostics.front().message;
         ShowProblems(kExportDiagnosticSource, std::move(plan.diagnostics), "Export stopped");
-        return;
+        return reason;
     }
-    m_window->SetStatusMessage("Exporting your game...");
-    m_gameExport = std::async(std::launch::async, [request = std::move(*plan.request)]
+    if (plan.request->profileHash != settings.profileRevision)
+        return "Build profiles changed. Reopen Export Game to load the latest settings.";
+    auto activity = std::make_shared<ExportActivity>();
+    activity->launcher = SagaEngine::Core::PathToUtf8(GameLauncherFile(plan.request->launcherName));
+    plan.request->cancellationRequested = [activity] { return activity->cancelled.load(); };
+    plan.request->publicationAllowed = [activity] { return !activity->cancelled.load(); };
+    plan.request->progress = [activity](const StandaloneBuildProgress& progress)
+    {
+        std::lock_guard lock(activity->mutex);
+        activity->progress = progress;
+    };
+    m_gameExport = std::async(std::launch::async,
+        [request = std::move(*plan.request), zipEnabled = plan.createZip, activity]
     {
         auto build = StandaloneBuildCoordinator{}.Build(request);
-        // One file to send: the same folder, packed, with a note on how to start it.
         GameZipResult zip;
-        if (build.Succeeded())
-            zip = ZipExportedGame(build.outputDirectory,
-                "Unpack this folder anywhere, then double-click " +
-                StandaloneLauncherFileName().string() + " to play.\n\n"
-                "To play together, one player runs " +
-                StandaloneServerLauncherPath().make_preferred().string() +
-                " to host the game and the others join it.\n");
+        if (build.Succeeded() && zipEnabled)
+        {
+            request.progress({StandaloneBuildState::Publishing, 0, 0, "Creating ZIP archive..."});
+            try
+            {
+                zip = ZipExportedGame(build.outputDirectory,
+                    "Unpack this folder anywhere, then open " + activity->launcher + " to play.\n\n"
+                    "To play together, one player runs " +
+                    StandaloneServerLauncherPath().make_preferred().string() +
+                    " to host the game and the others join it.\n", request.cancellationRequested);
+            }
+            catch (const std::exception& error) { zip.problem = error.what(); }
+        }
         return std::pair{std::move(build), std::move(zip)};
     });
-    SyncWorkflowCommandState();
+    m_exportActivity = std::move(activity);
+    m_window->SetStatusMessage("Exporting your game...");
+    return {};
 }
 
 void EditorShell::FinishGameExport()
 {
     using namespace std::chrono_literals;
-    if (!m_gameExport.valid() || m_gameExport.wait_for(0s) != std::future_status::ready) return;
-    const auto [result, zip] = m_gameExport.get();
+    if (!m_gameExport.valid()) return;
+    if (m_gameExport.wait_for(0s) != std::future_status::ready)
+    {
+        StandaloneBuildProgress progress;
+        {
+            std::lock_guard lock(m_exportActivity->mutex);
+            progress = m_exportActivity->progress;
+        }
+        if (!progress.message.empty()) m_window->UpdateGameExport(progress);
+        return;
+    }
+    const auto activity = std::move(m_exportActivity);
+    std::pair<StandaloneBuildResult, GameZipResult> completed;
+    try { completed = m_gameExport.get(); }
+    catch (const std::exception& error)
+    {
+        m_window->EndGameExport(error.what());
+        m_window->SetStatusMessage("Export stopped.");
+        return;
+    }
+    const auto& [result, zip] = completed;
+    if (result.state == StandaloneBuildState::Cancelled)
+    {
+        m_window->EndGameExport("Export cancelled.");
+        m_window->SetStatusMessage("Export cancelled.");
+        return;
+    }
     if (!result.Succeeded())
     {
+        m_window->EndGameExport(result.diagnostics.empty() ? "Export stopped. Check Problems."
+                                                          : result.diagnostics.front().message);
         ShowProblems(kExportDiagnosticSource, result.diagnostics, "Export stopped");
         return;
     }
-    // The zip is what a creator sends; it sits beside the game's folder.
+    m_window->EndGameExport(zip.Succeeded() ? "" : zip.problem + " The game folder is complete.");
+    if (!zip.Succeeded())
+    {
+        m_window->SetStatusMessage(zip.problem + " The game folder is complete at " +
+            SagaEngine::Core::PathToUtf8(result.outputDirectory));
+        return;
+    }
     const bool opened = m_window->RevealFolder(result.outputDirectory.parent_path());
     m_window->SetStatusMessage("Your game is exported" +
-        (opened ? std::string{} : " to " + result.outputDirectory.string()) +
-        (zip.Succeeded() ? ", and " + zip.zip.filename().string() +
-                               " beside it is the whole game in one file to send to friends"
-                         : ". " + zip.problem + " The folder itself is complete") +
-        ". Double-click " + StandaloneLauncherFileName().string() + " to play it, or " +
+        (opened ? std::string{} : " to " + SagaEngine::Core::PathToUtf8(result.outputDirectory)) +
+        (zip.zip.empty() ? std::string{} : ". Share " + SagaEngine::Core::PathToUtf8(zip.zip.filename())) +
+        ". Open " + activity->launcher + " to play it, or " +
         StandaloneServerLauncherPath().make_preferred().string() +
         " to host it for other players." +
         (result.nativeGameCode ? std::string{} :

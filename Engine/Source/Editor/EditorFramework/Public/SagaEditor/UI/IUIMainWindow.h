@@ -17,6 +17,8 @@ class QWidget;
 
 namespace SagaEditor
 {
+struct GameExportSettings;
+struct StandaloneBuildProgress;
 // ─── Dock Area Hint ───────────────────────────────────────────────────────────
 
 /// What the editor is doing, for the dot or mark at the start of the status
@@ -50,6 +52,12 @@ public:
     using CloseCallback = std::function<bool()>;
     using CommandCallback = std::function<void(const std::string& commandId)>;
     using WorkflowStateCallback = std::function<void()>;
+    using ExportCallback = std::function<std::string(GameExportSettings&)>;
+
+    /// The callback starts a build or returns a problem for the still-open dialog.
+    virtual void ShowGameExport(const GameExportSettings&, ExportCallback, std::function<void()>) {}
+    virtual void UpdateGameExport(const StandaloneBuildProgress&) {}
+    virtual void EndGameExport(const std::string& /*problem*/) {}
 
     virtual ~IUIMainWindow() = default;
 

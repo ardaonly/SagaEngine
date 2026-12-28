@@ -11,7 +11,6 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <limits>
@@ -20,17 +19,6 @@ namespace SagaEditor
 {
 namespace
 {
-constexpr const char* kDefaultProfiles =
-    "{\n"
-    "  \"profiles\": [\n"
-    "    {\n"
-    "      \"id\": \"standalone\",\n"
-    "      \"kind\": \"Standalone\"\n"
-    "    }\n"
-    "  ],\n"
-    "  \"schemaVersion\": 1\n"
-    "}\n";
-
 DocumentDiagnostic Problem(std::string code, std::string message,
                            std::filesystem::path path = {})
 { return {std::move(code), std::move(message), std::move(path), 0, 0}; }
@@ -109,7 +97,8 @@ std::uint32_t UnixMode(const std::filesystem::path& file)
 }
 } // namespace
 
-GameZipResult ZipExportedGame(const std::filesystem::path& gameFolder, const std::string& howToPlay)
+GameZipResult ZipExportedGame(const std::filesystem::path& gameFolder, const std::string& howToPlay,
+                              std::function<bool()> cancelled)
 {
     namespace fs = std::filesystem;
     GameZipResult result;
@@ -121,13 +110,18 @@ GameZipResult ZipExportedGame(const std::filesystem::path& gameFolder, const std
     }
     const auto folderName = gameFolder.filename().empty()
         ? gameFolder.parent_path().filename() : gameFolder.filename();
-    result.zip = gameFolder.parent_path() / (folderName.string() + ".zip");
+    result.zip = (gameFolder.parent_path() / folderName).concat(".zip");
+    const auto zipName = SagaEngine::Core::PathToUtf8(result.zip.filename());
+    const auto stopped = [&] { return cancelled && cancelled(); };
 
     // The same order every time, so two exports of the same game list alike.
     std::vector<fs::path> files;
     for (fs::recursive_directory_iterator it(gameFolder, error), end; !error && it != end;
          it.increment(error))
+    {
+        if (stopped()) { result.problem = "ZIP creation cancelled."; return result; }
         if (it->is_regular_file(error)) files.push_back(it->path());
+    }
     if (error)
     {
         result.problem = "Saga could not read the exported game's folder: " + error.message();
@@ -141,11 +135,12 @@ GameZipResult ZipExportedGame(const std::filesystem::path& gameFolder, const std
         return result;
     }
 
-    const auto partial = fs::path(result.zip).concat(".partial");
+    const auto partial = fs::path(result.zip).concat(".partial-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::ofstream out(partial, std::ios::binary | std::ios::trunc);
     if (!out)
     {
-        result.problem = "Saga could not write " + result.zip.filename().string() + ".";
+        result.problem = "Saga could not write " + zipName + ".";
         return result;
     }
     const auto [date, time] = DosNow();
@@ -183,15 +178,16 @@ GameZipResult ZipExportedGame(const std::filesystem::path& gameFolder, const std
         entries.push_back(std::move(entry));
         return static_cast<bool>(out);
     };
-    const auto fromFile = [](const fs::path& file)
+    const auto fromFile = [&stopped](const fs::path& file)
     {
-        return [file](const auto& sink)
+        return [file, &stopped](const auto& sink)
         {
             std::ifstream input(file, std::ios::binary);
             if (!input) return false;
             std::array<char, 1 << 16> buffer{};
             while (input)
             {
+                if (stopped()) return false;
                 input.read(buffer.data(), buffer.size());
                 if (const auto count = input.gcount(); count > 0)
                     sink(buffer.data(), static_cast<std::size_t>(count));
@@ -258,57 +254,26 @@ GameZipResult ZipExportedGame(const std::filesystem::path& gameFolder, const std
         }
     }
     out.close();
+    if (stopped())
+    {
+        fs::remove(partial, error);
+        result.problem = "ZIP creation cancelled.";
+        return result;
+    }
     if (!ok || !out)
     {
         fs::remove(partial, error);
-        result.problem = "Saga could not pack the game into " + result.zip.filename().string() +
+        result.problem = "Saga could not pack the game into " + zipName +
             ". It may be over 4 GB, or a file could not be read.";
         return result;
     }
     fs::rename(partial, result.zip, error);
     if (error)
     {
-        fs::remove(result.zip, error);
-        error.clear();
-        fs::rename(partial, result.zip, error);
-    }
-    if (error)
-    {
         fs::remove(partial, error);
-        result.problem = "Saga could not save " + result.zip.filename().string() + ".";
+        result.problem = "Saga could not save " + zipName + ".";
     }
     return result;
-}
-
-std::filesystem::path DefaultGameExportsRoot()
-{
-#ifdef _WIN32
-    const char* home = std::getenv("USERPROFILE");
-#else
-    const char* home = std::getenv("HOME");
-#endif
-    if (!home || !*home) return {};
-    return std::filesystem::path(home) / "Saga Exports";
-}
-
-std::filesystem::path GameExportDirectory(const std::filesystem::path& exportsRoot,
-                                          const std::string& gameName)
-{
-    std::string folder;
-    for (const char character : gameName)
-    {
-        const bool plain = (character >= 'a' && character <= 'z') ||
-            (character >= 'A' && character <= 'Z') ||
-            (character >= '0' && character <= '9') ||
-            character == '-' || character == '_' || character == ' ';
-        folder.push_back(plain ? character : '-');
-    }
-    while (!folder.empty() && (folder.back() == ' ' || folder.back() == '-'))
-        folder.pop_back();
-    while (!folder.empty() && (folder.front() == ' ' || folder.front() == '-'))
-        folder.erase(folder.begin());
-    if (folder.empty()) folder = "Game";
-    return exportsRoot / folder;
 }
 
 GameExportPlan PlanGameExport(const EditorDocumentWorkspace& workspace,
@@ -332,16 +297,18 @@ GameExportPlan PlanGameExport(const EditorDocumentWorkspace& workspace,
             runtimeExecutable));
         return plan;
     }
-    const std::filesystem::path root(project->rootPath);
+    const auto root = SagaEngine::Core::PathFromUtf8(project->rootPath);
+    if (exportsRoot.empty()) exportsRoot = DefaultGameExportsRoot();
+    if (exportsRoot.empty()) exportsRoot = root / "Build" / "Export";
     const auto profilesPath = root / "BuildProfiles.saga.json";
     if (!std::filesystem::exists(profilesPath, error))
     {
-        std::ofstream output(profilesPath, std::ios::binary);
-        output << kDefaultProfiles;
-        if (!output)
+        GameExportSettings settings;
+        auto problem = ReadGameExportSettings(root, project->name, settings);
+        if (problem.empty()) problem = SaveGameExportSettings(root, settings);
+        if (!problem.empty())
         {
-            plan.diagnostics.push_back(Problem("Export.Profile.WriteFailed",
-                "Saga could not write the project's build settings.", profilesPath));
+            plan.diagnostics.push_back(Problem("Export.Profile.WriteFailed", problem, profilesPath));
             return plan;
         }
     }
@@ -394,9 +361,11 @@ GameExportPlan PlanGameExport(const EditorDocumentWorkspace& workspace,
     request.profileHash = verified.profileHash;
     request.runtimeIdentifier = "host";
     request.runtimeExecutable = runtimeExecutable;
-    if (exportsRoot.empty()) exportsRoot = DefaultGameExportsRoot();
-    if (exportsRoot.empty()) exportsRoot = root / "Build" / "Export";
-    request.outputDirectory = GameExportDirectory(exportsRoot, project->name);
+    const auto& options = loaded.document.gameExport;
+    request.outputDirectory = GameExportDirectory(exportsRoot,
+        options.gameName.empty() ? project->name : options.gameName);
+    request.launcherName = options.launcherName;
+    plan.createZip = options.createZip;
     request.toolchain = std::move(toolchain);
     plan.request = std::move(request);
     return plan;

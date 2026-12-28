@@ -1194,6 +1194,21 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
     ASSERT_TRUE(plan.request.has_value()) << (plan.diagnostics.empty() ? "" :
         plan.diagnostics.front().code + ": " + plan.diagnostics.front().message);
     EXPECT_EQ(plan.request->outputDirectory, exports / "Blocks Game");
+    EXPECT_TRUE(plan.createZip);
+    const auto projectRoot = plan.request->source.projectRoot;
+    SagaEditor::GameExportSettings settings;
+    ASSERT_TRUE(SagaEditor::ReadGameExportSettings(projectRoot, "Blocks Game", settings).empty());
+    settings.options = {"Shared Game", "Start Here", false};
+    settings.exportsRoot = exports;
+    ASSERT_TRUE(SagaEditor::SaveGameExportSettings(projectRoot, settings).empty());
+    plan = SagaEditor::PlanGameExport(workspace,
+        std::filesystem::path(SAGA_BUILD_ROOT) / "bin" / SagaEditor::StandaloneRuntimeFileName(),
+        SagaEditor::DiscoverScriptAnalysisToolchain(), exports);
+    ASSERT_TRUE(plan.request.has_value());
+    EXPECT_FALSE(plan.createZip);
+    EXPECT_EQ(plan.request->outputDirectory, exports / "Shared Game");
+    EXPECT_EQ(plan.request->profileHash, settings.profileRevision);
+    EXPECT_EQ(plan.request->launcherName, "Start Here");
     const auto result = SagaEditor::StandaloneBuildCoordinator{}.Build(*plan.request);
     ASSERT_TRUE(result.Succeeded()) << (result.diagnostics.empty() ? "" :
         result.diagnostics.front().code + ": " + result.diagnostics.front().message +
@@ -1203,7 +1218,7 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
     const auto moved = exports / "Shared Copy";
     std::filesystem::create_directories(moved.parent_path());
     std::filesystem::rename(result.outputDirectory, moved);
-    const auto launcher = moved / SagaEditor::StandaloneLauncherFileName();
+    const auto launcher = moved / SagaEditor::GameLauncherFile("Start Here");
     ASSERT_TRUE(std::filesystem::is_regular_file(launcher));
     const auto runtime = moved / "bin" / SagaEditor::StandaloneRuntimeFileName();
     ASSERT_TRUE(std::filesystem::is_regular_file(runtime));

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
+#include "SagaEditor/Standalone/GameExportSettings.h"
 
 #include <filesystem>
 #include <optional>
@@ -19,16 +20,8 @@ struct GameExportPlan
 {
     std::optional<StandaloneBuildRequest> request;
     std::vector<DocumentDiagnostic> diagnostics;
+    bool createZip = true;
 };
-
-/// Where exported games go: "Saga Exports" in the user's home folder. It is
-/// short on purpose, because a build stages whole projects under it and
-/// Windows paths stop at 260 characters.
-[[nodiscard]] std::filesystem::path DefaultGameExportsRoot();
-
-/// Folder one game is exported to: named after the game, ready to zip and share.
-[[nodiscard]] std::filesystem::path GameExportDirectory(
-    const std::filesystem::path& exportsRoot, const std::string& gameName);
 
 /// Builds the standalone request for the open project with its first
 /// standalone build profile, or its first profile when it has none. A project
@@ -55,5 +48,6 @@ struct GameZipResult
 /// compression, and keep whether they can be run. An older zip of the same
 /// game is replaced only once the new one is complete.
 [[nodiscard]] GameZipResult ZipExportedGame(const std::filesystem::path& gameFolder,
-                                            const std::string& howToPlay);
+                                            const std::string& howToPlay,
+                                            std::function<bool()> cancelled = {});
 } // namespace SagaEditor

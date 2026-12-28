@@ -139,6 +139,21 @@ BuildProfilesLoadResult BuildProfiles::Load(const fs::path& profilePath,
             "Build profile schema version 1 with a profiles array is required.");
         return result;
     }
+    if (root.contains("gameExport"))
+    {
+        const auto& settings = root.at("gameExport");
+        try
+        {
+            result.document.gameExport = {settings.value("gameName", ""),
+                settings.value("launcherName", ""), settings.value("createZip", true)};
+        }
+        catch (const Json::exception&)
+        {
+            Add(result.diagnostics, "BuildProfiles.GameExportInvalid",
+                "gameExport requires text names and a boolean createZip setting.");
+            return result;
+        }
+    }
     if (root["profiles"].empty() || root["profiles"].size() > 128)
         Add(result.diagnostics, "BuildProfiles.ProfileCountInvalid",
             "Build profiles must contain between 1 and 128 entries.");

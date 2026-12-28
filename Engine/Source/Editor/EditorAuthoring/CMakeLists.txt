@@ -36,6 +36,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/InspectorEditing/ComponentEditorRegistry.cpp
         Private/SagaEditor/InspectorEditing/InspectorBinder.cpp
         Private/SagaEditor/Standalone/GameExport.cpp
+        Private/SagaEditor/Standalone/GameExportSettings.cpp
         Private/SagaEditor/Standalone/NativeAotCompiler.cpp
         Private/SagaEditor/Standalone/StandaloneBuildCoordinator.cpp
         Private/SagaEditor/Standalone/StandalonePublicationTransaction.cpp
@@ -107,6 +108,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/InspectorEditing/ComponentEditorRegistry.h
         Public/SagaEditor/InspectorEditing/InspectorBinder.h
         Public/SagaEditor/Standalone/GameExport.h
+        Public/SagaEditor/Standalone/GameExportSettings.h
         Public/SagaEditor/Standalone/NativeAotCompiler.h
         Public/SagaEditor/Standalone/StandaloneBuildCoordinator.h
         Public/SagaEditor/Play/LocalSession.h

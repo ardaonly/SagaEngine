@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
+#include "SagaEditor/Standalone/GameExportSettings.h"
 #include "SagaEditor/Standalone/NativeAotCompiler.h"
 #include "SagaEditor/Project/GenerationPaths.h"
 
@@ -679,11 +680,7 @@ std::filesystem::path StandaloneRuntimeFileName()
 
 std::filesystem::path StandaloneLauncherFileName()
 {
-#ifdef _WIN32
-    return "Play.cmd";
-#else
-    return "run";
-#endif
+    return GameLauncherFile({});
 }
 
 std::filesystem::path StandaloneJoinFileName()
@@ -1027,6 +1024,13 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
 {
     StandaloneBuildResult result;
     result.outputDirectory = request.outputDirectory;
+    const auto launchFile = GameLauncherFile(request.launcherName);
+    if (launchFile.empty())
+    {
+        result.diagnostics.push_back(Diagnostic("Build.Launcher.NameInvalid",
+            "Choose a valid, unreserved launch file name.", request.buildProfilesPath));
+        return result;
+    }
     if (!SafeOutput(request, result.diagnostics)) return result;
     result.publicationRecovery =
         StandalonePublicationTransaction::RecoverOwned(request.outputDirectory);
@@ -1070,6 +1074,8 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     unsigned copied = 0;
     for (const auto& file : result.snapshot.files)
     {
+        if (request.cancellationRequested && request.cancellationRequested())
+        { result.state = StandaloneBuildState::Cancelled; cleanup(); return result; }
         const auto destination = materialized / file.snapshotPath;
         std::filesystem::create_directories(destination.parent_path(), error);
         if (error || !file.ownedBytes || !AtomicWriteDocument(destination, *file.ownedBytes,
@@ -1329,7 +1335,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         "rem Runs this published Saga game. Extra arguments go to SagaRuntime.\r\n"
         "start \"\" \"%~dp0bin\\" + runtimeName.string() + "\" --play-envelope \"%~dp0" +
         windowsEnvelope + "\" %*\r\n";
-    if (!AtomicWriteDocument(candidate / StandaloneLauncherFileName(), launcher,
+    if (!AtomicWriteDocument(candidate / launchFile, launcher,
             result.snapshot.snapshotId, error))
     { cleanup(); return result; }
 #else
@@ -1340,16 +1346,16 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         "root=\"$(cd \"$root\" && pwd)\"\n"
         "exec \"$root/bin/SagaRuntime\" --play-envelope \"$root/Project/Build/Editor/Play/" +
         source.playSessionId + "/Transport/local-launch-envelope-v1.json\" \"$@\"\n";
-    if (!AtomicWriteDocument(candidate / StandaloneLauncherFileName(), launcher,
+    if (!AtomicWriteDocument(candidate / launchFile, launcher,
             result.snapshot.snapshotId, error))
     { cleanup(); return result; }
-    std::filesystem::permissions(candidate / "run",
+    std::filesystem::permissions(candidate / launchFile,
         std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec |
         std::filesystem::perms::others_exec, std::filesystem::perm_options::add, error);
     if (error)
     {
         result.diagnostics.push_back(Diagnostic(
-            "Build.Stage.LauncherPermissionsFailed", SagaEngine::Core::ErrorText(error), candidate / "run"));
+            "Build.Stage.LauncherPermissionsFailed", SagaEngine::Core::ErrorText(error), candidate / launchFile));
         cleanup(); return result;
     }
 #endif

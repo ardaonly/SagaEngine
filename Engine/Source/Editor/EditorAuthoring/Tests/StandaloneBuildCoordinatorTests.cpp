@@ -127,6 +127,86 @@ protected:
     StandaloneBuildRequest request;
 };
 
+TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOtherProfiles)
+{
+    const auto path = request.buildProfilesPath;
+    fs::remove(path);
+    GameExportSettings settings;
+    ASSERT_TRUE(ReadGameExportSettings(project, "First Game", settings).empty());
+    EXPECT_FALSE(fs::exists(path));
+    EXPECT_TRUE(settings.options.createZip);
+    EXPECT_EQ(settings.options.gameName, "First Game");
+    EXPECT_EQ(GameLauncherFile(settings.options.launcherName), StandaloneLauncherFileName());
+    ASSERT_TRUE(SaveGameExportSettings(project, settings).empty());
+    const auto initial = nlohmann::json::parse(Read(path));
+    EXPECT_EQ(initial.at("profiles").at(0).at("kind"), "Standalone");
+
+    const auto other = R"({"schemaVersion":1,"future":7,"profiles":[{"id":"perf","kind":"Diagnostics","requestedCounters":["memory"]},{"id":"game","kind":"Standalone"}],"gameExport":{"custom":3}})";
+    Write(path, other);
+    EXPECT_FALSE(SaveGameExportSettings(project, settings).empty());
+    EXPECT_EQ(Read(path), other);
+    ASSERT_TRUE(ReadGameExportSettings(project, "First Game", settings).empty());
+    settings.options = {"Yıldız Tozu", "Start Here", false};
+    settings.exportsRoot = root / "Private Folder";
+    ASSERT_TRUE(SaveGameExportSettings(project, settings).empty());
+    const auto saved = Read(path);
+    EXPECT_EQ(saved.find("Private Folder"), std::string::npos);
+    const auto doc = nlohmann::json::parse(saved);
+    EXPECT_EQ(doc["profiles"], nlohmann::json::parse(other)["profiles"]);
+    EXPECT_EQ(doc["future"], 7);
+    EXPECT_EQ(doc["gameExport"]["custom"], 3);
+    GameExportSettings reopened;
+    ASSERT_TRUE(ReadGameExportSettings(project, "First Game", reopened).empty());
+    EXPECT_EQ(reopened.options.gameName, settings.options.gameName);
+    EXPECT_EQ(reopened.options.launcherName, "Start Here");
+    EXPECT_FALSE(reopened.options.createZip);
+    EXPECT_EQ(reopened.profileRevision, settings.profileRevision);
+    Write(path, "{broken");
+    EXPECT_FALSE(SaveGameExportSettings(project, settings).empty());
+    EXPECT_EQ(Read(path), "{broken");
+}
+
+TEST_F(StandaloneBuildCoordinatorTests, InvalidNamesCannotEscapeOrReplaceOtherLaunchers)
+{
+    GameExportSettings settings{{"Game", "Start", true}, root, {}};
+    for (const auto* name : {"..", "../outside", "a/b", "C:\\game", "CON", "NUL.txt", "x."})
+    {
+        settings.options.gameName = name;
+        EXPECT_FALSE(CheckGameExportSettings(settings).empty()) << name;
+    }
+    settings.options.gameName = "Game";
+    for (const auto* name : {"../Game", "Join", "SeRvEr", "bin", "Project", "game.exe", "play.cmd"})
+    {
+        settings.options.launcherName = name;
+        EXPECT_FALSE(CheckGameExportSettings(settings).empty()) << name;
+    }
+    request.launcherName = "../outside";
+    const auto result = StandaloneBuildCoordinator{}.Build(request);
+    ASSERT_FALSE(result.Succeeded());
+    ASSERT_FALSE(result.diagnostics.empty());
+    EXPECT_EQ(result.diagnostics.front().code, "Build.Launcher.NameInvalid");
+    EXPECT_FALSE(fs::exists(request.outputDirectory));
+}
+
+TEST_F(StandaloneBuildCoordinatorTests, PublishesCustomLauncherWithPlatformPermissions)
+{
+    request.launcherName = "Start Here";
+    const auto result = StandaloneBuildCoordinator{}.Build(request,
+        [&](const auto& source, const auto& candidate, const auto& build)
+        { return Execute(source, candidate, build); });
+    ASSERT_TRUE(result.Succeeded()) << (result.diagnostics.empty() ? "" : result.diagnostics.front().message);
+    const auto file = result.outputDirectory / GameLauncherFile(request.launcherName);
+    EXPECT_TRUE(fs::is_regular_file(file));
+    EXPECT_FALSE(fs::exists(result.outputDirectory / StandaloneLauncherFileName()));
+    EXPECT_TRUE(fs::is_regular_file(result.outputDirectory / StandaloneJoinFileName()));
+#ifdef _WIN32
+    EXPECT_EQ(file.filename(), "Start Here.cmd");
+#else
+    EXPECT_EQ(file.filename(), "Start Here");
+    EXPECT_NE(fs::status(file).permissions() & fs::perms::owner_exec, fs::perms::none);
+#endif
+}
+
 TEST_F(StandaloneBuildCoordinatorTests, CapturesMaterializesAndPublishesOneImmutableSnapshot)
 {
     std::vector<StandaloneBuildProgress> progress;
@@ -531,6 +611,12 @@ TEST(GameZipTests, PacksTheExportedFolderIntoOneZipBesideIt)
     bytes = read(second.zip);
     EXPECT_NE(bytes.find("{\"coins\":9}"), std::string::npos);
     EXPECT_EQ(bytes.find("{\"coins\":3}"), std::string::npos);
+    int checks = 0;
+    const auto cancelled = ZipExportedGame(game, "changed", [&] { return ++checks >= 5; });
+    EXPECT_FALSE(cancelled.Succeeded());
+    EXPECT_EQ(read(first.zip), bytes);
+    for (const auto& entry : fs::directory_iterator(root))
+        EXPECT_TRUE(entry.path() == game || entry.path() == first.zip);
 
     EXPECT_FALSE(ZipExportedGame(root / "missing", "").Succeeded());
     std::error_code ignored;

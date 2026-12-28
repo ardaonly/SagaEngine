@@ -52,6 +52,9 @@ public:
     void SetPlayActive(bool active) override;
     void SetPlayUnavailableReason(const std::string& reason) override;
     bool RevealFolder(const std::filesystem::path& folder) override;
+    void ShowGameExport(const GameExportSettings&, ExportCallback, std::function<void()>) override;
+    void UpdateGameExport(const StandaloneBuildProgress&) override;
+    void EndGameExport(const std::string& problem) override;
     bool AskYesNo(const std::string& title, const std::string& question) override;
     std::optional<std::string> AskText(const std::string& title, const std::string& question,
         const std::string& suggestion) override;

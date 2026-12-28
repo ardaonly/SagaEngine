@@ -18,6 +18,8 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/AssetBrowserPanel.cpp
         Private/SagaEditorQt/Panels/ConsolePanel.cpp
         Private/SagaEditorQt/Panels/CustomizeEditorDialog.cpp
+        Private/SagaEditorQt/Panels/GameExportDialog.cpp
+        Private/SagaEditorQt/Panels/GameExportDialog.h
         Private/SagaEditorQt/Panels/CustomizeWorkspacePanel.cpp
         Private/SagaEditorQt/Panels/GpuTimingsPanel.cpp
         Private/SagaEditorQt/Panels/LocalSessionPanel.cpp
@@ -106,6 +108,7 @@ saga_register_module_tests(EditorQt
         Tests/CodeMinimapTests.cpp
         Tests/DrawingDialogTests.cpp
         Tests/FaceModelTests.cpp
+        Tests/GameExportDialogTests.cpp
         Tests/GlbDropTests.cpp
         Tests/ModelArchiveTests.cpp
         Tests/EditorIconsTests.cpp

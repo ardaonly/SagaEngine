@@ -3,6 +3,7 @@
 /// @brief Qt implementation of IUIMainWindow.
 
 #include "SagaEditorQt/QtUIMainWindow.h"
+#include "Panels/GameExportDialog.h"
 #include "SagaEditor/Shell/ShellLayout.h"
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
@@ -305,6 +306,7 @@ struct QtUIMainWindow::Impl
         "SagaEditorWorkflowStateTimer";
 
     QMainWindow* window = nullptr;
+    QPointer<GameExportDialog> exportDialog;
     QStackedWidget* centralStack = nullptr;
     bool ownsWindow = true;
     QWidget* centralWidget = nullptr;
@@ -646,6 +648,7 @@ struct QtUIMainWindow::Impl
 
     ~Impl()
     {
+        delete exportDialog.data();
         // The product window survives ReturnHome. Disconnect the editor before
         // restoring its menu bar or removing docks that can still emit signals.
         delete editorContext;
@@ -1135,6 +1138,31 @@ void QtUIMainWindow::SetPlayActive(bool active)
     if (m_impl->playActive == active) return;
     m_impl->playActive = active;
     m_impl->ShowPlayState();
+}
+
+void QtUIMainWindow::ShowGameExport(const GameExportSettings& settings, ExportCallback start,
+                                    std::function<void()> cancel)
+{
+    if (auto* dialog = m_impl->exportDialog.data(); dialog && dialog->isVisible())
+    {
+        dialog->raise();
+        dialog->activateWindow();
+        return;
+    }
+    auto* dialog = new GameExportDialog(settings, std::move(start), std::move(cancel), m_impl->window);
+    m_impl->exportDialog = dialog;
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->open();
+}
+
+void QtUIMainWindow::UpdateGameExport(const StandaloneBuildProgress& progress)
+{
+    if (m_impl->exportDialog) m_impl->exportDialog->UpdateProgress(progress);
+}
+
+void QtUIMainWindow::EndGameExport(const std::string& problem)
+{
+    if (m_impl->exportDialog) m_impl->exportDialog->Finish(problem);
 }
 
 bool QtUIMainWindow::RevealFolder(const std::filesystem::path& folder)

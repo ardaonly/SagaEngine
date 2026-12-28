@@ -42,6 +42,15 @@ struct BuildProfileDefinition final
     std::filesystem::path evidencePath;
 };
 
+/// Portable project defaults. The developer's absolute output path stays in
+/// their editor settings, outside the checked-in profile and its hash.
+struct GameExportOptions final
+{
+    std::string gameName;
+    std::string launcherName; // File stem. Empty selects Play.cmd or run.
+    bool createZip = true;
+};
+
 struct BuildProfilesDocument final
 {
     static constexpr int CurrentSchemaVersion = 1;
@@ -49,6 +58,7 @@ struct BuildProfilesDocument final
     std::vector<BuildProfileDefinition> profiles;
     std::string canonicalJson;
     std::string contentHash;
+    GameExportOptions gameExport;
 };
 
 struct BuildProfilesLoadResult final
