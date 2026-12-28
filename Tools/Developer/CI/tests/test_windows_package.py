@@ -70,6 +70,15 @@ class LibraryTests(unittest.TestCase):
         (self.bin / "msvcp140.dll").write_bytes(program())
         self.assertEqual(self.missing(), {})
 
+    def test_game_launcher_does_not_depend_on_runtime_folder_dlls(self) -> None:
+        game = self.bin / "Data" / "bin"
+        game.mkdir(parents=True)
+        (game / "msvcp140.dll").write_bytes(program())
+        (game / "runtime.exe").write_bytes(program("Other.dll"))
+        (self.bin / "Game.exe").write_bytes(program("msvcp140.dll"))
+        self.assertEqual(libraries.missing_libraries(self.bin, self.system, recursive=False),
+                         {"msvcp140.dll": ["Game.exe"]})
+
     def test_a_plugin_finds_libraries_beside_the_program(self) -> None:
         (self.bin / "platforms").mkdir()
         (self.bin / "platforms/qwindows.dll").write_bytes(program("Qt6Gui.dll"))

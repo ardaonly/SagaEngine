@@ -364,7 +364,9 @@ GameExportPlan PlanGameExport(const EditorDocumentWorkspace& workspace,
     const auto& options = loaded.document.gameExport;
     request.outputDirectory = GameExportDirectory(exportsRoot,
         options.gameName.empty() ? project->name : options.gameName);
-    request.launcherName = options.launcherName;
+    request.launcherName = GameLauncherStem(options, project->name);
+    request.consoleMode = options.consoleMode;
+    request.identity = ResolveGameIdentity(options, project->name);
     plan.createZip = options.createZip;
     request.toolchain = std::move(toolchain);
     plan.request = std::move(request);

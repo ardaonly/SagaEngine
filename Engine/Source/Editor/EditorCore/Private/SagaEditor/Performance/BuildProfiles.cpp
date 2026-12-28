@@ -144,13 +144,23 @@ BuildProfilesLoadResult BuildProfiles::Load(const fs::path& profilePath,
         const auto& settings = root.at("gameExport");
         try
         {
+            const auto identity = settings.value("identity", Json::object());
             result.document.gameExport = {settings.value("gameName", ""),
-                settings.value("launcherName", ""), settings.value("createZip", true)};
+                settings.value("launcherName", ""), settings.value("createZip", true),
+                settings.value("consoleMode", "OnDemand"),
+                {identity.value("title", ""), identity.value("company", ""),
+                 identity.value("version", "1.0.0"), identity.value("iconPng", "")}};
+            if (!GameExportOptions::ValidConsoleMode(result.document.gameExport.consoleMode))
+            {
+                Add(result.diagnostics, "BuildProfiles.GameExportInvalid",
+                    "gameExport.consoleMode must be Disabled, OnDemand or Always.");
+                return result;
+            }
         }
         catch (const Json::exception&)
         {
             Add(result.diagnostics, "BuildProfiles.GameExportInvalid",
-                "gameExport requires text names and a boolean createZip setting.");
+                "Check the gameExport names, consoleMode, identity text fields and createZip boolean.");
             return result;
         }
     }

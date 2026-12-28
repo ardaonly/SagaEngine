@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Standalone/GameExportSettings.h"
+#include "GameExecutableResources.h"
 #include "SagaEditor/Documents/Document.h"
 #include "SagaEngine/Core/Platform/ProcessPaths.h"
 
@@ -89,12 +90,24 @@ fs::path GameExportDirectory(const fs::path& exportsRoot, const std::string& gam
     return exportsRoot / PathFromUtf8(PortableName(folder) ? folder : "Game");
 }
 
+std::string GameLauncherStem(const GameExportOptions& options, const std::string& projectName)
+{
+#ifdef _WIN32
+    if (options.launcherName.empty())
+        return options.gameName.empty() ? PathToUtf8(GameExportDirectory({}, projectName))
+                                        : options.gameName;
+#else
+    (void)projectName;
+#endif
+    return options.launcherName;
+}
+
 fs::path GameLauncherFile(const std::string& name)
 {
     if (name.empty())
     {
 #ifdef _WIN32
-        return "Play.cmd";
+        return "Game.exe";
 #else
         return "run";
 #endif
@@ -105,21 +118,31 @@ fs::path GameLauncherFile(const std::string& name)
         lower.ends_with(".saga.json") || lower.ends_with(".cmd") || lower.ends_with(".exe"))
         return {};
 #ifdef _WIN32
-    return PathFromUtf8(name + ".cmd");
+    return PathFromUtf8(name + ".exe");
 #else
     return PathFromUtf8(name);
 #endif
+}
+
+GameIdentity ResolveGameIdentity(const GameExportOptions& options, const std::string& projectName)
+{
+    auto identity = options.identity;
+    if (identity.title.empty())
+        identity.title = options.gameName.empty() ? projectName : options.gameName;
+    return identity;
 }
 
 std::string CheckGameExportSettings(const GameExportSettings& settings)
 {
     if (!PortableName(settings.options.gameName))
         return "Choose a valid game folder name without path separators or reserved characters.";
-    if (GameLauncherFile(settings.options.launcherName).empty())
+    if (!GameExportOptions::ValidConsoleMode(settings.options.consoleMode))
+        return "Choose a valid console mode.";
+    if (GameLauncherFile(GameLauncherStem(settings.options)).empty())
         return "Choose a launch file name without .cmd or .exe. Names such as Join are reserved.";
     if (!settings.exportsRoot.is_absolute())
         return "Choose an absolute output folder.";
-    return {};
+    return CheckGameIdentity(settings.options.identity);
 }
 
 std::string ReadGameExportSettings(const fs::path& projectRoot, const std::string& projectName,
@@ -148,6 +171,13 @@ std::string SaveGameExportSettings(const fs::path& projectRoot, GameExportSettin
     options["gameName"] = settings.options.gameName;
     options["launcherName"] = settings.options.launcherName;
     options["createZip"] = settings.options.createZip;
+    options["consoleMode"] = settings.options.consoleMode;
+    auto& identity = options["identity"];
+    identity["title"] = settings.options.identity.title;
+    identity["version"] = settings.options.identity.version;
+    identity["company"] = settings.options.identity.company;
+    if (settings.options.identity.iconPng.empty()) identity.erase("iconPng");
+    else identity["iconPng"] = settings.options.identity.iconPng;
     const auto canonical = root.dump();
     if (canonical == document.canonicalJson) return {};
     auto bytes = root.dump(2) + "\n";

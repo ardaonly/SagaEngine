@@ -135,6 +135,10 @@ private:
     // ─── Member Data ──────────────────────────────────────────────────────────
 
     SDL_Window*   m_Window      = nullptr; ///< Owned SDL window handle.
+#ifdef _WIN32
+    void*         m_LargeIcon   = nullptr;
+    void*         m_SmallIcon   = nullptr;
+#endif
     void*         m_GLContext   = nullptr; ///< Optional SDL_GLContext for OpenGL fallback.
     uint32_t      m_Width       = 0;       ///< Current client width in pixels.
     uint32_t      m_Height      = 0;       ///< Current client height in pixels.

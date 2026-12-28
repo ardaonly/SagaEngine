@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
+#include "SagaEditor/Standalone/GameExportSettings.h"
 #include "SagaEditor/Performance/BuildProfiles.h"
 #include "SagaEditor/Play/PlaySourceSnapshot.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
@@ -104,7 +105,9 @@ int main(int argc, char* argv[])
     request.buildProfilesPath = root / "BuildProfiles.saga.json";
     request.profileId = verified.profileId;
     request.profileHash = verified.profileHash;
-    request.launcherName = profiles.document.gameExport.launcherName;
+    request.launcherName = SagaEditor::GameLauncherStem(profiles.document.gameExport, workspace.Project()->name);
+    request.consoleMode = profiles.document.gameExport.consoleMode;
+    request.identity = SagaEditor::ResolveGameIdentity(profiles.document.gameExport, workspace.Project()->name);
     request.runtimeIdentifier = arguments.runtimeIdentifier;
     request.configuration = arguments.configuration;
     request.runtimeExecutable = arguments.runtime;

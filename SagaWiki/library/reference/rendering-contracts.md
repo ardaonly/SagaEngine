@@ -283,8 +283,8 @@ Support/SagaEngine/Graphics` on macOS and `$XDG_CONFIG_HOME/SagaEngine/Graphics`
 in percent (50 to 100), vsync and fullscreen. A missing or broken file counts as a
 first run.
 
-Command line options change a setting for this run and save it, so a launcher, or
-a player's shortcut to `Play.cmd`, only has to pass it once: `--quality
+The game saves command line settings. A shortcut to the game executable
+only needs to pass these options once. They include `--quality
 auto|low|medium|high|ultra` (`auto` picks the recommended level again),
 `--render-scale <percent>`, `--vsync on|off` and `--fullscreen on|off`.
 Fullscreen fills the display at its own resolution. The log names the settings

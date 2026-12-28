@@ -235,6 +235,46 @@ class MatchTests(GameTest):
 
 
 class LaunchAndReportTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows version resources")
+    def test_version_info_uses_the_binaries_translation_table(self) -> None:
+        fields = smoke.windows_version_fields(Path(sys.executable))
+        self.assertIn("ProductName", fields)
+        self.assertTrue(fields.get("FileVersion"))
+
+    def test_moved_game_resolves_run_paths_against_data(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Export"
+            data = root / "Data"
+            relative = "Project/Transport/local-launch-envelope-v1.json"
+            (data / relative).parent.mkdir(parents=True)
+            (data / relative).write_text("{}", encoding="utf-8")
+            (data / "StandaloneRun.saga.json").write_text(json.dumps({
+                "executable": "bin/SagaRuntime.exe",
+                "arguments": ["--play-envelope", relative]}), encoding="utf-8")
+            moved = root.rename(Path(tmp) / "My game 12")
+            command, _, directory = smoke.load_launch(moved)
+            self.assertEqual(command, [str(moved / "Data/bin/SagaRuntime.exe"),
+                                       "--play-envelope", str(moved / "Data" / relative)])
+            self.assertEqual(directory, moved / "Data/Project/Transport")
+
+    def test_windows_layout_requires_gui_subsystem_and_clean_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Data").mkdir()
+            exe = root / "My game 12.exe"
+            image = bytearray(256)
+            image[:2] = b"MZ"
+            image[60] = 96
+            image[96:100] = b"PE\0\0"
+            image[188] = 3
+            exe.write_bytes(image)
+            self.assertIsNone(smoke.windows_launcher(root))
+            image[188] = 2
+            exe.write_bytes(image)
+            self.assertEqual(smoke.windows_launcher(root), exe)
+            (root / "Play.cmd").touch()
+            self.assertIsNone(smoke.windows_launcher(root))
+
     def test_load_launch_reads_the_exports_own_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)

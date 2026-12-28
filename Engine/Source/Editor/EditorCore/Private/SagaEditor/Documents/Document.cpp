@@ -59,9 +59,9 @@ bool AtomicWriteDocument(const std::filesystem::path& path,
     // generated paths past Windows MAX_PATH.
     const auto operationHash = HashDocumentBytes(operationId);
     const auto digestStart = operationHash.find(':');
-    const auto temporary = path.parent_path() /
-        (path.filename().string() + ".saga-tmp-" + operationHash.substr(
-            digestStart == std::string::npos ? 0 : digestStart + 1, 16));
+    auto temporary = path;
+    temporary += ".saga-tmp-" + operationHash.substr(
+        digestStart == std::string::npos ? 0 : digestStart + 1, 16);
     {
         std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
         if (!output)

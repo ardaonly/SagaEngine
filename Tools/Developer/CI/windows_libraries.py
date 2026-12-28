@@ -63,12 +63,12 @@ def imports(path: Path) -> list[str]:
     return names
 
 
-def missing_libraries(folder: Path, system: Path) -> dict[str, list[str]]:
+def missing_libraries(folder: Path, system: Path, *, recursive: bool = True) -> dict[str, list[str]]:
     """Missing DLL name -> the files in the folder that need it."""
     in_system = {entry.name.lower() for entry in system.iterdir()}
     beside_programs = {entry.name.lower() for entry in folder.iterdir()}
     missing: dict[str, list[str]] = {}
-    for path in sorted(folder.rglob("*")):
+    for path in sorted(folder.rglob("*") if recursive else folder.iterdir()):
         if path.suffix.lower() not in (".exe", ".dll") or not path.is_file():
             continue
         beside = {entry.name.lower() for entry in path.parent.iterdir()} | beside_programs

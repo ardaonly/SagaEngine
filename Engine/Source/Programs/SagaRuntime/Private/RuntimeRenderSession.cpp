@@ -11,6 +11,7 @@
 #include "RuntimeUiSession.h"
 
 #include <SagaEngine/ECS/Components/LightComponents.h>
+#include <SagaEngine/Core/Platform/ProcessPaths.h>
 
 #include <SagaEngine/Input/Backends/IPlatformInputBackend.h>
 #include <SagaEngine/Input/Haptics/HapticMixer.h>
@@ -30,6 +31,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -52,6 +54,40 @@ using Json = nlohmann::json;
 namespace Play = SagaRuntime::Play;
 
 namespace Input = SagaEngine::Input;
+
+// Editor Play has no adjacent export settings. Only a packaged runtime
+// reads identity from beside its own bin directory, never from the cwd.
+void ApplyGameIdentity(Saga::WindowDesc& window)
+{
+    const auto binary = SagaEngine::Core::CurrentExecutablePath();
+    if (binary.empty()) return;
+    const auto data = binary.parent_path().parent_path();
+    const auto file = data / "StandaloneRun.saga.json";
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(file, error) ||
+        std::filesystem::file_size(file, error) > 65536 || error) return;
+    std::ifstream input(file, std::ios::binary);
+    if (!input) return;
+    const auto run = Json::parse(input, nullptr, false);
+    if (!run.is_object() || !run.contains("schemaVersion") || run.at("schemaVersion") != 1) return;
+    if (const auto title = run.find("title"); title != run.end() && title->is_string())
+    {
+        const auto& value = title->get_ref<const std::string&>();
+        if (!value.empty() && value.size() <= 256 && value.find('\0') == std::string::npos)
+            window.title = value;
+    }
+#ifdef _WIN32
+    if (const auto icon = run.find("iconExecutable"); icon != run.end() && icon->is_string())
+    {
+        const auto& name = icon->get_ref<const std::string&>();
+        if (name.empty() || name.size() > 132 || !name.ends_with(".exe") ||
+            name.find_first_of("/\\:") != std::string::npos || name.find('\0') != std::string::npos) return;
+        const auto image = data.parent_path() / SagaEngine::Core::PathFromUtf8(name);
+        if (std::filesystem::is_regular_file(std::filesystem::symlink_status(image, error)))
+            window.iconExecutable = SagaEngine::Core::PathToUtf8(image);
+    }
+#endif
+}
 }
 
 struct RuntimeRenderSession::Impl
@@ -309,6 +345,7 @@ bool RuntimeRenderSession::Initialize()
         : RuntimeGraphicsChoice{};
     Saga::WindowDesc windowDesc;
     windowDesc.title = "SagaRuntime Play";
+    ApplyGameIdentity(windowDesc);
     windowDesc.width = 1280;
     windowDesc.height = 720;
     windowDesc.vsync = graphics.settings.vsync;

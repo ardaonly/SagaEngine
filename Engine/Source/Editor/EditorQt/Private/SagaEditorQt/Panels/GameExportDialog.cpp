@@ -4,16 +4,22 @@
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 #include "SagaEngine/Core/Platform/ProcessPaths.h"
 
+#include <QBuffer>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
+#include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QStyle>
+#include <QTabWidget>
 #include <QTreeWidget>
 #include <QVariant>
 #include <QVBoxLayout>
@@ -26,6 +32,46 @@ QString DisplayPath(const std::filesystem::path& path)
 {
     return QDir::toNativeSeparators(QString::fromStdString(SagaEngine::Core::PathToUtf8(path)));
 }
+
+#ifdef _WIN32
+QByteArray ImportIcon(const QString& path)
+{
+    QImageReader reader(path);
+    const auto format = reader.format().toLower();
+    if (format != "ico" && format != "png") return {};
+    if (format == "ico")
+    {
+        int best = 0;
+        int width = 0;
+        const int count = reader.imageCount();
+        if (count > 256) return {};
+        for (int frame = 0; frame < count; ++frame)
+        {
+            if (!reader.jumpToImage(frame)) break;
+            if (reader.size().width() > width)
+            {
+                width = reader.size().width();
+                best = frame;
+            }
+        }
+        reader.jumpToImage(best);
+    }
+    const auto size = reader.size();
+    if (size.width() < 16 || size.width() > 4096 || size.width() != size.height()) return {};
+    const auto original = reader.read();
+    if (original.isNull() || original.size() != size) return {};
+    // Draw onto a new surface to drop source metadata and guarantee an alpha channel.
+    QImage image(256, 256, QImage::Format_RGBA8888);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.drawImage(image.rect(), original);
+    painter.end();
+    QBuffer buffer;
+    if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG")) return {};
+    return buffer.data().toBase64();
+}
+#endif
 }
 
 GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::ExportCallback start,
@@ -35,7 +81,7 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     setObjectName("SagaGameExportDialog");
     setWindowTitle(tr("Export Game"));
     setSizeGripEnabled(true);
-    resize(730, 410);
+    resize(780, 520);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(20, 18, 20, 16);
     layout->setSpacing(14);
@@ -46,25 +92,29 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     auto* row = new QHBoxLayout;
     row->setSpacing(22);
     layout->addLayout(row, 1);
-    fields_ = new QWidget;
-    auto* form = new QVBoxLayout(fields_);
-    form->setContentsMargins(0, 0, 0, 0);
+    auto* tabs = new QTabWidget;
+    tabs->setObjectName("exportTabs");
+    fields_ = tabs;
+    auto* general = new QWidget;
+    tabs->addTab(general, tr("General"));
+    auto* form = new QVBoxLayout(general);
+    form->setContentsMargins(14, 12, 14, 12);
     form->setSpacing(7);
     row->addWidget(fields_, 6);
-    const auto field = [form](const QString& label, const char* objectName, const QString& text)
+    const auto field = [](QVBoxLayout* section, const QString& label, const char* objectName, const QString& text)
     {
         auto* caption = new QLabel(label);
         auto* input = new QLineEdit(text);
         input->setObjectName(objectName);
         input->setClearButtonEnabled(true);
         caption->setBuddy(input);
-        form->addWidget(caption);
+        section->addWidget(caption);
         return input;
     };
-    name_ = field(tr("Game name"), "exportGameName", QString::fromStdString(settings_.options.gameName));
+    name_ = field(form, tr("Game name"), "exportGameName", QString::fromStdString(settings_.options.gameName));
     name_->setToolTip(tr("Names the exported folder and ZIP. Your project keeps its original name."));
     form->addWidget(name_);
-    launcher_ = field(tr("Launch file name"), "exportLauncher",
+    launcher_ = field(form, tr("Launch file name"), "exportLauncher",
                       QString::fromStdString(settings_.options.launcherName));
     launcher_->setPlaceholderText(DisplayPath(StandaloneLauncherFileName().stem()));
     auto* launchRow = new QHBoxLayout;
@@ -72,13 +122,30 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     const auto extension = DisplayPath(StandaloneLauncherFileName().extension());
     if (!extension.isEmpty()) launchRow->addWidget(new QLabel(extension));
     form->addLayout(launchRow);
-    location_ = field(tr("Export to"), "exportRoot", DisplayPath(settings_.exportsRoot));
+    location_ = field(form, tr("Export to"), "exportRoot", DisplayPath(settings_.exportsRoot));
     auto* browse = new QPushButton(tr("Browse..."));
     browse->setAutoDefault(false);
     auto* locationRow = new QHBoxLayout;
     locationRow->addWidget(location_);
     locationRow->addWidget(browse);
     form->addLayout(locationRow);
+#ifdef _WIN32
+    auto* console = new QComboBox;
+    console->setObjectName("exportConsole");
+    console->addItem(tr("Disabled"), QStringLiteral("Disabled"));
+    console->addItem(tr("On demand (use --console)"), QStringLiteral("OnDemand"));
+    console->addItem(tr("Always open"), QStringLiteral("Always"));
+    console->setCurrentIndex(console->findData(QString::fromStdString(settings_.options.consoleMode)));
+    auto* consoleLabel = new QLabel(tr("Game console"));
+    consoleLabel->setBuddy(console);
+    form->addWidget(consoleLabel);
+    form->addWidget(console);
+    connect(console, &QComboBox::currentIndexChanged, this, [this, console]
+    {
+        settings_.options.consoleMode = console->currentData().toString().toStdString();
+        Refresh();
+    });
+#endif
     form->addSpacing(4);
     zip_ = new QCheckBox(tr("Also create a ZIP to share"));
     zip_->setObjectName("exportZip");
@@ -86,11 +153,84 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     form->addWidget(zip_);
     form->addStretch();
 
+    auto* identity = new QWidget;
+    tabs->addTab(identity, tr("Game identity"));
+    auto* details = new QVBoxLayout(identity);
+    details->setContentsMargins(14, 12, 14, 12);
+    details->setSpacing(7);
+    const auto& info = settings_.options.identity;
+    title_ = field(details, tr("Window title"), "exportTitle", QString::fromStdString(info.title));
+    details->addWidget(title_);
+    company_ = field(details, tr("Studio or publisher"), "exportCompany", QString::fromStdString(info.company));
+    company_->setPlaceholderText(tr("Optional"));
+    details->addWidget(company_);
+    version_ = field(details, tr("Game version"), "exportVersion", QString::fromStdString(info.version));
+    version_->setPlaceholderText("1.0.0");
+    details->addWidget(version_);
+#ifdef _WIN32
+    details->addWidget(new QLabel(tr("Game icon")));
+    auto* choose = new QPushButton(tr("Choose image..."));
+    choose->setObjectName("exportChooseIcon");
+    choose->setAutoDefault(false);
+    removeIcon_ = new QPushButton(tr("Remove"));
+    removeIcon_->setObjectName("exportRemoveIcon");
+    removeIcon_->setAutoDefault(false);
+    auto* icons = new QHBoxLayout;
+    icons->addWidget(choose);
+    icons->addWidget(removeIcon_);
+    details->addLayout(icons);
+    auto* hint = new QLabel(tr("Use a square PNG or ICO. The icon is saved with your project and embedded in the EXE."));
+    hint->setWordWrap(true);
+    hint->setProperty("role", "muted");
+    details->addWidget(hint);
+    connect(choose, &QPushButton::clicked, this, [this]
+    {
+        const auto path = QFileDialog::getOpenFileName(this, tr("Choose game icon"), {},
+            tr("Game icons (*.png *.ico)"));
+        if (path.isEmpty()) return;
+        const auto icon = ImportIcon(path);
+        if (icon.isEmpty())
+        {
+            QMessageBox::warning(this, tr("Cannot use this icon"),
+                tr("Choose a square PNG or ICO between 16 and 4096 pixels wide."));
+            return;
+        }
+        settings_.options.identity.iconPng = icon.toStdString();
+        RefreshIcon();
+        Refresh();
+    });
+    connect(removeIcon_, &QPushButton::clicked, this, [this]
+    {
+        settings_.options.identity.iconPng.clear();
+        RefreshIcon();
+        Refresh();
+    });
+#endif
+    details->addStretch();
+
     auto* preview = new QVBoxLayout;
     row->addLayout(preview, 5);
     auto* previewTitle = new QLabel(tr("Output preview"));
     previewTitle->setProperty("role", "sectionTitle");
     preview->addWidget(previewTitle);
+    auto* card = new QHBoxLayout;
+    appIcon_ = new QLabel;
+    appIcon_->setFixedSize(48, 48);
+    card->addWidget(appIcon_);
+    auto* labels = new QVBoxLayout;
+    appTitle_ = new QLabel;
+    appTitle_->setObjectName("exportTitlePreview");
+    appTitle_->setProperty("role", "sectionTitle");
+    appDetails_ = new QLabel;
+    appDetails_->setProperty("role", "muted");
+    for (auto* label : {appTitle_, appDetails_})
+    {
+        label->setTextFormat(Qt::PlainText);
+        label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        labels->addWidget(label);
+    }
+    card->addLayout(labels, 1);
+    preview->addLayout(card);
     auto* tree = new QTreeWidget;
     tree->setObjectName("exportPreview");
     tree->setHeaderHidden(true);
@@ -105,9 +245,14 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     folder_->setIcon(0, folderIcon);
     play_ = new QTreeWidgetItem(folder_);
     play_->setIcon(0, style()->standardIcon(QStyle::SP_MediaPlay));
+    auto* data = folder_;
+#ifdef _WIN32
+    data = new QTreeWidgetItem(folder_, QStringList{QStringLiteral("Data")});
+    data->setIcon(0, folderIcon);
+#endif
     const auto item = [&](const QString& label, const QIcon& icon)
     {
-        auto* child = new QTreeWidgetItem(folder_, QStringList{label});
+        auto* child = new QTreeWidgetItem(data, QStringList{label});
         child->setIcon(0, icon);
     };
     item(DisplayPath(StandaloneJoinFileName()), fileIcon);
@@ -119,7 +264,11 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     folder_->setExpanded(true);
     archive_ = new QTreeWidgetItem(tree);
     archive_->setIcon(0, fileIcon);
+#ifdef _WIN32
+    auto* runtimeHint = new QLabel(tr("Keep the EXE and Data together. Multiplayer tools are inside Data."));
+#else
     auto* runtimeHint = new QLabel(tr("Managed builds also include the runtime folder."));
+#endif
     runtimeHint->setProperty("role", "muted");
     runtimeHint->setWordWrap(true);
     preview->addWidget(runtimeHint);
@@ -146,12 +295,39 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
                                                                location_->text());
         if (!chosen.isEmpty()) location_->setText(QDir::toNativeSeparators(chosen));
     });
-    for (auto* edit : {name_, launcher_, location_})
+    for (auto* edit : {name_, launcher_, location_, title_, company_, version_})
         connect(edit, &QLineEdit::textChanged, this, &GameExportDialog::Refresh);
     connect(zip_, &QCheckBox::toggled, this, &GameExportDialog::Refresh);
     connect(submit_, &QPushButton::clicked, this, &GameExportDialog::Submit);
     connect(cancelButton_, &QPushButton::clicked, this, &GameExportDialog::reject);
+    RefreshIcon();
     Refresh();
+}
+
+void GameExportDialog::RefreshIcon()
+{
+    QIcon icon = style()->standardIcon(QStyle::SP_MediaPlay);
+#ifdef _WIN32
+    const auto& encoded = settings_.options.identity.iconPng;
+    removeIcon_->setEnabled(!encoded.empty());
+    iconValid_ = encoded.empty();
+    if (!encoded.empty() && encoded.size() <= 512 * 1024)
+    {
+        QBuffer source;
+        source.setData(QByteArray::fromBase64(QByteArray::fromStdString(encoded)));
+        source.open(QIODevice::ReadOnly);
+        QImageReader reader(&source, "png");
+        reader.setAutoDetectImageFormat(false);
+        if (reader.size() == QSize(256, 256))
+        {
+            const auto image = reader.read();
+            iconValid_ = !image.isNull();
+            if (iconValid_) icon = QIcon(QPixmap::fromImage(image));
+        }
+    }
+#endif
+    appIcon_->setPixmap(icon.pixmap(48, 48));
+    play_->setIcon(0, icon);
 }
 
 void GameExportDialog::Refresh()
@@ -160,12 +336,25 @@ void GameExportDialog::Refresh()
     settings_.options.gameName = name_->text().trimmed().toStdString();
     settings_.options.launcherName = launcher_->text().trimmed().toStdString();
     settings_.options.createZip = zip_->isChecked();
+    auto& identity = settings_.options.identity;
+    identity.title = title_->text().trimmed().toStdString();
+    identity.company = company_->text().trimmed().toStdString();
+    identity.version = version_->text().trimmed().toStdString();
     settings_.exportsRoot = SagaEngine::Core::PathFromUtf8(
         QDir::fromNativeSeparators(location_->text().trimmed()).toStdString());
-    const auto error = CheckGameExportSettings(settings_);
+    const auto error = iconValid_ ? CheckGameExportSettings(settings_) :
+        tr("Remove the invalid icon or choose another image in Game identity.").toStdString();
     const auto folder = name_->text().trimmed();
+    title_->setPlaceholderText(folder);
+    appTitle_->setText(identity.title.empty() ? folder : title_->text().trimmed());
+    appDetails_->setText((identity.company.empty() ? QString{} : company_->text().trimmed() + "  /  ") +
+                         version_->text().trimmed());
+    for (auto* label : {appTitle_, appDetails_}) label->setToolTip(label->text());
     folder_->setText(0, folder);
-    play_->setText(0, DisplayPath(GameLauncherFile(settings_.options.launcherName)));
+#ifdef _WIN32
+    launcher_->setPlaceholderText(folder);
+#endif
+    play_->setText(0, DisplayPath(GameLauncherFile(GameLauncherStem(settings_.options))));
     archive_->setHidden(!settings_.options.createZip);
     archive_->setText(0, folder + ".zip");
     for (auto* item : {folder_, play_, archive_}) item->setToolTip(0, item->text(0));

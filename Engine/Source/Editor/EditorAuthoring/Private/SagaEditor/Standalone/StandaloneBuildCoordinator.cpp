@@ -2,12 +2,14 @@
 
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 #include "SagaEditor/Standalone/GameExportSettings.h"
+#include "GameExecutableResources.h"
 #include "SagaEditor/Standalone/NativeAotCompiler.h"
 #include "SagaEditor/Project/GenerationPaths.h"
 
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
 
 #include "SagaEngine/Core/Platform/ErrorText.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 
 #include <nlohmann/json.hpp>
 
@@ -21,6 +23,10 @@
 
 namespace SagaEditor
 {
+#ifdef _WIN32
+// Embedded in SagaEditorLib from the engine builder's GUI executable.
+std::string_view WindowsGameLauncher() noexcept;
+#endif
 namespace
 {
 using Json = nlohmann::ordered_json;
@@ -558,12 +564,11 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
     files.push_back({"Server/README.txt", lines({
         "Host this game yourself",
         "",
-        "Saga games are made to be played together, on servers their own players run.",
         "This folder is the server. It needs no account, no subscription and no company's servers.",
         "",
         "1. Double-click start-server.cmd on the computer that hosts the game.",
         "2. The server window shows a join code, like K7Q2-9XMB. Each player",
-        "   double-clicks Join.cmd in their own copy of the game and types it.",
+        "   double-clicks Data\\Join.cmd in their copy of the game and types it.",
         "   The server asks the router to forward the game's port by itself (UPnP).",
         "   When the router does not allow it, the window says so: then players on",
         "   the same network type the host's local IP, like 192.168.1.20, and over",
@@ -669,6 +674,15 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
 }
 } // namespace
 
+std::filesystem::path StandaloneDataDirectory(const std::filesystem::path& root)
+{
+#ifdef _WIN32
+    return root / "Data";
+#else
+    return root;
+#endif
+}
+
 std::filesystem::path StandaloneRuntimeFileName()
 {
 #ifdef _WIN32
@@ -695,7 +709,7 @@ std::filesystem::path StandaloneJoinFileName()
 std::filesystem::path StandaloneServerLauncherPath()
 {
 #ifdef _WIN32
-    return std::filesystem::path("Server") / "start-server.cmd";
+    return StandaloneDataDirectory({}) / "Server/start-server.cmd";
 #else
     return std::filesystem::path("Server") / "start-server.sh";
 #endif
@@ -1031,6 +1045,21 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
             "Choose a valid, unreserved launch file name.", request.buildProfilesPath));
         return result;
     }
+    if (!GameExportOptions::ValidConsoleMode(request.consoleMode))
+    {
+        result.diagnostics.push_back(Diagnostic("Build.Launcher.ConsoleInvalid",
+            "Choose a supported console mode.", request.buildProfilesPath));
+        return result;
+    }
+    auto game = request.identity;
+    if (game.title.empty())
+        game.title = request.launcherName.empty() ? "Game" : request.launcherName;
+    if (const auto issue = CheckGameIdentity(game); !issue.empty())
+    {
+        result.diagnostics.push_back(Diagnostic("Build.Launcher.IdentityInvalid",
+            issue, request.buildProfilesPath));
+        return result;
+    }
     if (!SafeOutput(request, result.diagnostics)) return result;
     result.publicationRecovery =
         StandalonePublicationTransaction::RecoverOwned(request.outputDirectory);
@@ -1055,7 +1084,8 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     const auto staging = StandalonePublicationTransaction::OwnedTransactionDirectory(
         request.outputDirectory, result.snapshot.snapshotId);
     const auto materialized = staging / "src";
-    const auto candidate = staging / "candidate";
+    const auto package = staging / "candidate";
+    const auto candidate = StandaloneDataDirectory(package);
     std::error_code error;
     if (std::filesystem::exists(staging, error))
     {
@@ -1295,12 +1325,55 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         result.diagnostics.push_back(Diagnostic("Build.Verify.RuntimeHashMismatch",
             "Published runtime hash changed.")); cleanup(); return result;
     }
+    // All run paths are relative to the directory containing StandaloneRun.
+    const auto envelopeFromRoot = "Project/Build/Editor/Play/" + source.playSessionId +
+        "/Transport/local-launch-envelope-v1.json";
+    Json run = {{"arguments", Json::array({"--play-envelope", envelopeFromRoot})},
+        {"title", game.title}, {"version", game.version}, {"company", game.company},
+        {"executable", "bin/" + runtimeName.string()}, {"schemaVersion", 1}};
+#ifdef _WIN32
+    run["consoleMode"] = request.consoleMode;
+    if (!game.iconPng.empty()) run["iconExecutable"] = SagaEngine::Core::PathToUtf8(launchFile);
+    const std::string launcher(WindowsGameLauncher());
+    if (!launcher.starts_with("MZ") || !AtomicWriteDocument(package / launchFile, launcher,
+            result.snapshot.snapshotId, error))
+    {
+        result.diagnostics.push_back(Diagnostic("Build.Stage.LauncherFailed",
+            "Could not write the Windows game launcher.", package / launchFile));
+        cleanup(); return result;
+    }
+    if (const auto issue = WriteGameResources(package / launchFile, game); !issue.empty())
+    {
+        result.diagnostics.push_back(Diagnostic("Build.Stage.LauncherResourcesFailed", issue,
+            package / launchFile));
+        cleanup(); return result;
+    }
+    result.artifactHashes["launcher"] = HashFile(package / launchFile, error);
+    if (error || result.artifactHashes["launcher"].empty())
+    {
+        result.diagnostics.push_back(Diagnostic("Build.Verify.LauncherUnreadable",
+            "Could not verify the completed game launcher.", package / launchFile));
+        cleanup(); return result;
+    }
+#endif
+    const auto runBytes = run.dump(2) + "\n";
+    if (!AtomicWriteDocument(candidate / "StandaloneRun.saga.json",
+            runBytes, result.snapshot.snapshotId, error))
+    {
+        result.diagnostics.push_back(Diagnostic("Build.Stage.RunFailed",
+            "Could not write the game launch settings.", candidate));
+        cleanup(); return result;
+    }
+    result.artifactHashes["run"] = HashDocumentBytes(runBytes);
     Json identity = {{"artifacts", result.artifactHashes},
         {"configuration", result.snapshot.configuration},
         // The snapshot id stands for the inputs: their names stay home too.
         {"profileHash", result.snapshot.profileHash}, {"profileId", result.snapshot.profileId},
         {"runtimeIdentifier", result.snapshot.runtimeIdentifier}, {"schemaVersion", 1},
         {"snapshotId", result.snapshot.snapshotId}, {"target", result.snapshot.target}};
+#ifdef _WIN32
+    identity["launcher"] = SagaEngine::Core::PathToUtf8(launchFile);
+#endif
     const auto identityBytes = identity.dump() + "\n";
     result.manifestHash = ContentId(identityBytes);
     const auto generatedAt = std::chrono::duration_cast<std::chrono::seconds>(
@@ -1310,35 +1383,13 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     if (!AtomicWriteDocument(candidate / "StandaloneManifest.saga.json",
         manifest.dump(2) + "\n", result.snapshot.snapshotId, error))
     { cleanup(); return result; }
-    Json publicationMetadata = {{"destination", request.outputDirectory.string()},
+    Json publicationMetadata = {{"destination", "."},
         {"generatedAtUnixSeconds", generatedAt}, {"schemaVersion", 1},
         {"snapshotId", result.snapshot.snapshotId}};
     if (!AtomicWriteDocument(candidate / "StandalonePublication.saga.json",
         publicationMetadata.dump(2) + "\n", result.snapshot.snapshotId, error))
     { cleanup(); return result; }
-    const auto envelopeFromRoot = "Project/Build/Editor/Play/" + source.playSessionId +
-        "/Transport/local-launch-envelope-v1.json";
-    Json run = {{"arguments", Json::array({"--play-envelope",
-        (request.outputDirectory / envelopeFromRoot).string()})},
-        {"executable", (request.outputDirectory / "bin" / runtimeName).string()},
-        {"schemaVersion", 1}};
-    if (!AtomicWriteDocument(candidate / "StandaloneRun.saga.json",
-        run.dump(2) + "\n", result.snapshot.snapshotId, error))
-    { cleanup(); return result; }
-    // One obvious entry point. Every path it and the envelope use is relative,
-    // so the folder can be moved or shared as it is.
-#ifdef _WIN32
-    std::string windowsEnvelope = envelopeFromRoot;
-    std::replace(windowsEnvelope.begin(), windowsEnvelope.end(), '/', '\\');
-    const std::string launcher =
-        "@echo off\r\n"
-        "rem Runs this published Saga game. Extra arguments go to SagaRuntime.\r\n"
-        "start \"\" \"%~dp0bin\\" + runtimeName.string() + "\" --play-envelope \"%~dp0" +
-        windowsEnvelope + "\" %*\r\n";
-    if (!AtomicWriteDocument(candidate / launchFile, launcher,
-            result.snapshot.snapshotId, error))
-    { cleanup(); return result; }
-#else
+#ifndef _WIN32
     const std::string launcher =
         "#!/bin/sh\n"
         "# Runs this published Saga build. Extra arguments go to SagaRuntime.\n"
@@ -1359,8 +1410,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         cleanup(); return result;
     }
 #endif
-    // Every Saga game can be hosted by its players: a Server folder and a
-    // Join launcher sit beside Play.
+    // Keep multiplayer utilities beside the relative paths they use.
     for (const auto& file : ServerFolderFiles(envelopeFromRoot,
              "Project/Build/Editor/Play/" + source.playSessionId + "/stop-request-v1.json",
              runtimeName))
@@ -1390,7 +1440,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     if (request.cancellationRequested && request.cancellationRequested())
     { result.state = StandaloneBuildState::Cancelled; cleanup(); return result; }
     Report(request, StandaloneBuildState::Publishing, 0, 0, "Publish verified output");
-    auto publication = StandalonePublicationTransaction::Publish({staging, candidate,
+    auto publication = StandalonePublicationTransaction::Publish({staging, package,
         request.outputDirectory, result.snapshot.snapshotId, result.manifestHash,
         request.publicationAllowed, request.publicationTransitionAllowed});
     result.preservedPreviousOutput = publication.preservedPreviousOutput;
@@ -1404,7 +1454,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     }
     result.published = true;
     result.state = StandaloneBuildState::Succeeded;
-    result.manifestPath = request.outputDirectory / "StandaloneManifest.saga.json";
+    result.manifestPath = StandaloneDataDirectory(request.outputDirectory) / "StandaloneManifest.saga.json";
     cleanup();
     Report(request, StandaloneBuildState::Succeeded, 1, 1,
         "Standalone build published");
@@ -1472,13 +1522,13 @@ std::string StandaloneBuildCoordinator::SerializeReport(
     Json diagnostics = Json::array();
     for (const auto& diagnostic : result.diagnostics)
         diagnostics.push_back({{"code", diagnostic.code}, {"message", diagnostic.message},
-            {"path", diagnostic.path.string()}});
+            {"path", SagaEngine::Core::PathToUtf8(diagnostic.path)}});
     return Json{{"buildState", buildState(result.state)},
         {"diagnostics", std::move(diagnostics)},
         {"managedRuntimeClosure", {{"entryCount",
             result.snapshot.managedRuntimeClosure.entries.size()},
             {"hash", result.snapshot.managedRuntimeClosure.hash}}},
-        {"manifestHash", result.manifestHash}, {"output", result.outputDirectory.string()},
+        {"manifestHash", result.manifestHash}, {"output", SagaEngine::Core::PathToUtf8(result.outputDirectory)},
         {"publicationRecovery", {
             {"cancellation", cancellation(
                 result.publicationRecovery.cancellationOutcome)},
@@ -1522,9 +1572,8 @@ ReproducibilityComparison StandaloneBuildCoordinator::CompareReproducibility(
     for (const auto& [path, _] : secondFiles) paths.insert(path);
     const auto publicationLocal = [](const std::filesystem::path& path)
     {
-        const auto text = path.generic_string();
-        return text == "StandalonePublication.saga.json" ||
-            text == "StandaloneRun.saga.json" ||
+        const auto text = SagaEngine::Core::GenericPathToUtf8(path);
+        return path == StandaloneDataDirectory({}) / "StandalonePublication.saga.json" ||
             text.ends_with("/local-launch-envelope-v1.json") ||
             text.ends_with("/runtime-launch-v2.json");
     };

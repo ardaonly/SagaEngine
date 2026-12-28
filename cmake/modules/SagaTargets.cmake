@@ -212,6 +212,9 @@ function(saga_create_engine_targets)
         SagaEngine
         SDL2::SDL2
     )
+    if(WIN32)
+        target_link_libraries(SagaPlatformSDL PRIVATE shell32 user32)
+    endif()
 
     set_target_properties(SagaPlatformSDL PROPERTIES
         FOLDER "Engine/Platform"
@@ -527,6 +530,33 @@ function(saga_create_engine_targets)
     add_library(SagaEditorLib STATIC)
     saga_apply_compiler_flags(SagaEditorLib)
     saga_compose_registered_objects(SagaEditorLib)
+
+    if(WIN32)
+        # Build once on the engine builder. Editor, CLI and tests share the
+        # same embedded template, including in a relocated editor install.
+        add_executable(SagaGameLauncher WIN32
+            "${SAGA_ROOT}/Tools/Packaging/Windows/GameLauncher.cpp")
+        saga_apply_compiler_flags(SagaGameLauncher)
+        target_link_libraries(SagaGameLauncher PRIVATE nlohmann_json::nlohmann_json shell32 user32)
+        set_target_properties(SagaGameLauncher PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/launcher/$<CONFIG>"
+            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+            FOLDER "Tools/Packaging")
+        if(MSVC)
+            target_link_options(SagaGameLauncher PRIVATE /DEBUG:NONE /INCREMENTAL:NO)
+        elseif(MINGW)
+            target_link_options(SagaGameLauncher PRIVATE -static)
+        endif()
+
+        set(_launcher_source "${CMAKE_CURRENT_BINARY_DIR}/launcher/$<CONFIG>/EmbeddedLauncher.cpp")
+        set(_embed_script "${SAGA_ROOT}/cmake/modules/EmbedGameLauncher.cmake")
+        add_custom_command(OUTPUT "${_launcher_source}"
+            COMMAND "${CMAKE_COMMAND}" "-DINPUT=$<TARGET_FILE:SagaGameLauncher>"
+                    "-DOUTPUT=${_launcher_source}" -P "${_embed_script}"
+            DEPENDS SagaGameLauncher "${_embed_script}"
+            VERBATIM)
+        target_sources(SagaEditorLib PRIVATE "${_launcher_source}")
+    endif()
 
     target_include_directories(SagaEditorLib PUBLIC
         ${SAGA_ROOT}/Engine/Source/Editor/EditorCore/Public

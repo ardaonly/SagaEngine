@@ -1711,11 +1711,15 @@ std::string EditorShell::BeginGameExport(GameExportSettings& settings)
             request.progress({StandaloneBuildState::Publishing, 0, 0, "Creating ZIP archive..."});
             try
             {
-                zip = ZipExportedGame(build.outputDirectory,
+                std::string instructions;
+#ifndef _WIN32
+                instructions =
                     "Unpack this folder anywhere, then open " + activity->launcher + " to play.\n\n"
                     "To play together, one player runs " +
                     StandaloneServerLauncherPath().make_preferred().string() +
-                    " to host the game and the others join it.\n", request.cancellationRequested);
+                    " to host the game and the others join it.\n";
+#endif
+                zip = ZipExportedGame(build.outputDirectory, instructions, request.cancellationRequested);
             }
             catch (const std::exception& error) { zip.problem = error.what(); }
         }

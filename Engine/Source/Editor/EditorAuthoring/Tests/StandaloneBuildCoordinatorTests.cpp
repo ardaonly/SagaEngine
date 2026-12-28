@@ -136,6 +136,11 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     EXPECT_FALSE(fs::exists(path));
     EXPECT_TRUE(settings.options.createZip);
     EXPECT_EQ(settings.options.gameName, "First Game");
+    EXPECT_EQ(settings.options.consoleMode, "OnDemand");
+    EXPECT_EQ(ResolveGameIdentity(settings.options, "Fallback").title, "First Game");
+#ifdef _WIN32
+    EXPECT_EQ(GameLauncherFile(GameLauncherStem(settings.options)), "First Game.exe");
+#endif
     EXPECT_EQ(GameLauncherFile(settings.options.launcherName), StandaloneLauncherFileName());
     ASSERT_TRUE(SaveGameExportSettings(project, settings).empty());
     const auto initial = nlohmann::json::parse(Read(path));
@@ -146,7 +151,8 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     EXPECT_FALSE(SaveGameExportSettings(project, settings).empty());
     EXPECT_EQ(Read(path), other);
     ASSERT_TRUE(ReadGameExportSettings(project, "First Game", settings).empty());
-    settings.options = {"Yıldız Tozu", "Start Here", false};
+    settings.options = {"Yıldız Tozu", "Start Here", false, "Always",
+                        {"Star Dust", "North Studio", "0.8.17.1", {}}};
     settings.exportsRoot = root / "Private Folder";
     ASSERT_TRUE(SaveGameExportSettings(project, settings).empty());
     const auto saved = Read(path);
@@ -159,8 +165,16 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     ASSERT_TRUE(ReadGameExportSettings(project, "First Game", reopened).empty());
     EXPECT_EQ(reopened.options.gameName, settings.options.gameName);
     EXPECT_EQ(reopened.options.launcherName, "Start Here");
+    EXPECT_EQ(reopened.options.consoleMode, "Always");
+    EXPECT_EQ(reopened.options.identity.title, "Star Dust");
+    EXPECT_EQ(reopened.options.identity.company, "North Studio");
+    EXPECT_EQ(reopened.options.identity.version, "0.8.17.1");
     EXPECT_FALSE(reopened.options.createZip);
     EXPECT_EQ(reopened.profileRevision, settings.profileRevision);
+    auto invalid = doc;
+    invalid["gameExport"]["consoleMode"] = "Sometimes";
+    Write(path, invalid.dump());
+    EXPECT_FALSE(ReadGameExportSettings(project, "First Game", reopened).empty());
     Write(path, "{broken");
     EXPECT_FALSE(SaveGameExportSettings(project, settings).empty());
     EXPECT_EQ(Read(path), "{broken");
@@ -169,6 +183,13 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
 TEST_F(StandaloneBuildCoordinatorTests, InvalidNamesCannotEscapeOrReplaceOtherLaunchers)
 {
     GameExportSettings settings{{"Game", "Start", true}, root, {}};
+    for (const auto* version : {"", "1.0", "1.2.3.", "1.2.3.4.5", "-1.0.0", "1.65536.0", "1.x.2"})
+    {
+        settings.options.identity.version = version;
+        EXPECT_FALSE(CheckGameExportSettings(settings).empty()) << version;
+    }
+    settings.options.identity.version = "1.2.65535.0";
+    EXPECT_TRUE(CheckGameExportSettings(settings).empty());
     for (const auto* name : {"..", "../outside", "a/b", "C:\\game", "CON", "NUL.txt", "x."})
     {
         settings.options.gameName = name;
@@ -191,6 +212,8 @@ TEST_F(StandaloneBuildCoordinatorTests, InvalidNamesCannotEscapeOrReplaceOtherLa
 TEST_F(StandaloneBuildCoordinatorTests, PublishesCustomLauncherWithPlatformPermissions)
 {
     request.launcherName = "Start Here";
+    request.consoleMode = "Disabled";
+    request.identity = {"Night Flight", "North Studio", "2.3.4.5", {}};
     const auto result = StandaloneBuildCoordinator{}.Build(request,
         [&](const auto& source, const auto& candidate, const auto& build)
         { return Execute(source, candidate, build); });
@@ -198,14 +221,71 @@ TEST_F(StandaloneBuildCoordinatorTests, PublishesCustomLauncherWithPlatformPermi
     const auto file = result.outputDirectory / GameLauncherFile(request.launcherName);
     EXPECT_TRUE(fs::is_regular_file(file));
     EXPECT_FALSE(fs::exists(result.outputDirectory / StandaloneLauncherFileName()));
-    EXPECT_TRUE(fs::is_regular_file(result.outputDirectory / StandaloneJoinFileName()));
+    EXPECT_TRUE(fs::is_regular_file(StandaloneDataDirectory(result.outputDirectory) / StandaloneJoinFileName()));
+    const auto run = nlohmann::json::parse(Read(StandaloneDataDirectory(result.outputDirectory) /
+                                                 "StandaloneRun.saga.json"));
+    EXPECT_EQ(run.at("title"), "Night Flight");
+    EXPECT_EQ(run.at("company"), "North Studio");
+    EXPECT_EQ(run.at("version"), "2.3.4.5");
 #ifdef _WIN32
-    EXPECT_EQ(file.filename(), "Start Here.cmd");
+    EXPECT_EQ(file.filename(), "Start Here.exe");
+    EXPECT_TRUE(Read(file).starts_with("MZ"));
+    EXPECT_EQ(run.at("consoleMode"), "Disabled");
+    EXPECT_EQ(result.artifactHashes.at("launcher"), Hash(file));
+    const std::wstring text = L"Night Flight";
+    EXPECT_NE(Read(file).find(std::string(reinterpret_cast<const char*>(text.data()),
+                                         text.size() * sizeof(wchar_t))), std::string::npos);
 #else
     EXPECT_EQ(file.filename(), "Start Here");
     EXPECT_NE(fs::status(file).permissions() & fs::perms::owner_exec, fs::perms::none);
 #endif
 }
+
+#ifdef _WIN32
+TEST_F(StandaloneBuildCoordinatorTests, RejectsBrokenGameIconsBeforePublication)
+{
+    request.identity.iconPng = "bm90LXBuZw==";
+    const auto result = StandaloneBuildCoordinator{}.Build(request,
+        [&](const auto& source, const auto& candidate, const auto& settings)
+        { return Execute(source, candidate, settings); });
+    ASSERT_FALSE(result.Succeeded());
+    ASSERT_FALSE(result.diagnostics.empty());
+    EXPECT_EQ(result.diagnostics.back().code, "Build.Stage.LauncherResourcesFailed");
+    EXPECT_FALSE(fs::exists(request.outputDirectory));
+}
+
+TEST_F(StandaloneBuildCoordinatorTests, UpgradesFlatExportAndPreservesChangedLauncher)
+{
+    const auto output = request.outputDirectory;
+    const auto runtime = output / "bin" / StandaloneRuntimeFileName();
+    Write(runtime, "previous runtime");
+    Write(output / "Play.cmd", "previous script");
+    const std::string snapshot(64, 'a');
+    const nlohmann::json identity = {{"snapshotId", snapshot},
+        {"artifacts", {{"snapshot", snapshot}, {"executable", Hash(runtime)}}}};
+    Write(output / "StandaloneManifest.saga.json", nlohmann::json({
+        {"contentIdentity", identity}, {"contentIdentityHash", HashDocumentBytes(identity.dump() + "\n").substr(7)},
+        {"schemaVersion", 1}}).dump());
+
+    const auto build = [&]
+    {
+        return StandaloneBuildCoordinator{}.Build(request,
+            [&](const auto& source, const auto& candidate, const auto& settings)
+            { return Execute(source, candidate, settings); });
+    };
+    request.launcherName = "Y\xc4\xb1ld\xc4\xb1z Tozu";
+    const auto first = build();
+    ASSERT_TRUE(first.Succeeded());
+    EXPECT_FALSE(fs::exists(output / "Play.cmd"));
+    const auto launcher = output / GameLauncherFile(request.launcherName);
+    ASSERT_TRUE(fs::is_regular_file(launcher));
+    ASSERT_TRUE(build().Succeeded());
+    Write(launcher, "changed");
+    const auto next = build();
+    EXPECT_FALSE(next.Succeeded());
+    EXPECT_EQ(Read(launcher), "changed");
+}
+#endif
 
 TEST_F(StandaloneBuildCoordinatorTests, CapturesMaterializesAndPublishesOneImmutableSnapshot)
 {
@@ -222,33 +302,46 @@ TEST_F(StandaloneBuildCoordinatorTests, CapturesMaterializesAndPublishesOneImmut
     EXPECT_FALSE(result.snapshot.managedRuntimeClosure.entries.empty());
     EXPECT_EQ(result.snapshot.managedRuntimeClosure.hash.size(), 64U);
     EXPECT_TRUE(fs::is_regular_file(result.manifestPath));
+    const auto data = StandaloneDataDirectory(request.outputDirectory);
+    EXPECT_EQ(result.manifestPath.parent_path(), data);
+    const auto run = nlohmann::json::parse(Read(data / "StandaloneRun.saga.json"));
+    EXPECT_EQ(run["arguments"][1],
+        "Project/Build/Editor/Play/standalone-test/Transport/local-launch-envelope-v1.json");
+    EXPECT_EQ(run["executable"], "bin/" + StandaloneRuntimeFileName().string());
+    EXPECT_EQ(nlohmann::json::parse(Read(data / "StandalonePublication.saga.json"))["destination"], ".");
+#ifdef _WIN32
+    EXPECT_EQ(run["consoleMode"], "OnDemand");
+    EXPECT_EQ(data, request.outputDirectory / "Data");
+    EXPECT_EQ(std::distance(fs::directory_iterator(request.outputDirectory),
+                            fs::directory_iterator{}), 2);
+#endif
     // The game ships what the runtime reads, never the creator's sources.
-    EXPECT_FALSE(fs::exists(request.outputDirectory / "Project/BuildInputSnapshot.json"));
-    EXPECT_FALSE(fs::exists(request.outputDirectory / "Project/Scripts/Game.cs"));
-    EXPECT_FALSE(fs::exists(request.outputDirectory / "Project/Game.sagaproj"));
-    EXPECT_FALSE(fs::exists(request.outputDirectory / "Project/BuildProfiles.saga.json"));
-    EXPECT_TRUE(fs::is_regular_file(request.outputDirectory / "Project/SagaPackage.lock"));
+    EXPECT_FALSE(fs::exists(data / "Project/BuildInputSnapshot.json"));
+    EXPECT_FALSE(fs::exists(data / "Project/Scripts/Game.cs"));
+    EXPECT_FALSE(fs::exists(data / "Project/Game.sagaproj"));
+    EXPECT_FALSE(fs::exists(data / "Project/BuildProfiles.saga.json"));
+    EXPECT_TRUE(fs::is_regular_file(data / "Project/SagaPackage.lock"));
     // Editor-only artifacts that describe the code stay behind.
-    EXPECT_TRUE(fs::is_regular_file(request.outputDirectory /
+    EXPECT_TRUE(fs::is_regular_file(data /
         "Project/Build/Editor/Scripting/Artifacts/objects/b/game.dll"));
-    EXPECT_FALSE(fs::exists(request.outputDirectory /
+    EXPECT_FALSE(fs::exists(data /
         "Project/Build/Editor/Scripting/Artifacts/objects/a/source_map_v1.json"));
-    EXPECT_FALSE(fs::exists(request.outputDirectory / "Project/Build/Packages"));
-    const auto envelope = nlohmann::json::parse(Read(request.outputDirectory /
+    EXPECT_FALSE(fs::exists(data / "Project/Build/Packages"));
+    const auto envelope = nlohmann::json::parse(Read(data /
         "Project/Build/Editor/Play/standalone-test/Transport/local-launch-envelope-v1.json"));
     EXPECT_EQ(envelope["artifacts"]["packages.tracked-lock"], "../../../../../SagaPackage.lock");
     EXPECT_TRUE(fs::is_regular_file(
-        request.outputDirectory / "bin" / StandaloneRuntimeFileName()));
+        data / "bin" / StandaloneRuntimeFileName()));
     // The publication carries the captured private runtime and one launcher.
-    EXPECT_TRUE(fs::is_regular_file(request.outputDirectory /
+    EXPECT_TRUE(fs::is_regular_file(data /
         "runtime/dotnet/host/fxr/10.0.10/libhostfxr.so"));
-    EXPECT_FALSE(fs::exists(request.outputDirectory / "tools"));
+    EXPECT_FALSE(fs::exists(data / "tools"));
     const auto launcher = request.outputDirectory / StandaloneLauncherFileName();
     ASSERT_TRUE(fs::is_regular_file(launcher));
-    std::ifstream launcherInput(launcher);
+    std::ifstream launcherInput(launcher, std::ios::binary);
     const std::string launcherText{std::istreambuf_iterator<char>(launcherInput), {}};
 #ifdef _WIN32
-    EXPECT_NE(launcherText.find("%~dp0bin\\SagaRuntime.exe"), std::string::npos);
+    EXPECT_TRUE(launcherText.starts_with("MZ"));
 #else
     EXPECT_NE(fs::status(launcher).permissions() & fs::perms::owner_exec, fs::perms::none);
     EXPECT_NE(launcherText.find("$root/bin/SagaRuntime"), std::string::npos);
@@ -257,20 +350,20 @@ TEST_F(StandaloneBuildCoordinatorTests, CapturesMaterializesAndPublishesOneImmut
     // Every game can be hosted by its players: a server launcher, its settings
     // and a Join launcher, all with folder-relative paths.
     const auto server = request.outputDirectory / StandaloneServerLauncherPath();
-    const auto join = request.outputDirectory / StandaloneJoinFileName();
+    const auto join = data / StandaloneJoinFileName();
     ASSERT_TRUE(fs::is_regular_file(server));
     ASSERT_TRUE(fs::is_regular_file(join));
-    EXPECT_TRUE(fs::is_regular_file(request.outputDirectory / "Server/server-settings.txt"));
-    EXPECT_TRUE(fs::is_regular_file(request.outputDirectory / "Server/README.txt"));
+    EXPECT_TRUE(fs::is_regular_file(data / "Server/server-settings.txt"));
+    EXPECT_TRUE(fs::is_regular_file(data / "Server/README.txt"));
     const auto serverText = Read(server);
     const auto joinText = Read(join);
     EXPECT_NE(serverText.find("--headless --net-server"), std::string::npos);
     // The range each player is sent is a server setting, everything by default.
     EXPECT_NE(serverText.find("--net-interest"), std::string::npos);
-    EXPECT_NE(Read(request.outputDirectory / "Server/server-settings.txt").find("player-range=0"),
+    EXPECT_NE(Read(data / "Server/server-settings.txt").find("player-range=0"),
               std::string::npos);
     // The exported server asks the router to forward its port and shows a join code.
-    EXPECT_NE(Read(request.outputDirectory / "Server/server-settings.txt").find("open-port=yes"),
+    EXPECT_NE(Read(data / "Server/server-settings.txt").find("open-port=yes"),
               std::string::npos);
     EXPECT_NE(serverText.find("--net-open-port"), std::string::npos);
 #ifdef _WIN32
@@ -302,6 +395,12 @@ TEST_F(StandaloneBuildCoordinatorTests, ClassifiesOnlyPublicationMetadataAsSeman
         [&](const auto& source, const auto& candidate, const auto& build)
         { return Execute(source, candidate, build); });
     ASSERT_TRUE(second.Succeeded());
+    // The destination is no longer recorded. Force a timestamp difference
+    // instead of relying on the builds falling in different seconds.
+    const auto publication = StandaloneDataDirectory(second.outputDirectory) / "StandalonePublication.saga.json";
+    auto metadata = nlohmann::json::parse(Read(publication));
+    metadata["generatedAtUnixSeconds"] = 0;
+    Write(publication, metadata.dump(2) + "\n");
     const auto semantic = StandaloneBuildCoordinator::CompareReproducibility(first, second);
     EXPECT_EQ(semantic.classification,
         ReproducibilityClassification::SemanticContentAddressed);
@@ -309,7 +408,7 @@ TEST_F(StandaloneBuildCoordinatorTests, ClassifiesOnlyPublicationMetadataAsSeman
     EXPECT_TRUE(std::all_of(semantic.differences.begin(), semantic.differences.end(),
         [](const auto& difference) { return difference.publicationMetadata; }));
 
-    Write(second.outputDirectory / "Project/Game.sagaproj", "changed\n");
+    Write(StandaloneDataDirectory(second.outputDirectory) / "Project/Game.sagaproj", "changed\n");
     const auto changed = StandaloneBuildCoordinator::CompareReproducibility(first, second);
     EXPECT_EQ(changed.classification, ReproducibilityClassification::NonReproducible);
 }
@@ -380,7 +479,7 @@ TEST_F(StandaloneBuildCoordinatorTests, PostCaptureMutationCannotChangeMateriali
         });
     EXPECT_TRUE(result.Succeeded());
     EXPECT_TRUE(observedCapturedBytes);
-    EXPECT_FALSE(fs::exists(request.outputDirectory / "Project/Scripts/Game.cs"));
+    EXPECT_FALSE(fs::exists(StandaloneDataDirectory(request.outputDirectory) / "Project/Scripts/Game.cs"));
 }
 
 TEST_F(StandaloneBuildCoordinatorTests, CancellationAndFailurePreservePreviousOutput)
@@ -475,7 +574,7 @@ TEST_F(StandaloneBuildCoordinatorTests, RecoversIdempotentlyFromEveryJournalBoun
             (recovered.diagnostics.empty() ? "" : recovered.diagnostics.front().message);
         EXPECT_TRUE(recovered.recovered);
         EXPECT_TRUE(fs::is_regular_file(
-            request.outputDirectory / "StandaloneManifest.saga.json"));
+            StandaloneDataDirectory(request.outputDirectory) / "StandaloneManifest.saga.json"));
         const auto repeated = StandalonePublicationTransaction::RecoverOwned(
             request.outputDirectory);
         EXPECT_TRUE(repeated.Succeeded());

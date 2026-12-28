@@ -3,6 +3,7 @@
 #pragma once
 
 #include "SagaEditor/Documents/Document.h"
+#include "SagaEditor/Performance/BuildProfiles.h"
 #include "SagaEditor/Play/PlaySourceSnapshot.h"
 #include "SagaEditor/Scripting/ScriptAnalysisCoordinator.h"
 #include "SagaEditor/Standalone/StandalonePublicationTransaction.h"
@@ -137,6 +138,8 @@ struct StandaloneBuildRequest
     std::function<bool()> publicationAllowed;
     std::function<bool(StandalonePublicationBoundary)> publicationTransitionAllowed;
     std::string launcherName; // Optional file stem from BuildProfiles.saga.json.
+    std::string consoleMode = "OnDemand";
+    GameIdentity identity{};
 };
 
 struct StandaloneBuildExecution
@@ -177,15 +180,15 @@ using StandaloneBuildExecutor = std::function<StandaloneBuildExecution(
     const PlaySourceSnapshot&, const std::filesystem::path&,
     const StandaloneBuildRequest&)>;
 
+/// Directory containing the runtime, project, multiplayer utilities and metadata.
+[[nodiscard]] std::filesystem::path StandaloneDataDirectory(const std::filesystem::path& root);
 /// File name of the native runtime inside a published build's bin folder.
 [[nodiscard]] std::filesystem::path StandaloneRuntimeFileName();
 /// File name of the one launcher a published build offers its player.
 [[nodiscard]] std::filesystem::path StandaloneLauncherFileName();
-/// File name of the launcher that joins someone's game server
-/// ("Join.cmd <address>").
+/// Join utility file name relative to the data directory.
 [[nodiscard]] std::filesystem::path StandaloneJoinFileName();
-/// The server launcher inside a published build, relative to its folder:
-/// Server/start-server.cmd. Every Saga game can be hosted by its own players.
+/// Server launcher relative to the top of the exported folder.
 [[nodiscard]] std::filesystem::path StandaloneServerLauncherPath();
 
 /// Shared snapshot, staging, verification, and publication authority used by

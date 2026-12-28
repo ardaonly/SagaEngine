@@ -48,6 +48,7 @@ struct WindowDesc
     bool        borderless  = false;         ///< Create borderless window (no decorations).
     bool        fullscreen  = false;         ///< Fill the display, at its own resolution.
     int         displayIndex = 0;            ///< Initial display index (0 = primary).
+    std::string iconExecutable{};            ///< Optional Windows application icon source (UTF-8).
 };
 
 // ─── Window Interface ─────────────────────────────────────────────────────────

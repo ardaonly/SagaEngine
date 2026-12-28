@@ -152,15 +152,66 @@ def select_packages(report: Report, args: argparse.Namespace, project_file: Path
     return report.check("packages", True, "v2 lock unchanged and shipped RuntimeBridge verified")
 
 
+def game_data(output: Path) -> Path:
+    return output / "Data" if (output / "Data").is_dir() else output
+
+
+def windows_launcher(output: Path) -> Path | None:
+    """A player should find only one GUI executable and Data at the top."""
+    entries = list(output.iterdir())
+    executables = [p for p in entries if p.is_file() and p.suffix.lower() == ".exe"]
+    if len(entries) != 2 or len(executables) != 1 or not (output / "Data").is_dir():
+        return None
+    image = executables[0].read_bytes()
+    if len(image) < 64 or image[:2] != b"MZ":
+        return None
+    pe = int.from_bytes(image[60:64], "little")
+    # Subsystem is at offset 68 in both PE32 and PE32+ optional headers.
+    if image[pe:pe + 4] != b"PE\0\0" or image[pe + 92:pe + 94] != b"\x02\x00":
+        return None
+    return executables[0]
+
+
+def windows_version_fields(executable: Path) -> dict[str, str]:
+    """Read the same version resource that Explorer displays."""
+    import ctypes
+    from ctypes import wintypes
+
+    api = ctypes.WinDLL("version")
+    path = str(executable)
+    length = api.GetFileVersionInfoSizeW(path, None)
+    if not 0 < length <= 1024 * 1024:
+        return {}
+    data = ctypes.create_string_buffer(length)
+    if not api.GetFileVersionInfoW(path, 0, length, data):
+        return {}
+    translation = ctypes.c_void_p()
+    size = wintypes.UINT()
+    if not api.VerQueryValueW(data, r"\VarFileInfo\Translation", ctypes.byref(translation),
+                              ctypes.byref(size)) or size.value < 4:
+        return {}
+    locale = ctypes.string_at(translation, 4)
+    table = f"{int.from_bytes(locale[:2], 'little'):04X}{int.from_bytes(locale[2:], 'little'):04X}"
+    fields = {}
+    for field in ("ProductName", "FileDescription", "ProductVersion", "FileVersion",
+                  "OriginalFilename", "CompanyName"):
+        value = ctypes.c_void_p()
+        count = wintypes.UINT()
+        key = f"\\StringFileInfo\\{table}\\{field}"
+        if api.VerQueryValueW(data, key, ctypes.byref(value), ctypes.byref(count)) and count.value:
+            fields[field] = ctypes.wstring_at(value, count.value - 1)
+    return fields
+
+
 def load_launch(output: Path) -> tuple[list[str], dict, Path]:
     """The command, environment and envelope the export records for itself."""
-    run = json.loads((output / "StandaloneRun.saga.json").read_text(encoding="utf-8"))
+    data = game_data(output)
+    run = json.loads((data / "StandaloneRun.saga.json").read_text(encoding="utf-8"))
     arguments = list(run["arguments"])
-    envelope_path = Path(arguments[1])
-    if not envelope_path.is_absolute():
-        envelope_path = output / envelope_path
+    envelope_path = data / arguments[1]
+    arguments[1] = str(envelope_path)
     envelope = json.loads(envelope_path.read_text(encoding="utf-8"))
-    return [run["executable"], *arguments], envelope, envelope_path.parent
+    return [str(data / run["executable"]), *arguments], envelope, envelope_path.parent
 
 
 def resolve(envelope_dir: Path, value: str) -> Path:
@@ -418,28 +469,54 @@ def main(argv: list[str] | None = None) -> int:
                           "--output", output, "--runtime", args.runtime, "--rid", args.rid],
                          timeout=1800)
         report.metrics["exportSeconds"] = round(time.monotonic() - started, 1)
-        if not report.check("export", built.returncode == 0 and (output / "StandaloneRun.saga.json").is_file(),
-                            f"exported in {report.metrics['exportSeconds']} s" if built.returncode == 0
-                            else tail(built.stderr)):
+        exported = built.returncode == 0 and (game_data(output) / "StandaloneRun.saga.json").is_file()
+        if not report.check("export", exported,
+                            f"exported in {report.metrics['exportSeconds']} s" if exported
+                            else tail(built.stderr) or "Missing launch settings"):
             return finish(report, args.report)
+        launcher = None
+        if sys.platform == "win32":
+            output = output.rename(work / "Moved Game")
+            launcher = windows_launcher(output)
+            if not report.check("Windows game layout", launcher is not None,
+                                "one GUI executable and Data after moving the game"):
+                return finish(report, args.report)
+        data = game_data(output)
+        if launcher:
+            run = json.loads((data / "StandaloneRun.saga.json").read_bytes())
+            fields = windows_version_fields(launcher)
+            expected = {"ProductName": run["title"], "FileDescription": run["title"],
+                        "ProductVersion": run["version"], "FileVersion": run["version"],
+                        "OriginalFilename": launcher.name}
+            if run.get("company"):
+                expected["CompanyName"] = run["company"]
+            report.check("Windows game identity", fields == expected,
+                         f"Explorer fields {fields}, expected {expected}")
         size = sum(f.stat().st_size for f in output.rglob("*") if f.is_file())
         report.metrics["exportSizeMb"] = round(size / (1024 * 1024), 1)
 
         if args.check_libraries:
-            missing = missing_libraries(output / "bin", system_folder())
+            missing = missing_libraries(data / "bin", system_folder())
+            if launcher:
+                missing.update(missing_libraries(output, system_folder(), recursive=False))
             report.check("libraries", not missing, "the game brings every DLL it needs" if not missing
                          else "missing " + ", ".join(sorted(missing)))
 
         command, envelope, envelope_dir = load_launch(output)
-        working_dir = output / "Project"
+        working_dir = data / "Project"
 
         runs = []
         if args.multiplayer:
             check_match(report, play_match(command, envelope, envelope_dir, working_dir, work,
                                            seconds=5.0, timeout=120))
         else:
-            smoke = play(command, ["--headless", "--smoke-interactions"], envelope, envelope_dir,
-                         working_dir, stop_after=None, timeout=300)
+            # Exercise the player's EXE from an unrelated working directory.
+            # Free play below measures the runtime process itself.
+            smoke = play([str(launcher)] if launcher else command,
+                         ["--headless", "--smoke-interactions"], envelope, envelope_dir,
+                         work if launcher else working_dir, stop_after=None, timeout=300)
+            if launcher:
+                smoke["peakMemoryMb"] = None  # The launcher is not the game process.
             runs.append(smoke)
             result = smoke["result"] or {}
             report.metrics["smoke"] = {k: smoke[k] for k in ("seconds", "startupSeconds", "peakMemoryMb")}

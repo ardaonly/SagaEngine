@@ -10,6 +10,9 @@
 
 #include "SagaEngine/Platform/SDL/SDLWindow.h"
 #include "SagaEngine/Core/Log/Log.h"
+#ifdef _WIN32
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
+#endif
 #include <SDL2/SDL.h>
 #if defined(__linux__) && defined(SDL_VIDEO_DRIVER_X11)
 #   if defined(__has_include)
@@ -19,6 +22,10 @@
 #   endif
 #endif
 #include <SDL2/SDL_syswm.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#endif
 #include <climits>
 #include <cstring>
 
@@ -162,6 +169,24 @@ bool SDLWindow::Init(const WindowDesc& desc)
 
     m_Width  = desc.width;
     m_Height = desc.height;
+
+#ifdef _WIN32
+    if (!desc.iconExecutable.empty())
+    {
+        const auto* native = static_cast<NativeWindowHandle*>(GetOSNativeHandle());
+        if (native && native->backend == NativeWindowBackend::Win32 && native->window)
+        {
+            const auto hwnd = static_cast<HWND>(native->window);
+            const auto path = SagaEngine::Core::PathFromUtf8(desc.iconExecutable);
+            HICON large = nullptr, small = nullptr;
+            ExtractIconExW(path.c_str(), 0, &large, &small, 1);
+            m_LargeIcon = large;
+            m_SmallIcon = small;
+            if (large) SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(large));
+            if (small) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
+        }
+    }
+#endif
 
 #if defined(__linux__)
     if ((flags & SDL_WINDOW_OPENGL) != 0)
@@ -552,6 +577,12 @@ void SDLWindow::Shutdown()
     {
         SDL_DestroyWindow(m_Window);
         m_Window = nullptr;
+#ifdef _WIN32
+        if (m_LargeIcon) DestroyIcon(static_cast<HICON>(m_LargeIcon));
+        if (m_SmallIcon) DestroyIcon(static_cast<HICON>(m_SmallIcon));
+        m_LargeIcon = nullptr;
+        m_SmallIcon = nullptr;
+#endif
         LOG_INFO("SDLWindow", "Window destroyed.");
     }
 

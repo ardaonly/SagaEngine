@@ -26,6 +26,7 @@ public:
 
 private:
     void Refresh();
+    void RefreshIcon();
     void Submit();
     GameExportSettings settings_;
     IUIMainWindow::ExportCallback start_;
@@ -34,6 +35,14 @@ private:
     QLineEdit* name_;
     QLineEdit* launcher_;
     QLineEdit* location_;
+    QLineEdit* title_;
+    QLineEdit* company_;
+    QLineEdit* version_;
+    QLabel* appIcon_;
+    QLabel* appTitle_;
+    QLabel* appDetails_;
+    QPushButton* removeIcon_ = nullptr;
+    bool iconValid_ = true;
     QCheckBox* zip_;
     QTreeWidgetItem* folder_;
     QTreeWidgetItem* play_;

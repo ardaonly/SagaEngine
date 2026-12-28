@@ -42,13 +42,28 @@ struct BuildProfileDefinition final
     std::filesystem::path evidencePath;
 };
 
+struct GameIdentity final
+{
+    std::string title; // Empty follows the game name.
+    std::string company;
+    std::string version = "1.0.0";
+    std::string iconPng; // Normalized 256 px PNG, base64. No machine-local source path.
+};
+
 /// Portable project defaults. The developer's absolute output path stays in
 /// their editor settings, outside the checked-in profile and its hash.
 struct GameExportOptions final
 {
     std::string gameName;
-    std::string launcherName; // File stem. Empty selects Play.cmd or run.
+    std::string launcherName; // Empty follows the game name on Windows, run on Unix.
     bool createZip = true;
+    std::string consoleMode = "OnDemand";
+    GameIdentity identity{};
+
+    static bool ValidConsoleMode(std::string_view mode)
+    {
+        return mode == "Disabled" || mode == "OnDemand" || mode == "Always";
+    }
 };
 
 struct BuildProfilesDocument final

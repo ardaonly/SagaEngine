@@ -1194,11 +1194,16 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
     ASSERT_TRUE(plan.request.has_value()) << (plan.diagnostics.empty() ? "" :
         plan.diagnostics.front().code + ": " + plan.diagnostics.front().message);
     EXPECT_EQ(plan.request->outputDirectory, exports / "Blocks Game");
+    EXPECT_EQ(plan.request->identity.title, "Blocks Game");
+#ifdef _WIN32
+    EXPECT_EQ(plan.request->launcherName, "Blocks Game");
+#endif
     EXPECT_TRUE(plan.createZip);
     const auto projectRoot = plan.request->source.projectRoot;
     SagaEditor::GameExportSettings settings;
     ASSERT_TRUE(SagaEditor::ReadGameExportSettings(projectRoot, "Blocks Game", settings).empty());
-    settings.options = {"Shared Game", "Start Here", false};
+    settings.options = {"Shared Game", "Start Here", false, "Disabled"};
+    settings.options.identity.title = "Spinning Cube";
     settings.exportsRoot = exports;
     ASSERT_TRUE(SagaEditor::SaveGameExportSettings(projectRoot, settings).empty());
     plan = SagaEditor::PlanGameExport(workspace,
@@ -1209,6 +1214,8 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
     EXPECT_EQ(plan.request->outputDirectory, exports / "Shared Game");
     EXPECT_EQ(plan.request->profileHash, settings.profileRevision);
     EXPECT_EQ(plan.request->launcherName, "Start Here");
+    EXPECT_EQ(plan.request->consoleMode, "Disabled");
+    EXPECT_EQ(plan.request->identity.title, "Spinning Cube");
     const auto result = SagaEditor::StandaloneBuildCoordinator{}.Build(*plan.request);
     ASSERT_TRUE(result.Succeeded()) << (result.diagnostics.empty() ? "" :
         result.diagnostics.front().code + ": " + result.diagnostics.front().message +
@@ -1220,7 +1227,8 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
     std::filesystem::rename(result.outputDirectory, moved);
     const auto launcher = moved / SagaEditor::GameLauncherFile("Start Here");
     ASSERT_TRUE(std::filesystem::is_regular_file(launcher));
-    const auto runtime = moved / "bin" / SagaEditor::StandaloneRuntimeFileName();
+    const auto data = SagaEditor::StandaloneDataDirectory(moved);
+    const auto runtime = data / "bin" / SagaEditor::StandaloneRuntimeFileName();
     ASSERT_TRUE(std::filesystem::is_regular_file(runtime));
 #ifdef _WIN32
     // On Windows the game's C# ships as machine code, with no IL and no .NET.
@@ -1228,9 +1236,9 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
 #endif
     if (result.nativeGameCode)
     {
-        EXPECT_FALSE(std::filesystem::exists(moved / "runtime"));
+        EXPECT_FALSE(std::filesystem::exists(data / "runtime"));
         bool nativeLibrary = false;
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(moved / "Project"))
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(data / "Project"))
         {
             const auto name = entry.path().filename().string();
             nativeLibrary = nativeLibrary || name == SagaEditor::NativeGameCodeFileName();
@@ -1240,7 +1248,7 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
         EXPECT_TRUE(nativeLibrary);
     }
     else
-        ASSERT_TRUE(std::filesystem::is_directory(moved / "runtime/dotnet"));
+        ASSERT_TRUE(std::filesystem::is_directory(data / "runtime/dotnet"));
     // The C# the creator wrote stays home, and so do the editor files that
     // describe it line by line: the game runs from the compiled DLL.
     for (const auto& entry : std::filesystem::recursive_directory_iterator(moved))
@@ -1256,7 +1264,7 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
     }
 
     std::filesystem::path envelope;
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(moved / "Project"))
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(data / "Project"))
         if (entry.path().filename() == "local-launch-envelope-v1.json") envelope = entry.path();
     ASSERT_FALSE(envelope.empty());
     std::ifstream envelopeInput(envelope, std::ios::binary);
@@ -1265,16 +1273,20 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
         << "The exported envelope must not name the folder it was built in.\n" << envelopeText;
     std::ifstream launcherInput(launcher, std::ios::binary);
     const std::string launcherText{std::istreambuf_iterator<char>(launcherInput), {}};
+#ifdef _WIN32
+    EXPECT_TRUE(launcherText.starts_with("MZ"));
+#else
     EXPECT_NE(launcherText.find(
         std::filesystem::relative(envelope, moved).filename().string()), std::string::npos);
+#endif
 
     const auto playRoot = envelope.parent_path().parent_path();
     const auto log = parent / "exported.log";
     std::thread game([&]
     {
 #ifdef _WIN32
-        const auto command = "\"\"" + runtime.string() + "\" --headless --play-envelope \"" +
-            envelope.string() + "\" > \"" + log.string() + "\" 2>&1\"";
+        const auto command = "\"\"" + launcher.string() +
+            "\" --headless --console > \"" + log.string() + "\" 2>&1\"";
 #else
         const auto command = "\"" + runtime.string() + "\" --headless --play-envelope \"" +
             envelope.string() + "\" > \"" + log.string() + "\" 2>&1";

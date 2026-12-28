@@ -4,11 +4,15 @@
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QTabWidget>
 #include <QTreeWidget>
 #include <gtest/gtest.h>
 
@@ -46,6 +50,33 @@ TEST(GameExportDialogTests, OpensPreviewsAndClosesWithoutStartingOrSaving)
     name->setText("Blue Valley");
     EXPECT_EQ(preview->topLevelItem(0)->text(0), "Blue Valley");
     EXPECT_EQ(preview->topLevelItem(1)->text(0), "Blue Valley.zip");
+    auto* title = dialog.findChild<QLabel*>("exportTitlePreview");
+    ASSERT_NE(title, nullptr);
+    EXPECT_EQ(title->text(), "Blue Valley");
+    auto* tabs = dialog.findChild<QTabWidget*>("exportTabs");
+    ASSERT_NE(tabs, nullptr);
+    ASSERT_EQ(tabs->count(), 2);
+    tabs->setCurrentIndex(1);
+    dialog.findChild<QLineEdit*>("exportTitle")->setText("Night Flight");
+    EXPECT_EQ(title->text(), "Night Flight");
+    auto* version = dialog.findChild<QLineEdit*>("exportVersion");
+    version->setText("1.beta");
+    EXPECT_FALSE(submit->isEnabled());
+    version->setText("2.1.0.5");
+    EXPECT_TRUE(submit->isEnabled());
+    tabs->setCurrentIndex(0);
+#ifdef _WIN32
+    ASSERT_EQ(preview->topLevelItem(0)->childCount(), 2);
+    EXPECT_EQ(preview->topLevelItem(0)->child(0)->text(0), "Blue Valley.exe");
+    EXPECT_EQ(preview->topLevelItem(0)->child(1)->text(0), "Data");
+    auto* console = dialog.findChild<QComboBox*>("exportConsole");
+    ASSERT_NE(console, nullptr);
+    EXPECT_EQ(console->count(), 3);
+    EXPECT_EQ(console->currentData().toString(), "OnDemand");
+#else
+    EXPECT_EQ(preview->topLevelItem(0)->child(0)->text(0), "run");
+    EXPECT_EQ(dialog.findChild<QComboBox*>("exportConsole"), nullptr);
+#endif
     auto* file = dialog.findChild<QLineEdit*>("exportLauncher");
     file->setText("Join");
     EXPECT_FALSE(submit->isEnabled());
@@ -59,6 +90,41 @@ TEST(GameExportDialogTests, OpensPreviewsAndClosesWithoutStartingOrSaving)
     EXPECT_EQ(calls, 0);
 }
 
+#ifdef _WIN32
+TEST(GameExportDialogTests, RestoresAndRemovesIconWithoutSavingBeforeExport)
+{
+    EnsureExportApplication();
+    GameExportSettings settings{{"Demo", "", false}, std::filesystem::temp_directory_path(), {}};
+    QImage image(256, 256, QImage::Format_RGBA8888);
+    image.fill(Qt::green);
+    QBuffer buffer;
+    ASSERT_TRUE(buffer.open(QIODevice::WriteOnly));
+    ASSERT_TRUE(image.save(&buffer, "PNG"));
+    settings.options.identity.iconPng = buffer.data().toBase64().toStdString();
+    int starts = 0;
+    GameExportDialog dialog(settings, [&](GameExportSettings& next)
+    {
+        ++starts;
+        EXPECT_TRUE(next.options.identity.iconPng.empty());
+        return std::string{};
+    }, [] {}, nullptr);
+    dialog.open();
+    auto* submit = dialog.findChild<QPushButton*>("exportSubmit");
+    auto* remove = dialog.findChild<QPushButton*>("exportRemoveIcon");
+    ASSERT_NE(submit, nullptr);
+    ASSERT_NE(remove, nullptr);
+    ASSERT_TRUE(submit->isEnabled());
+    ASSERT_TRUE(remove->isEnabled());
+    remove->click();
+    EXPECT_FALSE(remove->isEnabled());
+    EXPECT_EQ(starts, 0);
+    EXPECT_FALSE(settings.options.identity.iconPng.empty());
+    submit->click();
+    EXPECT_EQ(starts, 1);
+    dialog.Finish({});
+}
+#endif
+
 TEST(GameExportDialogTests, BlocksDuplicateStartsAndAllowsRetryAfterCancel)
 {
     EnsureExportApplication();
@@ -69,10 +135,24 @@ TEST(GameExportDialogTests, BlocksDuplicateStartsAndAllowsRetryAfterCancel)
         ++starts;
         EXPECT_FALSE(options.options.createZip);
         EXPECT_EQ(options.options.launcherName, "Launch");
+        EXPECT_EQ(options.options.identity.title, "Demo Window");
+        EXPECT_EQ(options.options.identity.company, "North Studio");
+        EXPECT_EQ(options.options.identity.version, "2.0.3");
+#ifdef _WIN32
+        EXPECT_EQ(options.options.consoleMode, "Always");
+#endif
         return starts == 1 ? std::string("Profile changed") : std::string{};
     }, [&] { ++stops; }, nullptr);
     dialog.open();
     dialog.findChild<QLineEdit*>("exportLauncher")->setText("Launch");
+    dialog.findChild<QLineEdit*>("exportTitle")->setText("Demo Window");
+    dialog.findChild<QLineEdit*>("exportCompany")->setText("North Studio");
+    dialog.findChild<QLineEdit*>("exportVersion")->setText("2.0.3");
+#ifdef _WIN32
+    auto* console = dialog.findChild<QComboBox*>("exportConsole");
+    ASSERT_NE(console, nullptr);
+    console->setCurrentIndex(console->findData(QStringLiteral("Always")));
+#endif
     auto* submit = dialog.findChild<QPushButton*>("exportSubmit");
     auto* status = dialog.findChild<QLabel*>("exportStatus");
     auto* bar = dialog.findChild<QProgressBar*>();

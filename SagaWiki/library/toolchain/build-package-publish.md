@@ -29,27 +29,48 @@ Compilation consumes one materialized snapshot through the existing SagaProjectK
 
 ### Export Game in the editor
 
-**File > Export Game…** is the one-click path. It saves unsaved edits, picks
-the project's first `Standalone` profile (writing the default
-`BuildProfiles.saga.json` when the project has none), and runs the same
-coordinator in the background. The game is published to
-`Saga Exports/<game name>` in the user's home folder, and `Saga Exports` opens
-when the build is done; double-click `Play.cmd` (Windows) or `run` to play.
-Beside the folder the export writes `<game name>.zip`, the same folder packed
-into one file to send to friends, with a short `How to play.txt` added. Its
-files are stored without compression and keep whether they can be run, so the
-game starts the same way once unpacked. A zip that cannot be written, such as
-one over 4 GB, leaves the folder complete and says why. A failed
-export lists its problems under the `export` source in Problems and opens the
-first C# line (or block) that needs fixing, like a failed Play. The exports
-folder sits in the home folder and not inside the project because the build
-stages the whole project under it, and Windows paths stop at 260 characters.
+**File > Export Game…** opens a preview. Choose a game name, an optional
+launch file name, an output folder and whether to create a ZIP. Press
+**Export** to save the project and settings and build in the background.
+The first standalone profile is used when present. A new project gets a
+default profile. The output folder defaults to `Saga Exports` in your home
+folder. Your absolute output path stays out of the project settings.
 
-Every export also ships a `Server` folder, so the person who owns the game can
-host it on their own computer without an account or a company server.
-`Server/start-server.cmd` (or `start-server.sh`) runs the same runtime headless
-as the server, which owns the rules and the score; `stop-server.cmd` (or
-`stop-server.sh`) asks it to stop cleanly. `server-settings.txt` holds the port
+On Windows, a game called `My game 12` produces `My game 12.exe` and a
+`Data` directory. Keep them together. The EXE runs the game directly without
+a command script. An empty launch file name follows the game name.
+The **Game identity** tab sets the window title, studio and version.
+Leave the title empty to use the game name. The version takes three or
+four numbers, such as 1.0.0 or 1.0.0.1, each between 0 and 65535.
+Windows also shows these values in the executable's file properties.
+
+On Windows, choose a square PNG or ICO (16 to 4096 pixels). The editor
+stores a 256 px PNG in the project's build profile, so the source image
+can move. The EXE and game window share this icon. Remove it to use
+the default system icon. The preview changes immediately. Changes are
+saved when you choose **Export**.
+
+The **Game console** choice is stored as `gameExport.consoleMode` in
+`BuildProfiles.saga.json`.
+
+| Choice | Normal launch | Launch with `--console` |
+| --- | --- | --- |
+| Disabled | Hidden | Hidden |
+| On demand (default) | Hidden | Visible |
+| Always open | Visible | Visible |
+
+For example, in PowerShell run `& '.\My game 12.exe' --console` to see
+diagnostics on demand. Other game arguments pass through to the runtime.
+On Linux the default launcher is `run` and the shell controls the terminal.
+
+The optional ZIP sits beside the export folder. Extract the entire archive
+before playing. A ZIP error, including the 4 GB limit, leaves the game folder
+intact. Export failures appear in Problems under `export`.
+
+Every export also ships server tools. Open `Data/Server/start-server.cmd`
+on Windows or `Server/start-server.sh` on Linux to host a game. The server
+owns the rules and the score. Run `stop-server.cmd` (or
+`stop-server.sh`) to stop it cleanly. `server-settings.txt` holds the port
 (27015 by default), the player limit, `player-range` and `open-port`. With a
 number of metres, `player-range` sends each player only the objects that near
 their character (0, the default, sends everything).
@@ -57,8 +78,8 @@ their character (0, the default, sends everything).
 With `open-port=yes`, the default, the server asks the host's router to forward
 its UDP port (UPnP) and prints a join code, like `K7Q2-9XMB`. The code is the
 router's public address and the port, written short with a check letter; it is
-stored nowhere and needs no service. Players double-click `Join.cmd` (or `join`)
-next to `Play.cmd` and type the code, or the host's address. The server removes
+stored nowhere and needs no service. Players open `Data/Join.cmd` on Windows
+or `join` on Linux and enter the code or the host's address. The server removes
 the forwarding when it stops. When the router has UPnP switched off, or the
 provider shares one public address between many homes (the server says so),
 players outside the host's network need the port forwarded by hand. Set
@@ -105,19 +126,15 @@ build/RelWithDebInfo-$SAGA_ENGINE_VERSION/bin/SagaStandaloneBuild \
 MyGame-build/run
 ```
 
-On Windows the runtime is `bin\SagaRuntime.exe` and the launcher is
-`MyGame-build\Play.cmd`.
+On Windows the game launcher defaults to `MyGame-build\MyGame.exe` for
+a project named MyGame. The runtime lives at `Data\bin\SagaRuntime.exe`.
+On Linux the launcher and `bin` remain at the top level.
 
-Failures are printed as `code: message [path]` on standard error; the JSON
-report goes to standard output. The published directory contains
-`bin/SagaRuntime` (`bin\SagaRuntime.exe` with the C++ runtime and `nethost`
-DLLs beside it on Windows), the captured private .NET runtime under
-`runtime/dotnet`, the compiled project artifacts under `Project/` (no C# or scene sources, project manifest or build settings), and a `run`
-(or `Play.cmd`) launcher. The
-runtime prefers that adjacent private runtime over `DOTNET_ROOT`, and compiled
-gameplay runs with invariant globalization, so `run` needs neither the engine
-checkout nor a machine-global .NET or ICU. Arguments after `run` are passed to
-SagaRuntime (for example `--headless`).
+Failures are printed on standard error. The JSON report goes to standard
+output. The compiled project artifacts live in `Project` beside `bin`.
+Managed builds carry a private `runtime/dotnet` alongside them.
+`StandaloneRun.saga.json` records the runtime and envelope paths relative
+to its own directory. On Windows that directory is `Data`.
 
 The launch envelope records its paths relative to its own folder and the
 launcher uses paths relative to itself, so a published build can be moved or

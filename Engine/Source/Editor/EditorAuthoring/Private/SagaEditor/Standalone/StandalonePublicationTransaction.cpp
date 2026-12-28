@@ -3,8 +3,10 @@
 #include "SagaEditor/Standalone/StandalonePublicationTransaction.h"
 #include "SagaEditor/Project/GenerationPaths.h"
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
+#include "SagaEditor/Standalone/GameExportSettings.h"
 
 #include "SagaEngine/Core/Platform/ErrorText.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 
 #include <nlohmann/json.hpp>
 
@@ -16,6 +18,8 @@ namespace SagaEditor
 namespace
 {
 namespace fs = std::filesystem;
+using SagaEngine::Core::GenericPathToUtf8;
+using SagaEngine::Core::PathFromUtf8;
 using Json = nlohmann::ordered_json;
 constexpr std::string_view Owner = "SagaEditor.StandalonePublicationTransaction/v2";
 constexpr std::string_view JournalName = "publish-journal.json";
@@ -55,7 +59,7 @@ bool LexicallyContained(const fs::path& root, const fs::path& path)
 
 std::string DestinationIdentity(const fs::path& output)
 {
-    auto hash = HashDocumentBytes(fs::absolute(output).lexically_normal().generic_string());
+    auto hash = HashDocumentBytes(GenericPathToUtf8(fs::absolute(output).lexically_normal()));
     if (hash.starts_with("sha256:")) hash.erase(0, 7);
     return hash;
 }
@@ -100,7 +104,7 @@ bool InventoryTree(const fs::path& root, Inventory& inventory)
         if (error || entry.is_symlink()) return false;
         if (entry.is_directory()) continue;
         if (!entry.is_regular_file()) return false;
-        const auto relative = fs::relative(entry.path(), root, error).generic_string();
+        const auto relative = GenericPathToUtf8(fs::relative(entry.path(), root, error));
         const auto hash = error ? std::string{} : HashFile(entry.path(), error);
         if (error || relative.empty() || !IsHash(hash)) return false;
         inventory.emplace(relative, hash);
@@ -120,9 +124,9 @@ bool ParseInventory(const Json& value, Inventory& inventory)
     if (!value.is_object()) return false;
     for (const auto& [path, hashValue] : value.items())
     {
-        const fs::path parsed(path);
-        if (parsed.is_absolute() || path.empty() || path.find('\\') != std::string::npos ||
-            parsed.lexically_normal().generic_string() != path || *parsed.begin() == ".." ||
+        const auto parsed = PathFromUtf8(path);
+        if (parsed.has_root_path() || path.empty() || path.find('\\') != std::string::npos ||
+            GenericPathToUtf8(parsed.lexically_normal()) != path || *parsed.begin() == ".." ||
             !hashValue.is_string() || !IsHash(hashValue.get<std::string>())) return false;
         if (!inventory.emplace(path, hashValue.get<std::string>()).second) return false;
     }
@@ -135,11 +139,21 @@ bool VerifyTree(const fs::path& root, const Inventory& expected)
     return InventoryTree(root, actual) && actual == expected;
 }
 
+// Existing exports and interrupted transactions can still have a flat layout.
+fs::path ManifestDirectory(const fs::path& root)
+{
+    const auto data = StandaloneDataDirectory(root);
+    std::error_code error;
+    if (data != root && fs::is_directory(data, error) && !HasSymlink(root, data)) return data;
+    return root;
+}
+
 bool VerifyManifest(const fs::path& root, std::string_view snapshotId,
                     std::string_view manifestHash)
 {
     Json manifest;
-    if (!ReadJson(root / "StandaloneManifest.saga.json", manifest) ||
+    const auto data = ManifestDirectory(root);
+    if (!ReadJson(data / "StandaloneManifest.saga.json", manifest) ||
         manifest.value("contentIdentityHash", "") != manifestHash) return false;
     const auto identity = manifest.find("contentIdentity");
     if (identity == manifest.end() || !identity->is_object() ||
@@ -148,14 +162,32 @@ bool VerifyManifest(const fs::path& root, std::string_view snapshotId,
     if (artifacts == identity->end() || !artifacts->is_object() ||
         artifacts->value("snapshot", "") != snapshotId) return false;
     std::error_code error;
-    return artifacts->value("executable", "") == HashFile(root / "bin" / StandaloneRuntimeFileName(), error) &&
+    if (data != root)
+    {
+        const auto name = identity->value("launcher", "");
+        if (!name.ends_with(".exe")) return false;
+        const auto launcher = GameLauncherFile(name.substr(0, name.size() - 4));
+        if (launcher.empty() || GenericPathToUtf8(launcher) != name ||
+            HasSymlink(root, root / launcher) ||
+            artifacts->value("launcher", "") != HashFile(root / launcher, error) || error ||
+            !artifacts->contains("run")) return false;
+        // A parent folder with unrelated files must never be replaced just
+        // because it happens to contain a copied Data directory.
+        for (const auto& entry : fs::directory_iterator(root, error))
+            if (entry.path() != data && entry.path() != root / launcher) return false;
+        if (error) return false;
+    }
+    if (artifacts->contains("run") &&
+        (artifacts->value("run", "") != HashFile(data / "StandaloneRun.saga.json", error) || error))
+        return false;
+    return artifacts->value("executable", "") == HashFile(data / "bin" / StandaloneRuntimeFileName(), error) &&
         !error;
 }
 
 bool VerifyExistingManifest(const fs::path& root)
 {
     Json manifest;
-    if (!ReadJson(root / "StandaloneManifest.saga.json", manifest)) return false;
+    if (!ReadJson(ManifestDirectory(root) / "StandaloneManifest.saga.json", manifest)) return false;
     const auto identity = manifest.find("contentIdentity");
     if (identity == manifest.end() || !identity->is_object()) return false;
     return VerifyManifest(root, identity->value("snapshotId", ""),
@@ -197,7 +229,7 @@ bool ParseOwnedJournal(const fs::path& output, const fs::path& journalPath,
         journal.value("schemaVersion", 0) != 2 ||
         journal.value("owner", "") != Owner ||
         journal.value("destinationIdentity", "") != DestinationIdentity(output) ||
-        journal.value("destinationName", "") != output.filename().generic_string() ||
+        journal.value("destinationName", "") != GenericPathToUtf8(output.filename()) ||
         journal.value("candidate", "") != "candidate" ||
         journal.value("backup", "") != "previous") return false;
     const auto parent = fs::absolute(output.parent_path()).lexically_normal();
@@ -578,7 +610,7 @@ StandalonePublicationResult StandalonePublicationTransaction::Publish(
     Json journal{{"backup", "previous"}, {"candidate", "candidate"},
         {"candidateInventory", InventoryJson(candidateInventory)},
         {"destinationIdentity", DestinationIdentity(request.destinationDirectory)},
-        {"destinationName", request.destinationDirectory.filename().generic_string()},
+        {"destinationName", GenericPathToUtf8(request.destinationDirectory.filename())},
         {"hadPrevious", hadPrevious}, {"manifestHash", request.manifestHash},
         {"owner", Owner}, {"previousInventory", InventoryJson(previousInventory)},
         {"previousVerified", previousValid},

@@ -19,6 +19,10 @@ struct GameExportSettings
 [[nodiscard]] std::string SaveGameExportSettings(const std::filesystem::path& projectRoot,
     GameExportSettings& settings);
 [[nodiscard]] std::string CheckGameExportSettings(const GameExportSettings& settings);
+[[nodiscard]] GameIdentity ResolveGameIdentity(const GameExportOptions& options,
+                                               const std::string& projectName);
+[[nodiscard]] std::string GameLauncherStem(const GameExportOptions& options,
+                                           const std::string& projectName = {});
 [[nodiscard]] std::filesystem::path GameLauncherFile(const std::string& name);
 [[nodiscard]] std::filesystem::path GameExportDirectory(
     const std::filesystem::path& exportsRoot, const std::string& gameName);
