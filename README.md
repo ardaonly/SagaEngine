@@ -50,7 +50,7 @@ Keep the folders beside `bin` in place.
 > [!NOTE]
 > These are early development builds. Project formats, multiplayer and export workflows can change.
 > GitHub keeps each run’s artifacts for 14 days. For a specific commit, open **Actions → Product → Artifacts** on that run.
-> [Published releases](https://github.com/ardaonly/SagaEngine/releases) · [Known limitations](SagaWiki/library/governance/non-claims.md)
+> [Published releases](https://github.com/ardaonly/SagaEngine/releases) · [Known limitations](SagaWiki/library/project/known-limitations.md)
 
 ### Who Saga is for
 
@@ -74,7 +74,7 @@ The script decides what that action does. Try changing the key while keeping the
 ### Visual Blocks and C#
 
 Build scenes, edit behaviors with Visual Blocks and write C# in the same editor.
-For [supported operations](SagaWiki/library/editor/csharp-and-visual-blocks.md), Visual Blocks update the underlying C# file.
+For [supported operations](SagaWiki/library/scripting/visual-blocks.md), Visual Blocks update the underlying C# file.
 You can edit that file directly to add behavior the blocks can't express.
 
 **Bring in a model.** Drop a local `.glb` or `.obj` file up to 32 MiB onto a surface in the 3D viewport.
@@ -155,7 +155,7 @@ It opens **Render Playground** by default. Use the commands below from the same 
 
 Saga is maintained by one developer. The downloadable builds target Windows and Linux x64.
 There are no macOS, web or mobile builds or Steam integration yet.
-See [known limitations](SagaWiki/library/governance/non-claims.md) before planning a release.
+See [known limitations](SagaWiki/library/project/known-limitations.md) before planning a release.
 
 ## Under the hood
 
@@ -163,11 +163,11 @@ The Qt 6 editor and game runtime run in separate processes. Projects keep scenes
 descriptions in local files you can version. The runtime loads the prepared game data.
 The engine uses C++20, Diligent Engine for rendering and an entity component system for simulation.
 
-[Architecture](SagaWiki/library/architecture/ownership-and-dependencies.md) ·
-[Repository map](SagaWiki/library/start/repository-map.md) ·
+[Architecture](SagaWiki/library/engine/architecture.md) ·
+[Repository map](SagaWiki/library/engine/repository-map.md) ·
 [Changelog](CHANGELOG.md) ·
 [Test results](https://ardaonly.github.io/SagaEngine/status.html) ·
-[Technical debt](SagaWiki/library/governance/technical-debt.md)
+[Technical debt](SagaWiki/library/project/known-limitations.md#technical-debt)
 
 ## Build from source
 

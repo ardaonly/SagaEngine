@@ -219,28 +219,35 @@ def godot_section(godot: dict) -> str:
 
 
 STYLE = """
-:root { color-scheme: dark; --bg:#101216; --panel:#15181d; --text:#e5e7eb; --muted:#949ba6;
-  --border:#2a2e35; --link:#8ab4f8; --ok:#3fb950; --bad:#f85149; }
-* { box-sizing: border-box; }
+:root { color-scheme: light; --bg:#ffffff; --page:#f4f4f2; --text:#18181b; --muted:#6b6b70;
+  --line:#dcdcd8; --accent:#1f5eff; --ok:#2e8a4c; --bad:#d93636; }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --bg:#111113; --page:#0b0b0d;
+  --text:#ececee; --muted:#9a9aa1; --line:#2c2c30; --ok:#8fcb78; --bad:#f07575; } }
+* { box-sizing: border-box; border-radius: 0; }
 body { margin:0; background:var(--bg); color:var(--text);
-  font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; }
-a { color:var(--link); }
-header { padding:28px 32px 8px; border-bottom:1px solid var(--border); }
-header h1 { margin:0 0 4px; font-size:1.6rem; }
-main { padding:24px 32px 48px; display:grid; gap:20px; grid-template-columns:repeat(auto-fit,minmax(380px,1fr)); }
-.card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:18px 20px; }
+  font:15px/1.6 "Inter","Segoe UI",system-ui,-apple-system,sans-serif; }
+a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:underline; }
+header { padding:40px 40px 24px; border-bottom:1px solid var(--text); }
+header h1 { margin:0 0 6px; font-size:2rem; letter-spacing:-.03em; }
+main { display:grid; grid-template-columns:repeat(auto-fit,minmax(380px,1fr));
+  border-left:1px solid var(--line); margin:32px 40px; padding:0; border-top:1px solid var(--line); }
+.card { border-right:1px solid var(--line); border-bottom:1px solid var(--line); padding:20px 22px; }
 .wide { grid-column:1 / -1; }
-h3 { margin:0 0 8px; display:flex; align-items:center; gap:10px; }
-.dot { width:12px; height:12px; border-radius:50%; display:inline-block; }
+h3 { margin:0 0 8px; display:flex; align-items:center; gap:10px; font-size:.72rem; font-weight:700;
+  letter-spacing:.12em; text-transform:uppercase; color:var(--muted); }
+.dot { width:10px; height:10px; display:inline-block; }
 .dot.ok { background:var(--ok); } .dot.bad { background:var(--bad); }
-.big { font-size:2rem; font-weight:650; margin:4px 0; } .big small { font-size:.9rem; color:var(--muted); font-weight:400; }
+.big { font-size:2rem; font-weight:700; letter-spacing:-.02em; margin:4px 0; }
+.big small { font-size:.9rem; color:var(--muted); font-weight:400; letter-spacing:0; }
 .muted { color:var(--muted); } .ok-text { color:var(--ok); } .bad-text { color:var(--bad); font-size:.95rem; margin-left:8px; }
 table { width:100%; border-collapse:collapse; margin-top:10px; font-size:.92rem; }
-th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--border); }
+th { text-align:left; padding:6px 8px 6px 0; border-bottom:1px solid var(--text); font-size:.7rem;
+  letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+td { text-align:left; padding:6px 8px 6px 0; border-bottom:1px solid var(--line); }
 .num { text-align:right; font-variant-numeric:tabular-nums; }
 svg { width:100%; max-width:640px; height:auto; margin-top:8px; display:block; } svg .ok { fill:var(--ok); } svg .bad { fill:var(--bad); }
 svg text { fill:var(--muted); font-size:10px; }
-code { background:#0b0d10; padding:1px 5px; border-radius:4px; font-size:.85em; }
+code { font-family:"JetBrains Mono",Consolas,monospace; background:var(--page); border:1px solid var(--line); padding:1px 5px; font-size:.85em; }
 """
 
 
@@ -275,6 +282,7 @@ def render(runs: list[Run]) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SagaEngine test status</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <style>{STYLE}</style>
 </head>
 <body>

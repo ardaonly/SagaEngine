@@ -250,9 +250,9 @@ internal static partial class Program
             GateStatus = gateStatus,
             Docs =
             [
-                "SagaWiki/library/architecture/source-of-truth.md",
-                "SagaWiki/library/editor/editor-contract.md",
-                "SagaWiki/library/editor/csharp-and-visual-blocks.md",
+                "SagaWiki/library/start/projects-and-files.md",
+                "SagaWiki/library/make/saga-studio.md",
+                "SagaWiki/library/scripting/visual-blocks.md",
             ],
             Reports = [inventoryPath, gatePath],
             ResidualDebt = residualDebt,

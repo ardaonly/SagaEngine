@@ -1,37 +1,58 @@
----
-title: SagaEngine at a glance
-status: current
-owner: SagaWiki
-reviewed_against: 0.0.11-post-cutover
----
+# What Saga is
 
-# SagaEngine at a glance
+Saga is an open-source game engine for co-op and multiplayer games. You build
+in 2D or 3D, write behaviors with Visual Blocks or C#, try a server and two
+players on one computer, and export the game with its own server. Projects
+are plain files on your disk. There is no account, store or revenue share.
 
-SagaEngine is an active game-engine and authoring-toolchain codebase. Its current shape combines explicit C++ module ownership, authoritative simulation foundations, project and package contracts, C# authoring, rendering infrastructure, editor foundations, and evidence-oriented verification.
+![Saga Studio with Sagox on a pier between a lighthouse and a palm tree](../../assets/editor/beacon-bay.png)
 
-The repository is not evidence of a finished public SDK or a complete editor product. A class, executable target, or test fixture proves only the boundary exercised by that artifact. Start with [non-claims](../governance/non-claims.md) whenever a capability name could be mistaken for a shipped product promise.
+## Who it is for
 
-## How to use this wiki
+Saga is made for solo developers and small teams who want to make games to
+play with friends. You can start with ready-made parts and blocks, read the
+C# they write, and change it when the blocks are not enough. The same engine
+runs the game in the editor, on a player's computer and on the server.
 
-SagaWiki is a curated knowledge base, not a mirror of every design note ever written. Its Markdown files are the reviewable source. The generated reader adds navigation, search, status labels, and source inspection without changing that source of truth.
+## What you work with
 
-- **Current** pages describe stable repository shape or an implemented contract.
-- **Bounded** pages join implemented facts to explicit evidence limits.
-- **Guide** pages explain a supported maintenance or development workflow.
-- **Policy** pages govern how claims, documentation, and licensing are interpreted.
+| Part | What it does |
+| --- | --- |
+| **Saga Studio** | The editor. Scenes, objects, the Kit, Properties and the Code Box in one window. |
+| **The Kit** | Ready-made parts (a coin, a door, a player), whole game templates, Saga Assets and your own saved parts. |
+| **Saga Canvas** | Paint pictures in 2D or build models from shapes in 3D, then put them in the scene. |
+| **Behaviors** | C# classes on objects. The Code Box shows each one as C#, as Visual Blocks or as a list of values. |
+| **Play** | Runs the game in its own window. **Server + 2 Players** starts a server and two player windows. |
+| **Saga Check** | Plays the game without a window for a moment and lists what to fix. |
+| **Export Game** | Builds a folder you can zip and send. It can carry a server for hosting. |
 
-## Product shape
+## How the pieces fit
 
-Saga is an open-source, general-purpose game engine with a creator-native, multiplayer-first product focus. It is intended to support standalone games as well as creator-oriented multiplayer experiences. This is product direction, not a claim that the full multiplayer or editor workflow is complete. See [Product identity and direction](product-identity.md) for the concise identity statement and [Product and capability reference](../reference/product-and-capability-boundaries.md) for current implementation evidence.
+A behavior is the single place where a game rule lives. Blocks are a view of
+that C# file, not a second program: change a block and the C# changes, edit
+the C# and the blocks follow. In a multiplayer game the server runs the
+rules, each player owns their own character, and fields marked `[Sync]` reach
+every player. [Multiplayer games](../multiplayer/multiplayer.md) explains the
+model in a few pages.
 
-The small public tool surface is `sagaproject`, `sagascript`, and `sagapack`, with SagaTools as a stable dispatcher. Developer checks under `Tools/Developer` remain internal unless promoted deliberately.
+The editor and the game run in separate processes. Play prepares what you
+saved and hands it to `SagaRuntime`, the same program an exported game ships,
+so what you test is what your players get.
 
-## Read next
+## Where Saga is today
 
-1. [Getting started](getting-started.md)
-2. [Repository map](repository-map.md)
-3. [Programs and local workflows](programs-and-workflows.md)
-4. [Ownership and dependencies](../architecture/ownership-and-dependencies.md)
-5. [Source of truth](../architecture/source-of-truth.md)
-6. [Testing and evidence](../evidence/testing.md)
-7. [Detailed technical references](../reference/product-and-capability-boundaries.md)
+Saga is in early development and is maintained by one person. The editor and
+runtime build for Windows and Linux x64. Project formats can still change
+between versions, and there are no macOS, web, mobile or console builds yet.
+[Known limitations](../project/known-limitations.md) lists what to expect
+before you plan a release.
+
+## Where to go next
+
+- [Your first game](getting-started.md) takes you from the download to a
+  changed door in a few minutes.
+- [Saga Studio](../make/saga-studio.md) is a tour of the editor.
+- [Behaviors in C#](../scripting/behaviors.md) and
+  [Visual Blocks](../scripting/visual-blocks.md) cover scripting.
+- [Building from source](../engine/building-from-source.md) is for working
+  on the engine itself.

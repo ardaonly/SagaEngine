@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <style>.l{fill:#111111}@media (prefers-color-scheme:dark){.l{fill:#ffffff}}</style>
+  <path class="l" d="M3 2L9 7H11V14H13V21H3ZM6 11V15.5H8.5V11Z" fill-rule="evenodd"/>
+  <path d="M21 2L15 7H12.5V12.5H14.5V21H21ZM16.5 11V15.5H19V11Z" fill="#1F5EFF" fill-rule="evenodd"/>
+</svg>

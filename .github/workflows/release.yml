@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 # Release workflow. Runs only when a version tag (vX.Y.Z) is pushed; see
-# SagaWiki/library/toolchain/build-package-publish.md. It never changes VERSION, CHANGELOG.md or the tag: it checks
+# SagaWiki/library/engine/releasing.md. It never changes VERSION, CHANGELOG.md or the tag: it checks
 # that they agree, builds, and uploads the packages to a GitHub Release.
 name: Release
 

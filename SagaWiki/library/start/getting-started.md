@@ -1,103 +1,84 @@
----
-title: Getting started
-status: guide
-owner: SagaWiki
-reviewed_against: 0.0.11-post-cutover
----
+# Your first game
 
-# Getting started
+This page takes you from the download to your own change in a game, then
+to a project of your own. It needs about ten minutes and no programming.
 
-Read the repository as a set of owned modules and contracts before treating it as a packaged end-user product. The primary Linux workflow uses Conan for third-party dependencies and CMake's `linux-gcc` preset for configuration and build. Forge is optional and experimental.
+## Get Saga
 
-## First checks
+Download the editor for your platform from the
+[README](../../../README.md#try-saga). The builds come from the latest
+successful run on `main`, so they are development builds.
 
-For a fresh clone, initialize submodules before dependency setup:
+1. Extract the whole download, including any archive inside it.
+2. Keep the folders beside `bin` where they are.
+3. Start `bin/Saga.exe` on Windows or `./bin/Saga` on Linux. The Windows
+   installer puts Saga in the Start menu instead.
 
-```sh
-git status --short
-git submodule update --init --recursive
-conan install . --profile:host=Config/conan/profiles/linux-gcc --build=missing
-export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
-cmake --preset linux-gcc
-cmake --build --preset linux-gcc --parallel 2
-```
+Saga opens on **Home**, with **Projects**, **Learn** and **Settings** in the
+sidebar.
 
-These are the Linux commands. On Windows, the primary development host, run
-`scripts\build.ps1` from PowerShell instead; it performs the same Conan and
-CMake steps with the `windows-msvc-14.38` preset (see the repository README for
-the Visual Studio Build Tools components it needs). Linux builds use the normal
-shell with the required compiler, CMake, Conan, Ninja, sccache, and system
-libraries installed.
+> [!TIP]
+> If Saga will not open a project or Play stays gray, run
+> `SagaCheck --setup` from the same `bin` folder. It walks through what a new
+> creator does first, stops at the first step that fails and says what to do.
+> See [Play and Saga Check](../make/play-and-check.md).
 
-Run the desktop product from the configured build:
+## Change a door
 
-```sh
-build/RelWithDebInfo-$SAGA_ENGINE_VERSION/bin/Saga
-```
+[Starter Arena](../../../Samples/StarterArena/) has a door that rises when
+you press <kbd>E</kbd>.
 
-The normal bounded validation entry point is:
+1. In **Learn**, choose **Start first game**, name your copy and press
+   **Create project**. The **First game guide** in the status bar stays with
+   you while you edit.
+2. Press <kbd>F5</kbd> to play. Press <kbd>E</kbd> to raise the door, and
+   again to close it.
+3. Stop the game. Select the door, open its behavior in the Code Box and set
+   `Speed` to `5.0` in **Values**. You can also change `2.5f` to `5f` in
+   `DoorController.cs` on the **C#** tab.
+4. Save and play again. The door travels the same distance in half the time.
 
-```sh
-python3 Tools/Developer/CI/run_suite.py quick
-```
+The key comes from the project's [input map](../scripting/input-maps.md),
+which binds <kbd>E</kbd> to an action called `Interact`. The script only asks
+whether `Interact` happened, so you can change the key without touching the
+door.
 
-It configures, builds its declared prerequisites with two jobs, and runs only
-the CMake-owned quick selection. The suite configure disables compiler launchers
-because the current GCC dependency scanner and sccache combination can lose
-depfiles during parallel focused builds. Full local CTest is not the normal
-developer path.
+## Start your own project
 
-Product UI validation is explicit:
+On **Projects**, choose **3D** for models and depth or **2D** for sprites and a
+flat camera. Give the project a name and a folder (the default is
+`Documents/Saga Projects`). Saga makes the project, opens it and puts Sagox,
+Saga's mascot, in the first scene: as a 3D model behind the player start in a
+3D project, or as a two-meter sprite in a 2D one.
 
-```sh
-python3 Tools/Developer/CI/run_suite.py product-xcb
-```
+From there:
 
-It requires Qt/XCB and either an existing `DISPLAY` or Xvfb. It is not a GPU
-test and is not included in `quick`.
+1. Open the Kit on the left and double-click **Player** under Gameplay. Press
+   <kbd>F5</kbd>: you can walk with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd>
+   <kbd>D</kbd>.
+2. Add a **Coin** and a **Goal Flag**. Each part brings the C# that runs it:
+   the coin spins, and when the player comes within a meter it adds one to
+   the shared `coins` count and disappears.
+3. Select the coin. In the Code Box, **Values** shows its pickup distance and
+   **Blocks** shows its behavior. Change 180 in "turn 0 180 0 degrees each
+   second" and play again.
 
-## Project inputs
+[The Kit](../make/kit.md) lists the parts and templates you can start from.
 
-A `.sagaproj` manifest identifies project roots and package inputs. SagaProjectKit validates the manifest contract, while SagaPackager consumes the same manifest boundary when staging packages. A sample manifest is an example and evidence fixture, not an alternate schema authority.
+## Try multiplayer
 
-For scripts, C# source is authoritative. Visual Blocks and generated descriptors are views or artifacts over that source; they do not create a second behavior graph. See [C# and Visual Blocks](../editor/csharp-and-visual-blocks.md).
+In **Learn**, choose **Create local race** to make a copy of
+[Coin Rush Arena](../../../Samples/CoinRushArena/). Pick
+**Server + 2 Players** from the arrow beside **Play**, then press **Play**.
+Press <kbd>Space</kbd> to start a round and race for coins in one window
+while the score changes in both.
 
-## Useful wrappers
+[Multiplayer games](../multiplayer/multiplayer.md) shows how the sample's
+server decides who reached a coin.
 
-```sh
-scripts/build
-scripts/test
-scripts/verify
-scripts/package
-scripts/wiki build
-scripts/wiki verify
-```
+## Share it
 
-These root wrappers are routing surfaces. Product logic stays in the owning tools and modules.
-
-## Managed runtime and recovery
-
-Saga packages a pinned private .NET runtime with SagaProjectKit, SagaScript,
-and SagaPackager. Do not configure a shipped product to probe a global `dotnet`.
-The developer .NET SDK used while compiling those tools is a separate build
-prerequisite.
-
-On failure, keep the first diagnostic and suite manifest under
-`build/.../reports/test-suites`. Check `git status`, the selected preset,
-submodule state, available disk/memory, and declared environment requirements.
-Re-run the smallest affected suite. Do not delete arbitrary project, package,
-or build state as a universal recovery step; use a separate clean build root
-when stale-build diagnosis is actually required.
-
-## Avoid stale assumptions
-
-- Do not use retired top-level source roots such as `Runtime/`, `Server/`, `Backends/`, or `Apps/`.
-- Do not treat historical `docs/` paths as current documentation.
-- Do not infer production readiness from target names.
-- Do not edit generated wiki HTML; edit Markdown under `SagaWiki/library/` and rebuild.
-
-## Detailed references
-
-- [Product and capability reference](../reference/product-and-capability-boundaries.md)
-- [Runtime lifecycle, assets, and packages](../reference/runtime-lifecycle-assets-and-packages.md)
-- [Build, package, and distribution contracts](../reference/build-package-and-distribution-contracts.md)
+**File > Export Game…** builds the game into its own folder, with an
+optional ZIP beside it. A friend unpacks the ZIP and starts the game's
+executable; nothing else needs to be installed. See
+[Exporting a game](../ship/export.md).

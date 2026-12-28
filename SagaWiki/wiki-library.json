@@ -1,11 +1,427 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "title": "SagaWiki",
-  "historical_reference": {
-    "label": "SagaEngine 0.0.10",
-    "ref": "904278d3f4ee80c1852a73c2dbb03afbd723798e",
-    "docs_root": "docs"
-  },
+  "repository": "https://github.com/ardaonly/SagaEngine",
+  "sections": [
+    "Start here",
+    "Make games",
+    "Scripting",
+    "Multiplayer",
+    "Ship your game",
+    "Work on Saga",
+    "About the project"
+  ],
+  "featured": [
+    "getting-started",
+    "saga-studio",
+    "behaviors",
+    "multiplayer",
+    "export",
+    "building-from-source"
+  ],
+  "pages": [
+    {
+      "id": "overview",
+      "source": "library/start/overview.md",
+      "title": "What Saga is",
+      "section": "Start here",
+      "summary": "An open-source engine for co-op and multiplayer games in 2D and 3D, and what you work with.",
+      "tags": [
+        "introduction",
+        "about",
+        "engine"
+      ]
+    },
+    {
+      "id": "getting-started",
+      "source": "library/start/getting-started.md",
+      "title": "Your first game",
+      "section": "Start here",
+      "summary": "Download Saga, change a door in Starter Arena, start a project of your own and try two players.",
+      "tags": [
+        "download",
+        "tutorial",
+        "first game",
+        "starter arena",
+        "learn"
+      ]
+    },
+    {
+      "id": "projects",
+      "source": "library/start/projects-and-files.md",
+      "title": "Projects and their files",
+      "section": "Start here",
+      "summary": "What a project folder holds, what the project file lists, packages, and what Saga generates.",
+      "tags": [
+        "sagaproj",
+        "project",
+        "files",
+        "packages",
+        "lock",
+        "git",
+        "recovery"
+      ]
+    },
+    {
+      "id": "saga-studio",
+      "source": "library/make/saga-studio.md",
+      "title": "Saga Studio",
+      "section": "Make games",
+      "summary": "A tour of the editor: Home, the scene, Objects, Properties, the Code Box and Problems.",
+      "tags": [
+        "editor",
+        "studio",
+        "home",
+        "shortcuts",
+        "code box",
+        "properties",
+        "objects"
+      ]
+    },
+    {
+      "id": "scenes",
+      "source": "library/make/scenes-2d-3d.md",
+      "title": "2D and 3D scenes",
+      "section": "Make games",
+      "summary": "Scenes of both kinds in one game: sprites, the 2D camera, top-down worlds, tiles and terrains.",
+      "tags": [
+        "2d",
+        "3d",
+        "scene",
+        "sprite",
+        "tilemap",
+        "terrain",
+        "parallax",
+        "camera",
+        "box2d"
+      ]
+    },
+    {
+      "id": "kit",
+      "source": "library/make/kit.md",
+      "title": "The Kit",
+      "section": "Make games",
+      "summary": "Ready-made parts with their own C#, whole game templates, My Kit and what the project uses.",
+      "tags": [
+        "kit",
+        "library",
+        "parts",
+        "templates",
+        "my kit",
+        "sagapart"
+      ]
+    },
+    {
+      "id": "models",
+      "source": "library/make/models-and-pictures.md",
+      "title": "Models and pictures",
+      "section": "Make games",
+      "summary": "Saga Assets, importing GLB, OBJ and archives, and pictures for 2D.",
+      "tags": [
+        "glb",
+        "obj",
+        "import",
+        "model",
+        "saga assets",
+        "png",
+        "credits"
+      ]
+    },
+    {
+      "id": "canvas",
+      "source": "library/make/canvas.md",
+      "title": "Saga Canvas",
+      "section": "Make games",
+      "summary": "Paint pictures in 2D layers or build models from shapes in 3D, then put them in the scene.",
+      "tags": [
+        "canvas",
+        "draw",
+        "paint",
+        "model",
+        "face",
+        "pull",
+        "inset"
+      ]
+    },
+    {
+      "id": "play",
+      "source": "library/make/play-and-check.md",
+      "title": "Play and Saga Check",
+      "section": "Make games",
+      "summary": "Play a game, play it with two players, and let Saga Check find what to fix.",
+      "tags": [
+        "play",
+        "saga check",
+        "problems",
+        "headless",
+        "setup",
+        "crash"
+      ]
+    },
+    {
+      "id": "graphics",
+      "source": "library/make/graphics.md",
+      "title": "Graphics and quality",
+      "section": "Make games",
+      "summary": "The default look, what the renderer does, quality levels and the settings players keep.",
+      "tags": [
+        "graphics",
+        "render",
+        "quality",
+        "shadows",
+        "settings",
+        "vsync",
+        "fullscreen"
+      ]
+    },
+    {
+      "id": "behaviors",
+      "source": "library/scripting/behaviors.md",
+      "title": "Behaviors in C#",
+      "section": "Scripting",
+      "summary": "Write behaviors in C#: events, what a behavior can reach, settings, high and low level, systems.",
+      "tags": [
+        "c#",
+        "csharp",
+        "behavior",
+        "script",
+        "api",
+        "cheatsheet",
+        "system"
+      ]
+    },
+    {
+      "id": "visual-blocks",
+      "source": "library/scripting/visual-blocks.md",
+      "title": "Visual Blocks",
+      "section": "Scripting",
+      "summary": "Blocks are a view of the C# file: editing with blocks, the palette, levels, looks and block libraries.",
+      "tags": [
+        "blocks",
+        "visual",
+        "palette",
+        "sagablock"
+      ]
+    },
+    {
+      "id": "game-logic",
+      "source": "library/scripting/game-logic.md",
+      "title": "Game logic",
+      "section": "Scripting",
+      "summary": "Clocks, messages, game numbers, touching, clicking, copies, scenes, walking, sounds and animations.",
+      "tags": [
+        "shared",
+        "broadcast",
+        "touch",
+        "click",
+        "copy",
+        "scene",
+        "walk",
+        "sound",
+        "animation",
+        "physics"
+      ]
+    },
+    {
+      "id": "input-maps",
+      "source": "library/scripting/input-maps.md",
+      "title": "Input maps",
+      "section": "Scripting",
+      "summary": "Actions, bindings, contexts, taps and combos, reading input in C# and letting players rebind.",
+      "tags": [
+        "input",
+        "keys",
+        "gamepad",
+        "mouse",
+        "actions",
+        "rebind"
+      ]
+    },
+    {
+      "id": "multiplayer",
+      "source": "library/multiplayer/multiplayer.md",
+      "title": "Multiplayer games",
+      "section": "Multiplayer",
+      "summary": "The server decides, players move their own character, [Sync] fields and RPCs.",
+      "tags": [
+        "multiplayer",
+        "server",
+        "client",
+        "sync",
+        "rpc",
+        "player",
+        "network"
+      ]
+    },
+    {
+      "id": "hosting",
+      "source": "library/multiplayer/hosting.md",
+      "title": "Hosting and joining",
+      "section": "Multiplayer",
+      "summary": "Run the server of an exported game, share a join code and let friends in.",
+      "tags": [
+        "host",
+        "server",
+        "join",
+        "join code",
+        "upnp",
+        "port"
+      ]
+    },
+    {
+      "id": "export",
+      "source": "library/ship/export.md",
+      "title": "Exporting a game",
+      "section": "Ship your game",
+      "summary": "Export Game: release and development builds, identity, content packing, native code and the command line.",
+      "tags": [
+        "export",
+        "build",
+        "zip",
+        "release",
+        "development",
+        "exe",
+        "nativeaot"
+      ]
+    },
+    {
+      "id": "command-line",
+      "source": "library/ship/command-line.md",
+      "title": "Command-line tools",
+      "section": "Ship your game",
+      "summary": "The programs and tools behind the editor, and the options you are most likely to use.",
+      "tags": [
+        "cli",
+        "sagaruntime",
+        "sagacheck",
+        "sagaproject",
+        "sagascript",
+        "sagapack",
+        "sandbox"
+      ]
+    },
+    {
+      "id": "building-from-source",
+      "source": "library/engine/building-from-source.md",
+      "title": "Building from source",
+      "section": "Work on Saga",
+      "summary": "Build Saga on Windows or Linux, package it, and make your first change.",
+      "tags": [
+        "build",
+        "source",
+        "windows",
+        "linux",
+        "conan",
+        "cmake"
+      ]
+    },
+    {
+      "id": "architecture",
+      "source": "library/engine/architecture.md",
+      "title": "How Saga is built",
+      "section": "Work on Saga",
+      "summary": "The processes, how a project becomes a running game, and which module owns what.",
+      "tags": [
+        "architecture",
+        "modules",
+        "runtime",
+        "editor",
+        "dependencies"
+      ]
+    },
+    {
+      "id": "repository-map",
+      "source": "library/engine/repository-map.md",
+      "title": "Repository map",
+      "section": "Work on Saga",
+      "summary": "Where things live in the repository, and where new code goes.",
+      "tags": [
+        "repository",
+        "folders",
+        "layout",
+        "modules"
+      ]
+    },
+    {
+      "id": "testing",
+      "source": "library/engine/testing.md",
+      "title": "Tests and CI",
+      "section": "Work on Saga",
+      "summary": "Running the test suites, what GitHub runs and when, and writing a test.",
+      "tags": [
+        "tests",
+        "ci",
+        "ctest",
+        "suite",
+        "github actions"
+      ]
+    },
+    {
+      "id": "releasing",
+      "source": "library/engine/releasing.md",
+      "title": "Releasing Saga",
+      "section": "Work on Saga",
+      "summary": "The VERSION file, the changelog, cutting a release and the preview channel.",
+      "tags": [
+        "release",
+        "version",
+        "tag",
+        "changelog"
+      ]
+    },
+    {
+      "id": "documentation",
+      "source": "library/engine/documentation.md",
+      "title": "Writing SagaWiki",
+      "section": "Work on Saga",
+      "summary": "How the wiki is built and checked, adding a page, and how to write for it.",
+      "tags": [
+        "wiki",
+        "docs",
+        "markdown"
+      ]
+    },
+    {
+      "id": "known-limitations",
+      "source": "library/project/known-limitations.md",
+      "title": "Known limitations",
+      "section": "About the project",
+      "summary": "What does not work yet, and the technical debt that is waiting.",
+      "tags": [
+        "limits",
+        "limitations",
+        "debt",
+        "known issues"
+      ]
+    },
+    {
+      "id": "contributing",
+      "source": "library/project/contributing.md",
+      "title": "Contributing",
+      "section": "About the project",
+      "summary": "Reporting bugs, sending a change, sign-off and where third-party code comes from.",
+      "tags": [
+        "contribute",
+        "bug",
+        "pull request",
+        "dco"
+      ]
+    },
+    {
+      "id": "licensing",
+      "source": "library/project/licensing.md",
+      "title": "Licensing",
+      "section": "About the project",
+      "summary": "Who licenses what, what MPL-2.0 means for your game, and credits for Saga Assets.",
+      "tags": [
+        "license",
+        "mpl",
+        "mit",
+        "cc by",
+        "credits"
+      ]
+    }
+  ],
   "repository_coverage": {
     "scan_roots": [
       "Engine/Source/Runtime",
@@ -13,1292 +429,324 @@
       "Engine/Source/Programs",
       "Tools"
     ],
-    "state": {
-      "saga_server": "absent"
-    },
     "owners": [
       {
         "path": "Engine/Source/Runtime/Assets",
         "pages": [
-          "reference-runtime-assets-packages",
-          "reference-asset-pipeline"
+          "architecture",
+          "models"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Audio",
         "pages": [
-          "reference-ui-audio"
+          "architecture",
+          "game-logic"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Core",
         "pages": [
-          "reference-runtime-foundations"
+          "architecture"
         ]
       },
       {
         "path": "Engine/Source/Runtime/DebugDraw",
         "pages": [
-          "reference-rendering"
+          "architecture",
+          "graphics"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Diagnostics",
         "pages": [
-          "diagnostics",
-          "reference-diagnostics"
+          "architecture",
+          "play"
         ]
       },
       {
         "path": "Engine/Source/Runtime/ECS",
         "pages": [
-          "reference-runtime-foundations"
+          "architecture",
+          "behaviors"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Gameplay",
         "pages": [
-          "reference-runtime-scripting",
-          "reference-world-simulation"
+          "architecture",
+          "game-logic"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Input",
         "pages": [
-          "reference-input-platform"
+          "architecture",
+          "input-maps"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Math",
         "pages": [
-          "reference-runtime-foundations"
+          "architecture"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Networking",
         "pages": [
-          "reference-replication-authority"
+          "architecture",
+          "multiplayer"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Persistence",
         "pages": [
-          "reference-persistence"
+          "architecture"
         ]
       },
       {
         "path": "Engine/Source/Runtime/RHI",
         "pages": [
-          "reference-rendering"
+          "architecture",
+          "graphics"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Render",
         "pages": [
-          "reference-rendering"
+          "architecture",
+          "graphics"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Replay",
         "pages": [
-          "reference-input-platform"
+          "architecture",
+          "multiplayer"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Replication",
         "pages": [
-          "reference-replication-authority"
+          "architecture",
+          "multiplayer"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Resources",
         "pages": [
-          "reference-resource-streaming"
+          "architecture"
         ]
       },
       {
         "path": "Engine/Source/Runtime/SagaRuntime",
         "pages": [
-          "runtime-lifecycle",
-          "reference-runtime-assets-packages"
+          "architecture",
+          "command-line"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Scripting",
         "pages": [
-          "reference-runtime-scripting"
+          "architecture",
+          "behaviors"
         ]
       },
       {
         "path": "Engine/Source/Runtime/ServerAuthority",
         "pages": [
-          "reference-replication-authority"
+          "architecture",
+          "multiplayer"
         ]
       },
       {
         "path": "Engine/Source/Runtime/Simulation",
         "pages": [
-          "reference-runtime-foundations",
-          "reference-world-simulation"
+          "architecture",
+          "scenes"
         ]
       },
       {
         "path": "Engine/Source/Runtime/UI",
         "pages": [
-          "reference-ui-audio"
+          "architecture"
         ]
       },
       {
         "path": "Engine/Source/Runtime/World",
         "pages": [
-          "world-boundary",
-          "reference-world-simulation"
+          "architecture",
+          "behaviors"
         ]
       },
       {
         "path": "Engine/Source/Editor/EditorAuthoring",
         "pages": [
-          "reference-editor-shell",
-          "reference-scene-project-slices"
+          "architecture",
+          "saga-studio",
+          "kit"
         ]
       },
       {
         "path": "Engine/Source/Editor/EditorCollaboration",
         "pages": [
-          "collaboration",
-          "reference-collaboration-policy"
+          "architecture"
         ]
       },
       {
         "path": "Engine/Source/Editor/EditorCore",
         "pages": [
-          "editor-contract",
-          "reference-editor-shell"
+          "architecture",
+          "saga-studio"
         ]
       },
       {
         "path": "Engine/Source/Editor/EditorExperimental",
         "pages": [
-          "reference-experimental-extensions"
+          "architecture",
+          "known-limitations"
         ]
       },
       {
         "path": "Engine/Source/Editor/EditorFramework",
         "pages": [
-          "editor-contract",
-          "reference-editor-shell"
+          "architecture",
+          "saga-studio"
         ]
       },
       {
         "path": "Engine/Source/Editor/EditorQt",
         "pages": [
-          "editor-contract",
-          "reference-editor-shell"
+          "architecture",
+          "saga-studio",
+          "canvas"
         ]
       },
       {
         "path": "Engine/Source/Editor/EditorQtRender",
         "pages": [
-          "editor-contract",
-          "reference-editor-shell",
-          "reference-rendering"
+          "architecture",
+          "graphics"
         ]
       },
       {
         "path": "Engine/Source/Editor/VisualBlocksEditor",
         "pages": [
-          "csharp-visual-blocks",
-          "reference-csharp-visual-blocks"
+          "architecture",
+          "visual-blocks"
+        ]
+      },
+      {
+        "path": "Engine/Source/Programs/SagaCheck",
+        "pages": [
+          "play",
+          "command-line"
         ]
       },
       {
         "path": "Engine/Source/Programs/SagaEditorLab",
         "pages": [
-          "programs-workflows"
+          "command-line"
         ]
       },
       {
         "path": "Engine/Source/Programs/SagaLauncher",
         "pages": [
-          "programs-workflows"
+          "saga-studio",
+          "command-line"
         ]
       },
       {
         "path": "Engine/Source/Programs/SagaRuntime",
         "pages": [
-          "programs-workflows",
-          "reference-runtime-assets-packages"
-        ]
-      },
-      {
-        "path": "Engine/Source/Programs/SagaStandaloneBuild",
-        "pages": [
-          "build-package-publish",
-          "reference-build-distribution"
+          "command-line",
+          "architecture"
         ]
       },
       {
         "path": "Engine/Source/Programs/SagaSandbox",
         "pages": [
-          "programs-workflows"
+          "command-line"
+        ]
+      },
+      {
+        "path": "Engine/Source/Programs/SagaStandaloneBuild",
+        "pages": [
+          "export",
+          "command-line"
+        ]
+      },
+      {
+        "path": "Engine/Source/Programs/SagaToolchainDoctor",
+        "pages": [
+          "command-line"
         ]
       },
       {
         "path": "Tools/AssetPipeline",
         "pages": [
-          "reference-asset-pipeline"
+          "architecture"
         ]
       },
       {
         "path": "Tools/Developer",
         "pages": [
-          "testing-evidence",
-          "reference-testing-evidence"
+          "testing",
+          "repository-map"
         ]
       },
       {
         "path": "Tools/Experimental",
         "pages": [
-          "build-package-publish",
-          "reference-build-distribution"
+          "repository-map"
         ]
       },
       {
         "path": "Tools/Licensing",
         "pages": [
-          "licensing",
-          "reference-licensing"
+          "licensing"
         ]
       },
       {
         "path": "Tools/Packaging",
         "pages": [
-          "build-package-publish",
-          "reference-build-distribution"
+          "building-from-source",
+          "export"
         ]
       },
       {
         "path": "Tools/SagaPackager",
         "pages": [
-          "build-package-publish",
-          "reference-build-distribution"
+          "command-line",
+          "projects"
         ]
       },
       {
         "path": "Tools/SagaProjectKit",
         "pages": [
-          "getting-started",
-          "reference-source-artifacts-projects"
+          "command-line",
+          "projects"
         ]
       },
       {
         "path": "Tools/SagaScript",
         "pages": [
-          "csharp-visual-blocks",
-          "reference-runtime-scripting"
+          "command-line",
+          "visual-blocks"
         ]
       },
       {
         "path": "Tools/SagaTools",
         "pages": [
-          "build-package-publish"
+          "command-line"
         ]
       },
       {
         "path": "Tools/common",
         "pages": [
-          "ownership-dependencies",
-          "build-package-publish"
+          "repository-map"
         ]
       }
     ]
-  },
-  "sections": [
-    "Start here",
-    "Architecture",
-    "Runtime",
-    "Editor and scripting",
-    "Evidence and operations",
-    "Governance",
-    "Technical reference"
-  ],
-  "pages": [
-    {
-      "id": "overview",
-      "source": "library/start/overview.md",
-      "title": "SagaEngine at a glance",
-      "section": "Start here",
-      "summary": "Product shape, evidence boundaries, and how to read this knowledge base.",
-      "status": "current",
-      "tags": [
-        "product",
-        "orientation",
-        "non-claims"
-      ],
-      "source_docs": [
-        "docs/product/WHAT_IS_SAGAENGINE.md",
-        "docs/product/CURRENT_CAPABILITIES.md"
-      ]
-    },
-    {
-      "id": "product-identity",
-      "source": "library/start/product-identity.md",
-      "title": "Product identity and direction",
-      "section": "Start here",
-      "summary": "Saga's creator-native, multiplayer-first focus, general-purpose scope, and current evidence boundary.",
-      "status": "bounded",
-      "tags": [
-        "product",
-        "identity",
-        "multiplayer",
-        "creators"
-      ],
-      "source_docs": []
-    },
-    {
-      "id": "getting-started",
-      "source": "library/start/getting-started.md",
-      "title": "Getting started",
-      "section": "Start here",
-      "summary": "The current repository entry path, project inputs, and safe first commands.",
-      "status": "guide",
-      "tags": [
-        "build",
-        "projects",
-        "onboarding"
-      ],
-      "source_docs": [
-        "docs/product/GETTING_STARTED.md",
-        "docs/product/SAGAPROJ_SCHEMA_V0.md"
-      ]
-    },
-    {
-      "id": "repository-map",
-      "source": "library/start/repository-map.md",
-      "title": "Repository map",
-      "section": "Start here",
-      "summary": "Post-cutover module owners, programs, tools, evidence, and retired roots.",
-      "status": "current",
-      "tags": [
-        "layout",
-        "modules",
-        "ownership"
-      ],
-      "source_docs": [
-        "docs/architecture/ARCHITECTURE_OVERVIEW.md",
-        "docs/architecture/OWNERSHIP.md"
-      ]
-    },
-    {
-      "id": "programs-workflows",
-      "source": "library/start/programs-and-workflows.md",
-      "title": "Programs and local workflows",
-      "section": "Start here",
-      "summary": "Bounded roles for runtime, editor, launcher, lab, sandbox, and the absent dedicated-server entry point.",
-      "status": "bounded",
-      "tags": [
-        "programs",
-        "launcher",
-        "sandbox",
-        "workflows"
-      ],
-      "source_docs": [
-        "docs/architecture/SAGA_PRODUCT_SHELL_WORKFLOW_CONTRACT.md",
-        "docs/architecture/APPS_SANDBOX_ROLE.md",
-        "docs/architecture/SAGA_EDITOR_SHELL_MINIMUM_WORKFLOW.md"
-      ]
-    },
-    {
-      "id": "ownership-dependencies",
-      "source": "library/architecture/ownership-and-dependencies.md",
-      "title": "Ownership and dependency direction",
-      "section": "Architecture",
-      "summary": "How filesystem, targets, APIs, and artifacts preserve one owner and one dependency direction.",
-      "status": "current",
-      "tags": [
-        "dependencies",
-        "cmake",
-        "targets"
-      ],
-      "source_docs": [
-        "docs/DependencyGraph.md",
-        "docs/architecture/ARCHITECTURE_OVERVIEW.md",
-        "docs/architecture/OWNERSHIP.md"
-      ]
-    },
-    {
-      "id": "public-private-contracts",
-      "source": "library/architecture/public-private-contracts.md",
-      "title": "Public and private contracts",
-      "section": "Architecture",
-      "summary": "Contract visibility, implementation privacy, vendor boundaries, and installed consumers.",
-      "status": "current",
-      "tags": [
-        "public-api",
-        "private",
-        "vendors"
-      ],
-      "source_docs": [
-        "docs/architecture/ARCHITECTURE_OVERVIEW.md",
-        "docs/architecture/ENGINE_RENDER_EXTENSION_BOUNDARY_CONTRACT.md",
-        "docs/architecture/RENDER_PUBLIC_API_CONTRACT.md"
-      ]
-    },
-    {
-      "id": "source-of-truth",
-      "source": "library/architecture/source-of-truth.md",
-      "title": "Source-of-truth map",
-      "section": "Architecture",
-      "summary": "Authorities and derived artifacts for projects, scripts, scenes, builds, licenses, docs, and evidence.",
-      "status": "policy",
-      "tags": [
-        "source-truth",
-        "generated",
-        "freshness"
-      ],
-      "source_docs": [
-        "docs/architecture/SOURCE_OF_TRUTH_MAP.md",
-        "docs/architecture/GENERATED_ARTIFACT_FRESHNESS_CONTRACT.md",
-        "docs/architecture/SAGA_GENERATED_FILES_POLICY.md",
-        "docs/architecture/SCENE_ENTITY_SOURCE_TRUTH_FOUNDATION.md",
-        "docs/product/SAGAPROJ_SCHEMA_V0.md",
-        "docs/architecture/SAGA_ARTIFACT_CONTRACTS_V1.md",
-        "docs/architecture/PROJECT_SLICE_RESOLVER_V1.md",
-        "docs/architecture/PROJECT_SLICE_SCHEMA_V0.md",
-        "docs/architecture/SAGA_PROJECT_SLICE_VISIBILITY_BOUNDARY.md",
-        "docs/architecture/SOURCE_VISIBILITY_LEVELS_V1.md"
-      ]
-    },
-    {
-      "id": "architecture-decisions",
-      "source": "library/architecture/decision-index.md",
-      "title": "Architecture decision index",
-      "section": "Architecture",
-      "summary": "Stable architecture choices and the current implementation evidence that protects them.",
-      "status": "policy",
-      "tags": [
-        "decisions",
-        "authority",
-        "boundaries"
-      ],
-      "source_docs": []
-    },
-    {
-      "id": "runtime-lifecycle",
-      "source": "library/runtime/runtime-lifecycle.md",
-      "title": "Runtime lifecycle",
-      "section": "Runtime",
-      "summary": "Composition, ordered startup and shutdown, frame ownership, and content inputs.",
-      "status": "bounded",
-      "tags": [
-        "startup",
-        "shutdown",
-        "frames"
-      ],
-      "source_docs": [
-        "docs/architecture/RUNTIME.md",
-        "docs/architecture/ASSETS_AND_PACKAGES.md",
-        "docs/architecture/RENDER_CANONICAL_RUNTIME_PATH.md"
-      ]
-    },
-    {
-      "id": "world-boundary",
-      "source": "library/runtime/world.md",
-      "title": "World facade and simulation boundary",
-      "section": "Runtime",
-      "summary": "The narrow public World facade, private partition/streaming implementation, simulation truth, and evidence limits.",
-      "status": "bounded",
-      "tags": [
-        "world",
-        "simulation",
-        "facade",
-        "streaming"
-      ],
-      "source_docs": [
-        "docs/architecture/ENGINE_WORLD_PUBLIC_FACADE_CONTRACT.md"
-      ]
-    },
-    {
-      "id": "rendering",
-      "source": "library/runtime/rendering.md",
-      "title": "Rendering contracts",
-      "section": "Runtime",
-      "summary": "Render/RHI ownership, coordinate convention, backend privacy, world interest, materials, and evidence.",
-      "status": "bounded",
-      "tags": [
-        "render",
-        "rhi",
-        "diligent",
-        "graphics"
-      ],
-      "source_docs": [
-        "docs/architecture/RENDER_CANONICAL_RUNTIME_PATH.md",
-        "docs/architecture/GRAPHICS_CAPABILITY_MATRIX_V0.md",
-        "docs/architecture/GRAPHICS_COORDINATE_CONVENTION.md",
-        "docs/architecture/ENGINE_RENDER_EXTENSION_BOUNDARY_CONTRACT.md",
-        "docs/architecture/RENDER_PUBLIC_API_CONTRACT.md",
-        "docs/architecture/GRAPHICS_BACKEND_PREFERENCE_ORDER.md",
-        "docs/architecture/RENDER_INTEREST_WORLD_STREAMING_CONTRACT.md",
-        "docs/architecture/RENDER_LIGHTING_STRATEGY.md",
-        "docs/architecture/RENDER_MATERIAL_GRAPH_AUTHORING_CONTRACT.md"
-      ]
-    },
-    {
-      "id": "diagnostics",
-      "source": "library/runtime/diagnostics.md",
-      "title": "Diagnostics and reliability",
-      "section": "Runtime",
-      "summary": "Crash context, fault boundaries, operational reports, and memory/resource snapshots.",
-      "status": "bounded",
-      "tags": [
-        "diagnostics",
-        "reliability",
-        "memory",
-        "resources"
-      ],
-      "source_docs": [
-        "docs/architecture/DIAGNOSTICS_CRASH_CONTEXT_AND_RELIABILITY_RULES.md",
-        "docs/architecture/DIAGNOSTICS_OPERATIONAL_REPORTS_AND_SERVER_OBSERVABILITY.md",
-        "docs/architecture/DIAGNOSTICS_MEMORY_RESOURCE_SNAPSHOT_FOUNDATION.md"
-      ]
-    },
-    {
-      "id": "networking-authority",
-      "source": "library/runtime/networking-and-authority.md",
-      "title": "Networking, replication, and authority",
-      "section": "Runtime",
-      "summary": "Transport, replication, authoritative decisions, chaos injection, and evidence limits.",
-      "status": "bounded",
-      "tags": [
-        "networking",
-        "replication",
-        "server-authority",
-        "chaos"
-      ],
-      "source_docs": [
-        "docs/architecture/SERVER.md",
-        "docs/architecture/AUTHORING_AUTHORITY_MODEL.md",
-        "docs/architecture/NETWORK_CHAOS_POLICY_FOUNDATION.md",
-        "docs/internal/architecture-appendices/ClientReplicationFormalSpec.md"
-      ]
-    },
-    {
-      "id": "persistence-packages",
-      "source": "library/runtime/persistence-and-packages.md",
-      "title": "Persistence, assets, and packages",
-      "section": "Runtime",
-      "summary": "Storage interfaces, asset/resource ownership, project manifests, and package staging.",
-      "status": "bounded",
-      "tags": [
-        "persistence",
-        "assets",
-        "packages",
-        "manifest"
-      ],
-      "source_docs": [
-        "docs/architecture/ASSETS_AND_PACKAGES.md",
-        "docs/architecture/ASSET_SOURCE_MANIFEST_INVENTORY.md",
-        "docs/product/SAGAPROJ_SCHEMA_V0.md",
-        "docs/architecture/PUBLISH_POLICY_INTEGRATION.md",
-        "docs/internal/architecture-appendices/AssetStreamingImplementation.md"
-      ]
-    },
-    {
-      "id": "editor-contract",
-      "source": "library/editor/editor-contract.md",
-      "title": "Editor contract",
-      "section": "Editor and scripting",
-      "summary": "Editor module ownership, authoring transactions, personal view state, Qt, and customization.",
-      "status": "bounded",
-      "tags": [
-        "editor",
-        "qt",
-        "authoring"
-      ],
-      "source_docs": [
-        "docs/architecture/EDITOR.md",
-        "docs/architecture/SAGA_EDITOR_CUSTOMIZATION_MODEL.md",
-        "docs/architecture/SAGA_EDITOR_SHELL_MINIMUM_WORKFLOW.md"
-      ]
-    },
-    {
-      "id": "csharp-visual-blocks",
-      "source": "library/editor/csharp-and-visual-blocks.md",
-      "title": "C# and Visual Blocks",
-      "section": "Editor and scripting",
-      "summary": "C# authority, Visual Blocks projection, derived artifacts, and stale-safe patching.",
-      "status": "current",
-      "tags": [
-        "csharp",
-        "visual-blocks",
-        "patching",
-        "scripting"
-      ],
-      "source_docs": [
-        "docs/architecture/SAGA_CSHARP_VISUAL_AUTHORING_BOUNDARY.md",
-        "docs/architecture/CSHARP_VISUAL_BLOCKS_COMPATIBILITY_PROFILE.md",
-        "docs/architecture/VISUAL_BLOCK_PATCH_CONTRACT.md",
-        "docs/architecture/SOURCE_PATCH_APPLY_POLICY.md",
-        "docs/architecture/SAGA_GAMEPLAY_NODE_LIBRARY_V1.md"
-      ]
-    },
-    {
-      "id": "input-maps",
-      "source": "library/editor/input-maps.md",
-      "title": "Input maps",
-      "section": "Editor and scripting",
-      "summary": "Writing a project's input map: actions, bindings, mouse and stick axes, contexts, taps and combos, and reading them from C#.",
-      "status": "current",
-      "tags": [
-        "input",
-        "csharp",
-        "bindings",
-        "mouse"
-      ],
-      "source_docs": []
-    },
-    {
-      "id": "collaboration",
-      "source": "library/editor/collaboration.md",
-      "title": "Collaboration semantics",
-      "section": "Editor and scripting",
-      "summary": "Semantic transactions, presence, locks, permissions, shared state, and explicit product limits.",
-      "status": "bounded",
-      "tags": [
-        "collaboration",
-        "transactions",
-        "presence",
-        "locks"
-      ],
-      "source_docs": [
-        "docs/architecture/SAGA_COLLABORATION_CURRENT_BOUNDARY.md",
-        "docs/architecture/SAGA_COLLABORATION_PRESENCE_LOCK_BOUNDARY.md",
-        "docs/architecture/SAGA_COLLABORATION_REVIEW_AUDIT_BOUNDARY.md",
-        "docs/architecture/SAGA_COLLABORATION_ROLE_PERMISSION_BOUNDARY.md",
-        "docs/architecture/SAGA_LOCAL_WORKSPACE_TRANSACTION_BOUNDARY.md",
-        "docs/architecture/SAGA_REVIEW_COMMENT_TRANSACTION_MODEL.md",
-        "docs/architecture/SAGA_LOCAL_APPROVAL_PUBLISH_GATE_BOUNDARY.md",
-        "docs/architecture/REVIEW_APPROVAL_WORKFLOW_V2.md",
-        "docs/architecture/DANGEROUS_OPERATION_POLICY_GATE_V1.md",
-        "docs/architecture/PROJECT_ROLE_PROFILES_V1.md",
-        "docs/architecture/POLICY_DOMAIN_MODEL_V0.md"
-      ]
-    },
-    {
-      "id": "scene-authoring",
-      "source": "library/editor/scene-authoring.md",
-      "title": "Scene and entity authoring",
-      "section": "Editor and scripting",
-      "summary": "Project-owned scene identity, semantic changes, inspector/viewport boundaries, and imports.",
-      "status": "bounded",
-      "tags": [
-        "scene",
-        "entities",
-        "assets",
-        "authoring"
-      ],
-      "source_docs": [
-        "docs/architecture/SAGA_SCENE_ASSET_AUTHORING_CONTRACT.md",
-        "docs/architecture/SCENE_ENTITY_SOURCE_TRUTH_FOUNDATION.md",
-        "docs/architecture/SCENE_SCHEMA_V1.md",
-        "docs/architecture/ENTITY_SCHEMA_V1.md"
-      ]
-    },
-    {
-      "id": "testing-evidence",
-      "source": "library/evidence/testing.md",
-      "title": "Testing and evidence",
-      "section": "Evidence and operations",
-      "summary": "Test categories, public/private evidence, safe local acceptance, and report integrity.",
-      "status": "policy",
-      "tags": [
-        "tests",
-        "evidence",
-        "gpu",
-        "stress"
-      ],
-      "source_docs": [
-        "docs/architecture/TESTING_AND_EVIDENCE.md",
-        "docs/architecture/CLAIM_AND_EVIDENCE_POLICY.md",
-        "docs/testing/TEST_SUITES.md",
-        "docs/architecture/SAGACHAOSLAB_V1.md"
-      ]
-    },
-    {
-      "id": "technical-debt",
-      "source": "library/governance/technical-debt.md",
-      "title": "Technical debt and known limitations",
-      "section": "Evidence and operations",
-      "summary": "The single durable register for current bugs, debt, limitations, and future features.",
-      "status": "current",
-      "tags": [
-        "debt",
-        "limitations",
-        "maintenance"
-      ],
-      "source_docs": []
-    },
-    {
-      "id": "sample-evidence",
-      "source": "library/evidence/sample-evidence.md",
-      "title": "Sample executable evidence",
-      "section": "Evidence and operations",
-      "summary": "How declarations, builds, launches, behavior, and manual observations support sample claims.",
-      "status": "bounded",
-      "tags": [
-        "samples",
-        "executables",
-        "claims"
-      ],
-      "source_docs": [
-        "docs/architecture/SAMPLE_EXECUTABLE_EVIDENCE.md",
-        "docs/architecture/CLAIM_AND_EVIDENCE_POLICY.md"
-      ]
-    },
-    {
-      "id": "build-package-publish",
-      "source": "library/toolchain/build-package-publish.md",
-      "title": "Build, package, and publish toolchain",
-      "section": "Evidence and operations",
-      "summary": "Forge, CMake, wrappers, package staging, publish boundaries, and repository hygiene.",
-      "status": "guide",
-      "tags": [
-        "forge",
-        "cmake",
-        "package",
-        "publish"
-      ],
-      "source_docs": [
-        "docs/CodingStandards.md",
-        "docs/architecture/NIX_DEVELOPMENT_AND_VALIDATION_POLICY.md",
-        "docs/architecture/PUBLISH.md",
-        "docs/architecture/PUBLISH_POLICY_INTEGRATION.md",
-        "docs/architecture/SAGA_LINUX_DISTRIBUTION_LAYOUT.md",
-        "docs/architecture/SAGA_LINUX_PACKAGE_PREFLIGHT.md",
-        "docs/architecture/SAGA_LINUX_ARCHIVE_CHECKSUM.md",
-        "docs/architecture/SAGA_LINUX_DISTRIBUTION_SMOKE.md",
-        "docs/architecture/SAGA_LINUX_TOOL_PACKAGING.md"
-      ]
-    },
-    {
-      "id": "licensing",
-      "source": "library/governance/licensing.md",
-      "title": "Licensing authority",
-      "section": "Governance",
-      "summary": "Current policy authority, derived controls, stability, and the absent plugin domain.",
-      "status": "policy",
-      "tags": [
-        "license",
-        "policy",
-        "spdx"
-      ],
-      "source_docs": [
-        "docs/licensing/LICENSE_STABILITY.md",
-        "docs/licensing/GENERATED_OUTPUTS.md",
-        "docs/licensing/LICENSE_FOUNDATION.md",
-        "docs/licensing/decisions/LIC-DEC-0001.md",
-        "docs/licensing/THIRD_PARTY_NOTICES.md",
-        "docs/licensing/CONTRIBUTING_DCO_SECTION.md"
-      ]
-    },
-    {
-      "id": "non-claims",
-      "source": "library/governance/non-claims.md",
-      "title": "Capability boundaries and non-claims",
-      "section": "Governance",
-      "summary": "What current foundations must not be mistaken for across product, editor, online, rendering, and samples.",
-      "status": "policy",
-      "tags": [
-        "non-claims",
-        "capabilities",
-        "scope"
-      ],
-      "source_docs": [
-        "docs/product/WHAT_IS_NOT_IMPLEMENTED.md",
-        "docs/product/CURRENT_CAPABILITIES.md"
-      ]
-    },
-    {
-      "id": "documentation-selection",
-      "source": "library/governance/documentation-selection.md",
-      "title": "Documentation selection protocol",
-      "section": "Governance",
-      "summary": "The six-month value test, historical exclusions, private references, and source traceability.",
-      "status": "policy",
-      "tags": [
-        "documentation",
-        "history",
-        "maintenance"
-      ],
-      "source_docs": []
-    },
-    {
-      "id": "reference-product-capabilities",
-      "source": "library/reference/product-and-capability-boundaries.md",
-      "title": "Product and capability reference",
-      "section": "Technical reference",
-      "summary": "Detailed product definition, capability evidence levels, entry workflows, and explicit limits.",
-      "status": "bounded",
-      "tags": [
-        "product",
-        "capabilities",
-        "evidence",
-        "non-claims"
-      ],
-      "source_docs": [
-        "docs/product/WHAT_IS_SAGAENGINE.md",
-        "docs/product/CURRENT_CAPABILITIES.md",
-        "docs/product/GETTING_STARTED.md",
-        "docs/product/WHAT_IS_NOT_IMPLEMENTED.md"
-      ]
-    },
-    {
-      "id": "reference-ownership-dependencies",
-      "source": "library/reference/ownership-and-dependency-contracts.md",
-      "title": "Ownership and dependency contracts",
-      "section": "Technical reference",
-      "summary": "Detailed post-cutover owners, layer direction, dependency visibility, target roles, and review rules.",
-      "status": "current",
-      "tags": [
-        "ownership",
-        "dependencies",
-        "public-api",
-        "targets"
-      ],
-      "source_docs": [
-        "docs/CodingStandards.md",
-        "docs/DependencyGraph.md",
-        "docs/architecture/ARCHITECTURE_OVERVIEW.md",
-        "docs/architecture/OWNERSHIP.md"
-      ]
-    },
-    {
-      "id": "reference-source-artifacts-projects",
-      "source": "library/reference/source-artifact-and-project-contracts.md",
-      "title": "Source, artifact, and project contracts",
-      "section": "Technical reference",
-      "summary": "Authority and freshness rules for projects, source, generated artifacts, scenes, packages, and reports.",
-      "status": "current",
-      "tags": [
-        "source-truth",
-        "artifacts",
-        "projects",
-        "freshness"
-      ],
-      "source_docs": [
-        "docs/architecture/SOURCE_OF_TRUTH_MAP.md",
-        "docs/architecture/GENERATED_ARTIFACT_FRESHNESS_CONTRACT.md",
-        "docs/architecture/SAGA_GENERATED_FILES_POLICY.md",
-        "docs/architecture/SAGA_ARTIFACT_CONTRACTS_V1.md",
-        "docs/product/SAGAPROJ_SCHEMA_V0.md",
-        "docs/architecture/SCENE_ENTITY_SOURCE_TRUTH_FOUNDATION.md"
-      ]
-    },
-    {
-      "id": "reference-runtime-assets-packages",
-      "source": "library/reference/runtime-lifecycle-assets-and-packages.md",
-      "title": "Runtime lifecycle, assets, and packages",
-      "section": "Technical reference",
-      "summary": "Runtime composition, ordered startup/shutdown, manifests, identity, artifacts, packages, and evidence.",
-      "status": "bounded",
-      "tags": [
-        "runtime",
-        "lifecycle",
-        "assets",
-        "packages"
-      ],
-      "source_docs": [
-        "docs/architecture/RUNTIME.md",
-        "docs/architecture/ASSETS_AND_PACKAGES.md",
-        "docs/architecture/ASSET_SOURCE_MANIFEST_INVENTORY.md",
-        "docs/architecture/PUBLISH_POLICY_INTEGRATION.md",
-        "docs/product/SAGAPROJ_SCHEMA_V0.md"
-      ]
-    },
-    {
-      "id": "reference-runtime-foundations",
-      "source": "library/reference/runtime-foundations.md",
-      "title": "Runtime foundations: Core, Math, ECS, and Simulation",
-      "section": "Technical reference",
-      "summary": "Current low-level runtime ownership for lifecycle, work scheduling, math, entities, deterministic state, physics, and animation.",
-      "status": "bounded",
-      "tags": [
-        "core",
-        "math",
-        "ecs",
-        "simulation",
-        "determinism"
-      ],
-      "source_docs": []
-    },
-    {
-      "id": "reference-runtime-scripting",
-      "source": "library/reference/runtime-scripting-host-and-lifecycle.md",
-      "title": "Runtime scripting host and lifecycle",
-      "section": "Technical reference",
-      "summary": "The current C# host, package validation, binding, capability, authority, lifecycle, and world-access boundaries.",
-      "status": "bounded",
-      "tags": [
-        "scripting",
-        "csharp",
-        "lifecycle",
-        "capabilities"
-      ],
-      "source_docs": []
-    },
-    {
-      "id": "reference-input-platform",
-      "source": "library/reference/input-and-platform-contracts.md",
-      "title": "Input and platform contracts",
-      "section": "Technical reference",
-      "summary": "Device input, action mapping, command transport, prediction, platform abstractions, and the private SDL implementation boundary.",
-      "status": "bounded",
-      "tags": [
-        "input",
-        "platform",
-        "sdl",
-        "prediction"
-      ],
-      "source_docs": []
-    },
-    {
-      "id": "reference-asset-pipeline",
-      "source": "library/reference/asset-pipeline-and-manifest-generation.md",
-      "title": "Asset pipeline and manifest generation",
-      "section": "Technical reference",
-      "summary": "Deterministic asset identity and Runtime-compatible identity, asset, and package manifest generation.",
-      "status": "bounded",
-      "tags": [
-        "asset-pipeline",
-        "identity",
-        "manifests",
-        "packages"
-      ],
-      "source_docs": []
-    },
-    {
-      "id": "reference-persistence",
-      "source": "library/reference/persistence-contracts.md",
-      "title": "Persistence contracts",
-      "section": "Technical reference",
-      "summary": "Database, asynchronous query, pool, migration, cache, presence, pub/sub, and event-log boundaries with current backend debt.",
-      "status": "bounded",
-      "tags": [
-        "persistence",
-        "database",
-        "event-log",
-        "presence"
-      ],
-      "source_docs": []
-    },
-    {
-      "id": "reference-ui-audio",
-      "source": "library/reference/ui-and-audio-contracts.md",
-      "title": "UI and audio contracts",
-      "section": "Technical reference",
-      "summary": "Runtime UI routing, screens, resources, named actions, audio events, queues, filters, and backend ownership.",
-      "status": "bounded",
-      "tags": [
-        "ui",
-        "audio",
-        "rmlui",
-        "backends"
-      ],
-      "source_docs": []
-    },
-    {
-      "id": "reference-experimental-extensions",
-      "source": "library/reference/experimental-editor-extensions.md",
-      "title": "Experimental editor extensions",
-      "section": "Technical reference",
-      "summary": "The existing extension host surface and the compatibility, packaging, security, and licensing guarantees it does not establish.",
-      "status": "bounded",
-      "tags": [
-        "editor",
-        "extensions",
-        "experimental",
-        "non-claims"
-      ],
-      "source_docs": []
-    },
-    {
-      "id": "reference-resource-streaming",
-      "source": "library/reference/resource-streaming-and-residency.md",
-      "title": "Resource streaming and residency",
-      "section": "Technical reference",
-      "summary": "Asset identity, VFS, sources, scheduling, residency handles, LRU budgets, threading, failure, and tests.",
-      "status": "bounded",
-      "tags": [
-        "resources",
-        "streaming",
-        "residency",
-        "assets"
-      ],
-      "source_docs": [
-        "docs/architecture/ASSET_SOURCE_MANIFEST_INVENTORY.md",
-        "docs/internal/architecture-appendices/AssetStreamingImplementation.md"
-      ]
-    },
-    {
-      "id": "reference-rendering",
-      "source": "library/reference/rendering-contracts.md",
-      "title": "Rendering and graphics contracts",
-      "section": "Technical reference",
-      "summary": "RHI/Render ownership, public vocabulary, coordinates, native lifecycle, frames, materials, lighting, and evidence.",
-      "status": "bounded",
-      "tags": [
-        "render",
-        "rhi",
-        "diligent",
-        "graphics"
-      ],
-      "source_docs": [
-        "docs/architecture/ENGINE_RENDER_EXTENSION_BOUNDARY_CONTRACT.md",
-        "docs/architecture/GRAPHICS_BACKEND_PREFERENCE_ORDER.md",
-        "docs/architecture/GRAPHICS_CAPABILITY_MATRIX_V0.md",
-        "docs/architecture/GRAPHICS_COORDINATE_CONVENTION.md",
-        "docs/architecture/RENDER_CANONICAL_RUNTIME_PATH.md",
-        "docs/architecture/RENDER_INTEREST_WORLD_STREAMING_CONTRACT.md",
-        "docs/architecture/RENDER_LIGHTING_STRATEGY.md",
-        "docs/architecture/RENDER_MATERIAL_GRAPH_AUTHORING_CONTRACT.md",
-        "docs/architecture/RENDER_PUBLIC_API_CONTRACT.md"
-      ]
-    },
-    {
-      "id": "reference-world-simulation",
-      "source": "library/reference/world-and-simulation-contracts.md",
-      "title": "World and simulation contracts",
-      "section": "Technical reference",
-      "summary": "World facade, source/live truth layers, activation, cells, relevance, commands, cancellation, and evidence.",
-      "status": "bounded",
-      "tags": [
-        "world",
-        "simulation",
-        "facade",
-        "streaming"
-      ],
-      "source_docs": [
-        "docs/architecture/ENGINE_WORLD_PUBLIC_FACADE_CONTRACT.md",
-        "docs/architecture/SCENE_ENTITY_SOURCE_TRUTH_FOUNDATION.md"
-      ]
-    },
-    {
-      "id": "reference-replication-authority",
-      "source": "library/reference/replication-networking-and-authority.md",
-      "title": "Replication, networking, and server authority",
-      "section": "Technical reference",
-      "summary": "Formal receive/apply pipeline, baselines/deltas, authority, prediction, interest, bounds, chaos, and evidence.",
-      "status": "bounded",
-      "tags": [
-        "replication",
-        "networking",
-        "authority",
-        "server"
-      ],
-      "source_docs": [
-        "docs/architecture/AUTHORING_AUTHORITY_MODEL.md",
-        "docs/architecture/NETWORK_CHAOS_POLICY_FOUNDATION.md",
-        "docs/architecture/SERVER.md",
-        "docs/internal/architecture-appendices/ClientReplicationFormalSpec.md"
-      ]
-    },
-    {
-      "id": "reference-diagnostics",
-      "source": "library/reference/diagnostics-reliability-and-observability.md",
-      "title": "Diagnostics, reliability, and observability",
-      "section": "Technical reference",
-      "summary": "Stable diagnostics, fault/crash boundaries, health, lifetime leaks, memory/resource snapshots, and operations.",
-      "status": "bounded",
-      "tags": [
-        "diagnostics",
-        "reliability",
-        "observability",
-        "health"
-      ],
-      "source_docs": [
-        "docs/architecture/DIAGNOSTICS_CRASH_CONTEXT_AND_RELIABILITY_RULES.md",
-        "docs/architecture/DIAGNOSTICS_MEMORY_RESOURCE_SNAPSHOT_FOUNDATION.md",
-        "docs/architecture/DIAGNOSTICS_OPERATIONAL_REPORTS_AND_SERVER_OBSERVABILITY.md"
-      ]
-    },
-    {
-      "id": "reference-editor-shell",
-      "source": "library/reference/editor-shell-and-authoring.md",
-      "title": "Editor shell and authoring contracts",
-      "section": "Technical reference",
-      "summary": "Editor owners, shell workflows, shared versus personal state, Qt, transactions, customization, and evidence.",
-      "status": "bounded",
-      "tags": [
-        "editor",
-        "authoring",
-        "qt",
-        "workflows"
-      ],
-      "source_docs": [
-        "docs/architecture/APPS_SANDBOX_ROLE.md",
-        "docs/architecture/EDITOR.md",
-        "docs/architecture/SAGA_EDITOR_CUSTOMIZATION_MODEL.md",
-        "docs/architecture/SAGA_EDITOR_SHELL_MINIMUM_WORKFLOW.md",
-        "docs/architecture/SAGA_PRODUCT_SHELL_WORKFLOW_CONTRACT.md"
-      ]
-    },
-    {
-      "id": "reference-csharp-visual-blocks",
-      "source": "library/reference/csharp-and-visual-blocks-contracts.md",
-      "title": "C# and Visual Blocks contracts",
-      "section": "Technical reference",
-      "summary": "C# authority, compatibility/projection, graph and IR limits, exact patching, staleness, and runtime boundary.",
-      "status": "current",
-      "tags": [
-        "csharp",
-        "visual-blocks",
-        "patching",
-        "source-truth"
-      ],
-      "source_docs": [
-        "docs/architecture/CSHARP_VISUAL_BLOCKS_COMPATIBILITY_PROFILE.md",
-        "docs/architecture/SAGA_CSHARP_VISUAL_AUTHORING_BOUNDARY.md",
-        "docs/architecture/SAGA_GAMEPLAY_NODE_LIBRARY_V1.md",
-        "docs/architecture/SOURCE_PATCH_APPLY_POLICY.md",
-        "docs/architecture/VISUAL_BLOCK_PATCH_CONTRACT.md"
-      ]
-    },
-    {
-      "id": "reference-collaboration-policy",
-      "source": "library/reference/collaboration-transactions-and-policy.md",
-      "title": "Collaboration transactions and local policy",
-      "section": "Technical reference",
-      "summary": "Semantic transactions, presence, locks, review, roles, local policy, conflicts, sessions, and non-claims.",
-      "status": "bounded",
-      "tags": [
-        "collaboration",
-        "transactions",
-        "locks",
-        "policy"
-      ],
-      "source_docs": [
-        "docs/architecture/DANGEROUS_OPERATION_POLICY_GATE_V1.md",
-        "docs/architecture/POLICY_DOMAIN_MODEL_V0.md",
-        "docs/architecture/PROJECT_ROLE_PROFILES_V1.md",
-        "docs/architecture/REVIEW_APPROVAL_WORKFLOW_V2.md",
-        "docs/architecture/SAGA_COLLABORATION_CURRENT_BOUNDARY.md",
-        "docs/architecture/SAGA_COLLABORATION_PRESENCE_LOCK_BOUNDARY.md",
-        "docs/architecture/SAGA_COLLABORATION_REVIEW_AUDIT_BOUNDARY.md",
-        "docs/architecture/SAGA_COLLABORATION_ROLE_PERMISSION_BOUNDARY.md",
-        "docs/architecture/SAGA_LOCAL_APPROVAL_PUBLISH_GATE_BOUNDARY.md",
-        "docs/architecture/SAGA_LOCAL_WORKSPACE_TRANSACTION_BOUNDARY.md",
-        "docs/architecture/SAGA_REVIEW_COMMENT_TRANSACTION_MODEL.md"
-      ]
-    },
-    {
-      "id": "reference-scene-project-slices",
-      "source": "library/reference/scene-entity-and-project-slice-contracts.md",
-      "title": "Scene, entity, and project-slice contracts",
-      "section": "Technical reference",
-      "summary": "Scene/entity schema and transactions, asset references, project slices, resolver rules, and visibility levels.",
-      "status": "bounded",
-      "tags": [
-        "scene",
-        "entity",
-        "project-slices",
-        "visibility"
-      ],
-      "source_docs": [
-        "docs/architecture/ENTITY_SCHEMA_V1.md",
-        "docs/architecture/PROJECT_SLICE_RESOLVER_V1.md",
-        "docs/architecture/PROJECT_SLICE_SCHEMA_V0.md",
-        "docs/architecture/SAGA_PROJECT_SLICE_VISIBILITY_BOUNDARY.md",
-        "docs/architecture/SAGA_SCENE_ASSET_AUTHORING_CONTRACT.md",
-        "docs/architecture/SCENE_ENTITY_SOURCE_TRUTH_FOUNDATION.md",
-        "docs/architecture/SCENE_SCHEMA_V1.md",
-        "docs/architecture/SOURCE_VISIBILITY_LEVELS_V1.md"
-      ]
-    },
-    {
-      "id": "reference-testing-evidence",
-      "source": "library/reference/testing-claims-and-evidence.md",
-      "title": "Testing, claims, and evidence",
-      "section": "Technical reference",
-      "summary": "Claim vocabulary, suite taxonomy, installed/private/GPU boundaries, safe acceptance, chaos, and reports.",
-      "status": "policy",
-      "tags": [
-        "testing",
-        "claims",
-        "evidence",
-        "gpu",
-        "stress"
-      ],
-      "source_docs": [
-        "docs/architecture/CLAIM_AND_EVIDENCE_POLICY.md",
-        "docs/architecture/SAGACHAOSLAB_V1.md",
-        "docs/architecture/SAMPLE_EXECUTABLE_EVIDENCE.md",
-        "docs/architecture/TESTING_AND_EVIDENCE.md",
-        "docs/testing/TEST_SUITES.md"
-      ]
-    },
-    {
-      "id": "reference-build-distribution",
-      "source": "library/reference/build-package-and-distribution-contracts.md",
-      "title": "Build, package, and distribution contracts",
-      "section": "Technical reference",
-      "summary": "Current build owners, exact Linux layout, tool packaging, preflight, archive/checksum, unpacked smoke, and publish.",
-      "status": "bounded",
-      "tags": [
-        "build",
-        "package",
-        "distribution",
-        "publish"
-      ],
-      "source_docs": [
-        "docs/architecture/NIX_DEVELOPMENT_AND_VALIDATION_POLICY.md",
-        "docs/architecture/PUBLISH.md",
-        "docs/architecture/PUBLISH_POLICY_INTEGRATION.md",
-        "docs/architecture/SAGA_LINUX_ARCHIVE_CHECKSUM.md",
-        "docs/architecture/SAGA_LINUX_DISTRIBUTION_LAYOUT.md",
-        "docs/architecture/SAGA_LINUX_DISTRIBUTION_SMOKE.md",
-        "docs/architecture/SAGA_LINUX_PACKAGE_PREFLIGHT.md",
-        "docs/architecture/SAGA_LINUX_TOOL_PACKAGING.md"
-      ]
-    },
-    {
-      "id": "reference-licensing",
-      "source": "library/reference/licensing-contribution-and-third-party.md",
-      "title": "Licensing, contribution, and third-party governance",
-      "section": "Technical reference",
-      "summary": "Current authority chain, domains, MPL direction, DCO, provenance, third-party and artifact release review.",
-      "status": "policy",
-      "tags": [
-        "licensing",
-        "dco",
-        "third-party",
-        "provenance"
-      ],
-      "source_docs": [
-        "docs/licensing/CONTRIBUTING_DCO_SECTION.md",
-        "docs/licensing/GENERATED_OUTPUTS.md",
-        "docs/licensing/LICENSE_FOUNDATION.md",
-        "docs/licensing/LICENSE_STABILITY.md",
-        "docs/licensing/THIRD_PARTY_NOTICES.md",
-        "docs/licensing/decisions/LIC-DEC-0001.md"
-      ]
-    },
-    {
-      "id": "reference-engineering-review",
-      "source": "library/reference/engineering-conventions-and-review.md",
-      "title": "Engineering conventions and contract review",
-      "section": "Technical reference",
-      "summary": "Durable coding/documentation conventions, public-contract clarity, mappings, hygiene, tests, and review questions.",
-      "status": "guide",
-      "tags": [
-        "coding",
-        "review",
-        "hygiene",
-        "contracts"
-      ],
-      "source_docs": [
-        "docs/CodingStandards.md",
-        "docs/DependencyGraph.md"
-      ]
-    }
-  ]
+  }
 }
