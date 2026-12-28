@@ -143,9 +143,15 @@ public:
     [[nodiscard]] std::vector<std::string> RecoverableDocumentIds() const;
     /// Brings those edits back as unsaved changes. False if any failed.
     [[nodiscard]] bool RecoverUnsavedChanges();
-    /// Deletes every recovery copy, for "Discard" after a crash or
-    /// "Don't save" on close. Unsaved edits still in memory stay.
-    void DiscardRecoveryCopies();
+    /// Flush deferred journal writes without saving the project or changing undo history.
+    /// False signals a recovery I/O problem. Pending writes can be retried.
+    [[nodiscard]] bool FlushRecoveryCopies();
+    /// Discard only candidates offered after a restart.
+    bool DiscardRecoveryCopies();
+    /// "Don't save" applies only to edits from the current session.
+    [[nodiscard]] bool DiscardDirtyRecoveryCopies();
+    /// After a failed switch, the old workspace still owns the unsaved edits.
+    void RestoreDiscardedRecoveryCopies();
     [[nodiscard]] std::uint64_t Generation() const noexcept;
     [[nodiscard]] std::shared_ptr<const std::atomic_uint64_t> RevisionFence() const noexcept;
     [[nodiscard]] ChangeSubscription SubscribeChanges(ChangeCallback callback);

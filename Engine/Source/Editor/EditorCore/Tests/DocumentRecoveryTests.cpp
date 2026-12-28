@@ -212,6 +212,66 @@ TEST(DocumentRecoveryTests, RestartOffersExactBaseRecoveryWithoutAutomaticOverwr
     fs::remove_all(root);
 }
 
+TEST(DocumentRecoveryTests, DiskChangesDuringThePromptLeaveBothVersionsAlone)
+{
+    for (const bool removeSource : {false, true})
+    {
+        const auto root = Root("prompt-disk");
+        const auto path = root / "Scripts/Door.cs";
+        SagaEditor::TextDocument writer("door", SagaEditor::DocumentKind::CSharpSource, path, 1, true);
+        ASSERT_TRUE(writer.Load());
+        ASSERT_TRUE(writer.ReplaceText("candidate\n"));
+        const auto copy = writer.Snapshot().recoveryReference;
+        const auto before = Read(copy);
+        SagaEditor::TextDocument reader("door", SagaEditor::DocumentKind::CSharpSource, path, 1, true);
+        ASSERT_TRUE(reader.Load());
+        ASSERT_EQ(reader.Recovery().status, SagaEditor::DocumentRecoveryStatus::Recoverable);
+        if (removeSource)
+            fs::remove(path);
+        else
+            std::ofstream(path, std::ios::binary) << "external\n";
+
+        EXPECT_FALSE(reader.RecoverAsDirtyBuffer());
+        EXPECT_EQ(reader.Recovery().status, SagaEditor::DocumentRecoveryStatus::StaleBase);
+        EXPECT_FALSE(reader.Snapshot().dirty);
+        EXPECT_EQ(reader.Text(), "original\n");
+        EXPECT_EQ(Read(copy), before);
+        if (removeSource)
+            EXPECT_FALSE(fs::exists(path));
+        else
+            EXPECT_EQ(Read(path), "external\n");
+        fs::remove_all(root);
+    }
+}
+
+TEST(DocumentRecoveryTests, ReplacedCopyRequiresANewDecisionForRecoverAndDiscard)
+{
+    const auto root = Root("prompt-copy");
+    const auto path = root / "Scripts/Door.cs";
+    SagaEditor::TextDocument writer("door", SagaEditor::DocumentKind::CSharpSource, path, 1, true);
+    ASSERT_TRUE(writer.Load());
+    ASSERT_TRUE(writer.ReplaceText("first\n"));
+    SagaEditor::TextDocument reader("door", SagaEditor::DocumentKind::CSharpSource, path, 1, true);
+    SagaEditor::TextDocument other("door", SagaEditor::DocumentKind::CSharpSource, path, 1, true);
+    ASSERT_TRUE(reader.Load());
+    ASSERT_TRUE(other.Load());
+    ASSERT_TRUE(writer.ReplaceText("second\n"));
+    writer.FlushRecovery();
+    const auto copy = writer.Snapshot().recoveryReference;
+    const auto before = Read(copy);
+    EXPECT_FALSE(reader.RecoverAsDirtyBuffer());
+    EXPECT_FALSE(other.DiscardOfferedRecovery());
+    EXPECT_EQ(Read(copy), before);
+    EXPECT_EQ(Read(path), "original\n");
+    EXPECT_EQ(reader.Text(), "original\n");
+    ASSERT_TRUE(reader.Load());
+    ASSERT_TRUE(reader.RecoverAsDirtyBuffer());
+    EXPECT_EQ(reader.Text(), "second\n");
+    EXPECT_FALSE(reader.DiscardOfferedRecovery());
+    EXPECT_TRUE(fs::exists(copy));
+    fs::remove_all(root);
+}
+
 TEST(DocumentRecoveryTests, ExternalEditMakesCandidateStaleAndNeverAutoApplies)
 {
     const auto root = Root("external");

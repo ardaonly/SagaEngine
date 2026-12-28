@@ -206,6 +206,9 @@ public:
     /// Unsaved edits that survived a crash, found when the scene loaded.
     [[nodiscard]] const DocumentRecoverySnapshot& Recovery() const noexcept;
     /// Restores those edits as unsaved changes.
+    void FlushRecovery();
+    [[nodiscard]] bool DiscardOfferedRecovery();
+    void RestoreDiscardedRecovery();
     [[nodiscard]] bool RecoverAsDirtyBuffer();
     /// Deletes the recovery copy.
     [[nodiscard]] bool DiscardRecovery();

@@ -40,16 +40,20 @@ def test_unknown_schema_version_fails() -> None:
         manifest_payload = valid_manifest()
         manifest_payload["schemaVersion"] = 99
         manifest = create_project(Path(tmp) / "Project", manifest_payload)
+        # Future layouts need not expose today's metadata or references.
+        write_json(manifest, {"schemaVersion": 99, "engineCompatibility": None})
+        before = manifest.read_bytes()
         out = Path(tmp) / "report.json"
 
         result = run_cli("validate", "--project", str(manifest), "--out", str(out))
 
         assert result.returncode == 1
         report = load_report(out)
-        assert any(
-            d["code"] == "Project.Manifest.SchemaVersionUnsupported"
-            for d in report["diagnostics"]
-        )
+        assert manifest.read_bytes() == before
+        assert [d["code"] for d in report["diagnostics"]] == ["Project.Manifest.SchemaVersionUnsupported"]
+        message = report["diagnostics"][0]["message"]
+        assert "schema 99" in message and "schemaVersion 0" in message
+        assert "compatible Saga build" in message
 
 def test_non_sagaproj_manifest_is_rejected() -> None:
     with tempfile.TemporaryDirectory() as tmp:

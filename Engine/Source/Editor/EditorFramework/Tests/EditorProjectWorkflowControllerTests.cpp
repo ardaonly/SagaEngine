@@ -152,6 +152,72 @@ TEST_F(WorkflowFixture, CanCloseHonorsSaveDiscardAndCancel)
     EXPECT_TRUE(workspace->DirtyDocumentIds().empty());
 }
 
+TEST_F(WorkflowFixture, DontSaveKeepsPostponedRecoveryForAnotherDocument)
+{
+    ASSERT_TRUE(workspace->ActiveScene()->RenameEntity("root", "Draft"));
+    const auto sceneCopy = workspace->ActiveScene()->Snapshot().recoveryReference;
+    workspace = std::make_unique<EditorDocumentWorkspace>(client);
+    ASSERT_TRUE(workspace->OpenProject(first));
+    ProjectWorkflowPrompts prompts;
+    prompts.confirmRecovery = [](const auto&) { return RecoveryDecision::Later; };
+    prompts.confirmDirtyDocuments = [](const auto&) { return DirtyDocumentDecision::Discard; };
+    EditorProjectWorkflowController controller(*workspace, prompts);
+    ASSERT_EQ(workspace->RecoverableDocumentIds().size(), 1U);
+    EXPECT_FALSE(controller.OfferRecovery());
+    MakeDirty();
+    const auto scriptCopy = workspace->Scripts().front()->Snapshot().recoveryReference;
+    ASSERT_TRUE(fs::exists(scriptCopy));
+    ASSERT_EQ(controller.CanClose(), ProjectWorkflowOutcome::Completed);
+    EXPECT_FALSE(fs::exists(scriptCopy));
+    EXPECT_TRUE(fs::exists(sceneCopy));
+}
+
+TEST_F(WorkflowFixture, FailedOpenAndCreateRestoreDiscardedRecoveryForTheStillOpenProject)
+{
+    MakeDirty();
+    const auto& script = *workspace->Scripts().front();
+    const auto copy = script.Snapshot().recoveryReference;
+    ProjectWorkflowPrompts prompts;
+    prompts.confirmDirtyDocuments = [](const auto&) { return DirtyDocumentDecision::Discard; };
+    prompts.chooseExistingProject = [this] { return std::optional<fs::path>{second}; };
+    prompts.requestNewProject = [this] {
+        return std::optional<ProjectCreationPrompt>{ProjectCreationPrompt{"Created", root / "Created"}};
+    };
+    EditorProjectWorkflowController controller(*workspace, prompts);
+    client->failValidation = true;
+    EXPECT_EQ(controller.OpenProjectPrompted(), ProjectWorkflowOutcome::Failed);
+    ASSERT_TRUE(fs::exists(copy));
+    client->failCreation = true;
+    EXPECT_EQ(controller.CreateProjectPrompted(), ProjectWorkflowOutcome::Failed);
+    ASSERT_TRUE(fs::exists(copy));
+    client->failValidation = false;
+    EditorDocumentWorkspace reader(client);
+    ASSERT_TRUE(reader.OpenProject(first));
+    ASSERT_TRUE(reader.RecoverUnsavedChanges());
+    EXPECT_EQ(reader.Scripts().front()->Text(), script.Text());
+    EXPECT_TRUE(reader.Scripts().front()->Snapshot().dirty);
+}
+
+TEST_F(WorkflowFixture, ReportsAnExternalEditDuringRecovery)
+{
+    MakeDirty();
+    workspace = std::make_unique<EditorDocumentWorkspace>(client);
+    ASSERT_TRUE(workspace->OpenProject(first));
+    ProjectWorkflowPrompts prompts;
+    prompts.confirmRecovery = [this](const auto&)
+    {
+        Write(first / "Scripts/Door.cs", "public class Other {}\n");
+        return RecoveryDecision::Recover;
+    };
+    std::string warning;
+    prompts.reportRecoveryProblem = [&](const auto& message) { warning = message; };
+    EditorProjectWorkflowController controller(*workspace, prompts);
+    EXPECT_FALSE(controller.OfferRecovery());
+    EXPECT_FALSE(warning.empty());
+    EXPECT_TRUE(workspace->DirtyDocumentIds().empty());
+    EXPECT_TRUE(fs::exists(workspace->Scripts().front()->Snapshot().recoveryReference));
+}
+
 TEST_F(WorkflowFixture, DialogCancellationDoesNotReplaceWorkspace)
 {
     ProjectWorkflowPrompts prompts;

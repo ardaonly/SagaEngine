@@ -132,6 +132,9 @@ bool ProjectDocument::CanRedo() const noexcept { return text_->CanRedo(); }
 bool ProjectDocument::Undo() { const auto result = text_->Undo(); if (result) NotifyChanged(); return result; }
 bool ProjectDocument::Redo() { const auto result = text_->Redo(); if (result) NotifyChanged(); return result; }
 const DocumentRecoverySnapshot& ProjectDocument::Recovery() const noexcept { return text_->Recovery(); }
+void ProjectDocument::FlushRecovery() { text_->FlushRecovery(); }
+void ProjectDocument::RestoreDiscardedRecovery() { text_->RestoreDiscardedRecovery(); }
+bool ProjectDocument::DiscardOfferedRecovery() { return text_->DiscardOfferedRecovery(); }
 bool ProjectDocument::RecoverAsDirtyBuffer()
 { const auto result = text_->RecoverAsDirtyBuffer(); if (result) NotifyChanged(); return result; }
 bool ProjectDocument::DiscardRecovery() { return text_->DiscardRecovery(); }
@@ -184,6 +187,8 @@ bool CSharpSourceDocument::CanUndo() const noexcept { return text_->CanUndo(); }
 bool CSharpSourceDocument::CanRedo() const noexcept { return text_->CanRedo(); }
 bool CSharpSourceDocument::Undo() { const auto result = text_->Undo(); if (result) NotifyChanged(); return result; }
 bool CSharpSourceDocument::Redo() { const auto result = text_->Redo(); if (result) NotifyChanged(); return result; }
+void CSharpSourceDocument::RestoreDiscardedRecovery() { text_->RestoreDiscardedRecovery(); }
+bool CSharpSourceDocument::DiscardOfferedRecovery() { return text_->DiscardOfferedRecovery(); }
 bool CSharpSourceDocument::RecoverAsDirtyBuffer()
 { const auto result = text_->RecoverAsDirtyBuffer(); if (result) NotifyChanged(); return result; }
 void CSharpSourceDocument::FlushRecovery() { text_->FlushRecovery(); }
@@ -228,6 +233,9 @@ bool InputMapDocument::CanRedo() const noexcept { return text_->CanRedo(); }
 bool InputMapDocument::Undo() { const auto result = text_->Undo(); if (result) NotifyChanged(); return result; }
 bool InputMapDocument::Redo() { const auto result = text_->Redo(); if (result) NotifyChanged(); return result; }
 const DocumentRecoverySnapshot& InputMapDocument::Recovery() const noexcept { return text_->Recovery(); }
+void InputMapDocument::FlushRecovery() { text_->FlushRecovery(); }
+void InputMapDocument::RestoreDiscardedRecovery() { text_->RestoreDiscardedRecovery(); }
+bool InputMapDocument::DiscardOfferedRecovery() { return text_->DiscardOfferedRecovery(); }
 bool InputMapDocument::RecoverAsDirtyBuffer()
 { const auto result = text_->RecoverAsDirtyBuffer(); if (result) NotifyChanged(); return result; }
 bool InputMapDocument::DiscardRecovery() { return text_->DiscardRecovery(); }

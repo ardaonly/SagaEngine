@@ -72,8 +72,15 @@ void ShowProjectFailure(
     QMessageBox message(QMessageBox::Warning, title, summary, QMessageBox::Ok, parent);
     if (!diagnostics.empty())
     {
-        message.setInformativeText(Bounded(
-            QString::fromStdString(diagnostics.front().message), 512));
+        const auto& first = diagnostics.front();
+        auto reason = Bounded(QString::fromStdString(first.message), 512);
+        if (first.code.starts_with("Product.Toolchain.") ||
+            first.code.starts_with("Project.Toolchain.") || first.code == "Project.Template.SeedMissing")
+            reason += QStringLiteral("\n\nCheck the path in Show Details. If you downloaded Saga, "
+                "extract the entire package into a new folder and launch Saga from there. "
+                "For a source build, rebuild the tools and the editor together.");
+        message.setTextFormat(Qt::PlainText);
+        message.setInformativeText(reason);
         QString details;
         for (const auto& diagnostic : diagnostics)
         {
@@ -178,10 +185,12 @@ SagaEditor::ProjectWorkflowPrompts MakeProjectWorkflowPrompts(QMainWindow* paren
         QMessageBox box(QMessageBox::Question, "Recover unsaved changes?",
             "Saga closed before your last changes were saved.", QMessageBox::NoButton, parent);
         box.setObjectName(QStringLiteral("SagaRecoveryPrompt"));
-        box.setInformativeText("Recover them to carry on where you left off, or discard them.");
+        box.setInformativeText("Recover opens unsaved edits. Your files stay unchanged until you save. "
+            "Not now keeps the copies until you edit those files. Discard removes the listed copies.");
         auto* recover = box.addButton("Recover", QMessageBox::AcceptRole);
         auto* discard = box.addButton("Discard", QMessageBox::DestructiveRole);
-        box.addButton(QMessageBox::Cancel)->hide();
+        auto* later = box.addButton("Not now", QMessageBox::RejectRole);
+        box.setEscapeButton(later);
         box.setDefaultButton(recover);
         box.setDetailedText(detail.trimmed());
         (void)box.exec();
@@ -190,6 +199,10 @@ SagaEditor::ProjectWorkflowPrompts MakeProjectWorkflowPrompts(QMainWindow* paren
         if (box.clickedButton() == discard)
             return SagaEditor::RecoveryDecision::Discard;
         return SagaEditor::RecoveryDecision::Later;
+    };
+    prompts.reportRecoveryProblem = [parent](const std::string& message)
+    {
+        QMessageBox::warning(parent, "Unsaved changes", QString::fromStdString(message));
     };
     return prompts;
 }

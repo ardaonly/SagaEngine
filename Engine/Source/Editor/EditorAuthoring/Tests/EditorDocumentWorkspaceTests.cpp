@@ -1584,6 +1584,98 @@ TEST(EditorDocumentWorkspaceTests, UnsavedSceneEditsSurviveACrashAndCanBeRecover
     fs::remove_all(root);
 }
 
+TEST(EditorDocumentWorkspaceTests, FlushCapturesEveryLastEditWithoutSavingOrChangingHistory)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    ASSERT_TRUE(workspace.OpenProject(root));
+    auto* project = workspace.ProjectSource();
+    auto* scene = workspace.ActiveScene();
+    auto* script = workspace.Scripts().front().get();
+    auto* input = workspace.InputMaps().front().get();
+    for (const std::string name : {"First", "Latest"})
+    {
+        ASSERT_TRUE(project->ReplaceText("{\"name\":\"" + name + "\"}"));
+        ASSERT_TRUE(scene->RenameEntity("root", name));
+        ASSERT_TRUE(script->ReplaceText("public class " + name + " {}\n"));
+        ASSERT_TRUE(input->ReplaceText("{\"schemaVersion\":1,\"inputMapId\":\"" + name +
+            "\",\"actions\":[]}"));
+    }
+    const auto generation = workspace.Generation();
+    ASSERT_TRUE(workspace.FlushRecoveryCopies());
+    ASSERT_TRUE(workspace.FlushRecoveryCopies());
+    EXPECT_EQ(workspace.Generation(), generation);
+    EXPECT_EQ(workspace.DirtyDocumentIds().size(), 4U);
+    EXPECT_EQ(Read(root / "Project.sagaproj"), "{}\n");
+    EXPECT_EQ(Read(root / "Scripts/Door.cs"), "public class Door {}\n");
+    EXPECT_EQ(Read(root / "Input/Input.saga.json").find("Latest"), std::string::npos);
+    EXPECT_EQ(Read(root / "Scenes/Main.sagascene").find("Latest"), std::string::npos);
+
+    // Read the journals while the writer is alive. Destructors also flush.
+    SagaEditor::EditorDocumentWorkspace reader(client);
+    ASSERT_TRUE(reader.OpenProject(root));
+    ASSERT_EQ(reader.RecoverableDocumentIds().size(), 4U);
+    ASSERT_TRUE(reader.RecoverUnsavedChanges());
+    EXPECT_EQ(reader.ActiveScene()->FindEntity("root")->name, "Latest");
+    EXPECT_EQ(reader.Scripts().front()->Text(), script->Text());
+    EXPECT_EQ(reader.InputMaps().front()->Text(), input->Text());
+    EXPECT_EQ(reader.ProjectSource()->Text(), project->Text());
+    EXPECT_TRUE(scene->CanUndo());
+    fs::remove_all(root);
+}
+
+TEST(EditorDocumentWorkspaceTests, FailedRecoveryWriteRetriesWithoutAnotherEdit)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    ASSERT_TRUE(workspace.OpenProject(root));
+    const auto copy = workspace.ActiveScene()->Snapshot().recoveryReference;
+    fs::create_directories(copy);
+    ASSERT_TRUE(workspace.ActiveScene()->RenameEntity("root", "Latest"));
+    EXPECT_FALSE(workspace.FlushRecoveryCopies());
+    EXPECT_TRUE(workspace.ActiveScene()->Snapshot().dirty);
+    fs::remove(copy);
+    EXPECT_TRUE(workspace.FlushRecoveryCopies());
+    EXPECT_NE(Read(copy).find("Latest"), std::string::npos);
+    EXPECT_EQ(Read(root / "Scenes/Main.sagascene").find("Latest"), std::string::npos);
+    fs::remove_all(root);
+}
+
+TEST(EditorDocumentWorkspaceTests, RecoveryDiscardSkipsDirtyStaleAndInvalidDocuments)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    fs::path stale, invalid, offered;
+    {
+        SagaEditor::EditorDocumentWorkspace first(client);
+        ASSERT_TRUE(first.OpenProject(root));
+        ASSERT_TRUE(first.Scripts().front()->ReplaceText("public class Draft {}\n"));
+        ASSERT_TRUE(first.ActiveScene()->RenameEntity("root", "Draft"));
+        stale = first.Scripts().front()->Snapshot().recoveryReference;
+        invalid = first.InputMaps().front()->Snapshot().recoveryReference;
+        offered = first.ActiveScene()->Snapshot().recoveryReference;
+    }
+    Write(root / "Scripts/Door.cs", "public class Updated {}\n");
+    Write(invalid, "broken");
+    const auto previous = Read(stale);
+    SagaEditor::EditorDocumentWorkspace reader(client);
+    ASSERT_TRUE(reader.OpenProject(root));
+    ASSERT_TRUE(reader.ProjectSource()->ReplaceText("{\"draft\":true}"));
+    const auto dirty = reader.ProjectSource()->Snapshot().recoveryReference;
+    ASSERT_EQ(reader.RecoverableDocumentIds().size(), 1U);
+    ASSERT_TRUE(reader.DiscardRecoveryCopies());
+    EXPECT_FALSE(fs::exists(offered));
+    EXPECT_TRUE(fs::exists(dirty));
+    EXPECT_EQ(Read(stale), previous);
+    EXPECT_EQ(Read(invalid), "broken");
+    fs::remove_all(root);
+}
+
 TEST(EditorDocumentWorkspaceTests, DiscardedRecoveryIsNotOfferedAgain)
 {
     const auto root = FixtureRoot();

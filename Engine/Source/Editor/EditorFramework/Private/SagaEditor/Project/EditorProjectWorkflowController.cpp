@@ -38,7 +38,9 @@ EditorProjectWorkflowController::PrepareWorkspaceReplacement()
             ProjectWorkflowOutcome::Failed;
     case DirtyDocumentDecision::Discard:
         // The edits are dropped on purpose: do not offer them again later.
-        workspace_.DiscardRecoveryCopies();
+        if (!workspace_.DiscardDirtyRecoveryCopies() && prompts_.reportRecoveryProblem)
+            prompts_.reportRecoveryProblem("Some recovery copies could not be removed. "
+                "Saga may offer those changes again next time.");
         return ProjectWorkflowOutcome::Completed;
     case DirtyDocumentDecision::Cancel:
         return ProjectWorkflowOutcome::Cancelled;
@@ -54,9 +56,15 @@ bool EditorProjectWorkflowController::OfferRecovery()
     switch (prompts_.confirmRecovery(recoverable))
     {
     case RecoveryDecision::Recover:
-        return workspace_.RecoverUnsavedChanges();
+        if (workspace_.RecoverUnsavedChanges()) return true;
+        if (prompts_.reportRecoveryProblem)
+            prompts_.reportRecoveryProblem("Some changes could not be recovered. "
+                "Check the files and their copies in .saga/user/recovery before editing.");
+        return false;
     case RecoveryDecision::Discard:
-        workspace_.DiscardRecoveryCopies();
+        if (!workspace_.DiscardRecoveryCopies() && prompts_.reportRecoveryProblem)
+            prompts_.reportRecoveryProblem("Some recovery copies changed or could not be removed. "
+                "Check .saga/user/recovery before editing.");
         return false;
     case RecoveryDecision::Later:
         return false;
@@ -85,9 +93,10 @@ ProjectWorkflowOutcome EditorProjectWorkflowController::OpenProjectPrompted()
     {
         return readiness;
     }
-    return workspace_.OpenProject(*selected) ?
-        ProjectWorkflowOutcome::Completed :
-        ProjectWorkflowOutcome::Failed;
+    if (workspace_.OpenProject(*selected))
+        return ProjectWorkflowOutcome::Completed;
+    workspace_.RestoreDiscardedRecoveryCopies();
+    return ProjectWorkflowOutcome::Failed;
 }
 
 ProjectWorkflowOutcome
@@ -116,7 +125,10 @@ EditorProjectWorkflowController::CreateProjectPrompted()
     const auto request = MakeProjectTemplateRequest(
         prompt->templateId, prompt->destination, prompt->displayName);
     if (!workspace_.CreateProject(request).passed)
+    {
+        workspace_.RestoreDiscardedRecoveryCopies();
         return ProjectWorkflowOutcome::Failed;
+    }
     if (prompts_.prepareNewProject)
         prompts_.prepareNewProject(workspace_, prompt->templateId);
     return ProjectWorkflowOutcome::Completed;

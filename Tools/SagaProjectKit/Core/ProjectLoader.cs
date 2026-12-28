@@ -46,6 +46,15 @@ public sealed class ProjectLoader
             return Result(root, manifestPath, null, [], diagnostics);
         }
 
+        // A different schema can change the meaning of every path and reference.
+        // Stop before interpreting it as a version 0 project.
+        if (manifest.SchemaVersion != 0)
+        {
+            diagnostics.Add(Error("Project.Manifest.SchemaVersionUnsupported", "schemaVersion",
+                $"This project uses .sagaproj schema {manifest.SchemaVersion}. Only .sagaproj schemaVersion 0 is supported. " +
+                "Open a backup in a compatible Saga build. Do not change schemaVersion by hand."));
+            return Result(root, manifestPath, null, [], diagnostics);
+        }
         ValidateManifest(manifest, diagnostics);
         var references = ResolveReferences(root, manifest);
         if (checkReferences)
@@ -104,11 +113,6 @@ public sealed class ProjectLoader
 
     private static void ValidateManifest(ProjectManifest manifest, List<ProjectDiagnostic> diagnostics)
     {
-        if (manifest.SchemaVersion != 0)
-        {
-            diagnostics.Add(Error("Project.Manifest.SchemaVersionUnsupported", "schemaVersion",
-                "Only .sagaproj schemaVersion 0 is supported."));
-        }
         Require(manifest.ProjectId, "projectId", diagnostics);
         Require(manifest.DisplayName, "displayName", diagnostics);
         Require(manifest.EngineCompatibility.MinimumVersion, "engineCompatibility.minimumVersion", diagnostics);

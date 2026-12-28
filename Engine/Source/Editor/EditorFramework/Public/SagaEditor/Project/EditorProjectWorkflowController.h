@@ -55,6 +55,7 @@ struct ProjectWorkflowPrompts
     /// to put Sagox in its first scene. Not a prompt: it asks nothing.
     std::function<void(EditorDocumentWorkspace&, ProjectTemplateId)>
         prepareNewProject;
+    std::function<void(const std::string&)> reportRecoveryProblem;
 };
 
 /// Coordinates project replacement decisions without owning UI or toolkit state.

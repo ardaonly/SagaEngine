@@ -198,6 +198,8 @@ private:
     bool m_playAfterCheck = false;
     bool m_checkFoundSomething = false;
     std::optional<std::chrono::steady_clock::time_point> m_quietCheckDue;
+    std::chrono::steady_clock::time_point m_nextRecoveryFlush{};
+    bool m_recoveryWarningShown = false;
     std::string m_afterPackagesCommand;
     int m_afterPackagesTries = 0;
     bool m_runningAfterPackages = false;

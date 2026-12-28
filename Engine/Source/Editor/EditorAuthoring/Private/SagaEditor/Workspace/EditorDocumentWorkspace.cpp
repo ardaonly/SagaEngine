@@ -1022,10 +1022,47 @@ bool EditorDocumentWorkspace::RecoverUnsavedChanges()
     return all;
 }
 
-void EditorDocumentWorkspace::DiscardRecoveryCopies()
+bool EditorDocumentWorkspace::FlushRecoveryCopies()
+{
+    bool ok = true;
+    ForEachDocument(projectSource_.get(), scenes_, scripts_, inputs_,
+        [&ok](auto& document)
+        {
+            document.FlushRecovery();
+            if (document.Recovery().status == DocumentRecoveryStatus::IoFailure)
+                ok = false;
+        });
+    return ok;
+}
+
+bool EditorDocumentWorkspace::DiscardRecoveryCopies()
+{
+    bool ok = true;
+    ForEachDocument(projectSource_.get(), scenes_, scripts_, inputs_,
+        [&ok](auto& document)
+        {
+            if (LeftBehind(document) && !document.DiscardOfferedRecovery())
+                ok = false;
+        });
+    return ok;
+}
+
+bool EditorDocumentWorkspace::DiscardDirtyRecoveryCopies()
+{
+    bool ok = true;
+    ForEachDocument(projectSource_.get(), scenes_, scripts_, inputs_,
+        [&ok](auto& document)
+        {
+            if (document.Snapshot().dirty && !document.DiscardRecovery())
+                ok = false;
+        });
+    return ok;
+}
+
+void EditorDocumentWorkspace::RestoreDiscardedRecoveryCopies()
 {
     ForEachDocument(projectSource_.get(), scenes_, scripts_, inputs_,
-        [](auto& document) { (void)document.DiscardRecovery(); });
+        [](auto& document) { document.RestoreDiscardedRecovery(); });
 }
 
 std::uint64_t EditorDocumentWorkspace::Generation() const noexcept

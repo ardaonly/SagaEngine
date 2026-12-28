@@ -267,6 +267,14 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Fixed
 
+- Recovery copies catch up after rapid edits to scenes, scripts, input maps
+  and project settings. Saga warns if a copy cannot be written.
+- Choose Not now to keep recovery copies until you edit those files. Skipping
+  a save on another file leaves them alone. Recovery checks for external
+  changes before applying or discarding the offered copy.
+- Opening an unsupported project format now explains which version is needed
+  before checking project references.
+
 - A project without a `SagaPackage.lock`, such as an Empty Project saved by
   an earlier Saga, gets one when it opens and can be played again.
 - Turning off a package module that could not be checked now says why the

@@ -68,6 +68,9 @@ public:
     [[nodiscard]] bool Redo() override;
     [[nodiscard]] DocumentRecoveryStatus InspectRecovery();
     [[nodiscard]] bool RecoverAsDirtyBuffer();
+    /// Only discard the same candidate that was offered on load.
+    [[nodiscard]] bool DiscardOfferedRecovery();
+    void RestoreDiscardedRecovery();
     [[nodiscard]] bool DiscardRecovery();
     // Writes the recovery journal now if typing left it behind the buffer.
     // Edits write it at most once per RecoveryWriteInterval, so a pause, a
@@ -81,6 +84,7 @@ private:
     [[nodiscard]] bool Validate(const std::string& text);
     void RecordHistory();
     void Commit(std::string text, bool recordUndo);
+    [[nodiscard]] bool CheckOfferedRecovery();
     void PublishRecovery();
     void WriteRecovery();
 

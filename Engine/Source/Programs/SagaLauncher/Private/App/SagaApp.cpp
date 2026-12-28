@@ -140,8 +140,8 @@ void ShowUnseenCrashReports(QWidget* parent)
                              "you last saw this.").arg(reports.size()),
         QMessageBox::Ok, parent);
     box.setInformativeText(QStringLiteral(
-        "Saga saved a report of what it was doing. Copy it and add it to your bug report; "
-        "it holds no project files. Reports are in %1.").arg(folder));
+        "Reopen your project to check for unsaved changes. Reports are stored in %1. "
+        "Before sharing a report, review its log for personal paths and project details.").arg(folder));
     if (!reportText.isEmpty()) box.setDetailedText(reportText);
 
     QPushButton* copy = nullptr;
@@ -159,8 +159,9 @@ void ShowUnseenCrashReports(QWidget* parent)
     QPushButton* open = box.addButton(QStringLiteral("Open folder"), QMessageBox::ActionRole);
     box.setDefaultButton(QMessageBox::Ok);
     box.exec();
-    if (box.clickedButton() == open)
-        QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+    if (box.clickedButton() == open && !QDesktopServices::openUrl(QUrl::fromLocalFile(folder)))
+        QMessageBox::warning(parent, QStringLiteral("Crash reports"),
+            QStringLiteral("Could not open the reports folder. Open it manually at %1.").arg(folder));
 }
 
 /// Qt's own warnings (a missing font, a broken style sheet, a failed

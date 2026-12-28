@@ -404,10 +404,41 @@ DocumentRecoveryStatus TextDocument::InspectRecovery()
     return recovery_.status;
 }
 
+bool TextDocument::CheckOfferedRecovery()
+{
+    // A prompt can stay open while a second editor or a sync tool writes.
+    if (snapshot_.dirty || recovery_.status != DocumentRecoveryStatus::Recoverable)
+        return false;
+    const auto offeredHash = recovery_.candidateHash;
+    if (InspectRecovery() != DocumentRecoveryStatus::Recoverable ||
+        recovery_.candidateHash != offeredHash)
+        return false;
+    if (CheckExternalChange() != DocumentExternalChangeState::Unchanged)
+    {
+        recovery_.status = DocumentRecoveryStatus::StaleBase;
+        recovery_.diagnostic = {"Document.RecoveryStaleBase",
+            "The source changed or became unavailable during recovery.", snapshot_.recoveryReference};
+        return false;
+    }
+    return true;
+}
+
+bool TextDocument::DiscardOfferedRecovery()
+{
+    return CheckOfferedRecovery() && DiscardRecovery();
+}
+
+void TextDocument::RestoreDiscardedRecovery()
+{
+    // A failed project switch leaves this buffer open after "Don't save".
+    if (snapshot_.dirty && (recovery_.status == DocumentRecoveryStatus::None ||
+        recovery_.status == DocumentRecoveryStatus::IoFailure))
+        WriteRecovery();
+}
+
 bool TextDocument::RecoverAsDirtyBuffer()
 {
-    if (InspectRecovery() != DocumentRecoveryStatus::Recoverable ||
-        !Validate(recovery_.recoverableText)) return false;
+    if (!CheckOfferedRecovery() || !Validate(recovery_.recoverableText)) return false;
     const auto recovered = recovery_.recoverableText;
     Commit(recovered, true);
     PublishRecovery();

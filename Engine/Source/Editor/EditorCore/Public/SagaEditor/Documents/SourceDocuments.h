@@ -35,6 +35,9 @@ public:
     [[nodiscard]] bool Undo() override;
     [[nodiscard]] bool Redo() override;
     [[nodiscard]] const DocumentRecoverySnapshot& Recovery() const noexcept;
+    void FlushRecovery();
+    [[nodiscard]] bool DiscardOfferedRecovery();
+    void RestoreDiscardedRecovery();
     [[nodiscard]] bool RecoverAsDirtyBuffer();
     [[nodiscard]] bool DiscardRecovery();
     [[nodiscard]] ChangeSubscription SubscribeChanges(ChangeCallback callback);
@@ -63,8 +66,6 @@ public:
     [[nodiscard]] bool ReplaceText(std::string text);
     [[nodiscard]] bool ReplaceTextProvisional(
         std::string text, const std::function<bool(const CSharpSourceDocument&)>& validateCandidate);
-    // Catches the recovery journal up with the buffer; see TextDocument.
-    void FlushRecovery();
     [[nodiscard]] bool Load() override;
     [[nodiscard]] DocumentSaveStatus Save() override;
     [[nodiscard]] bool Reload() override;
@@ -74,6 +75,9 @@ public:
     [[nodiscard]] bool CanRedo() const noexcept override;
     [[nodiscard]] bool Undo() override;
     [[nodiscard]] bool Redo() override;
+    void FlushRecovery();
+    [[nodiscard]] bool DiscardOfferedRecovery();
+    void RestoreDiscardedRecovery();
     [[nodiscard]] bool RecoverAsDirtyBuffer();
     [[nodiscard]] bool DiscardRecovery();
     [[nodiscard]] ChangeSubscription SubscribeChanges(ChangeCallback callback);
@@ -109,6 +113,9 @@ public:
     [[nodiscard]] bool Undo() override;
     [[nodiscard]] bool Redo() override;
     [[nodiscard]] const DocumentRecoverySnapshot& Recovery() const noexcept;
+    void FlushRecovery();
+    [[nodiscard]] bool DiscardOfferedRecovery();
+    void RestoreDiscardedRecovery();
     [[nodiscard]] bool RecoverAsDirtyBuffer();
     [[nodiscard]] bool DiscardRecovery();
     [[nodiscard]] ChangeSubscription SubscribeChanges(ChangeCallback callback);

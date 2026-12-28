@@ -1535,6 +1535,9 @@ bool SceneDocument::CanRedo() const noexcept { return impl_->text.CanRedo(); }
 bool SceneDocument::Undo() { return impl_->text.Undo() && RefreshReadModel(); }
 bool SceneDocument::Redo() { return impl_->text.Redo() && RefreshReadModel(); }
 const DocumentRecoverySnapshot& SceneDocument::Recovery() const noexcept { return impl_->text.Recovery(); }
+void SceneDocument::FlushRecovery() { impl_->text.FlushRecovery(); }
+void SceneDocument::RestoreDiscardedRecovery() { impl_->text.RestoreDiscardedRecovery(); }
+bool SceneDocument::DiscardOfferedRecovery() { return impl_->text.DiscardOfferedRecovery(); }
 bool SceneDocument::RecoverAsDirtyBuffer() { return impl_->text.RecoverAsDirtyBuffer() && RefreshReadModel(); }
 bool SceneDocument::DiscardRecovery() { return impl_->text.DiscardRecovery(); }
 

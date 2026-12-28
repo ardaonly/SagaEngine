@@ -216,6 +216,18 @@ bool EditorShell::Init(EditorHost&                    host,
         });
     m_window->SetOnWorkflowStatePoll([this]
     {
+        // A burst of edits can end before the journal's write interval elapses.
+        // Drain it on the UI thread even if no more commands arrive.
+        const auto now = std::chrono::steady_clock::now();
+        if (m_host && now >= m_nextRecoveryFlush)
+        {
+            m_nextRecoveryFlush = now + TextDocument::RecoveryWriteInterval;
+            const bool ok = m_host->GetDocumentWorkspace().FlushRecoveryCopies();
+            if (!ok && !m_recoveryWarningShown)
+                m_window->ShowToast("Some recovery copies are unavailable. Save your work "
+                    "and check free space and project folder permissions.");
+            m_recoveryWarningShown = !ok;
+        }
         SyncWorkflowCommandState();
     });
 
@@ -391,8 +403,13 @@ bool EditorShell::Init(EditorHost&                    host,
                 OfferRecovery();
             }
             else if (outcome == ProjectWorkflowOutcome::Failed)
+            {
                 m_window->SetStatusMessage(
                     "Couldn't open that project, so the one you had is still open.");
+                const auto& diagnostics = m_host->GetDocumentWorkspace().LastOpenDiagnostics();
+                if (!diagnostics.empty())
+                    m_window->ShowToast(diagnostics.front().message);
+            }
         }});
     host.GetCommandRegistry().Register({"saga.command.file.new_project", "New Project", "File",
         [this]
