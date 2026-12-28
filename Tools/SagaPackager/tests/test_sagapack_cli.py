@@ -1796,6 +1796,27 @@ def test_sprites_draw_a_picture_and_2d_colliders_take_points() -> None:
         assert "Scene.Component.SpriteInvalid" in codes({"components": [transform, {**sprite, "sortByY": 1}]})
         assert "Scene.Component.Gravity2DInvalid" in codes(
             {"components": [transform, {"type": "Gravity2D", "gravity": [0, -5000]}]})
+        # Joints: a door on a hinge, a rope to the world, a lift on a slider.
+        hinge = {"type": "Joint2D", "joint": "Hinge", "connectedEntityId": "", "anchor": [-0.5, 0],
+                 "limit": [-1.5, 1.5], "motor": [1, 50], "breakForce": 500}
+        rope = {"type": "Joint2D", "joint": "Distance", "connectedEntityId": "", "anchor": [0, 0.5],
+                "connectedAnchor": [0, 4], "limit": [0, 3.5]}
+        lift = {"type": "Joint2D", "joint": "Slider", "connectedEntityId": "", "anchor": [0, 0], "axis": [0, 1],
+                "limit": [0, 6], "spring": [2, 0.5], "collideConnected": True}
+        codes_joints = codes({"components": [transform, hinge, rope, lift]})
+        assert not rejected & set(codes_joints)
+        assert "Scene.Component.Joint2DInvalid" not in codes_joints
+        assert "Scene.Component.DuplicateType" not in codes_joints
+        assert "Scene.Component.Joint2DInvalid" in codes({"components": [transform, hinge]}, "3D")
+        assert "Scene.Component.Joint2DInvalid" in codes({"components": [transform, {**hinge, "joint": "Rope"}]})
+        assert "Scene.Component.Joint2DInvalid" in codes({"components": [transform, {**hinge, "limit": [1, -1]}]})
+        assert "Scene.Component.Joint2DInvalid" in codes({"components": [transform, {**hinge, "axis": [0, 1]}]})
+        assert "Scene.Component.Joint2DInvalid" in codes(
+            {"components": [transform, {**hinge, "joint": "Weld", "motor": [1, 50]}]})
+        assert "Scene.Component.Joint2DInvalid" in codes({"components": [transform, {**hinge, "connectedEntityId": "thing"}]})
+        assert "Scene.Component.Joint2DTargetMissing" in codes(
+            {"components": [transform, {**hinge, "connectedEntityId": "nowhere"}]})
+        assert "Scene.Component.Joint2DInvalid" in codes({"components": [transform, *[hinge] * 9]})
 
         collider = {"type": "Collider", "shape": "Polygon", "size": [1, 1, 1], "center": [0, 0, 0],
                     "friction": 0.5, "restitution": 0, "isTrigger": False, "layer": 0,

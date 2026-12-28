@@ -105,6 +105,11 @@ std::size_t RuntimePhysicsSession::BodyCount() const noexcept
     return physics_ ? physics_->BodyCount() : 0;
 }
 
+std::size_t RuntimePhysicsSession::JointCount() const noexcept
+{
+    return flat_ ? flat_->JointCount() : 0;
+}
+
 void RuntimePhysicsSession::Tick(const double fixedDelta)
 {
     if (flat_) { flat_->Tick(fixedDelta); return; }

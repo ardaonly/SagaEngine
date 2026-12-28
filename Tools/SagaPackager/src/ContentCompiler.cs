@@ -449,6 +449,7 @@ internal static partial class ContentCompiler
         var entityIds = new HashSet<string>(StringComparer.Ordinal);
         var parents = new Dictionary<string, string>(StringComparer.Ordinal);
         var eventReferences = new List<(string Source, string Target, string Subject)>();
+        var jointReferences = new List<(string Owner, string Connected)>();
         var attachmentIds = new Dictionary<string, string>(StringComparer.Ordinal);
         var attachmentReferences = new List<(string Attachment, string Module, string Subject)>();
         var tileEntities = new List<JsonObject>();
@@ -489,6 +490,7 @@ internal static partial class ContentCompiler
             if (parentId.Length > 0) parents[entityId] = parentId;
             var components = new List<JsonObject>();
             var componentTypes = new HashSet<string>(StringComparer.Ordinal);
+            var jointCount = 0;
             var entityBehaviorModules = new HashSet<string>(StringComparer.Ordinal);
             if (!entity.TryGetProperty("components", out var componentArray) || componentArray.ValueKind != JsonValueKind.Array)
             {
@@ -499,7 +501,7 @@ internal static partial class ContentCompiler
             {
                 var type = String(component, "type", entityId, diagnostics);
                 // An entity may run several behaviors, each of a different module.
-                var repeatable = type is "ScriptActionBinding" or "ScriptEventBinding" or "BehaviorAttachment";
+                var repeatable = type is "ScriptActionBinding" or "ScriptEventBinding" or "BehaviorAttachment" or "Joint2D";
                 if (!repeatable && !componentTypes.Add(type))
                 {
                     diagnostics.Add(Error("Scene.Component.DuplicateType", entityId + "#" + type,
@@ -799,6 +801,25 @@ internal static partial class ContentCompiler
                         if (CheckSceneFade(component, entityId, diagnostics))
                             components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
+                    case "Joint2D" when sceneSchema >= 2:
+                        if (sceneDimension != "2D")
+                        {
+                            diagnostics.Add(Error("Scene.Component.Joint2DInvalid", entityId,
+                                "Joint2D works in a 2D scene."));
+                            break;
+                        }
+                        if (++jointCount > MaxJoints2DPerEntity)
+                        {
+                            diagnostics.Add(Error("Scene.Component.Joint2DInvalid", entityId,
+                                "An object has at most 8 Joint2D components."));
+                            break;
+                        }
+                        if (CheckJoint2D(component, entityId, diagnostics) is { } connected)
+                        {
+                            components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
+                            if (connected.Length != 0) jointReferences.Add((entityId, connected));
+                        }
+                        break;
                     case "Gravity2D" when sceneSchema >= 2:
                         if (CheckGravity2D(component, entityId, diagnostics))
                             components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
@@ -916,6 +937,9 @@ internal static partial class ContentCompiler
                      places.TryGetValue(item.Value, out var parentPlace) && childPlace != parentPlace))
             diagnostics.Add(Error("Scene.Entity.PlaceMismatch", parent.Key,
                 $"An object must live in the same place as its parent '{parent.Value}'."));
+        foreach (var (owner, connected) in jointReferences.Where(item => !entityIds.Contains(item.Connected)))
+            diagnostics.Add(Error("Scene.Component.Joint2DTargetMissing", owner,
+                $"A Joint2D's connected object '{connected}' does not exist."));
         foreach (var referenceValue in eventReferences)
         {
             if (!entityIds.Contains(referenceValue.Source))

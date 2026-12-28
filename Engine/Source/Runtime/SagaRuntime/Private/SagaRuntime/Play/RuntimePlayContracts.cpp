@@ -84,6 +84,68 @@ bool NumberArray(const Json& value, std::string_view name, std::array<double, N>
     return true;
 }
 
+/// A Joint2D component, or nothing when it breaks a rule. `self` is its
+/// own object's id, which it may not join.
+std::optional<RuntimeJoint2D> ReadJoint2D(const Json& component, const std::string& self)
+{
+    RuntimeJoint2D joint;
+    if (!ExactFields(component, {"anchor", "axis", "breakForce", "collideConnected", "connectedAnchor",
+                                 "connectedEntityId", "joint", "limit", "motor", "spring", "type"}) ||
+        !OneOfString(component, "joint", {"Hinge", "Distance", "Slider", "Wheel", "Weld"}) ||
+        !component.contains("connectedEntityId") || !component["connectedEntityId"].is_string() ||
+        !NumberArray(component, "anchor", joint.anchor))
+        return std::nullopt;
+    joint.joint = component["joint"].get<std::string>();
+    joint.connectedEntityId = component["connectedEntityId"].get<std::string>();
+    if (joint.connectedEntityId == self) return std::nullopt;
+    const bool distance = joint.joint == "Distance";
+    const bool sliding = joint.joint == "Slider" || joint.joint == "Wheel";
+    const auto far = [](const std::array<double, 2>& point)
+    { return std::fabs(point[0]) > 10000.0 || std::fabs(point[1]) > 10000.0; };
+    if (far(joint.anchor)) return std::nullopt;
+    if (component.contains("connectedAnchor") &&
+        (!distance || !NumberArray(component, "connectedAnchor", joint.connectedAnchor) || far(joint.connectedAnchor)))
+        return std::nullopt;
+    if (component.contains("axis") &&
+        (!sliding || !NumberArray(component, "axis", joint.axis) || far(joint.axis) ||
+         std::hypot(joint.axis[0], joint.axis[1]) < 1e-6))
+        return std::nullopt;
+    if (component.contains("collideConnected"))
+    {
+        if (!component["collideConnected"].is_boolean()) return std::nullopt;
+        joint.collideConnected = component["collideConnected"].get<bool>();
+    }
+    std::array<double, 2> pair{};
+    if (component.contains("limit"))
+    {
+        // A Hinge turns at most about 178 degrees each way.
+        const double most = joint.joint == "Hinge" ? 3.1 : 10000.0;
+        if (joint.joint == "Weld" || !NumberArray(component, "limit", pair) || pair[0] > pair[1] ||
+            pair[0] < -most || pair[1] > most || (distance && pair[0] < 0.0))
+            return std::nullopt;
+        joint.limit = pair;
+    }
+    if (component.contains("motor"))
+    {
+        if (joint.joint == "Weld" || !NumberArray(component, "motor", pair) || std::fabs(pair[0]) > 1000.0 ||
+            pair[1] < 0.0 || pair[1] > 1.0e7)
+            return std::nullopt;
+        joint.motor = pair;
+    }
+    if (component.contains("spring"))
+    {
+        if (!NumberArray(component, "spring", pair) || pair[0] < 0.0 || pair[0] > 60.0 || pair[1] < 0.0 ||
+            pair[1] > 10.0)
+            return std::nullopt;
+        joint.spring = pair;
+    }
+    joint.breakForce = FiniteNumberOr(component, "breakForce", 0.0);
+    if (component.contains("breakForce") &&
+        (!component["breakForce"].is_number() || !(joint.breakForce >= 0.0) || joint.breakForce > 1.0e9))
+        return std::nullopt;
+    return joint;
+}
+
 bool Contained(const std::filesystem::path& root, const std::filesystem::path& path)
 {
     std::error_code error;
@@ -730,7 +792,7 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
             { result.diagnostics.push_back(Error("Runtime.Scene.ComponentInvalid", "Component type is required.", entity.entityId)); continue; }
             const auto type = component["type"].get<std::string>();
             const bool repeatable = type == "ScriptActionBinding" ||
-                type == "ScriptEventBinding" || type == "BehaviorAttachment";
+                type == "ScriptEventBinding" || type == "BehaviorAttachment" || type == "Joint2D";
             if (!repeatable && !componentTypes.insert(type).second)
             { result.diagnostics.push_back(Error("Runtime.Scene.ComponentDuplicate", "Singular component type is duplicated.", entity.entityId + "#" + type)); continue; }
             if (type == "Transform")
@@ -911,6 +973,16 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     result.diagnostics.push_back(Error("Runtime.Scene.Gravity2DInvalid",
                         "Gravity2D needs gravity[2], across and up, each from -1000 to 1000.", entity.entityId));
                 else entity.gravity2D = gravity;
+            }
+            else if (type == "Joint2D" && sceneSchema >= 2)
+            {
+                auto joint = ReadJoint2D(component, entity.entityId);
+                if (!scene.twoDimensional || !joint || entity.joints2D.size() >= kMaxJoints2DPerEntity)
+                    result.diagnostics.push_back(Error("Runtime.Scene.Joint2DInvalid",
+                        "Joint2D works in a 2D scene, at most 8 to an object: a Hinge, Distance, Slider, Wheel or "
+                        "Weld to another object or to the world, with an anchor, and a limit, motor, spring and "
+                        "break force each in range.", entity.entityId));
+                else entity.joints2D.push_back(std::move(*joint));
             }
             else if (type == "BehaviorAttachment")
             {
@@ -1257,6 +1329,11 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                 result.diagnostics.push_back(Error("Runtime.Scene.EventTargetMissing",
                     "Script event target entity does not exist.", binding.targetEntityId));
         }
+    for (const auto& entity : scene.entities)
+        for (const auto& joint : entity.joints2D)
+            if (!joint.connectedEntityId.empty() && !entityIds.contains(joint.connectedEntityId))
+                result.diagnostics.push_back(Error("Runtime.Scene.Joint2DTargetMissing",
+                    "A Joint2D's connected object does not exist.", entity.entityId));
     for (const auto& id : entityIds)
     {
         std::set<std::string> visited;

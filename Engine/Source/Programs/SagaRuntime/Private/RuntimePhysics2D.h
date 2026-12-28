@@ -44,6 +44,8 @@ public:
     void Tick(double fixedDelta);
     void Reset() noexcept;
     [[nodiscard]] std::size_t BodyCount() const noexcept;
+    /// The scene's joints that hold now; broken ones are gone.
+    [[nodiscard]] std::size_t JointCount() const noexcept;
 
     [[nodiscard]] bool SetVelocity(std::string_view entityId, const Vec3& velocity);
     [[nodiscard]] std::optional<Vec3> GetVelocity(std::string_view entityId);
@@ -121,8 +123,21 @@ private:
         SagaEngine::Physics::Vec2f at{};
     };
 
+    /// A scene joint as it was last made: the bodies at each end. A broken
+    /// joint stays broken until the scene starts again.
+    struct JointLink
+    {
+        SagaEngine::Physics::Joint2DId joint = SagaEngine::Physics::Joint2DId::kInvalid;
+        BodyId bodyA = BodyId::kInvalid;
+        BodyId bodyB = BodyId::kInvalid;
+        bool broken = false;
+    };
+
     void Create();
     void Sync(double fixedDelta);
+    /// Makes each scene joint whose ends have bodies, and makes it again
+    /// when a body was rebuilt.
+    void Connect();
     void WriteBack();
     [[nodiscard]] SagaEngine::Physics::Physics2DWorld& Physics();
     [[nodiscard]] BodyId BodyAt(Handle entity);
@@ -137,5 +152,7 @@ private:
     std::vector<Proxy> proxies_;            ///< Per world entity index.
     std::vector<BodyOverrides> overrides_;  ///< Per world entity index, grown on demand.
     std::unordered_map<std::size_t, Rider> riders_;
+    /// By entity index times kMaxJoints2DPerEntity plus the joint's place.
+    std::unordered_map<std::size_t, JointLink> joints_;
 };
 } // namespace SagaRuntimeApp

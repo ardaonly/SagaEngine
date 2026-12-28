@@ -133,6 +133,8 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
     std::set<std::string> attachmentIds;
     std::unordered_map<std::string, std::string> parents;
     std::vector<std::pair<std::string, std::string>> eventReferences;
+    std::vector<std::string> jointReferences;
+    const bool twoD = root.value("dimension", std::string{}) == "2D";
     for (const auto& entity : root["entities"])
     {
         if (!entity.is_object() ||
@@ -170,13 +172,14 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
         }
         std::set<std::string> componentTypes;
         std::set<std::string> behaviorModules;
+        std::size_t joints = 0;
         for (const auto& component : entity["components"])
         {
             if (!component.is_object() || !component.contains("type") || !component["type"].is_string())
                 return {{"Scene.ComponentInvalid", ObjectLabel(entity) + "a component has no type."}};
             const auto type = component["type"].get<std::string>();
             // An object may run several behaviors; each is its own component.
-            if (type != "BehaviorAttachment" && !componentTypes.insert(type).second)
+            if (type != "BehaviorAttachment" && type != "Joint2D" && !componentTypes.insert(type).second)
                 return {{"Scene.ComponentDuplicate", ObjectLabel(entity) + "has " + ComponentDisplayName(type) + " twice."}};
             if (type == "Transform")
             {
@@ -399,6 +402,56 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                     return {{"Scene.SceneFadeInvalid", ObjectLabel(entity) +
                         "Scene fade needs a fade out and a fade in from 0 to 5 seconds and a color with each part from 0 to 1."}};
             }
+            // A hinge, rope, spring, slider, wheel or weld to another object or the world.
+            else if (type == "Joint2D" && schemaVersion >= 2)
+            {
+                const auto pair = [&component](std::string_view key, double& first, double& second)
+                {
+                    if (!FiniteArrayAt(component, key, 2)) return false;
+                    first = component[std::string(key)][0].get<double>();
+                    second = component[std::string(key)][1].get<double>();
+                    return true;
+                };
+                const auto joint = component.value("joint", std::string{});
+                const bool distance = joint == "Distance";
+                const bool sliding = joint == "Slider" || joint == "Wheel";
+                double x = 0, y = 0;
+                bool valid = twoD && ++joints <= 8 &&
+                    ContainsOnly(component, {"type", "joint", "connectedEntityId", "anchor", "connectedAnchor",
+                                             "axis", "collideConnected", "limit", "motor", "spring", "breakForce"}) &&
+                    (joint == "Hinge" || distance || sliding || joint == "Weld") &&
+                    component.contains("connectedEntityId") && component["connectedEntityId"].is_string() &&
+                    component["connectedEntityId"].get<std::string>() != id &&
+                    pair("anchor", x, y) && std::fabs(x) <= 10000 && std::fabs(y) <= 10000;
+                if (valid && component.contains("connectedAnchor"))
+                    valid = distance && pair("connectedAnchor", x, y) && std::fabs(x) <= 10000 && std::fabs(y) <= 10000;
+                if (valid && component.contains("axis"))
+                    valid = sliding && pair("axis", x, y) && std::fabs(x) <= 10000 && std::fabs(y) <= 10000 &&
+                        std::hypot(x, y) >= 1e-6;
+                if (valid && component.contains("collideConnected")) valid = BooleanAt(component, "collideConnected");
+                if (valid && component.contains("limit"))
+                {
+                    const double most = joint == "Hinge" ? 3.1 : 10000;
+                    valid = joint != "Weld" && pair("limit", x, y) && x <= y && x >= -most && y <= most &&
+                        (!distance || x >= 0);
+                }
+                if (valid && component.contains("motor"))
+                    valid = joint != "Weld" && pair("motor", x, y) && std::fabs(x) <= 1000 && y >= 0 && y <= 1e7;
+                if (valid && component.contains("spring"))
+                    valid = pair("spring", x, y) && x >= 0 && x <= 60 && y >= 0 && y <= 10;
+                if (valid && component.contains("breakForce"))
+                {
+                    const auto newtons = NumberAt(component, "breakForce");
+                    valid = newtons >= 0 && newtons <= 1e9;
+                }
+                if (!valid)
+                    return {{"Scene.Joint2DInvalid", ObjectLabel(entity) +
+                        "2D joint works in a 2D scene, at most 8 to an object: a Hinge, Distance, Slider, Wheel or "
+                        "Weld to another object or the world, with an anchor and its limit, motor, spring and "
+                        "break force in range."}};
+                if (const auto& connected = component["connectedEntityId"].get_ref<const std::string&>(); !connected.empty())
+                    jointReferences.push_back(connected);
+            }
             // Which way things fall in a 2D scene; nothing falls seen from above.
             else if (type == "Gravity2D" && schemaVersion >= 2)
             {
@@ -525,6 +578,9 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
         if (!ids.contains(source) || !ids.contains(target))
             return {{"Scene.ScriptEventBindingReferenceMissing",
                 "A Trigger action points to an object that is not in the scene."}};
+    for (const auto& connected : jointReferences)
+        if (!ids.contains(connected))
+            return {{"Scene.Joint2DReferenceMissing", "A 2D joint holds on to an object that is not in the scene."}};
     for (const auto& [id, parent] : parents)
     {
         std::set<std::string> visited{id};
@@ -990,7 +1046,7 @@ void RaiseSchemaForTiles(Json& next, const Json& components)
     if (next.value("schemaVersion", 1) != 1) return;
     static constexpr std::string_view kSchemaTwoTypes[] = {"Tilemap", "Collider", "RigidBody", "TriggerVolume",
         "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding", "Sprite", "SpriteAnimation", "Camera2D", "Parallax", "SceneFade",
-        "Gravity2D"};
+        "Gravity2D", "Joint2D"};
     for (const auto& component : components)
     {
         if (!component.is_object()) continue;

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstdint>
 #include <unordered_map>
 
 namespace SagaEngine::Physics
@@ -344,12 +345,78 @@ bool OneWayInsideCallback(b2ShapeId shape, void* context)
 
 } // namespace
 
+struct JointEntry
+{
+    b2JointId joint = b2_nullJointId;
+    Joint2DType type = Joint2DType::Hinge;
+    Body2DId bodyA = Body2DId::kInvalid;
+    Body2DId bodyB = Body2DId::kInvalid;
+};
+
+[[nodiscard]] bool Finite(const Joint2DDesc& desc) noexcept
+{
+    return Finite(desc.anchor) && Finite(desc.anchorB) && Finite(desc.axis) && Finite(desc.lower) &&
+           Finite(desc.upper) && Finite(desc.motorSpeed) && Finite(desc.maxMotorForce) &&
+           Finite(desc.springHertz) && Finite(desc.springDamping) && Finite(desc.breakForce) &&
+           Finite(desc.breakTorque);
+}
+
+/// How far body B's joint frame has turned against body A's.
+[[nodiscard]] float FrameAngle(b2JointId joint) noexcept
+{
+    const b2Rot frameA = b2MulRot(b2Body_GetRotation(b2Joint_GetBodyA(joint)), b2Joint_GetLocalFrameA(joint).q);
+    const b2Rot frameB = b2MulRot(b2Body_GetRotation(b2Joint_GetBodyB(joint)), b2Joint_GetLocalFrameB(joint).q);
+    return AngleOf(b2InvMulRot(frameA, frameB));
+}
+
+/// How far body B's joint point has moved from body A's along A's frame axis.
+[[nodiscard]] float FrameTranslation(b2JointId joint) noexcept
+{
+    const b2BodyId bodyA = b2Joint_GetBodyA(joint);
+    const b2BodyId bodyB = b2Joint_GetBodyB(joint);
+    const b2Transform frameA = b2Joint_GetLocalFrameA(joint);
+    const Vec2f pointA = FromPos(b2Body_GetWorldPoint(bodyA, frameA.p));
+    const Vec2f pointB = FromPos(b2Body_GetWorldPoint(bodyB, b2Joint_GetLocalFrameB(joint).p));
+    const b2Rot axis = b2MulRot(b2Body_GetRotation(bodyA), frameA.q);
+    return (pointB.x - pointA.x) * axis.c + (pointB.y - pointA.y) * axis.s;
+}
+
 struct Physics2DWorld::Impl
 {
     b2WorldId world = b2_nullWorldId;
     int subSteps = 4;
     std::uint32_t nextId = 1;
     std::unordered_map<std::uint32_t, std::unique_ptr<Entry>> bodies;
+    std::uint32_t nextJointId = 1;
+    std::unordered_map<std::uint32_t, JointEntry> joints;
+    std::vector<Joint2DId> broken;
+    /// What a joint pinned to the world hangs on: a static body with no shape.
+    b2BodyId ground = b2_nullBodyId;
+
+    [[nodiscard]] b2BodyId Ground()
+    {
+        if (!b2Body_IsValid(ground))
+        {
+            b2BodyDef def = b2DefaultBodyDef();
+            def.type = b2_staticBody;
+            ground = b2CreateBody(world, &def);
+        }
+        return ground;
+    }
+
+    [[nodiscard]] const JointEntry* FindJoint(Joint2DId id) const noexcept
+    {
+        const auto found = joints.find(static_cast<std::uint32_t>(id));
+        return found == joints.end() || !b2Joint_IsValid(found->second.joint) ? nullptr : &found->second;
+    }
+
+    void DropJoint(std::uint32_t id)
+    {
+        const auto found = joints.find(id);
+        if (found == joints.end()) return;
+        if (b2Joint_IsValid(found->second.joint)) b2DestroyJoint(found->second.joint);
+        joints.erase(found);
+    }
 
     ~Impl()
     {
@@ -460,6 +527,11 @@ void Physics2DWorld::RemoveBody(Body2DId id)
 {
     const auto found = impl_->bodies.find(static_cast<std::uint32_t>(id));
     if (found == impl_->bodies.end()) return;
+    // Box2D takes a body's joints with it; forget them first.
+    std::vector<std::uint32_t> attached;
+    for (const auto& [jointId, joint] : impl_->joints)
+        if (joint.bodyA == id || joint.bodyB == id) attached.push_back(jointId);
+    for (const auto jointId : attached) impl_->DropJoint(jointId);
     if (b2Body_IsValid(found->second->body)) b2DestroyBody(found->second->body);
     impl_->bodies.erase(found);
 }
@@ -611,6 +683,218 @@ void Physics2DWorld::Step(float seconds)
 {
     if (!(seconds > 0.0f) || !Finite(seconds)) return;
     b2World_Step(impl_->world, seconds, impl_->subSteps);
+    // Joints that pulled past their break force. The events point into
+    // Box2D's own buffer, which destroying a joint invalidates.
+    const b2JointEvents events = b2World_GetJointEvents(impl_->world);
+    std::vector<std::uint32_t> breaking;
+    for (int i = 0; i < events.count; ++i)
+    {
+        const auto id = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(events.jointEvents[i].userData));
+        if (id != 0 && std::find(breaking.begin(), breaking.end(), id) == breaking.end()) breaking.push_back(id);
+    }
+    for (const auto id : breaking)
+    {
+        if (!impl_->joints.contains(id)) continue;
+        impl_->DropJoint(id);
+        impl_->broken.push_back(static_cast<Joint2DId>(id));
+    }
+}
+
+Joint2DId Physics2DWorld::AddJoint(const Joint2DDesc& desc)
+{
+    const Entry* hanging = impl_->Find(desc.bodyA);
+    const Entry* holder = desc.bodyB == Body2DId::kInvalid ? nullptr : impl_->Find(desc.bodyB);
+    if (hanging == nullptr || (desc.bodyB != Body2DId::kInvalid && holder == nullptr) || desc.bodyA == desc.bodyB ||
+        !Finite(desc) || desc.maxMotorForce < 0.0f || desc.springHertz < 0.0f || desc.springDamping < 0.0f ||
+        desc.breakForce < 0.0f || desc.breakTorque < 0.0f || (desc.limit && desc.lower > desc.upper))
+        return Joint2DId::kInvalid;
+    const bool sliding = desc.type == Joint2DType::Slider || desc.type == Joint2DType::Wheel;
+    const float axisLength = std::hypot(desc.axis.x, desc.axis.y);
+    if (sliding && !(axisLength > 1e-6f)) return Joint2DId::kInvalid;
+
+    // In Box2D's terms the holder is body A, and the joint frames sit on the
+    // anchor turned to the axis, so every joint starts at angle and
+    // translation 0.
+    const b2BodyId bodyA = holder != nullptr ? holder->body : impl_->Ground();
+    const b2BodyId bodyB = hanging->body;
+    const b2Rot along = sliding ? b2Rot{desc.axis.x / axisLength, desc.axis.y / axisLength} : b2Rot_identity;
+    const Vec2f pointA = desc.type == Joint2DType::Distance ? desc.anchorB : desc.anchor;
+    const auto id = impl_->nextJointId;
+    const auto frame = [&](b2JointDef& def)
+    {
+        def.userData = reinterpret_cast<void*>(static_cast<std::uintptr_t>(id));
+        def.bodyIdA = bodyA;
+        def.bodyIdB = bodyB;
+        def.localFrameA = {b2Body_GetLocalPoint(bodyA, ToPos(pointA)), b2InvMulRot(b2Body_GetRotation(bodyA), along)};
+        def.localFrameB = {b2Body_GetLocalPoint(bodyB, ToPos(desc.anchor)), b2InvMulRot(b2Body_GetRotation(bodyB), along)};
+        def.collideConnected = desc.collideConnected;
+        def.forceThreshold = desc.breakForce > 0.0f ? desc.breakForce : FLT_MAX;
+        def.torqueThreshold = desc.breakTorque > 0.0f ? desc.breakTorque : FLT_MAX;
+    };
+    constexpr float kMostTurn = 0.99f * 3.14159265f;
+    const bool spring = desc.springHertz > 0.0f;
+    b2JointId joint = b2_nullJointId;
+    switch (desc.type)
+    {
+    case Joint2DType::Hinge:
+    {
+        b2RevoluteJointDef def = b2DefaultRevoluteJointDef();
+        frame(def.base);
+        def.enableSpring = spring;
+        def.hertz = desc.springHertz;
+        def.dampingRatio = desc.springDamping;
+        def.targetAngle = 0.0f;
+        // Box2D checks the limits even when they are off.
+        def.enableLimit = desc.limit;
+        if (desc.limit)
+        {
+            def.lowerAngle = std::clamp(desc.lower, -kMostTurn, kMostTurn);
+            def.upperAngle = std::clamp(desc.upper, -kMostTurn, kMostTurn);
+        }
+        def.enableMotor = desc.motor;
+        def.motorSpeed = desc.motorSpeed;
+        def.maxMotorTorque = desc.maxMotorForce;
+        joint = b2CreateRevoluteJoint(impl_->world, &def);
+        break;
+    }
+    case Joint2DType::Distance:
+    {
+        b2DistanceJointDef def = b2DefaultDistanceJointDef();
+        frame(def.base);
+        def.length = std::hypot(desc.anchor.x - desc.anchorB.x, desc.anchor.y - desc.anchorB.y);
+        // A limit without a spring is a rope: free inside the limit.
+        def.enableSpring = spring || desc.limit;
+        def.hertz = desc.springHertz;
+        def.dampingRatio = desc.springDamping;
+        def.enableLimit = desc.limit;
+        if (desc.limit)
+        {
+            def.minLength = std::max(desc.lower, 0.0f);
+            def.maxLength = std::max(desc.upper, def.minLength);
+        }
+        def.enableMotor = desc.motor;
+        def.motorSpeed = desc.motorSpeed;
+        def.maxMotorForce = desc.maxMotorForce;
+        joint = b2CreateDistanceJoint(impl_->world, &def);
+        break;
+    }
+    case Joint2DType::Slider:
+    {
+        b2PrismaticJointDef def = b2DefaultPrismaticJointDef();
+        frame(def.base);
+        def.enableSpring = spring;
+        def.hertz = desc.springHertz;
+        def.dampingRatio = desc.springDamping;
+        def.targetTranslation = 0.0f;
+        def.enableLimit = desc.limit;
+        if (desc.limit)
+        {
+            def.lowerTranslation = desc.lower;
+            def.upperTranslation = desc.upper;
+        }
+        def.enableMotor = desc.motor;
+        def.motorSpeed = desc.motorSpeed;
+        def.maxMotorForce = desc.maxMotorForce;
+        joint = b2CreatePrismaticJoint(impl_->world, &def);
+        break;
+    }
+    case Joint2DType::Wheel:
+    {
+        b2WheelJointDef def = b2DefaultWheelJointDef();
+        frame(def.base);
+        def.enableSpring = spring;
+        def.hertz = desc.springHertz;
+        def.dampingRatio = desc.springDamping;
+        def.enableLimit = desc.limit;
+        if (desc.limit)
+        {
+            def.lowerTranslation = desc.lower;
+            def.upperTranslation = desc.upper;
+        }
+        def.enableMotor = desc.motor;
+        def.motorSpeed = desc.motorSpeed;
+        def.maxMotorTorque = desc.maxMotorForce;
+        joint = b2CreateWheelJoint(impl_->world, &def);
+        break;
+    }
+    case Joint2DType::Weld:
+    {
+        b2WeldJointDef def = b2DefaultWeldJointDef();
+        frame(def.base);
+        def.linearHertz = desc.springHertz;
+        def.angularHertz = desc.springHertz;
+        def.linearDampingRatio = desc.springDamping;
+        def.angularDampingRatio = desc.springDamping;
+        joint = b2CreateWeldJoint(impl_->world, &def);
+        break;
+    }
+    }
+    if (!b2Joint_IsValid(joint)) return Joint2DId::kInvalid;
+    ++impl_->nextJointId;
+    impl_->joints.emplace(id, JointEntry{joint, desc.type, desc.bodyA, desc.bodyB});
+    b2Joint_WakeBodies(joint);
+    return static_cast<Joint2DId>(id);
+}
+
+void Physics2DWorld::RemoveJoint(Joint2DId id) { impl_->DropJoint(static_cast<std::uint32_t>(id)); }
+
+bool Physics2DWorld::ContainsJoint(Joint2DId id) const noexcept { return impl_->FindJoint(id) != nullptr; }
+
+std::size_t Physics2DWorld::JointCount() const noexcept { return impl_->joints.size(); }
+
+std::optional<Joint2DState> Physics2DWorld::JointState(Joint2DId id) const
+{
+    const JointEntry* entry = impl_->FindJoint(id);
+    if (entry == nullptr) return std::nullopt;
+    Joint2DState state;
+    state.type = entry->type;
+    state.bodyA = entry->bodyA;
+    state.bodyB = entry->bodyB;
+    state.angle = FrameAngle(entry->joint);
+    state.translation = entry->type == Joint2DType::Distance ? b2DistanceJoint_GetCurrentLength(entry->joint)
+                                                             : FrameTranslation(entry->joint);
+    state.force = FromB2(b2Joint_GetConstraintForce(entry->joint));
+    state.torque = b2Joint_GetConstraintTorque(entry->joint);
+    return state;
+}
+
+void Physics2DWorld::SetJointMotor(Joint2DId id, bool on, float speed, float maxForce)
+{
+    const JointEntry* entry = impl_->FindJoint(id);
+    if (entry == nullptr || !Finite(speed) || !Finite(maxForce) || maxForce < 0.0f) return;
+    const b2JointId joint = entry->joint;
+    switch (entry->type)
+    {
+    case Joint2DType::Hinge:
+        b2RevoluteJoint_EnableMotor(joint, on);
+        b2RevoluteJoint_SetTargetMotorSpeed(joint, speed);
+        b2RevoluteJoint_SetMaxMotorTorque(joint, maxForce);
+        break;
+    case Joint2DType::Distance:
+        b2DistanceJoint_EnableMotor(joint, on);
+        b2DistanceJoint_SetTargetMotorSpeed(joint, speed);
+        b2DistanceJoint_SetMaxMotorForce(joint, maxForce);
+        break;
+    case Joint2DType::Slider:
+        b2PrismaticJoint_EnableMotor(joint, on);
+        b2PrismaticJoint_SetTargetMotorSpeed(joint, speed);
+        b2PrismaticJoint_SetMaxMotorForce(joint, maxForce);
+        break;
+    case Joint2DType::Wheel:
+        b2WheelJoint_EnableMotor(joint, on);
+        b2WheelJoint_SetTargetMotorSpeed(joint, speed);
+        b2WheelJoint_SetMaxMotorTorque(joint, maxForce);
+        break;
+    case Joint2DType::Weld: return;
+    }
+    b2Joint_WakeBodies(joint);
+}
+
+std::vector<Joint2DId> Physics2DWorld::TakeBrokenJoints()
+{
+    std::vector<Joint2DId> broken;
+    broken.swap(impl_->broken);
+    return broken;
 }
 
 Ray2DHit Physics2DWorld::Raycast(Vec2f origin, Vec2f direction, float maxDistance,

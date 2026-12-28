@@ -68,6 +68,8 @@ public:
     void Reset() noexcept;
 
     [[nodiscard]] std::size_t BodyCount() const noexcept;
+    /// A 2D scene's joints that hold now; 0 in a 3D scene.
+    [[nodiscard]] std::size_t JointCount() const noexcept;
 
     // ── Commands for scripts, by entity id ─────────────────────────────
     // Getters fail when the entity has no simulated body; the commands also

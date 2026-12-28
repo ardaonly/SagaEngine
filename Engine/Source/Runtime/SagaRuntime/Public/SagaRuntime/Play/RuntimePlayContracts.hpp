@@ -357,6 +357,37 @@ struct RuntimeSceneFade
     bool operator==(const RuntimeSceneFade&) const = default;
 };
 
+/// A 2D joint from its object to another object, or to a fixed point in
+/// the world. Points and the axis are in the object's own space, measured
+/// from its position, as it stands when the joint is made.
+struct RuntimeJoint2D
+{
+    /// Hinge, Distance, Slider, Wheel or Weld.
+    std::string joint = "Hinge";
+    /// The object it hangs on; empty pins it to the world.
+    std::string connectedEntityId;
+    std::array<double, 2> anchor{0.0, 0.0};
+    /// Distance only: the far end, in the connected object's space, or from
+    /// this object when it is pinned to the world.
+    std::array<double, 2> connectedAnchor{0.0, 0.0};
+    /// Slider and Wheel: the line it moves along.
+    std::array<double, 2> axis{1.0, 0.0};
+    bool collideConnected = false;
+    /// Lower and upper: radians for a Hinge, meters for the others.
+    std::optional<std::array<double, 2>> limit;
+    /// Speed and the most force or torque it may use.
+    std::optional<std::array<double, 2>> motor;
+    /// Cycles a second and damping, 0 to 1 settling without a bounce.
+    std::optional<std::array<double, 2>> spring;
+    /// Newtons; 0 never breaks.
+    double breakForce = 0.0;
+
+    bool operator==(const RuntimeJoint2D&) const = default;
+};
+
+/// The most Joint2D components one object may have.
+inline constexpr std::size_t kMaxJoints2DPerEntity = 8;
+
 struct RuntimeScriptBehavior
 {
     std::string attachmentId;
@@ -484,6 +515,8 @@ struct RuntimeSceneEntity
     /// Which way and how hard things fall in this entity's 2D scene, in
     /// meters a second each second; 0, 0 for a world seen from above.
     std::optional<std::array<double, 2>> gravity2D;
+    /// Its 2D joints, in scene order (2D scenes only).
+    std::vector<RuntimeJoint2D> joints2D;
     /// Every behavior attached to the entity, in scene order. One entity holds
     /// each behavior module at most once.
     std::vector<RuntimeScriptBehavior> scriptBehaviors;

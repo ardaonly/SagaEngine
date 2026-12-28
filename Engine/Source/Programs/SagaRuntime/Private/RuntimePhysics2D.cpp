@@ -161,11 +161,17 @@ void RuntimePhysics2D::Reset() noexcept
     proxies_.clear();
     overrides_.clear();
     riders_.clear();
+    joints_.clear();
 }
 
 std::size_t RuntimePhysics2D::BodyCount() const noexcept
 {
     return physics_ ? physics_->BodyCount() : 0;
+}
+
+std::size_t RuntimePhysics2D::JointCount() const noexcept
+{
+    return physics_ ? physics_->JointCount() : 0;
 }
 
 void RuntimePhysics2D::Tick(const double fixedDelta)
@@ -286,6 +292,100 @@ void RuntimePhysics2D::Sync(const double fixedDelta)
         }
         proxy.position = transform.position;
         proxy.rotation = transform.rotation;
+    }
+    Connect();
+}
+
+void RuntimePhysics2D::Connect()
+{
+    auto& physics = *physics_;
+    for (const auto broken : physics.TakeBrokenJoints())
+        for (auto& [key, link] : joints_)
+            if (link.joint == broken) link.broken = true;
+
+    const auto& entities = world_.Definitions();
+    const auto turned = [](Physics::Vec2f offset, float angle) -> Physics::Vec2f
+    {
+        const float c = std::cos(angle);
+        const float sn = std::sin(angle);
+        return {offset.x * c - offset.y * sn, offset.x * sn + offset.y * c};
+    };
+    const auto flat = [](const std::array<double, 2>& value) -> Physics::Vec2f
+    { return {static_cast<float>(value[0]), static_cast<float>(value[1])}; };
+    for (std::size_t i = 0; i < entities.size() && i < proxies_.size(); ++i)
+    {
+        const auto& joints = entities[i].joints2D;
+        for (std::size_t k = 0; k < joints.size() && k < Play::kMaxJoints2DPerEntity; ++k)
+        {
+            const auto key = i * Play::kMaxJoints2DPerEntity + k;
+            auto& link = joints_[key];
+            if (link.broken) continue;
+            const auto& joint = joints[k];
+            const BodyId bodyA = physics.Contains(proxies_[i].body) ? proxies_[i].body : BodyId::kInvalid;
+            BodyId bodyB = BodyId::kInvalid;
+            bool ready = bodyA != BodyId::kInvalid;
+            if (ready && !joint.connectedEntityId.empty())
+            {
+                const auto other = world_.IndexOf(world_.Handle(joint.connectedEntityId));
+                bodyB = other && *other < proxies_.size() && physics.Contains(proxies_[*other].body)
+                    ? proxies_[*other].body : BodyId::kInvalid;
+                ready = bodyB != BodyId::kInvalid && bodyB != bodyA;
+            }
+            const bool holds = link.joint != Physics::Joint2DId::kInvalid && physics.ContainsJoint(link.joint) &&
+                link.bodyA == bodyA && link.bodyB == bodyB;
+            if (holds) continue;
+            if (link.joint != Physics::Joint2DId::kInvalid) physics.RemoveJoint(link.joint);
+            link = JointLink{};
+            if (!ready) continue;
+
+            const auto a = physics.State(bodyA);
+            const auto b = bodyB != BodyId::kInvalid ? physics.State(bodyB) : std::nullopt;
+            if (!a) continue;
+            const auto onA = [&](const std::array<double, 2>& offset) -> Physics::Vec2f
+            {
+                const auto turn = turned(flat(offset), a->angle);
+                return {a->position.x + turn.x, a->position.y + turn.y};
+            };
+            Physics::Joint2DDesc desc;
+            desc.type = joint.joint == "Distance" ? Physics::Joint2DType::Distance
+                      : joint.joint == "Slider" ? Physics::Joint2DType::Slider
+                      : joint.joint == "Wheel" ? Physics::Joint2DType::Wheel
+                      : joint.joint == "Weld" ? Physics::Joint2DType::Weld
+                                              : Physics::Joint2DType::Hinge;
+            desc.bodyA = bodyA;
+            desc.bodyB = bodyB;
+            desc.anchor = onA(joint.anchor);
+            if (b)
+            {
+                const auto turn = turned(flat(joint.connectedAnchor), b->angle);
+                desc.anchorB = {b->position.x + turn.x, b->position.y + turn.y};
+            }
+            else desc.anchorB = onA(joint.connectedAnchor);
+            desc.axis = turned(flat(joint.axis), a->angle);
+            desc.collideConnected = joint.collideConnected;
+            if (joint.limit)
+            {
+                desc.limit = true;
+                desc.lower = static_cast<float>((*joint.limit)[0]);
+                desc.upper = static_cast<float>((*joint.limit)[1]);
+            }
+            if (joint.motor)
+            {
+                desc.motor = true;
+                desc.motorSpeed = static_cast<float>((*joint.motor)[0]);
+                desc.maxMotorForce = static_cast<float>((*joint.motor)[1]);
+            }
+            if (joint.spring)
+            {
+                desc.springHertz = static_cast<float>((*joint.spring)[0]);
+                desc.springDamping = static_cast<float>((*joint.spring)[1]);
+            }
+            desc.breakForce = static_cast<float>(joint.breakForce);
+            link.joint = physics.AddJoint(desc);
+            if (link.joint == Physics::Joint2DId::kInvalid) continue;
+            link.bodyA = bodyA;
+            link.bodyB = bodyB;
+        }
     }
 }
 

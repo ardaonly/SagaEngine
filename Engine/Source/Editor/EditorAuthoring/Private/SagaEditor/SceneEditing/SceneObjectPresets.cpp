@@ -114,6 +114,8 @@ const std::vector<SceneComponentPreset>& BuiltinComponentPresets()
         {"SceneFade", "Scene fade", R"({"type":"SceneFade","fadeOut":0.35,"fadeIn":0.35,"color":[0,0,0]})"},
         // Seen from above nothing falls; a side view can pull another way.
         {"Gravity2D", "2D gravity", R"({"type":"Gravity2D","gravity":[0,0]})"},
+        // Hangs the object on another, or on the world: a door, a rope, a lift.
+        {"Joint2D", "2D joint", R"({"type":"Joint2D","joint":"Hinge","connectedEntityId":"","anchor":[0,0]})"},
     };
     return presets;
 }
@@ -156,6 +158,7 @@ std::string ComponentDisplayName(std::string_view type)
         {"Camera2D", "2D camera"},
         {"SceneFade", "Scene fade"},
         {"Gravity2D", "2D gravity"},
+        {"Joint2D", "2D joint"},
     };
     for (const auto& [engineName, shownName] : names)
         if (engineName == type) return std::string(shownName);

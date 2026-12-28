@@ -21,6 +21,8 @@
 ///     that leave triggers out.
 ///   - A one-way platform blocks what comes from above it (its own +Y side)
 ///     and lets everything through from below and from the sides.
+///   - Joints tie two bodies together, or one to a fixed point; a joint
+///     with a break force goes away when pulled harder than that.
 
 #pragma once
 
@@ -149,6 +151,80 @@ struct Character2DSettings
     std::uint32_t collidesWith = ~0u;
 };
 
+enum class Joint2DType : std::uint8_t
+{
+    Hinge,     ///< Turns around one point: a door, a pendulum, a flipper.
+    Distance,  ///< Keeps two points apart: a rod, a spring, or with a limit a rope.
+    Slider,    ///< Moves along one line and does not turn: a lift, a piston.
+    Wheel,     ///< Turns freely and rides a sprung line: a car's wheel.
+    Weld,      ///< Holds two bodies together, rigid or springy.
+};
+
+/// A joint between two bodies, or between a body and a fixed point in the
+/// world. Places and directions are in world space, as the bodies stand
+/// when the joint is made.
+struct Joint2DDesc
+{
+    Joint2DType type = Joint2DType::Hinge;
+    /// The body that hangs, turns or rides: the door, the wheel.
+    Body2DId bodyA = Body2DId::kInvalid;
+    /// What it hangs on: the frame, the car. kInvalid pins bodyA to a fixed
+    /// point in the world instead.
+    Body2DId bodyB = Body2DId::kInvalid;
+    /// Where the joint is. Distance: the point on bodyA.
+    Vec2f anchor{};
+    /// Distance only: the point on bodyB, or on the world.
+    Vec2f anchorB{};
+    /// Slider and Wheel: the line bodyA moves along, which turns with bodyB.
+    /// Need not be unit length.
+    Vec2f axis{1.0f, 0.0f};
+    /// Whether the two bodies still collide with each other.
+    bool collideConnected = false;
+    /// Hinge: angles in radians from how it was made (at most about ±178
+    /// degrees). Slider and Wheel: meters along the axis. Distance: the
+    /// shortest and longest it may get.
+    bool limit = false;
+    float lower = 0.0f;
+    float upper = 0.0f;
+    /// Hinge and Wheel turn at motorSpeed radians per second with up to
+    /// maxMotorForce N·m; Slider and Distance move at meters per second
+    /// with up to maxMotorForce newtons.
+    bool motor = false;
+    float motorSpeed = 0.0f;
+    float maxMotorForce = 0.0f;
+    /// A spring back to how the joint was made, cycles per second; 0 is
+    /// none (rigid for Distance and Weld). A Distance joint with a limit and
+    /// no spring is a rope: slack until it is longer than `upper`.
+    float springHertz = 0.0f;
+    /// 0 bounces forever, 1 settles without overshooting.
+    float springDamping = 0.7f;
+    /// The joint breaks when it pulls harder than this, newtons or N·m.
+    /// 0 never breaks.
+    float breakForce = 0.0f;
+    float breakTorque = 0.0f;
+};
+
+enum class Joint2DId : std::uint32_t
+{
+    kInvalid = 0,
+};
+
+struct Joint2DState
+{
+    Joint2DType type = Joint2DType::Hinge;
+    Body2DId bodyA = Body2DId::kInvalid;
+    Body2DId bodyB = Body2DId::kInvalid;
+    /// Hinge and Weld: how far bodyA has turned against bodyB since the
+    /// joint was made, radians.
+    float angle = 0.0f;
+    /// Slider and Wheel: how far bodyA has moved along the axis, meters.
+    /// Distance: its length now.
+    float translation = 0.0f;
+    /// What the joint pulls with now, newtons and N·m.
+    Vec2f force{};
+    float torque = 0.0f;
+};
+
 struct Physics2DConfig
 {
     Vec2f gravity{0.0f, -9.81f};
@@ -217,6 +293,19 @@ public:
     /// position; the capsule sits at settings.offset from it.
     [[nodiscard]] Character2DMove MoveCharacter(Vec2f position, Vec2f displacement,
         const Character2DSettings& settings);
+
+    /// Adds a joint; kInvalid when a body is missing, both are the same, or
+    /// a value is not finite. Removing a body removes its joints.
+    [[nodiscard]] Joint2DId AddJoint(const Joint2DDesc& desc);
+    void RemoveJoint(Joint2DId id);
+    [[nodiscard]] bool ContainsJoint(Joint2DId id) const noexcept;
+    [[nodiscard]] std::size_t JointCount() const noexcept;
+    [[nodiscard]] std::optional<Joint2DState> JointState(Joint2DId id) const;
+    /// Turns a joint's motor on or off. Weld joints have none.
+    void SetJointMotor(Joint2DId id, bool on, float speed, float maxForce);
+    /// The joints that broke in the steps since the last call, oldest first.
+    /// They are already gone.
+    [[nodiscard]] std::vector<Joint2DId> TakeBrokenJoints();
 
 private:
     struct Impl;

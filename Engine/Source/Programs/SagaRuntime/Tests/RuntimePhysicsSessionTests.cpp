@@ -513,3 +513,46 @@ TEST(RuntimePhysicsSessionTests, TwoDimensionalCharactersStandOnOneWayLedgesAndR
     // Depth stays as the scene has it.
     EXPECT_FLOAT_EQ(at.z, 1.5F);
 }
+
+TEST(RuntimePhysicsSessionTests, TwoDimensionalJointsHangSwingAndBreak)
+{
+    Play::RuntimeSceneArtifact scene;
+    scene.twoDimensional = true;
+    // A lamp hangs on a 1 m chain from a fixed hook; a sign hangs from a
+    // beam that is too weak for it.
+    auto lamp = Crate("lamp", 2.0);
+    lamp.collider->size = {0.4, 0.4, 0.4};
+    auto& chain = lamp.joints2D.emplace_back();
+    chain.joint = "Distance";
+    chain.connectedAnchor = {0.0, 1.0};
+    auto beam = Floor();
+    beam.entityId = "beam";
+    beam.transform.position = {10.0, 3.0, 0.0};
+    beam.collider->size = {2.0, 0.2, 1.0};
+    auto sign = Crate("sign", 2.0);
+    sign.transform.position = {10.0, 2.0, 0.0};
+    sign.rigidBody->mass = 100.0;
+    auto& hook = sign.joints2D.emplace_back();
+    hook.connectedEntityId = "beam";
+    hook.anchor = {0.0, 0.9};
+    hook.breakForce = 50.0;
+    scene.entities = {lamp, beam, sign};
+    RuntimeWorld world(scene);
+    RuntimePhysicsSession physics(world);
+    physics.Tick(kStep);
+    EXPECT_EQ(physics.JointCount(), 2u);
+    ASSERT_TRUE(physics.SetVelocity("lamp", {2.0F, 0.0F, 0.0F}));
+    Simulate(physics, 1.0);
+    const auto at = world.Script().GetPosition(world.Handle("lamp"));
+    ASSERT_TRUE(at.Succeeded());
+    EXPECT_NEAR(std::hypot(at.position.x, at.position.y - 3.0F), 1.0F, 0.03F) << "the chain keeps the lamp 1 m away";
+    EXPECT_EQ(physics.JointCount(), 1u) << "the sign pulled its hook off";
+    EXPECT_LT(Height(world, "sign"), 1.0);
+
+    // A new start makes every joint again.
+    physics.Reset();
+    RuntimeWorld again(scene);
+    RuntimePhysicsSession restarted(again);
+    restarted.Tick(kStep);
+    EXPECT_EQ(restarted.JointCount(), 2u);
+}

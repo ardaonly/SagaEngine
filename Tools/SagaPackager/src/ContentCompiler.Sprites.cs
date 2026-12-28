@@ -542,4 +542,68 @@ internal static partial class ContentCompiler
             "Gravity2D requires gravity[2], across and up, each from -1000 to 1000."));
         return false;
     }
+
+    private const int MaxJoints2DPerEntity = 8;
+
+    /// <summary>
+    /// A 2D joint from its object to another object, or to the world. The
+    /// connected object's id (empty for the world) when it is valid, null
+    /// when not.
+    /// </summary>
+    private static string? CheckJoint2D(JsonElement component, string entityId,
+        List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
+    {
+        RejectUnknown(component, entityId + "#Joint2D",
+            ["type", "joint", "connectedEntityId", "anchor", "connectedAnchor", "axis", "collideConnected", "limit",
+             "motor", "spring", "breakForce"], diagnostics);
+        static bool Pair(JsonElement value, string name, out double first, out double second)
+        {
+            first = second = 0;
+            if (!value.TryGetProperty(name, out var pair) || pair.ValueKind != JsonValueKind.Array ||
+                pair.GetArrayLength() != 2 || pair.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.Number))
+                return false;
+            first = pair[0].GetDouble();
+            second = pair[1].GetDouble();
+            return double.IsFinite(first) && double.IsFinite(second);
+        }
+        var joint = component.TryGetProperty("joint", out var jointValue) && jointValue.ValueKind == JsonValueKind.String
+            ? jointValue.GetString()! : "";
+        var connected = component.TryGetProperty("connectedEntityId", out var connectedValue) &&
+            connectedValue.ValueKind == JsonValueKind.String ? connectedValue.GetString() : null;
+        var distance = joint == "Distance";
+        var sliding = joint is "Slider" or "Wheel";
+        var valid = joint is "Hinge" or "Distance" or "Slider" or "Wheel" or "Weld" && connected is not null &&
+            connected != entityId && Pair(component, "anchor", out var anchorX, out var anchorY) &&
+            Math.Abs(anchorX) <= 10000 && Math.Abs(anchorY) <= 10000;
+        if (valid && component.TryGetProperty("connectedAnchor", out _))
+            valid = distance && Pair(component, "connectedAnchor", out var farX, out var farY) &&
+                Math.Abs(farX) <= 10000 && Math.Abs(farY) <= 10000;
+        if (valid && component.TryGetProperty("axis", out _))
+            valid = sliding && Pair(component, "axis", out var axisX, out var axisY) &&
+                Math.Abs(axisX) <= 10000 && Math.Abs(axisY) <= 10000 && Math.Sqrt(axisX * axisX + axisY * axisY) >= 1e-6;
+        if (valid && component.TryGetProperty("collideConnected", out var collide))
+            valid = collide.ValueKind is JsonValueKind.True or JsonValueKind.False;
+        if (valid && component.TryGetProperty("limit", out _))
+        {
+            // A Hinge turns at most about 178 degrees each way.
+            var most = joint == "Hinge" ? 3.1 : 10000;
+            valid = joint != "Weld" && Pair(component, "limit", out var lower, out var upper) && lower <= upper &&
+                lower >= -most && upper <= most && (!distance || lower >= 0);
+        }
+        if (valid && component.TryGetProperty("motor", out _))
+            valid = joint != "Weld" && Pair(component, "motor", out var speed, out var force) &&
+                Math.Abs(speed) <= 1000 && force is >= 0 and <= 1e7;
+        if (valid && component.TryGetProperty("spring", out _))
+            valid = Pair(component, "spring", out var hertz, out var damping) && hertz is >= 0 and <= 60 &&
+                damping is >= 0 and <= 10;
+        if (valid && component.TryGetProperty("breakForce", out var breakForce))
+            valid = breakForce.ValueKind == JsonValueKind.Number && breakForce.TryGetDouble(out var newtons) &&
+                newtons is >= 0 and <= 1e9;
+        if (valid) return connected;
+        diagnostics.Add(Error("Scene.Component.Joint2DInvalid", entityId,
+            "Joint2D requires joint (Hinge, Distance, Slider, Wheel or Weld), connectedEntityId (another object, " +
+            "or empty for the world) and anchor[2]; connectedAnchor is for Distance, axis for Slider and Wheel, and " +
+            "limit, motor, spring and breakForce must be in range."));
+        return null;
+    }
 }

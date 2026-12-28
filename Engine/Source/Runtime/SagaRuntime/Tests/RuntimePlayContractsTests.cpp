@@ -1347,6 +1347,66 @@ TEST(RuntimeSceneArtifactLoaderTests, ReadsKindsPlacesAndTheSceneDimension)
     std::filesystem::remove_all(root, ignored);
 }
 
+TEST(RuntimeSceneArtifactLoaderTests, ReadsTwoDimensionalJoints)
+{
+    const auto root = Temporary("scene-joints");
+    const auto path = root / "scene.json";
+    const auto load = [&](Json payload)
+    {
+        Write(path, ArtifactBytes("game.scene", "runtime.scene", std::move(payload)));
+        return LoadRuntimeSceneArtifact(path);
+    };
+    auto payload = PhysicsScenePayload();
+    payload["schemaVersion"] = 3;
+    payload["dimension"] = "2D";
+    payload["entities"][0]["kind"] = "PhysicsBody";
+    payload["entities"][0]["place"] = "World";
+    const auto id = payload["entities"][0]["entityId"].get<std::string>();
+    auto& components = payload["entities"][0]["components"];
+    components.push_back({{"type", "Joint2D"}, {"joint", "Hinge"}, {"connectedEntityId", ""},
+        {"anchor", {-0.5, 0}}, {"limit", {-1.5, 1.5}}, {"motor", {2, 50}}, {"breakForce", 300}});
+    components.push_back({{"type", "Joint2D"}, {"joint", "Slider"}, {"connectedEntityId", ""},
+        {"anchor", {0, 0}}, {"axis", {0, 1}}, {"spring", {2, 0.5}}, {"collideConnected", true}});
+    const auto loaded = load(payload);
+    ASSERT_TRUE(loaded.Succeeded()) << loaded.diagnostics.front().code;
+    const auto& joints = loaded.value->entities.front().joints2D;
+    ASSERT_EQ(joints.size(), 2u);
+    EXPECT_EQ(joints[0].joint, "Hinge");
+    EXPECT_TRUE(joints[0].connectedEntityId.empty());
+    EXPECT_DOUBLE_EQ(joints[0].anchor[0], -0.5);
+    ASSERT_TRUE(joints[0].limit.has_value());
+    EXPECT_DOUBLE_EQ((*joints[0].limit)[1], 1.5);
+    EXPECT_DOUBLE_EQ((*joints[0].motor)[1], 50.0);
+    EXPECT_DOUBLE_EQ(joints[0].breakForce, 300.0);
+    EXPECT_FALSE(joints[0].spring.has_value());
+    EXPECT_EQ(joints[1].joint, "Slider");
+    EXPECT_DOUBLE_EQ(joints[1].axis[1], 1.0);
+    EXPECT_TRUE(joints[1].collideConnected);
+
+    const auto broken = [&](const char* key, Json value)
+    {
+        auto changed = payload;
+        changed["entities"][0]["components"].back()[key] = std::move(value);
+        return HasDiagnostic(load(changed), "Runtime.Scene.Joint2DInvalid");
+    };
+    EXPECT_TRUE(broken("joint", "Rope"));
+    EXPECT_TRUE(broken("limit", Json::array({1, -1})));
+    EXPECT_TRUE(broken("axis", Json::array({0, 0})));
+    EXPECT_TRUE(broken("connectedAnchor", Json::array({0, 1}))) << "only a Distance joint has a far end";
+    EXPECT_TRUE(broken("connectedEntityId", id)) << "an object can't hold on to itself";
+    EXPECT_TRUE(broken("spring", Json::array({100, 0.5})));
+    EXPECT_TRUE(broken("breakForce", -1));
+    EXPECT_TRUE(broken("colour", "red"));
+    auto missing = payload;
+    missing["entities"][0]["components"].back()["connectedEntityId"] = "nowhere";
+    EXPECT_TRUE(HasDiagnostic(load(missing), "Runtime.Scene.Joint2DTargetMissing"));
+    auto threeD = payload;
+    threeD["dimension"] = "3D";
+    EXPECT_TRUE(HasDiagnostic(load(threeD), "Runtime.Scene.Joint2DInvalid")) << "joints are for 2D scenes";
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+}
+
 TEST(RuntimePlayWarningsFileTests, SitsBesideTheResultAndKeepsAPlayerWindowsTag)
 {
     const std::filesystem::path root = "Build/Editor/Play/game";

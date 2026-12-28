@@ -550,3 +550,40 @@ TEST(SceneDocumentTests, TopDownAnimationEventsAndGravityAreChecked)
     EXPECT_FALSE(document.SetComponentProperty("hero", "Gravity2D", "gravity", "[0,-5000]"));
     std::filesystem::remove(path);
 }
+
+TEST(SceneDocumentTests, TwoDimensionalJointsAreChecked)
+{
+    const auto path = std::filesystem::temp_directory_path() / ("saga_joints_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sagascene");
+    const auto write = [&path](std::string_view dimension, std::string_view joint)
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << R"({"schemaVersion":2,"sceneId":"level.scene","dimension":")" << dimension << R"(","entities":[)"
+                R"({"entityId":"beam","name":"Beam","components":[{"type":"Transform",)"
+                R"("position":[0,3,0],"rotation":[0,0,0,1],"scale":[1,1,1]}]},)"
+                R"({"entityId":"sign","name":"Sign","components":[{"type":"Transform",)"
+                R"("position":[0,2,0],"rotation":[0,0,0,1],"scale":[1,1,1]},)"
+             << joint << R"(]}]})";
+    };
+    constexpr std::string_view hinge =
+        R"({"type":"Joint2D","joint":"Hinge","connectedEntityId":"beam","anchor":[0,0.5],"limit":[-1,1]},)"
+        R"({"type":"Joint2D","joint":"Distance","connectedEntityId":"","anchor":[0,0],"connectedAnchor":[0,2]})";
+    write("2D", hinge);
+    {
+        SagaEditor::SceneDocument document(path);
+        ASSERT_TRUE(document.Load()) << "an object may have more than one joint";
+        EXPECT_TRUE(document.SetComponentProperty("sign", "Joint2D", "motor", "[2,100]"));
+        EXPECT_FALSE(document.SetComponentProperty("sign", "Joint2D", "limit", "[1,-1]"));
+        EXPECT_FALSE(document.SetComponentProperty("sign", "Joint2D", "axis", "[0,1]")) << "a hinge has no axis";
+        EXPECT_FALSE(document.SetComponentProperty("sign", "Joint2D", "connectedEntityId", "\"sign\""));
+        EXPECT_FALSE(document.SetComponentProperty("sign", "Joint2D", "connectedEntityId", "\"nowhere\""));
+        EXPECT_FALSE(document.SetComponentProperty("sign", "Joint2D", "joint", "\"Rope\""));
+        EXPECT_TRUE(document.SetComponentProperty("sign", "Joint2D", "breakForce", "400"));
+    }
+    write("3D", hinge);
+    {
+        SagaEditor::SceneDocument document(path);
+        EXPECT_FALSE(document.Load()) << "joints are for 2D scenes";
+    }
+    std::filesystem::remove(path);
+}
