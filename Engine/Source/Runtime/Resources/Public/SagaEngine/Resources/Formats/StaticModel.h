@@ -56,6 +56,7 @@ struct StaticSurface
 {
     StaticModel model;
     std::string name;
+    bool flattenAlpha = false;
 };
 
 struct StaticSceneNode
@@ -73,7 +74,9 @@ struct StaticScene
 };
 
 /// Read the active scene of a local GLB, validating every referenced primitive
-/// before publishing any data. The single-model catalog reader stays strict.
+/// before publishing any data. With no omissions report, reject lossy imports.
+/// A caller accepting a report must obtain consent before placing the result.
 [[nodiscard]] std::optional<StaticScene>
-ImportStaticScene(const std::vector<std::uint8_t>& glb, std::string& problem);
+ImportStaticScene(const std::vector<std::uint8_t>& glb, std::string& problem,
+                  std::vector<std::string>* omissions = nullptr);
 } // namespace SagaEngine::Resources

@@ -118,33 +118,61 @@ void CheckSingleModel(const Json& root)
 // requires baked triangle geometry and one single-sided material.
 struct SceneSurface
 {
+    std::vector<std::string>* omissions = nullptr;
     bool doubleSided = false;
+    bool flattenAlpha = false;
 };
+
+// A missing report means that the caller cannot ask for a lossy conversion.
+// Only fixed descriptions go into the report, never arbitrary file contents.
+void Omit(std::vector<std::string>* report, const char* description)
+{
+    if (!report) throw std::runtime_error(description);
+    if (std::find(report->begin(), report->end(), description) == report->end())
+        report->emplace_back(description);
+}
 
 void ReadStaticSurface(const Json& root, const Json& primitive,
                        const std::vector<std::uint8_t>& bin, StaticModel& model, SceneSurface* scene)
 {
+    auto* report = scene ? scene->omissions : nullptr;
     if (primitive.contains("targets"))
-        throw std::runtime_error("morph targets are unsupported");
+        Omit(report, "Morph targets are omitted. The base shape is used.");
+    if (primitive.contains("extensions") && primitive.at("extensions").contains("KHR_draco_mesh_compression") &&
+        !root.at("accessors").at(Unsigned(primitive.at("attributes").at("POSITION"))).contains("bufferView"))
+        throw std::runtime_error("Export this GLB without Draco compression.");
     const auto& attributes = primitive.at("attributes");
     if (!scene && !attributes.contains("NORMAL"))
         throw std::runtime_error("the mesh needs vertex normals");
     if (attributes.contains("COLOR_0"))
-        throw std::runtime_error("vertex colour is not supported for placed models");
+        Omit(report, "Vertex colours are omitted. Only the material colour and base texture are used.");
     if (!primitive.contains("material"))
         return;
     const auto& material = root.at("materials").at(Unsigned(primitive.at("material")));
     if (scene) scene->doubleSided = material.value("doubleSided", false);
-    if (material.value("alphaMode", "OPAQUE") != "OPAQUE" || (!scene && material.value("doubleSided", false)) ||
-        material.contains("normalTexture") || material.contains("occlusionTexture") ||
-        material.contains("emissiveTexture") || material.contains("extensions") ||
+    if (!scene && material.value("doubleSided", false))
+        throw std::runtime_error("expected a single-sided catalog material");
+    const auto alpha = material.value("alphaMode", "OPAQUE");
+    if (alpha == "MASK" || alpha == "BLEND")
+    {
+        Omit(report, "Transparent and cutout surfaces become opaque.");
+        if (scene) scene->flattenAlpha = true;
+    }
+    else if (alpha != "OPAQUE") throw std::runtime_error("invalid alpha mode");
+    if (material.contains("normalTexture")) Omit(report, "Normal maps are omitted.");
+    if (material.contains("occlusionTexture")) Omit(report, "Occlusion maps are omitted.");
+    if (material.contains("emissiveTexture") ||
         (material.contains("emissiveFactor") && material.at("emissiveFactor") != Json::array({0, 0, 0})))
-        throw std::runtime_error("expected an opaque, single-sided base colour material");
+        Omit(report, "Emissive textures and glow are omitted.");
+    if (material.contains("extensions") && !material.at("extensions").empty())
+        Omit(report, "Advanced material effects are replaced by the base material.");
     if (!material.contains("pbrMetallicRoughness"))
         return;
     const auto& pbr = material.at("pbrMetallicRoughness");
-    if (!pbr.is_object() || pbr.contains("metallicRoughnessTexture"))
+    if (!pbr.is_object())
         throw std::runtime_error("expected scalar metal and roughness settings");
+    if (pbr.contains("metallicRoughnessTexture"))
+        Omit(report, "Metallic and roughness maps are replaced by constant values.");
     if (pbr.contains("metallicFactor"))
         model.metallic = UnitValue(pbr.at("metallicFactor"));
     if (pbr.contains("roughnessFactor"))
@@ -545,11 +573,23 @@ const Json& ArrayField(const Json& parent, const char* key)
     return list;
 }
 
-StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin)
+StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin, std::vector<std::string>* omissions)
 {
-    if (root.at("asset").at("version") != "2.0" || ArrayField(root, "buffers").size() != 1 ||
-        root.contains("skins") || root.contains("animations") || root.contains("extensionsRequired"))
-        throw std::runtime_error("expected static GLB 2.0 without skins, animations or required extensions");
+    if (root.at("asset").at("version") != "2.0" || ArrayField(root, "buffers").size() != 1)
+        throw std::runtime_error("export a self-contained GLB 2.0 with one embedded buffer");
+    if (root.contains("extensionsRequired"))
+        for (const auto& extension : ArrayField(root, "extensionsRequired"))
+        {
+            if (extension == "KHR_draco_mesh_compression" || extension == "EXT_meshopt_compression" ||
+                extension == "KHR_meshopt_compression")
+                throw std::runtime_error("Export the GLB without Draco or meshopt compression.");
+            if (extension == "KHR_materials_unlit")
+                Omit(omissions, "Unlit materials will react to scene lighting.");
+            else throw std::runtime_error("unsupported required GLB extension: " +
+                extension.get<std::string>().substr(0, 80));
+        }
+    if (root.contains("animations") && !ArrayField(root, "animations").empty())
+        Omit(omissions, "Animation clips are omitted. Objects use their default transforms.");
     const auto& nodes = ArrayField(root, "nodes");
     const auto& meshes = ArrayField(root, "meshes");
     StaticScene scene;
@@ -564,8 +604,9 @@ StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin)
         const auto& mesh = meshes.at(meshIndex);
         node.name = Label(mesh, "Mesh " + std::to_string(meshIndex + 1));
         const auto& primitives = mesh.at("primitives");
-        if (!primitives.is_array() || primitives.empty() || mesh.contains("weights"))
+        if (!primitives.is_array() || primitives.empty())
             throw std::runtime_error("expected static mesh primitives");
+        if (mesh.contains("weights")) Omit(omissions, "Morph targets are omitted. The base shape is used.");
         auto& surfaces = bindings[meshIndex];
         if (surfaces.empty())
         {
@@ -577,8 +618,10 @@ StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin)
                 StaticSurface surface;
                 try
                 {
-                    SceneSurface options;
+                    SceneSurface options{omissions};
                     surface.model = ReadModel(root, primitive, bin, &options);
+                    surface.flattenAlpha = options.flattenAlpha;
+                    if (surface.flattenAlpha) surface.model.baseColor[3] = 1.0;
                     surface.name = "Surface " + number;
                     if (primitive.contains("material"))
                         surface.name = Label(root.at("materials").at(Unsigned(primitive.at("material"))), surface.name);
@@ -607,9 +650,16 @@ StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin)
         const auto& source = nodes.at(index);
         if (visited[index]) throw std::runtime_error("cyclic or repeated node in the selected scene");
         visited[index] = true;
-        if (!source.is_object() || source.contains("skin") || source.contains("weights") ||
-            source.contains("extensions"))
+        if (!source.is_object() || source.contains("extensions"))
             throw std::runtime_error("expected a static node without extensions");
+        if (source.contains("weights")) Omit(omissions, "Morph targets are omitted. The base shape is used.");
+        if (source.contains("skin"))
+        {
+            const auto& skin = ArrayField(root, "skins").at(Unsigned(source.at("skin")));
+            if (!source.contains("mesh") || ArrayField(skin, "joints").empty())
+                throw std::runtime_error("invalid skin binding");
+            Omit(omissions, "Skinning is omitted. The undeformed mesh may have a different pose or position.");
+        }
         StaticSceneNode node;
         node.parent = parent;
         node.local = LocalTransform(source);
@@ -726,14 +776,15 @@ std::optional<StaticModel> ImportStaticModel(const std::vector<std::uint8_t>& gl
 }
 
 std::optional<StaticScene> ImportStaticScene(const std::vector<std::uint8_t>& glb,
-                                             std::string& problem)
+                                             std::string& problem, std::vector<std::string>* omissions)
 {
     problem.clear();
+    if (omissions) omissions->clear();
     try
     {
         std::vector<std::uint8_t> bin;
         const auto root = ReadStaticGlb(glb, bin);
-        return ReadScene(root, bin);
+        return ReadScene(root, bin, omissions);
     }
     catch (const std::exception& error)
     {

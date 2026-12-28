@@ -35,6 +35,7 @@ struct ModelImportResult
     std::optional<KitItem> part;
     std::shared_ptr<const ModelArchive> choices;
     std::string problem;
+    std::vector<std::string> omissions;
 };
 
 bool IsModelArchive(const QString& file);

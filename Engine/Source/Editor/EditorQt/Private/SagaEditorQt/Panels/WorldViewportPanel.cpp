@@ -50,6 +50,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QAbstractButton>
 #include <QMessageBox>
 #include <QLineEdit>
 #include <QPlainTextEdit>
@@ -873,6 +874,39 @@ public:
         dialog->open();
     }
 
+    void PlacePreparedModel(const KitItem& part, const KitPlacementAt& at,
+                            SceneDocument* target, const QPoint& cursor)
+    {
+        importStrip->Busy(tr("Adding to scene…"));
+        importStrip->repaint();
+        const auto placed = PlaceKitItem(*workspace, *journal, part, std::nullopt, at);
+        if (!placed.entityId)
+        {
+            importStrip->Finish(QString::fromStdString(placed.failure), false, true);
+            return;
+        }
+        importedEntity = *placed.entityId;
+        const auto count = part.models.size();
+        importSummary = part.objects.front().kind == "Sprite" ? tr("Sprite added")
+            : count == 1 ? tr("Model added") : tr("Added · %1 surfaces").arg(count);
+        if (CanRenderViewport())
+        {
+            importStrip->Busy(tr("Preparing viewport…"));
+            QueueContentScan();
+        }
+        else FinishImportPreview(true);
+        const auto* format = ModelFormatForId(part.models.front().id);
+        if (format && format->content == ModelContent::GeometryOnly)
+            QToolTip::showText(cursor, tr("%1 geometry added. For textures, use a GLB with an embedded PNG or JPEG.")
+                .arg(QString::fromLatin1(format->label)), this);
+        else
+            QToolTip::hideText();
+        if (selection && observedScene == target && workspace && workspace->ActiveScene() == target)
+            selection->SetSelection(SceneSelectionId(target->SceneId(), *placed.entityId));
+        RequestFrame();
+        if (runCommand) runCommand("saga.command.package.refresh");
+    }
+
     void ImportModel(const QString& file, const QPointF& position, const SagaEngine::Math::Vec3& point,
                      std::shared_ptr<const ModelArchive> archive = {}, int index = -1)
     {
@@ -945,34 +979,40 @@ public:
                 importStrip->Finish(tr("Import failed. %1").arg(problem), false, true);
                 return;
             }
-            importStrip->Busy(tr("Adding to scene…"));
-            importStrip->repaint();
-            const auto placed = PlaceKitItem(*workspace, *journal, *result.part, std::nullopt, at);
-            if (!placed.entityId)
+            if (result.omissions.empty())
             {
-                importStrip->Finish(QString::fromStdString(placed.failure), false, true);
+                PlacePreparedModel(*result.part, at, target, cursor);
                 return;
             }
-            importedEntity = *placed.entityId;
-            const auto count = result.part->models.size();
-            importSummary = result.part->objects.front().kind == "Sprite" ? tr("Sprite added")
-                : count == 1 ? tr("Model added") : tr("Added · %1 surfaces").arg(count);
-            if (CanRenderViewport())
+            // Keep the exact decoded part while the user decides. Never read
+            // a potentially changed file a second time after confirmation.
+            importStrip->Busy(tr("Waiting for confirmation…"));
+            importingModel = true;
+            NotifyViewChanged();
+            QStringList details;
+            for (const auto& omission : result.omissions)
+                details << QStringLiteral("\u2022 ") + QString::fromStdString(omission);
+            auto* review = new QMessageBox(QMessageBox::Warning, tr("Import as a static model"),
+                tr("Import %1 with these changes?").arg(QString::fromStdString(result.part->displayName)),
+                QMessageBox::Yes | QMessageBox::Cancel, this);
+            review->setObjectName(QStringLiteral("SagaModelImportReview"));
+            review->setAttribute(Qt::WA_DeleteOnClose);
+            review->setTextFormat(Qt::PlainText);
+            review->setInformativeText(details.join('\n'));
+            review->button(QMessageBox::Yes)->setText(tr("Import static model"));
+            review->setDefaultButton(QMessageBox::Cancel);
+            QObject::connect(review, &QDialog::finished, this,
+                [this, finish, target, at, cursor, part = std::make_shared<KitItem>(std::move(*result.part))](int choice)
             {
-                importStrip->Busy(tr("Preparing viewport…"));
-                QueueContentScan();
-            }
-            else FinishImportPreview(true);
-            const auto* format = ModelFormatForId(result.part->models.front().id);
-            if (format && format->content == ModelContent::GeometryOnly)
-                QToolTip::showText(cursor, tr("%1 geometry added. For textures, use a GLB with an embedded PNG.")
-                    .arg(QString::fromLatin1(format->label)), this);
-            else
-                QToolTip::hideText();
-            if (selection && observedScene == target && workspace && workspace->ActiveScene() == target)
-                selection->SetSelection(SceneSelectionId(target->SceneId(), *placed.entityId));
-            RequestFrame();
-            if (runCommand) runCommand("saga.command.package.refresh");
+                if (!finish()) return;
+                if (choice != QMessageBox::Yes)
+                {
+                    importStrip->Finish(tr("Import cancelled"), false);
+                    return;
+                }
+                PlacePreparedModel(*part, at, target, cursor);
+            });
+            review->open();
         });
         // Never capture the scene, project, widgets or the drag event on the worker.
         job->setFuture(QtConcurrent::run([file, archive = std::move(archive), index]

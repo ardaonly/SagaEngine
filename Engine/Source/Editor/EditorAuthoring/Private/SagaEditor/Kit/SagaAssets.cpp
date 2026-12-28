@@ -412,17 +412,19 @@ namespace
 {
 // Catalog items and user files produce the same self-contained project model.
 std::string EncodeModel(const SagaEngine::Resources::StaticModel& model, const std::string& id,
-                        SagaModelDecoder decodePng, Json provenance, std::string& output)
+                        SagaModelDecoder decodeImage, Json provenance, std::string& output, bool flattenAlpha = false)
 {
     Json material = {{"shaderDependency", "renderer.solid"}, {"baseColor", model.baseColor},
                      {"metallic", model.metallic}, {"roughness", model.roughness}};
     if (!model.albedoImage.empty())
     {
-        const auto image = decodePng ? decodePng(model.albedoImage) : std::nullopt;
+        auto image = decodeImage ? decodeImage(model.albedoImage) : std::nullopt;
         constexpr auto maxSide = SagaEngine::Resources::StaticModel::kMaxAlbedoSide;
         if (!image || !image->width || !image->height || image->width > maxSide || image->height > maxSide ||
             image->rgba8.size() != image->width * image->height * 4U)
             return "Expected a decodable PNG or JPEG texture up to 2048 by 2048 pixels.";
+        if (flattenAlpha)
+            for (std::size_t i = 3; i < image->rgba8.size(); i += 4) image->rgba8[i] = 255;
         material["albedo"] = {{"width", image->width}, {"height", image->height},
                               {"rgba8", Base64(image->rgba8)}};
     }
@@ -461,12 +463,13 @@ const ModelFormat* FormatOf(const fs::path& file)
 }
 
 std::optional<SagaEngine::Resources::StaticScene> ReadModelScene(
-    ModelReader reader, const std::vector<std::uint8_t>& bytes, std::string& problem)
+    ModelReader reader, const std::vector<std::uint8_t>& bytes, std::string& problem,
+    std::vector<std::string>* omissions)
 {
     switch (reader)
     {
     case ModelReader::Glb:
-        return SagaEngine::Resources::ImportStaticScene(bytes, problem);
+        return SagaEngine::Resources::ImportStaticScene(bytes, problem, omissions);
     case ModelReader::Obj:
     {
         // Geometry-only OBJ has one identity node. Keep ignoring sidecars.
@@ -510,7 +513,7 @@ std::optional<KitItem> PrepareModelScene(const SagaEngine::Resources::StaticScen
         const auto id = scene.surfaces.size() == 1 ? singleId :
             format.SourceId(Sha256Hex(hash + "/surface/" + std::to_string(part.models.size())));
         std::string data;
-        problem = EncodeModel(surface.model, id, decodePng, provenance, data);
+        problem = EncodeModel(surface.model, id, decodePng, provenance, data, surface.flattenAlpha);
         if (!problem.empty())
         {
             problem = part.displayName + " / " + surface.name + ": " + problem;
@@ -590,9 +593,10 @@ std::optional<KitItem> ImportGlbPart(const fs::path& file, SagaModelDecoder deco
 }
 
 std::optional<KitItem> ImportLocalModelPart(const fs::path& file, SagaModelDecoder decodePng, std::string& problem,
-                                            const ModelSurfaceProgress& progress)
+                                            const ModelSurfaceProgress& progress, std::vector<std::string>* omissions)
 {
     problem.clear();
+    if (omissions) omissions->clear();
     std::error_code error;
     if (!FormatOf(file) || !fs::is_regular_file(file, error))
     {
@@ -614,14 +618,15 @@ std::optional<KitItem> ImportLocalModelPart(const fs::path& file, SagaModelDecod
         return {};
     }
 
-    return ImportModelPartBytes(file.filename(), bytes, decodePng, problem, progress);
+    return ImportModelPartBytes(file.filename(), bytes, decodePng, problem, progress, omissions);
 }
 
 std::optional<KitItem> ImportModelPartBytes(const fs::path& name, const std::vector<std::uint8_t>& bytes,
                                             SagaModelDecoder decodePng, std::string& problem,
-                                            const ModelSurfaceProgress& progress)
+                                            const ModelSurfaceProgress& progress, std::vector<std::string>* omissions)
 {
     problem.clear();
+    if (omissions) omissions->clear();
     const auto* format = FormatOf(name);
     if (name.has_parent_path() || !format ||
         bytes.empty() || bytes.size() > 32U * 1024U * 1024U)
@@ -629,7 +634,7 @@ std::optional<KitItem> ImportModelPartBytes(const fs::path& name, const std::vec
         problem = "Expected a supported 3D model up to 32 MiB.";
         return {};
     }
-    const auto scene = ReadModelScene(format->reader, bytes, problem);
+    const auto scene = ReadModelScene(format->reader, bytes, problem, omissions);
     if (!scene) return {};
     // Reuse identical drops across folders. Different revisions of the same file
     // remain independent. Keep the full digest in the source, never a local path.

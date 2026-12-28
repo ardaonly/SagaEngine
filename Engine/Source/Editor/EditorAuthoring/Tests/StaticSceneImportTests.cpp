@@ -89,4 +89,26 @@ TEST(StaticSceneImportTests, FansKeepTheirHubAndBadAccessorsAreRejected)
     quad.doc["bufferViews"][1]["byteLength"] = 15;
     EXPECT_FALSE(ImportStaticScene(quad.Glb(), problem));
 }
+
+TEST(StaticSceneImportTests, OnlyCallersThatReviewOmissionsGetASimplifiedModel)
+{
+    Quad quad;
+    auto& material = quad.doc["materials"][0];
+    material["alphaMode"] = "MASK";
+    material["pbrMetallicRoughness"] = {{"baseColorFactor", {1, 0.5, 0.1, 0.2}}};
+    material["emissiveFactor"] = {1, 0, 0};
+    std::string problem;
+    EXPECT_FALSE(ImportStaticScene(quad.Glb(), problem));
+    std::vector<std::string> omissions;
+    const auto scene = ImportStaticScene(quad.Glb(), problem, &omissions);
+    ASSERT_TRUE(scene) << problem;
+    ASSERT_EQ(omissions.size(), 2u);
+    const auto& surface = scene->surfaces.at(0);
+    EXPECT_TRUE(surface.flattenAlpha);
+    EXPECT_EQ(surface.model.baseColor[1], 0.5);
+    EXPECT_EQ(surface.model.baseColor[3], 1.0);
+    quad.doc["extensionsRequired"] = {"KHR_draco_mesh_compression"};
+    EXPECT_FALSE(ImportStaticScene(quad.Glb(), problem, &omissions));
+    EXPECT_NE(problem.find("Draco"), std::string::npos);
+}
 }

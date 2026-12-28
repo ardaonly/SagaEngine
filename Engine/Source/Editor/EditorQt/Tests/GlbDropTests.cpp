@@ -574,6 +574,55 @@ TEST_F(GlbDropTests, ProgressBelongsToTheActiveFileAndCancelNeverPlacesIt)
     EXPECT_EQ(refreshed, 1);
 }
 
+TEST_F(GlbDropTests, AStaticCopyRequiresConsentAndNeverRereadsTheFile)
+{
+    const auto file = root / "Glass.glb";
+    MedalScene fixture;
+    fixture.doc["materials"][1]["alphaMode"] = "BLEND";
+    fixture.doc["materials"][1]["pbrMetallicRoughness"]["baseColorFactor"][3] = 0.25;
+    fixture.Write(file);
+    data.setUrls({QUrl::fromLocalFile(QString::fromStdU16String(file.u16string()))});
+    const auto before = workspace.Project()->sources.size();
+    for (auto button : {QMessageBox::Cancel, QMessageBox::Yes})
+    {
+        ASSERT_TRUE(drop());
+        ASSERT_TRUE(wait());
+        auto* review = surface->findChild<QMessageBox*>("SagaModelImportReview");
+        ASSERT_TRUE(review);
+        EXPECT_TRUE(review->informativeText().contains("opaque"));
+        EXPECT_EQ(review->defaultButton(), review->button(QMessageBox::Cancel));
+        EXPECT_EQ(workspace.Project()->sources.size(), before);
+        EXPECT_FALSE(fs::exists(root / "Content/Models"));
+        EXPECT_FALSE(journal.CanUndo());
+        if (button == QMessageBox::Yes) ASSERT_TRUE(fs::remove(file));
+        review->button(button)->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    EXPECT_EQ(workspace.ActiveScene()->Entities().size(), 6u);
+    EXPECT_EQ(workspace.Project()->sources.size(), before + 3);
+    EXPECT_EQ(refreshed, 1);
+    journal.Undo();
+    EXPECT_TRUE(workspace.ActiveScene()->Entities().empty());
+}
+
+TEST_F(GlbDropTests, AStaleStaticModelConfirmationCannotModifyTheNewScene)
+{
+    const auto file = root / "Cutout.glb";
+    MedalScene fixture;
+    fixture.doc["materials"][1]["alphaMode"] = "MASK";
+    fixture.Write(file);
+    data.setUrls({QUrl::fromLocalFile(QString::fromStdU16String(file.u16string()))});
+    ASSERT_TRUE(drop());
+    ASSERT_TRUE(wait());
+    auto* review = surface->findChild<QMessageBox*>("SagaModelImportReview");
+    ASSERT_TRUE(review);
+    ASSERT_TRUE(workspace.ActiveScene()->SetDimension(SagaEditor::SceneDimension::TwoD));
+    review->button(QMessageBox::Yes)->click();
+    EXPECT_TRUE(workspace.ActiveScene()->Entities().empty());
+    EXPECT_FALSE(fs::exists(root / "Content/Models"));
+    EXPECT_EQ(refreshed, 0);
+}
+
 TEST_F(GlbDropTests, OpeningAnotherProjectDiscardsAnInFlightScene)
 {
     const auto file = root / "Medals.glb";

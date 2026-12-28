@@ -129,15 +129,18 @@ using SagaModelDecoder = std::optional<SagaModelImage> (*)(const std::vector<std
 using ModelSurfaceProgress = std::function<bool(std::size_t prepared, std::size_t total)>;
 
 /// Read a local GLB or OBJ on a worker. OBJ imports geometry without external materials.
+/// Pass an omissions list only if the host can request confirmation before placement.
 [[nodiscard]] std::optional<KitItem> ImportLocalModelPart(const std::filesystem::path& file,
                                                          SagaModelDecoder decodePng, std::string& problem,
-                                                         const ModelSurfaceProgress& progress = {});
+                                                         const ModelSurfaceProgress& progress = {},
+                                                         std::vector<std::string>* omissions = nullptr);
 
 /// The name supplies only a display name and format. Never open a path from an archive.
 [[nodiscard]] std::optional<KitItem> ImportModelPartBytes(const std::filesystem::path& name,
                                                          const std::vector<std::uint8_t>& bytes,
                                                          SagaModelDecoder decodePng, std::string& problem,
-                                                         const ModelSurfaceProgress& progress = {});
+                                                         const ModelSurfaceProgress& progress = {},
+                                                         std::vector<std::string>* omissions = nullptr);
 
 /// How a picture becomes sprites.
 struct SpriteImportOptions
