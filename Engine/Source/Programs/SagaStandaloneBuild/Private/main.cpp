@@ -22,6 +22,7 @@ struct Arguments
     std::string runtimeIdentifier;
     std::string configuration = "RelWithDebInfo";
     std::optional<SagaEditor::GameExportMode> exportMode;
+    std::optional<SagaEditor::GameDistribution> distribution;
 };
 
 bool Parse(int argc, char* argv[], Arguments& result)
@@ -44,6 +45,13 @@ bool Parse(int argc, char* argv[], Arguments& result)
                 return false;
             result.exportMode = mode;
         }
+        else if (option == "--distribution")
+        {
+            SagaEditor::GameDistribution distribution{};
+            if (result.distribution || !SagaEditor::ParseDistribution(argv[++index], distribution))
+                return false;
+            result.distribution = distribution;
+        }
         else if (const auto found = strings.find(option); found != strings.end())
             *found->second = argv[++index];
         else if (const auto found = paths.find(option); found != paths.end())
@@ -63,7 +71,8 @@ int main(int argc, char* argv[])
     {
         std::cerr << "Usage: SagaStandaloneBuild --project <file> --profile <id> "
                      "--output <directory> --runtime <SagaRuntime> --rid <runtime-id> "
-                     "[--configuration <name>] [--export-mode Release|Development]\n";
+                     "[--configuration <name>] [--export-mode Release|Development] "
+                     "[--distribution GameOnly|GameAndServer|DedicatedServer|Client]\n";
         return 2;
     }
 
@@ -116,7 +125,10 @@ int main(int argc, char* argv[])
     request.profileHash = verified.profileHash;
     auto& options = profiles.document.gameExport;
     if (arguments.exportMode) options.mode = *arguments.exportMode;
+    if (arguments.distribution) options.distribution = *arguments.distribution;
     request.exportMode = options.mode;
+    request.distribution = options.distribution;
+    request.server = options.server;
     request.launcherName = SagaEditor::GameLauncherStem(options, workspace.Project()->name);
     request.consoleMode = options.ConsoleMode();
     request.identity = SagaEditor::ResolveGameIdentity(options, workspace.Project()->name);

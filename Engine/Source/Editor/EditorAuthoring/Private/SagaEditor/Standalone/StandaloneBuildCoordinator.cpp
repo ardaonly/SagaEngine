@@ -242,6 +242,9 @@ Json SnapshotJson(const BuildInputSnapshot& snapshot)
             {"size", entry.size}});
     Json json = {{"configuration", snapshot.configuration}, {"files", std::move(files)},
         {"exportMode", GameExportModeName(snapshot.exportMode)},
+        {"distribution", DistributionName(snapshot.distribution)},
+        {"server", {{"port", snapshot.server.port}, {"maxPlayers", snapshot.server.maxPlayers},
+            {"playerRange", snapshot.server.playerRange}, {"openPort", snapshot.server.openPort}}},
         {"lockHash", snapshot.lockHash},
         {"managedRuntimeClosure", {{"entries", std::move(closureEntries)},
             {"hash", snapshot.managedRuntimeClosure.hash}}},
@@ -484,7 +487,7 @@ bool StageDevelopment(const std::filesystem::path& materialized,
     if (error || !bytes.starts_with("BSJB") || HashDocumentBytes(bytes) != symbolHash->second ||
         !AtomicWriteDocument(pdb, bytes, snapshot.snapshotId, error)) return false;
 
-    // Keep the existing stop path used by the multiplayer utilities. Tagged
+    // Keep the player stop path separate from the host. Tagged
     // multiplayer runs still get separate result and readiness files.
     const auto diagnostics = project / "Diagnostics";
     std::filesystem::create_directories(diagnostics, error);
@@ -515,131 +518,88 @@ StandaloneBuildExecution DefaultExecute(const PlaySourceSnapshot& source,
         prepared.canonicalHashes, prepared.diagnostics, prepared.scriptSymbols};
 }
 
-/// Text for a published build's Server folder and its Join launcher. The
-/// server runs the rules and keeps the score; players join it with their own
-/// copy of the game. Every path is relative, so the folder can be copied to
-/// any computer, including a rented one.
-struct ServerFolderFile
+struct DistributionFile
 {
     std::filesystem::path path;
     std::string text;
     bool executable = false;
 };
 
-std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromRoot,
+#ifndef _WIN32
+constexpr const char* locateLauncher =
+        "case \"$0\" in */*) here=\"${0%/*}\" ;; *) here=. ;; esac\n"
+        "here=\"$(cd \"$here\" && pwd)\"\n";
+
+std::string UnixLauncher(GameDistribution distribution, const std::string& envelope)
+{
+    const std::string prefix = std::string("#!/bin/sh\n") + locateLauncher + "root=\"$here\"\n";
+    if (distribution == GameDistribution::DedicatedServer)
+        return prefix + "exec \"$root/Server/start-server.sh\" \"$@\"\n";
+    const auto command = "exec \"$root/bin/SagaRuntime\" --play-envelope \"$root/" + envelope + "\"";
+    if (distribution != GameDistribution::Client) return prefix + command + " \"$@\"\n";
+    return prefix +
+        "address=\"$1\"\n"
+        "if [ -z \"$address\" ]; then\n"
+        "    printf 'Join code or server address: '\n"
+        "    read -r address\n"
+        "fi\n"
+        "[ -n \"$address\" ] || exit 1\n"
+        "name=\"$(printf '%s' \"${2:-Player}\" | cut -c1-32)\"\n"
+        "if [ \"$#\" -gt 0 ]; then shift; fi\n"
+        "if [ \"$#\" -gt 0 ]; then shift; fi\n"
+        "tag=\"player-$$\"\n"
+        "for arg do [ \"$arg\" = --net-output-tag ] && tag=; done\n"
+        "if [ -n \"$tag\" ]; then set -- --net-output-tag \"$tag\" \"$@\"; fi\n" +
+        command + " --net-join \"$address\" --player-name \"$name\" \"$@\"\n";
+}
+#endif
+
+std::vector<DistributionFile> DistributionFiles(const StandaloneBuildRequest& request,
+                                                const std::string& envelopeFromRoot,
                                                 const std::string& stopFromRoot,
                                                 const std::filesystem::path& runtimeName)
 {
-    std::vector<ServerFolderFile> files;
+    std::vector<DistributionFile> files;
+    const auto distribution = request.distribution;
+    const bool combined = distribution == GameDistribution::GameAndServer;
 #ifdef _WIN32
-    const auto windows = [](std::string path)
-    {
-        std::replace(path.begin(), path.end(), '/', '\\');
-        return path;
-    };
-    const auto lines = [](std::initializer_list<std::string_view> list)
-    {
-        std::string text;
-        for (const auto line : list) { text += line; text += "\r\n"; }
-        return text;
-    };
-    const std::string runtime = "\"%root%\\bin\\" + runtimeName.string() + "\"";
-    const std::string envelope = "\"%root%\\" + windows(envelopeFromRoot) + "\"";
-    const std::string stop = "\"%root%\\" + windows(stopFromRoot) + "\"";
-    files.push_back({"Server/start-server.cmd", lines({
-        "@echo off",
-        "rem Hosts this game on this computer. Players join with Join.cmd and the join code.",
-        "rem The port, the player limit and the player range are in server-settings.txt.",
-        "setlocal",
-        "set \"root=%~dp0..\"",
-        "set \"port=27015\"",
-        "set \"players=8\"",
-        "set \"range=0\"",
-        "set \"openport=yes\"",
-        "for /f \"usebackq eol=# tokens=1,* delims==\" %%a in (\"%~dp0server-settings.txt\") do (",
-        "    if /i \"%%a\"==\"port\" set \"port=%%b\"",
-        "    if /i \"%%a\"==\"max-players\" set \"players=%%b\"",
-        "    if /i \"%%a\"==\"player-range\" set \"range=%%b\"",
-        "    if /i \"%%a\"==\"open-port\" set \"openport=%%b\"",
-        ")",
-        "set \"open=\"",
-        "if /i \"%openport%\"==\"yes\" set \"open=--net-open-port\"",
-        "if exist " + stop + " del " + stop,
-        "echo Server running on UDP port %port% for up to %players% players.",
-        "echo The join code for your friends appears below once the router answers.",
-        "echo Close this window, or run stop-server.cmd, to stop it.",
-        runtime + " --play-envelope " + envelope +
-            " --headless --net-server %port% --net-max-players %players%"
-            " --net-interest %range% --net-output-tag server %open% %*",
-        "set \"code=%errorlevel%\"",
-        "if exist " + stop + " del " + stop,
-        "rem Keep the window open when the server could not start, so its message can be read.",
-        "if not \"%code%\"==\"0\" pause",
-        "exit /b %code%"})});
-    files.push_back({"Server/stop-server.cmd", lines({
-        "@echo off",
-        "rem Asks the running server to finish its frame and stop.",
-        "setlocal",
-        "set \"root=%~dp0..\"",
-        "echo {\"operation\":\"Stop\",\"schemaVersion\":1}> " + stop,
-        "echo Stop requested."})});
-    files.push_back({"Join.cmd", lines({
-        "@echo off",
-        "rem Joins a game server. Usage: Join.cmd <join code or address[:port]> [your name]",
-        "setlocal",
-        "set \"root=%~dp0.\"",
-        "set \"address=%~1\"",
-        "if \"%address%\"==\"\" set /p \"address=Join code or server address (like K7Q2-9XMB or 192.168.1.20): \"",
-        "if \"%address%\"==\"\" exit /b 1",
-        "set \"name=%~2\"",
-        "if \"%name%\"==\"\" set \"name=%USERNAME%\"",
-        "start \"\" " + runtime + " --play-envelope " + envelope +
-            " --net-join %address% --player-name \"%name:~0,32%\" --net-output-tag player-%RANDOM%"})});
-    files.push_back({"Server/server-settings.txt", lines({
-        "# Server settings for this game. Change a value, then start the server again.",
-        "# The UDP port players connect to.",
-        "port=27015",
-        "# yes: ask the router to forward the port by itself (UPnP) and show a join code.",
-        "# no: forward the port on your router by hand, for example on a rented server.",
-        "open-port=yes",
-        "# How many players may join at once (1 to 64).",
-        "max-players=8",
-        "# Each player is sent only the objects this many metres from their character,",
-        "# which lets more players share a large world. 0 sends every object to everyone.",
-        "player-range=0"})});
-    files.push_back({"Server/README.txt", lines({
-        "Host this game yourself",
-        "",
-        "This folder is the server. It needs no account, no subscription and no company's servers.",
-        "",
-        "1. Double-click start-server.cmd on the computer that hosts the game.",
-        "2. The server window shows a join code, like K7Q2-9XMB. Each player",
-        "   double-clicks Data\\Join.cmd in their copy of the game and types it.",
-        "   The server asks the router to forward the game's port by itself (UPnP).",
-        "   When the router does not allow it, the window says so: then players on",
-        "   the same network type the host's local IP, like 192.168.1.20, and over",
-        "   the internet you forward the UDP port on the router by hand and share",
-        "   its public address.",
-        "3. Close the server window, or run stop-server.cmd, to stop the game.",
-        "",
-        "The server runs the rules and keeps the score, so a player cannot change them.",
-        "Windows may ask whether the game may use the network the first time; allow it.",
-        "The port, the player limit and how far each player is sent the world",
-        "are in server-settings.txt."})});
+    (void)envelopeFromRoot;
+    (void)stopFromRoot;
+    (void)runtimeName;
 #else
-    const std::string locate =
-        "case \"$0\" in */*) here=\"${0%/*}\" ;; *) here=. ;; esac\n"
-        "here=\"$(cd \"$here\" && pwd)\"\n";
+    if (combined)
+        files.push_back({"join", UnixLauncher(GameDistribution::Client,
+            "Project/Build/Editor/Play/" + request.source.playSessionId +
+            "/Transport/local-launch-envelope-v1.json"), true});
+#endif
+    if (!IncludesServer(distribution)) return files;
+    const auto& settings = request.server;
+    files.push_back({"Server/server-settings.txt",
+        "# Restart the server after changing these values.\n"
+        "# UDP port (1-65535)\nport=" + std::to_string(settings.port) +
+        "\n# Request automatic port forwarding from the router via UPnP (yes/no).\nopen-port=" +
+        (settings.openPort ? "yes" : "no") +
+        "\n# Player limit (1-64)\nmax-players=" + std::to_string(settings.maxPlayers) +
+        "\n# Visibility in metres (0-100000). 0 sends every object.\nplayer-range=" +
+        std::to_string(settings.playerRange) + "\n"});
+    std::string guide;
+#ifdef _WIN32
+    guide = combined ? "Open Start Server.exe in this folder.\n"
+                     : "Open the server executable beside Data.\n";
+    guide += "Run Stop Server.exe in this folder to request a clean shutdown.\n";
+#else
+    guide = "Run ./start-server.sh in this folder. Use ./stop-server.sh to stop it.\n";
+    const std::string locate = locateLauncher;
     files.push_back({"Server/start-server.sh",
         "#!/bin/sh\n"
-        "# Hosts this game on this computer. Players join with ./join and the join code.\n"
+        "# Hosts this game on this computer. Run this from the complete export.\n"
         "# The port, the player limit and the player range are in server-settings.txt.\n" +
         locate +
         "root=\"$(dirname \"$here\")\"\n"
         "port=27015\n"
         "players=8\n"
         "range=0\n"
-        "openport=yes\n"
+        "openport=no\n"
         "if [ -f \"$here/server-settings.txt\" ]; then\n"
         "    while IFS='=' read -r key value || [ -n \"$key\" ]; do\n"
         "        value=$(printf '%s' \"$value\" | tr -d '\\r ')\n"
@@ -656,66 +616,22 @@ std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromR
         "echo \"Server running on UDP port $port for up to $players players.\"\n"
         "open=\n"
         "[ \"$openport\" = yes ] && open=--net-open-port\n"
-        "echo \"The join code for your friends appears below once the router answers.\"\n"
         "echo \"Press Ctrl+C, or run stop-server.sh, to stop it.\"\n"
-        "\"$root/bin/" + runtimeName.string() + "\" --play-envelope \"$root/" + envelopeFromRoot +
+        "exec \"$root/bin/" + runtimeName.string() + "\" --play-envelope \"$root/" + envelopeFromRoot +
             "\" --headless --net-server \"$port\" --net-max-players \"$players\""
-            " --net-interest \"$range\" --net-output-tag server $open \"$@\"\n"
-        "code=$?\n"
-        "rm -f \"$stop\"\n"
-        "exit $code\n", true});
+            " --net-interest \"$range\" --net-output-tag server $open \"$@\"\n", true});
     files.push_back({"Server/stop-server.sh",
         "#!/bin/sh\n"
         "# Asks the running server to finish its frame and stop.\n" + locate +
         "printf '%s\\n' '{\"operation\":\"Stop\",\"schemaVersion\":1}' > \"$(dirname \"$here\")/" +
             stopFromRoot + "\"\n"
         "echo \"Stop requested.\"\n", true});
-    files.push_back({"join",
-        "#!/bin/sh\n"
-        "# Joins a game server. Usage: ./join <join code or address[:port]> [your name]\n" + locate +
-        "address=\"$1\"\n"
-        "if [ -z \"$address\" ]; then\n"
-        "    printf 'Join code or server address (like K7Q2-9XMB or 192.168.1.20): '\n"
-        "    read -r address\n"
-        "fi\n"
-        "[ -n \"$address\" ] || exit 1\n"
-        "name=\"${2:-${USER:-Player}}\"\n"
-        "name=$(printf '%s' \"$name\" | cut -c1-32)\n"
-        "exec \"$here/bin/" + runtimeName.string() + "\" --play-envelope \"$here/" + envelopeFromRoot +
-            "\" --net-join \"$address\" --player-name \"$name\" --net-output-tag \"player-$$\"\n", true});
-    files.push_back({"Server/server-settings.txt",
-        "# Server settings for this game. Change a value, then start the server again.\n"
-        "# The UDP port players connect to.\n"
-        "port=27015\n"
-        "# yes: ask the router to forward the port by itself (UPnP) and show a join code.\n"
-        "# no: forward the port on your router by hand, for example on a rented server.\n"
-        "open-port=yes\n"
-        "# How many players may join at once (1 to 64).\n"
-        "max-players=8\n"
-        "# Each player is sent only the objects this many metres from their character,\n"
-        "# which lets more players share a large world. 0 sends every object to everyone.\n"
-        "player-range=0\n"});
-    files.push_back({"Server/README.txt",
-        "Host this game yourself\n"
-        "\n"
-        "Saga games are made to be played together, on servers their own players run.\n"
-        "This folder is the server. It needs no account, no subscription and no company's servers.\n"
-        "\n"
-        "1. Run ./start-server.sh on the computer that hosts the game. It also runs\n"
-        "   on a rented Linux server built for the same system as this copy.\n"
-        "2. The server shows a join code, like K7Q2-9XMB. Each player runs ./join\n"
-        "   in their own copy of the game and types it. The server asks the\n"
-        "   router to forward the game's port by itself (UPnP). When the router\n"
-        "   does not allow it, or on a rented server with no router, players on\n"
-        "   the same network use the host's local IP, like 192.168.1.20, and over\n"
-        "   the internet you forward the UDP port by hand (or set open-port=no)\n"
-        "   and share the public address.\n"
-        "3. Press Ctrl+C, or run ./stop-server.sh, to stop the game.\n"
-        "\n"
-        "The server runs the rules and keeps the score, so a player cannot change them.\n"
-        "The port, the player limit and how far each player is sent the world\n"
-        "are in server-settings.txt.\n"});
 #endif
+    guide += "\nEdit server-settings.txt before starting. Keep the entire export together.\n"
+        "Players use the client launcher or the Join tool in a game and server export.\n"
+        "Share your address and UDP port, for example 192.168.1.20:27015 on a LAN.\n"
+        "For internet play, configure forwarding or enable open-port on a compatible router.\n";
+    files.push_back({"Server/README.txt", std::move(guide)});
     return files;
 }
 } // namespace
@@ -746,7 +662,7 @@ std::filesystem::path StandaloneLauncherFileName()
 std::filesystem::path StandaloneJoinFileName()
 {
 #ifdef _WIN32
-    return "Join.cmd";
+    return "Join.exe";
 #else
     return "join";
 #endif
@@ -755,7 +671,7 @@ std::filesystem::path StandaloneJoinFileName()
 std::filesystem::path StandaloneServerLauncherPath()
 {
 #ifdef _WIN32
-    return StandaloneDataDirectory({}) / "Server/start-server.cmd";
+    return StandaloneDataDirectory({}) / "Server/Start Server.exe";
 #else
     return std::filesystem::path("Server") / "start-server.sh";
 #endif
@@ -765,6 +681,12 @@ std::optional<BuildInputSnapshot> StandaloneBuildCoordinator::Capture(
     const StandaloneBuildRequest& request,
     std::vector<DocumentDiagnostic>& diagnostics)
 {
+    if (!request.server.Valid() || !*DistributionName(request.distribution))
+    {
+        diagnostics.push_back(Diagnostic("Build.Distribution.Invalid",
+            "Choose a valid game distribution and server settings."));
+        return std::nullopt;
+    }
     if (request.profileId.empty() || !IsHash(request.profileHash) ||
         request.runtimeExecutable.empty() || request.runtimeIdentifier.empty())
     {
@@ -797,6 +719,8 @@ std::optional<BuildInputSnapshot> StandaloneBuildCoordinator::Capture(
     snapshot.profileId = request.profileId;
     snapshot.profileHash = request.profileHash;
     snapshot.exportMode = request.exportMode;
+    snapshot.distribution = request.distribution;
+    snapshot.server = request.server;
     snapshot.target = request.target;
     snapshot.runtimeIdentifier = request.runtimeIdentifier;
     snapshot.configuration = request.configuration;
@@ -1074,6 +998,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
     catch (...) { reason = "unknown error"; }
     StandaloneBuildResult result;
     result.snapshot.exportMode = request.exportMode;
+    result.snapshot.distribution = request.distribution;
     result.outputDirectory = request.outputDirectory;
     result.diagnostics.push_back({"Export.Internal.Error",
         "Export stopped because Saga hit an internal error: " + reason,
@@ -1086,6 +1011,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
 {
     StandaloneBuildResult result;
     result.snapshot.exportMode = request.exportMode;
+    result.snapshot.distribution = request.distribution;
     result.outputDirectory = request.outputDirectory;
     const auto launchFile = GameLauncherFile(request.launcherName);
     if (launchFile.empty())
@@ -1377,6 +1303,21 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
                 envelopeRelative.parent_path()).generic_string();
         RelativizeEnvelopePaths(envelope, materialized, envelopeDirectory,
             capturedRuntime, runtimeRelative);
+        if (IncludesServer(request.distribution))
+        {
+            // A host and a local player can use the same export simultaneously.
+            auto serverEnvelope = envelope;
+            serverEnvelope["stopPath"] = "../stop-server-v1.json";
+            const auto bytes = serverEnvelope.dump(2) + "\n";
+            const auto path = stagedEnvelope.parent_path() / "server-launch-v1.json";
+            if (!AtomicWriteDocument(path, bytes, result.snapshot.snapshotId, error))
+            {
+                result.diagnostics.push_back(Diagnostic("Build.Stage.ServerEnvelopeFailed",
+                    SagaEngine::Core::ErrorText(error), path));
+                cleanup(); return result;
+            }
+            execution.hashes["serverEnvelope"] = HashDocumentBytes(bytes);
+        }
         if (!AtomicWriteDocument(stagedEnvelope, envelope.dump(2) + "\n",
             result.snapshot.snapshotId, error))
         {
@@ -1398,6 +1339,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         "/Transport/local-launch-envelope-v1.json";
     Json run = {{"arguments", Json::array({"--play-envelope", envelopeFromRoot})},
         {"exportMode", GameExportModeName(request.exportMode)},
+        {"distribution", DistributionName(request.distribution)},
         {"scriptBackend", result.nativeGameCode ? "NativeAOT" : "Managed"},
         {"title", game.title}, {"version", game.version}, {"company", game.company},
         {"executable", "bin/" + runtimeName.string()}, {"schemaVersion", 1}};
@@ -1437,6 +1379,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     result.artifactHashes["run"] = HashDocumentBytes(runBytes);
     Json identity = {{"artifacts", result.artifactHashes},
         {"exportMode", GameExportModeName(request.exportMode)},
+        {"distribution", DistributionName(request.distribution)},
         {"configuration", result.snapshot.configuration},
         // The snapshot id stands for the inputs: their names stay home too.
         {"profileHash", result.snapshot.profileHash}, {"profileId", result.snapshot.profileId},
@@ -1461,13 +1404,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         publicationMetadata.dump(2) + "\n", result.snapshot.snapshotId, error))
     { cleanup(); return result; }
 #ifndef _WIN32
-    const std::string launcher =
-        "#!/bin/sh\n"
-        "# Runs this published Saga build. Extra arguments go to SagaRuntime.\n"
-        "case \"$0\" in */*) root=\"${0%/*}\" ;; *) root=. ;; esac\n"
-        "root=\"$(cd \"$root\" && pwd)\"\n"
-        "exec \"$root/bin/SagaRuntime\" --play-envelope \"$root/Project/Build/Editor/Play/" +
-        source.playSessionId + "/Transport/local-launch-envelope-v1.json\" \"$@\"\n";
+    const auto launcher = UnixLauncher(request.distribution, envelopeFromRoot);
     if (!AtomicWriteDocument(candidate / launchFile, launcher,
             result.snapshot.snapshotId, error))
     { cleanup(); return result; }
@@ -1482,8 +1419,9 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     }
 #endif
     // Keep multiplayer utilities beside the relative paths they use.
-    for (const auto& file : ServerFolderFiles(envelopeFromRoot,
-             "Project/Build/Editor/Play/" + source.playSessionId + "/stop-request-v1.json",
+    for (const auto& file : DistributionFiles(request,
+             "Project/Build/Editor/Play/" + source.playSessionId + "/Transport/server-launch-v1.json",
+             "Project/Build/Editor/Play/" + source.playSessionId + "/stop-server-v1.json",
              runtimeName))
     {
         const auto path = candidate / file.path;
@@ -1506,6 +1444,28 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
             cleanup(); return result;
         }
     }
+
+#ifdef _WIN32
+    // Reuse the branded GUI bootstrapper. Its location selects its role.
+    std::vector<std::filesystem::path> helpers;
+    if (request.distribution == GameDistribution::GameAndServer)
+    {
+        helpers.push_back(candidate / StandaloneJoinFileName());
+        helpers.push_back(package / StandaloneServerLauncherPath());
+    }
+    if (IncludesServer(request.distribution))
+        helpers.push_back(candidate / "Server/Stop Server.exe");
+    for (const auto& helper : helpers)
+    {
+        if (!std::filesystem::copy_file(package / launchFile, helper, error) ||
+            HashFile(helper, error) != result.artifactHashes.at("launcher") || error)
+        {
+            result.diagnostics.push_back(Diagnostic("Build.Stage.UtilityFailed",
+                "Could not copy or verify a multiplayer launcher.", helper));
+            cleanup(); return result;
+        }
+    }
+#endif
 
     if (request.beforePublish) request.beforePublish();
     if (request.cancellationRequested && request.cancellationRequested())
@@ -1596,6 +1556,7 @@ std::string StandaloneBuildCoordinator::SerializeReport(
             {"path", SagaEngine::Core::PathToUtf8(diagnostic.path)}});
     return Json{{"buildState", buildState(result.state)},
         {"exportMode", GameExportModeName(result.snapshot.exportMode)},
+        {"distribution", DistributionName(result.snapshot.distribution)},
         {"scriptBackend", !result.published ? "None" : result.nativeGameCode ? "NativeAOT" : "Managed"},
         {"diagnostics", std::move(diagnostics)},
         {"managedRuntimeClosure", {{"entryCount",

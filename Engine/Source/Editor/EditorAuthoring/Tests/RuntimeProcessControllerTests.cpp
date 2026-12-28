@@ -1207,17 +1207,23 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
     settings.exportsRoot = exports;
     settings.options.mode = SagaEditor::GameExportMode::Development;
     settings.options.developmentZip = true;
+    settings.options.distribution = SagaEditor::GameDistribution::DedicatedServer;
+    settings.options.server = {27022, 11, 200, true};
     ASSERT_TRUE(SagaEditor::SaveGameExportSettings(projectRoot, settings).empty());
     plan = SagaEditor::PlanGameExport(workspace,
         std::filesystem::path(SAGA_BUILD_ROOT) / "bin" / SagaEditor::StandaloneRuntimeFileName(),
         SagaEditor::DiscoverScriptAnalysisToolchain(), exports);
     ASSERT_TRUE(plan.request.has_value());
     EXPECT_EQ(plan.request->exportMode, SagaEditor::GameExportMode::Development);
-    EXPECT_EQ(plan.request->outputDirectory, exports / "Shared Game (Dev)");
+    EXPECT_EQ(plan.request->outputDirectory, exports / "Shared Game (Server) (Dev)");
+    EXPECT_EQ(plan.request->distribution, SagaEditor::GameDistribution::DedicatedServer);
+    EXPECT_EQ(plan.request->server.port, 27022);
+    EXPECT_EQ(plan.request->server.maxPlayers, 11);
     EXPECT_EQ(plan.request->launcherName, "Start Here");
     EXPECT_EQ(plan.request->consoleMode, "Always");
     EXPECT_TRUE(plan.createZip);
     settings.options.mode = SagaEditor::GameExportMode::Release;
+    settings.options.distribution = SagaEditor::GameDistribution::GameOnly;
     ASSERT_TRUE(SagaEditor::SaveGameExportSettings(projectRoot, settings).empty());
     plan = SagaEditor::PlanGameExport(workspace,
         std::filesystem::path(SAGA_BUILD_ROOT) / "bin" / SagaEditor::StandaloneRuntimeFileName(),

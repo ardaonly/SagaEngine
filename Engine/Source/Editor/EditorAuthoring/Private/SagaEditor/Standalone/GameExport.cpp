@@ -363,9 +363,11 @@ GameExportPlan PlanGameExport(const EditorDocumentWorkspace& workspace,
     request.runtimeExecutable = runtimeExecutable;
     const auto& options = loaded.document.gameExport;
     request.outputDirectory = GameExportDirectory(exportsRoot,
-        options.gameName.empty() ? project->name : options.gameName, options.mode);
+        options.gameName.empty() ? project->name : options.gameName, options.mode, options.distribution);
     request.launcherName = GameLauncherStem(options, project->name);
     request.exportMode = options.mode;
+    request.distribution = options.distribution;
+    request.server = options.server;
     request.consoleMode = options.ConsoleMode();
     request.identity = ResolveGameIdentity(options, project->name);
     plan.createZip = options.ZipEnabled();

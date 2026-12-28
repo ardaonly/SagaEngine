@@ -84,11 +84,14 @@ fs::path DefaultGameExportsRoot()
 }
 
 fs::path GameExportDirectory(const fs::path& exportsRoot, const std::string& gameName,
-                             GameExportMode mode)
+                             GameExportMode mode, GameDistribution distribution)
 {
     std::string folder = gameName;
     std::replace_if(folder.begin(), folder.end(), InvalidByte, '-');
     if (!PortableName(folder)) folder = "Game";
+    if (distribution == GameDistribution::GameAndServer) folder += " (Host)";
+    if (distribution == GameDistribution::DedicatedServer) folder += " (Server)";
+    if (distribution == GameDistribution::Client) folder += " (Client)";
     if (mode == GameExportMode::Development) folder += " (Dev)";
     return exportsRoot / PathFromUtf8(folder);
 }
@@ -97,10 +100,16 @@ std::string GameLauncherStem(const GameExportOptions& options, const std::string
 {
 #ifdef _WIN32
     if (options.launcherName.empty())
-        return options.gameName.empty() ? PathToUtf8(GameExportDirectory({}, projectName))
-                                        : options.gameName;
+    {
+        auto name = options.gameName.empty() ? PathToUtf8(GameExportDirectory({}, projectName))
+                                             : options.gameName;
+        if (options.distribution == GameDistribution::DedicatedServer) name += " Server";
+        return name;
+    }
 #else
     (void)projectName;
+    if (options.launcherName.empty() && options.distribution == GameDistribution::DedicatedServer)
+        return "start-server";
 #endif
     return options.launcherName;
 }
@@ -137,6 +146,8 @@ GameIdentity ResolveGameIdentity(const GameExportOptions& options, const std::st
 
 std::string CheckGameExportSettings(const GameExportSettings& settings)
 {
+    if (!settings.options.server.Valid() || !*DistributionName(settings.options.distribution))
+        return "Choose a valid distribution and server settings.";
     if (!PortableName(settings.options.gameName))
         return "Choose a valid game folder name without path separators or reserved characters.";
     if (!GameExportOptions::ValidConsoleMode(settings.options.consoleMode) ||
@@ -177,6 +188,12 @@ std::string SaveGameExportSettings(const fs::path& projectRoot, GameExportSettin
     options["createZip"] = settings.options.createZip;
     options["consoleMode"] = settings.options.consoleMode;
     options["mode"] = GameExportModeName(settings.options.mode);
+    options["distribution"] = DistributionName(settings.options.distribution);
+    auto& server = options["server"];
+    server["port"] = settings.options.server.port;
+    server["maxPlayers"] = settings.options.server.maxPlayers;
+    server["playerRange"] = settings.options.server.playerRange;
+    server["openPort"] = settings.options.server.openPort;
     options["development"]["createZip"] = settings.options.developmentZip;
     options["development"]["consoleMode"] = settings.options.developmentConsole;
     auto& identity = options["identity"];

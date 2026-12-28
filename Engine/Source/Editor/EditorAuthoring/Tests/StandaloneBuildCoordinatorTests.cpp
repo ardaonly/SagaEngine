@@ -144,6 +144,8 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     EXPECT_FALSE(fs::exists(path));
     EXPECT_TRUE(settings.options.createZip);
     EXPECT_EQ(settings.options.mode, GameExportMode::Release);
+    EXPECT_EQ(settings.options.distribution, GameDistribution::GameOnly);
+    EXPECT_FALSE(settings.options.server.openPort);
     EXPECT_FALSE(settings.options.developmentZip);
     EXPECT_EQ(settings.options.developmentConsole, "Always");
     EXPECT_EQ(settings.options.gameName, "First Game");
@@ -157,14 +159,17 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     const auto initial = nlohmann::json::parse(Read(path));
     EXPECT_EQ(initial.at("profiles").at(0).at("kind"), "Standalone");
 
-    const auto other = R"({"schemaVersion":1,"future":7,"profiles":[{"id":"perf","kind":"Diagnostics","requestedCounters":["memory"]},{"id":"game","kind":"Standalone"}],"gameExport":{"custom":3,"development":{"future":8}}})";
+    const auto other = R"({"schemaVersion":1,"future":7,"profiles":[{"id":"perf","kind":"Diagnostics","requestedCounters":["memory"]},{"id":"game","kind":"Standalone"}],"gameExport":{"custom":3,"server":{"future":9},"development":{"future":8}}})";
     Write(path, other);
     EXPECT_FALSE(SaveGameExportSettings(project, settings).empty());
     EXPECT_EQ(Read(path), other);
     ASSERT_TRUE(ReadGameExportSettings(project, "First Game", settings).empty());
+    EXPECT_EQ(settings.options.distribution, GameDistribution::GameAndServer);
     settings.options = {"Yıldız Tozu", "Start Here", false, "Always",
                         {"Star Dust", "North Studio", "0.8.17.1", {}}};
     settings.options.mode = GameExportMode::Development;
+    settings.options.distribution = GameDistribution::DedicatedServer;
+    settings.options.server = {30123, 32, 120, true};
     settings.options.developmentZip = true;
     settings.options.developmentConsole = "Disabled";
     settings.exportsRoot = root / "Private Folder";
@@ -176,6 +181,7 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     EXPECT_EQ(doc["future"], 7);
     EXPECT_EQ(doc["gameExport"]["custom"], 3);
     EXPECT_EQ(doc["gameExport"]["development"]["future"], 8);
+    EXPECT_EQ(doc["gameExport"]["server"]["future"], 9);
     GameExportSettings reopened;
     ASSERT_TRUE(ReadGameExportSettings(project, "First Game", reopened).empty());
     EXPECT_EQ(reopened.options.gameName, settings.options.gameName);
@@ -187,9 +193,26 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     EXPECT_FALSE(reopened.options.createZip);
     EXPECT_EQ(reopened.options.mode, GameExportMode::Development);
     EXPECT_TRUE(reopened.options.ZipEnabled());
+    EXPECT_EQ(reopened.options.distribution, GameDistribution::DedicatedServer);
+    EXPECT_EQ(reopened.options.server.port, 30123);
+    EXPECT_EQ(reopened.options.server.maxPlayers, 32);
+    EXPECT_EQ(reopened.options.server.playerRange, 120);
+    EXPECT_TRUE(reopened.options.server.openPort);
     EXPECT_EQ(reopened.options.ConsoleMode(), "Disabled");
     EXPECT_EQ(reopened.profileRevision, settings.profileRevision);
     auto invalid = doc;
+    invalid["gameExport"]["distribution"] = "Unknown";
+    Write(path, invalid.dump());
+    EXPECT_FALSE(ReadGameExportSettings(project, "First Game", reopened).empty());
+    for (const auto& server : nlohmann::json::parse(
+        R"([{"port":0},{"port":65536},{"port":20.5},{"maxPlayers":65},{"playerRange":-1},{"openPort":1}])"))
+    {
+        invalid = doc;
+        invalid["gameExport"]["server"] = server;
+        Write(path, invalid.dump());
+        EXPECT_FALSE(ReadGameExportSettings(project, "First Game", reopened).empty()) << server.dump();
+    }
+    invalid = doc;
     invalid["gameExport"]["mode"] = "Preview";
     Write(path, invalid.dump());
     EXPECT_FALSE(ReadGameExportSettings(project, "First Game", reopened).empty());
@@ -298,6 +321,65 @@ TEST_F(StandaloneBuildCoordinatorTests, DevelopmentStagesVerifiedSymbolsAndProte
     ASSERT_FALSE(collision.diagnostics.empty());
     EXPECT_EQ(collision.diagnostics.front().code, "Build.Publish.ProfileConflict");
     EXPECT_EQ(Read(pdb), "BSJB-test-symbols");
+}
+
+TEST_F(StandaloneBuildCoordinatorTests, PublishesSeparatePlayerClientAndHeadlessServerDistributions)
+{
+    const auto build = [&]
+    {
+        return StandaloneBuildCoordinator{}.Build(request,
+            [&](const auto& source, const auto& candidate, const auto& settings)
+            { return Execute(source, candidate, settings); });
+    };
+    std::set<std::string> snapshots;
+    std::set<fs::path> folders;
+    for (const auto choice : {GameDistribution::GameOnly, GameDistribution::Client,
+                              GameDistribution::DedicatedServer, GameDistribution::GameAndServer})
+    {
+        SCOPED_TRACE(DistributionName(choice));
+        request.distribution = choice;
+        request.server = {27020, 12, 300, true};
+        request.outputDirectory = GameExportDirectory(root, "Demo", request.exportMode, choice);
+        GameExportOptions options;
+        options.distribution = choice;
+        request.launcherName = GameLauncherStem(options, "Demo");
+        ASSERT_TRUE(folders.insert(request.outputDirectory).second);
+        const auto result = build();
+        ASSERT_TRUE(result.Succeeded()) << (result.diagnostics.empty() ? "" : result.diagnostics.front().message);
+        EXPECT_TRUE(snapshots.insert(result.snapshot.snapshotId).second);
+        const auto data = StandaloneDataDirectory(request.outputDirectory);
+        const auto run = nlohmann::json::parse(Read(data / "StandaloneRun.saga.json"));
+        EXPECT_EQ(run.at("distribution"), DistributionName(choice));
+        const auto entry = request.outputDirectory / GameLauncherFile(request.launcherName);
+        ASSERT_TRUE(fs::is_regular_file(entry));
+        EXPECT_EQ(fs::exists(data / "Server"), IncludesServer(choice));
+        EXPECT_EQ(fs::exists(data / StandaloneJoinFileName()), choice == GameDistribution::GameAndServer);
+        EXPECT_EQ(fs::exists(data / "Project/Build/Editor/Play/standalone-test/Transport/server-launch-v1.json"),
+                  IncludesServer(choice));
+        if (IncludesServer(choice))
+        {
+            const auto settings = Read(data / "Server/server-settings.txt");
+            for (const auto* value : {"port=27020", "max-players=12", "player-range=300", "open-port=yes"})
+                EXPECT_NE(settings.find(value), std::string::npos);
+        }
+#ifdef _WIN32
+        if (choice == GameDistribution::DedicatedServer) EXPECT_EQ(entry.filename(), "Demo Server.exe");
+        for (const auto& file : fs::recursive_directory_iterator(data))
+            EXPECT_NE(file.path().extension(), ".cmd");
+#else
+        EXPECT_EQ(Read(entry).find("--net-join") != std::string::npos, choice == GameDistribution::Client);
+        EXPECT_EQ(Read(entry).find("/Server/start-server.sh") != std::string::npos,
+                  choice == GameDistribution::DedicatedServer);
+#endif
+    }
+    request.distribution = GameDistribution::GameOnly;
+    const auto conflict = build();
+    ASSERT_FALSE(conflict.Succeeded());
+    ASSERT_FALSE(conflict.diagnostics.empty());
+    EXPECT_EQ(conflict.diagnostics.front().code, "Build.Publish.ProfileConflict");
+    EXPECT_TRUE(fs::exists(StandaloneDataDirectory(request.outputDirectory) / "Server/server-settings.txt"));
+    request.server.port = -1;
+    EXPECT_FALSE(build().Succeeded());
 }
 
 TEST_F(StandaloneBuildCoordinatorTests, PublishesCustomLauncherWithPlatformPermissions)
@@ -440,34 +522,33 @@ TEST_F(StandaloneBuildCoordinatorTests, CapturesMaterializesAndPublishesOneImmut
     EXPECT_NE(launcherText.find("$root/bin/SagaRuntime"), std::string::npos);
 #endif
     EXPECT_EQ(launcherText.find(request.outputDirectory.string()), std::string::npos);
-    // Every game can be hosted by its players: a server launcher, its settings
-    // and a Join launcher, all with folder-relative paths.
     const auto server = request.outputDirectory / StandaloneServerLauncherPath();
     const auto join = data / StandaloneJoinFileName();
     ASSERT_TRUE(fs::is_regular_file(server));
     ASSERT_TRUE(fs::is_regular_file(join));
-    EXPECT_TRUE(fs::is_regular_file(data / "Server/server-settings.txt"));
     EXPECT_TRUE(fs::is_regular_file(data / "Server/README.txt"));
-    const auto serverText = Read(server);
-    const auto joinText = Read(join);
-    EXPECT_NE(serverText.find("--headless --net-server"), std::string::npos);
-    // The range each player is sent is a server setting, everything by default.
-    EXPECT_NE(serverText.find("--net-interest"), std::string::npos);
-    EXPECT_NE(Read(data / "Server/server-settings.txt").find("player-range=0"),
-              std::string::npos);
-    // The exported server asks the router to forward its port and shows a join code.
-    EXPECT_NE(Read(data / "Server/server-settings.txt").find("open-port=yes"),
-              std::string::npos);
-    EXPECT_NE(serverText.find("--net-open-port"), std::string::npos);
+    const auto settings = Read(data / "Server/server-settings.txt");
+    EXPECT_NE(settings.find("player-range=0"), std::string::npos);
+    EXPECT_NE(settings.find("open-port=no"), std::string::npos);
+    EXPECT_EQ(run.at("distribution"), "GameAndServer");
+    const auto serverEnvelope = nlohmann::json::parse(Read(data /
+        "Project/Build/Editor/Play/standalone-test/Transport/server-launch-v1.json"));
+    EXPECT_EQ(serverEnvelope.at("stopPath"), "../stop-server-v1.json");
+    EXPECT_EQ(serverEnvelope.at("artifacts"), envelope.at("artifacts"));
 #ifdef _WIN32
-    EXPECT_NE(serverText.find("standalone-test\\stop-request-v1.json"), std::string::npos);
+    EXPECT_EQ(Hash(server), Hash(launcher));
+    EXPECT_EQ(Hash(join), Hash(launcher));
+    EXPECT_EQ(Hash(data / "Server/Stop Server.exe"), Hash(launcher));
+    EXPECT_FALSE(fs::exists(data / "Join.cmd"));
+    EXPECT_FALSE(fs::exists(data / "Server/start-server.cmd"));
 #else
-    EXPECT_NE(serverText.find("standalone-test/stop-request-v1.json"), std::string::npos);
-#endif
-    EXPECT_NE(joinText.find("--net-join"), std::string::npos);
-    EXPECT_EQ(serverText.find(request.outputDirectory.string()), std::string::npos);
-    EXPECT_EQ(joinText.find(request.outputDirectory.string()), std::string::npos);
-#ifndef _WIN32
+    EXPECT_NE(Read(server).find("--headless --net-server"), std::string::npos);
+    EXPECT_NE(Read(server).find("--net-interest"), std::string::npos);
+    EXPECT_NE(Read(server).find("--net-open-port"), std::string::npos);
+    EXPECT_NE(Read(server).find("standalone-test/stop-server-v1.json"), std::string::npos);
+    EXPECT_NE(Read(server).find("Transport/server-launch-v1.json"), std::string::npos);
+    EXPECT_NE(Read(join).find("--net-join"), std::string::npos);
+    EXPECT_NE(Read(join).find("Transport/local-launch-envelope-v1.json"), std::string::npos);
     EXPECT_NE(fs::status(server).permissions() & fs::perms::owner_exec, fs::perms::none);
     EXPECT_NE(fs::status(join).permissions() & fs::perms::owner_exec, fs::perms::none);
 #endif

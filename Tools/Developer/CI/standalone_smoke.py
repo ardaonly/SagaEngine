@@ -375,8 +375,46 @@ def tagged(path: Path, tag: str) -> Path:
     return path.with_name(f"{path.stem}.{tag}{path.suffix}")
 
 
+def multiplayer_tools(data: Path) -> tuple[Path, Path, Path]:
+    if sys.platform == "win32":
+        return data / "Server/Start Server.exe", data / "Join.exe", data / "Server/Stop Server.exe"
+    return data / "Server/start-server.sh", data / "join", data / "Server/stop-server.sh"
+
+
+def check_distribution(report: Report, data: Path, envelope_dir: Path, multiplayer: bool) -> bool:
+    run = json.loads((data / "StandaloneRun.saga.json").read_bytes())
+    expected = "GameAndServer" if multiplayer else "GameOnly"
+    report.metrics["distribution"] = run.get("distribution")
+    server = envelope_dir / "server-launch-v1.json"
+    valid = run.get("distribution") == expected and not any(data.rglob("*.cmd"))
+    if multiplayer:
+        valid = valid and server.is_file() and all(path.is_file() for path in multiplayer_tools(data))
+        if valid:
+            envelope = json.loads(server.read_bytes())
+            settings = (data / "Server/server-settings.txt").read_text(encoding="utf-8").splitlines()
+            valid = (envelope.get("stopPath") == "../stop-server-v1.json" and "open-port=no" in settings)
+    else:
+        valid = valid and not (data / "Server").exists() and not server.exists()
+        valid = valid and not any((data / name).exists() for name in ("join", "Join.exe"))
+    return report.check("distribution", valid, f"expected {expected} files, got {run.get('distribution')}")
+
+
+def multiplayer_commands(data: Path, port: int) -> dict[str, list[str]]:
+    start, join, _ = multiplayer_tools(data)
+    settings = data / "Server/server-settings.txt"
+    lines = settings.read_text(encoding="utf-8").splitlines()
+    settings.write_text("\n".join(f"port={port}" if line.startswith("port=") else line for line in lines)
+                        + "\n", encoding="utf-8")
+    address = f"127.0.0.1:{port}"
+    commands = {"server": [str(start), "--headless"] if sys.platform == "win32" else [str(start)]}
+    for tag, name in (("player-1", "Ada"), ("player-2", "Grace")):
+        args = ["--net-join", address, "--player-name", name] if sys.platform == "win32" else [address, name]
+        commands[tag] = [str(join), *args, "--headless", "--net-output-tag", tag]
+    return commands
+
+
 def play_match(command: list[str], envelope: dict, envelope_dir: Path, working_dir: Path,
-               log_dir: Path, seconds: float, timeout: float) -> dict:
+               log_dir: Path, seconds: float, timeout: float, data: Path | None = None) -> dict:
     """One server and two players from the same export. Returns, per process,
     the exit code, result file and output, plus what went wrong, if anything."""
     stop_path = resolve(envelope_dir, envelope["stopPath"])
@@ -385,6 +423,8 @@ def play_match(command: list[str], envelope: dict, envelope_dir: Path, working_d
     roles = {"server": ["--net-server", str(port)],
              "player-1": ["--net-join", f"127.0.0.1:{port}", "--player-name", "Ada"],
              "player-2": ["--net-join", f"127.0.0.1:{port}", "--player-name", "Grace"]}
+    commands = multiplayer_commands(data, port) if data else {
+        tag: [*command, "--headless", *args, "--net-output-tag", tag] for tag, args in roles.items()}
     logs = {tag: log_dir / f"{tag}.log" for tag in roles}
     results = {tag: tagged(resolve(envelope_dir, envelope["resultPath"]), tag) for tag in roles}
     for stale in results.values():
@@ -398,7 +438,7 @@ def play_match(command: list[str], envelope: dict, envelope_dir: Path, working_d
     def start(tag: str) -> None:
         with logs[tag].open("wb") as log:
             processes[tag] = subprocess.Popen(
-                [*command, "--headless", *roles[tag], "--net-output-tag", tag], cwd=working_dir,
+                commands[tag], cwd=working_dir,
                 env=child_environment(envelope), stdout=log, stderr=subprocess.STDOUT)
 
     def wait_for(tag: str, text: str) -> str | None:
@@ -426,6 +466,12 @@ def play_match(command: list[str], envelope: dict, envelope_dir: Path, working_d
             gone = [tag for tag, process in processes.items() if process.poll() is not None]
             if gone:
                 problem = f"{', '.join(gone)} ended before the match was stopped"
+        if data:
+            stop = multiplayer_tools(data)[2]
+            stopped = run_tool([str(stop), "--headless"], timeout=15, cwd=working_dir)
+            if stopped.returncode or stop_path.exists():
+                problem = problem or "server shutdown failed or used the player's stop path"
+                (envelope_dir.parent / "stop-server-v1.json").touch()
         stop_path.write_text(json.dumps({"operation": "Stop", "schemaVersion": 1,
                                          "playSessionId": envelope.get("playSessionId", "")}),
                              encoding="utf-8")
@@ -502,6 +548,7 @@ def main(argv: list[str] | None = None) -> int:
 
         started = time.monotonic()
         mode_args = ["--export-mode", args.export_mode] if args.export_mode else []
+        mode_args += ["--distribution", "GameAndServer" if args.multiplayer else "GameOnly"]
         built = run_tool([args.standalone_build, "--project", project_file, "--profile", args.profile,
                           "--output", output, "--runtime", args.runtime, "--rid", args.rid, *mode_args],
                          timeout=1800)
@@ -542,12 +589,14 @@ def main(argv: list[str] | None = None) -> int:
         command, envelope, envelope_dir = load_launch(output)
         if not check_export_profile(report, data, envelope, envelope_dir, args.export_mode):
             return finish(report, args.report)
+        if not check_distribution(report, data, envelope_dir, args.multiplayer):
+            return finish(report, args.report)
         working_dir = data / "Project"
 
         runs = []
         if args.multiplayer:
             check_match(report, play_match(command, envelope, envelope_dir, working_dir, work,
-                                           seconds=5.0, timeout=120))
+                                           seconds=5.0, timeout=120, data=data))
         else:
             # Exercise the player's EXE from an unrelated working directory.
             # Free play below measures the runtime process itself.

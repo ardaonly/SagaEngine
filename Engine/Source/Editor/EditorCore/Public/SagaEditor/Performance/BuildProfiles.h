@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -67,6 +68,47 @@ enum class GameExportMode { Release, Development };
     return true;
 }
 
+enum class GameDistribution { GameOnly, GameAndServer, DedicatedServer, Client };
+
+[[nodiscard]] constexpr const char* DistributionName(GameDistribution value) noexcept
+{
+    switch (value)
+    {
+    case GameDistribution::GameOnly: return "GameOnly";
+    case GameDistribution::GameAndServer: return "GameAndServer";
+    case GameDistribution::DedicatedServer: return "DedicatedServer";
+    case GameDistribution::Client: return "Client";
+    }
+    return "";
+}
+
+[[nodiscard]] inline bool ParseDistribution(std::string_view text, GameDistribution& value)
+{
+    for (const auto option : {GameDistribution::GameOnly, GameDistribution::GameAndServer,
+                              GameDistribution::DedicatedServer, GameDistribution::Client})
+        if (text == DistributionName(option)) { value = option; return true; }
+    return false;
+}
+
+[[nodiscard]] constexpr bool IncludesServer(GameDistribution value) noexcept
+{
+    return value == GameDistribution::GameAndServer || value == GameDistribution::DedicatedServer;
+}
+
+struct GameServerSettings
+{
+    int port = 27015;
+    int maxPlayers = 8;
+    int playerRange = 0;
+    bool openPort = false;
+
+    [[nodiscard]] bool Valid() const noexcept
+    {
+        return port >= 1 && port <= 65535 && maxPlayers >= 1 && maxPlayers <= 64 &&
+               playerRange >= 0 && playerRange <= 100000;
+    }
+};
+
 /// Portable project defaults. The developer's absolute output path stays in
 /// their editor settings, outside the checked-in profile and its hash.
 struct GameExportOptions final
@@ -80,6 +122,8 @@ struct GameExportOptions final
     GameExportMode mode = GameExportMode::Release;
     bool developmentZip = false;
     std::string developmentConsole = "Always";
+    GameDistribution distribution = GameDistribution::GameOnly;
+    GameServerSettings server{};
 
     [[nodiscard]] bool ZipEnabled() const
     {

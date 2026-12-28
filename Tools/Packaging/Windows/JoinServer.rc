@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MPL-2.0
+#include <windows.h>
+#include "JoinServerIds.h"
+
+IDD_JOIN_SERVER DIALOGEX 0, 0, 250, 149
+STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Join server"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT           "Join &code or server address", -1, 12, 11, 226, 11
+    EDITTEXT        IDC_JOIN_ADDRESS, 12, 24, 226, 16, ES_AUTOHSCROLL
+    LTEXT           "Player &name", -1, 12, 49, 226, 11
+    EDITTEXT        IDC_JOIN_NAME, 12, 62, 226, 16, ES_AUTOHSCROLL
+    LTEXT           "Example  192.168.1.20:27015", IDC_JOIN_STATUS, 12, 86, 226, 24, SS_NOPREFIX
+    DEFPUSHBUTTON   "&Join", IDOK, 116, 118, 58, 19
+    PUSHBUTTON      "Cancel", IDCANCEL, 180, 118, 58, 19
+END

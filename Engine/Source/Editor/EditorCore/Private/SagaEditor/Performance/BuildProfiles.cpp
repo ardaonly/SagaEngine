@@ -157,6 +157,29 @@ BuildProfilesLoadResult BuildProfiles::Load(const fs::path& profilePath,
                     "gameExport.mode must be Release or Development.");
                 return result;
             }
+            // Exports saved before distribution choices included both host and player tools.
+            if (!ParseDistribution(settings.value("distribution", "GameAndServer"), options.distribution))
+            {
+                Add(result.diagnostics, "BuildProfiles.GameExportInvalid",
+                    "Choose GameOnly, GameAndServer, DedicatedServer or Client for gameExport.distribution.");
+                return result;
+            }
+            const auto server = settings.value("server", Json::object());
+            const auto number = [&](const char* key, int fallback, int maximum)
+            {
+                if (!server.contains(key)) return fallback;
+                const auto& value = server.at(key);
+                if (!value.is_number_integer() || value < 0 || value > maximum) return -1;
+                return value.get<int>();
+            };
+            options.server = {number("port", 27015, 65535), number("maxPlayers", 8, 64),
+                number("playerRange", 0, 100000), server.value("openPort", false)};
+            if (!options.server.Valid())
+            {
+                Add(result.diagnostics, "BuildProfiles.GameExportInvalid",
+                    "Use a UDP port from 1 to 65535, 1 to 64 players and a range from 0 to 100000 metres.");
+                return result;
+            }
             const auto development = settings.value("development", Json::object());
             options.developmentZip = development.value("createZip", false);
             options.developmentConsole = development.value("consoleMode", "Always");
@@ -171,7 +194,7 @@ BuildProfilesLoadResult BuildProfiles::Load(const fs::path& profilePath,
         catch (const Json::exception&)
         {
             Add(result.diagnostics, "BuildProfiles.GameExportInvalid",
-                "Check the gameExport mode, profile settings, identity fields and createZip booleans.");
+                "Check the gameExport profile, distribution, server settings, identity and ZIP options.");
             return result;
         }
     }

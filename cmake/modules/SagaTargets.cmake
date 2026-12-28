@@ -535,7 +535,8 @@ function(saga_create_engine_targets)
         # Build once on the engine builder. Editor, CLI and tests share the
         # same embedded template, including in a relocated editor install.
         add_executable(SagaGameLauncher WIN32
-            "${SAGA_ROOT}/Tools/Packaging/Windows/GameLauncher.cpp")
+            "${SAGA_ROOT}/Tools/Packaging/Windows/GameLauncher.cpp"
+            "${SAGA_ROOT}/Tools/Packaging/Windows/JoinServer.rc")
         saga_apply_compiler_flags(SagaGameLauncher)
         target_link_libraries(SagaGameLauncher PRIVATE nlohmann_json::nlohmann_json shell32 user32)
         set_target_properties(SagaGameLauncher PROPERTIES

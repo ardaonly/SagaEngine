@@ -13,6 +13,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QTabWidget>
+#include <QSpinBox>
 #include <QTreeWidget>
 #include <gtest/gtest.h>
 
@@ -55,7 +56,7 @@ TEST(GameExportDialogTests, OpensPreviewsAndClosesWithoutStartingOrSaving)
     EXPECT_EQ(title->text(), "Blue Valley");
     auto* tabs = dialog.findChild<QTabWidget*>("exportTabs");
     ASSERT_NE(tabs, nullptr);
-    ASSERT_EQ(tabs->count(), 2);
+    ASSERT_EQ(tabs->count(), 3);
     tabs->setCurrentIndex(1);
     dialog.findChild<QLineEdit*>("exportTitle")->setText("Night Flight");
     EXPECT_EQ(title->text(), "Night Flight");
@@ -88,6 +89,56 @@ TEST(GameExportDialogTests, OpensPreviewsAndClosesWithoutStartingOrSaving)
     EXPECT_TRUE(preview->topLevelItem(1)->isHidden());
     dialog.reject();
     EXPECT_EQ(calls, 0);
+}
+
+TEST(GameExportDialogTests, DistributionUpdatesPreviewAndEnablesOnlyRelevantServerSettings)
+{
+    EnsureExportApplication();
+    GameExportSettings settings{{"Blue Valley", "", false}, std::filesystem::temp_directory_path(), {}};
+    int exports = 0;
+    GameExportDialog dialog(settings, [&](GameExportSettings& next)
+    {
+        ++exports;
+        EXPECT_EQ(next.options.distribution, GameDistribution::DedicatedServer);
+        EXPECT_EQ(next.options.server.port, 28011);
+        EXPECT_EQ(next.options.server.maxPlayers, 16);
+        EXPECT_EQ(next.options.server.playerRange, 80);
+        EXPECT_TRUE(next.options.server.openPort);
+        return std::string{};
+    }, [] {}, nullptr);
+    dialog.open();
+    auto* distribution = dialog.findChild<QComboBox*>("exportDistribution");
+    auto* tabs = dialog.findChild<QTabWidget*>("exportTabs");
+    auto* preview = dialog.findChild<QTreeWidget*>("exportPreview");
+    ASSERT_NE(distribution, nullptr);
+    ASSERT_EQ(distribution->count(), 4);
+    ASSERT_NE(tabs, nullptr);
+    ASSERT_NE(preview, nullptr);
+    auto* folder = preview->topLevelItem(0);
+    EXPECT_FALSE(tabs->isTabEnabled(2));
+    distribution->setCurrentIndex(distribution->findData(static_cast<int>(GameDistribution::Client)));
+    EXPECT_EQ(folder->text(0), "Blue Valley (Client)");
+    EXPECT_FALSE(tabs->isTabEnabled(2));
+    distribution->setCurrentIndex(distribution->findData(static_cast<int>(GameDistribution::GameAndServer)));
+    EXPECT_TRUE(tabs->isTabEnabled(2));
+    EXPECT_EQ(folder->text(0), "Blue Valley (Host)");
+    auto* forwarding = dialog.findChild<QCheckBox*>("exportOpenPort");
+    ASSERT_NE(forwarding, nullptr);
+    EXPECT_FALSE(forwarding->isChecked());
+    forwarding->setChecked(true);
+    dialog.findChild<QSpinBox*>("exportServerPort")->setValue(28011);
+    dialog.findChild<QSpinBox*>("exportMaxPlayers")->setValue(16);
+    dialog.findChild<QSpinBox*>("exportPlayerRange")->setValue(80);
+    distribution->setCurrentIndex(distribution->findData(static_cast<int>(GameDistribution::DedicatedServer)));
+    EXPECT_EQ(folder->text(0), "Blue Valley (Server)");
+#ifdef _WIN32
+    EXPECT_EQ(folder->child(0)->text(0), "Blue Valley Server.exe");
+#else
+    EXPECT_EQ(folder->child(0)->text(0), "start-server");
+#endif
+    dialog.findChild<QPushButton*>("exportSubmit")->click();
+    EXPECT_EQ(exports, 1);
+    dialog.Finish({});
 }
 
 TEST(GameExportDialogTests, KeepsConsoleAndArchiveChoicesSeparateWhileSwitchingProfiles)

@@ -89,23 +89,48 @@ The optional ZIP sits beside the export folder. Extract the entire archive
 before playing. A ZIP error, including the 4 GB limit, leaves the game folder
 intact. Export failures appear in Problems under `export`.
 
-Every export also ships server tools. Open `Data/Server/start-server.cmd`
-on Windows or `Server/start-server.sh` on Linux to host a game. The server
-owns the rules and the score. Run `stop-server.cmd` (or
-`stop-server.sh`) to stop it cleanly. `server-settings.txt` holds the port
-(27015 by default), the player limit, `player-range` and `open-port`. With a
-number of metres, `player-range` sends each player only the objects that near
-their character (0, the default, sends everything).
+### Distribution and multiplayer
 
-With `open-port=yes`, the default, the server asks the host's router to forward
-its UDP port (UPnP) and prints a join code, like `K7Q2-9XMB`. The code is the
-router's public address and the port, written short with a check letter; it is
-stored nowhere and needs no service. Players open `Data/Join.cmd` on Windows
-or `join` on Linux and enter the code or the host's address. The server removes
-the forwarding when it stops. When the router has UPnP switched off, or the
-provider shares one public address between many homes (the server says so),
-players outside the host's network need the port forwarded by hand. Set
-`open-port=no` on a rented server, which has no router to ask.
+Choose **Distribution** in the **General** tab. New projects start with
+**Game Only**. Projects that already saved export preferences before these
+choices were added open with **Game + Server**. Each choice has a separate
+folder and optional ZIP. Development adds ` (Dev)` after the distribution
+suffix. The launcher name can be customized independently.
+
+| Distribution | Example folder | Windows entry point | Linux entry point |
+| --- | --- | --- | --- |
+| Game Only | `My game 12` | `My game 12.exe` | `./run` |
+| Game + Server | `My game 12 (Host)` | `My game 12.exe`, `Data/Join.exe` and `Data/Server/Start Server.exe` | `./run`, `./join` and `./Server/start-server.sh` |
+| Dedicated Server | `My game 12 (Server)` | `My game 12 Server.exe` | `./start-server` |
+| Join Server (Client) | `My game 12 (Client)` | `My game 12.exe` opens the join window | `./run` prompts for the address |
+
+Game Only and Client omit the server tools. A dedicated server starts
+headless and includes the shared game runtime and assets. All four choices
+use the same runtime binary. The selection controls how the game launches
+and which tools ship. Keep the complete export together.
+
+**Joining a game.** Enter a code or server address and a player name in the
+Windows join window. For unattended use, pass `--net-join 192.168.1.20:27015
+--player-name Ada` to the client EXE or `Data/Join.exe`. On Linux, run
+`./join 192.168.1.20:27015 Ada` in the combined package or
+`./run 192.168.1.20:27015 Ada` in the client package.
+
+**Hosting a game.** The **Server** tab is available for both hosting options.
+It sets the UDP port (1–65535, default 27015), player limit (1–64, default 8)
+and visibility range (0–100000 metres, default 0 for all objects).
+Hosts can edit `Server/server-settings.txt` under `Data` on Windows or in
+the export root on Linux and then restart the server.
+
+Automatic port forwarding starts disabled. To request forwarding from a
+compatible router, enable **Request automatic port forwarding (UPnP)** or
+set `open-port=yes`. This can expose the server to the internet. The server
+prints a join code when forwarding succeeds. LAN players can use a local
+IP address and port directly.
+
+On Windows, the server requests its own console when **Game console** is
+**On demand** or **Always open**. Choose **Disabled** to hide it. Use
+`Data/Server/Stop Server.exe` or `./Server/stop-server.sh` for a graceful
+shutdown. The stop request only targets the host.
 
 ### Native game code
 
@@ -153,7 +178,13 @@ saved profile for this invocation. Use a separate `--output` for each profile.
 The command uses that exact path and refuses to replace a build from the
 other profile. `--profile` selects the named project build entry and
 `--configuration` describes the engine configuration. The JSON report
-includes `exportMode` and `scriptBackend`.
+includes `exportMode`, `distribution` and `scriptBackend`.
+
+The optional `--distribution` override accepts `GameOnly`, `GameAndServer`,
+`DedicatedServer` or `Client`. Use a different `--output` for each distribution.
+The CLI preserves the saved project settings. Existing exports with another
+profile or distribution are left intact. Move legacy combined exports aside
+if you want to reuse their previous location for Game Only.
 
 On Windows the game launcher defaults to `MyGame-build\MyGame.exe` for
 a project named MyGame. The runtime lives at `Data\bin\SagaRuntime.exe`.

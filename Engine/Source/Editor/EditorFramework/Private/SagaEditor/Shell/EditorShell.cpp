@@ -1713,11 +1713,17 @@ std::string EditorShell::BeginGameExport(GameExportSettings& settings)
             {
                 std::string instructions;
 #ifndef _WIN32
-                instructions =
-                    "Unpack this folder anywhere, then open " + activity->launcher + " to play.\n\n"
-                    "To play together, one player runs " +
-                    StandaloneServerLauncherPath().make_preferred().string() +
-                    " to host the game and the others join it.\n";
+                instructions = "Extract the whole folder. Run ./" + activity->launcher;
+                if (request.distribution == GameDistribution::DedicatedServer)
+                    instructions += " to host the game. Run ./Server/stop-server.sh to stop it.\n";
+                else if (request.distribution == GameDistribution::Client)
+                    instructions += " with a join code or address and an optional player name.\n";
+                else
+                {
+                    instructions += " to play.\n";
+                    if (request.distribution == GameDistribution::GameAndServer)
+                        instructions += "Run ./Server/start-server.sh to host or ./join to connect.\n";
+                }
 #endif
                 zip = ZipExportedGame(build.outputDirectory, instructions, request.cancellationRequested);
             }
@@ -1775,22 +1781,30 @@ void EditorShell::FinishGameExport()
         return;
     }
     const bool opened = m_window->RevealFolder(result.outputDirectory.parent_path());
+    std::string launch = ". Open " + activity->launcher;
+    switch (result.snapshot.distribution)
+    {
+    case GameDistribution::GameOnly: launch += " to play."; break;
+    case GameDistribution::Client: launch += " to join a server."; break;
+    case GameDistribution::DedicatedServer: launch += " to run the headless server."; break;
+    case GameDistribution::GameAndServer:
+        launch += " to play or " + StandaloneServerLauncherPath().make_preferred().string() + " to host.";
+        break;
+    }
     if (result.snapshot.exportMode == GameExportMode::Development)
     {
         auto diagnostics = StandaloneDataDirectory({}) / "Project/Diagnostics";
         m_window->SetStatusMessage("Development build ready in " +
             SagaEngine::Core::PathToUtf8(opened ? result.outputDirectory.filename() : result.outputDirectory) +
-            ". Open " + activity->launcher + " to test. Run reports are in " +
+            launch + " Run reports are in " +
             SagaEngine::Core::PathToUtf8(diagnostics.make_preferred()) +
             ". This build contains debug symbols.");
         return;
     }
-    m_window->SetStatusMessage("Your game is exported" +
+    m_window->SetStatusMessage("Export complete" +
         (opened ? std::string{} : " to " + SagaEngine::Core::PathToUtf8(result.outputDirectory)) +
         (zip.zip.empty() ? std::string{} : ". Share " + SagaEngine::Core::PathToUtf8(zip.zip.filename())) +
-        ". Open " + activity->launcher + " to play it, or " +
-        StandaloneServerLauncherPath().make_preferred().string() +
-        " to host it for other players." +
+        launch +
         (result.nativeGameCode ? std::string{} :
             " Its code is not compiled to machine code, so it is easier to read: " +
             result.nativeGameCodeNotice));

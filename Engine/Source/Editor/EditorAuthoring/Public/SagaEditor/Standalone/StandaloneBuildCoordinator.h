@@ -70,6 +70,8 @@ struct BuildInputSnapshot
     std::string profileId;
     std::string profileHash;
     GameExportMode exportMode = GameExportMode::Release;
+    GameDistribution distribution = GameDistribution::GameAndServer;
+    GameServerSettings server{};
     std::string target;
     std::string runtimeIdentifier;
     std::string configuration;
@@ -142,6 +144,10 @@ struct StandaloneBuildRequest
     std::string consoleMode = "OnDemand";
     GameIdentity identity{};
     GameExportMode exportMode = GameExportMode::Release;
+    // Existing programmatic callers used the combined package. The editor
+    // and CLI always supply the project's explicit distribution.
+    GameDistribution distribution = GameDistribution::GameAndServer;
+    GameServerSettings server{};
 };
 
 struct StandaloneBuildExecution

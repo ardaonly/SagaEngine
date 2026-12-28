@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+#define IDD_JOIN_SERVER 201
+#define IDC_JOIN_ADDRESS 202
+#define IDC_JOIN_NAME 203
+#define IDC_JOIN_STATUS 204

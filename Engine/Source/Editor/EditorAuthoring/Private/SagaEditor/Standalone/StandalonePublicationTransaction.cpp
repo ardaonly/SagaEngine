@@ -148,8 +148,14 @@ fs::path ManifestDirectory(const fs::path& root)
     return root;
 }
 
+struct PublishedProfile
+{
+    GameExportMode mode = GameExportMode::Release;
+    GameDistribution distribution = GameDistribution::GameAndServer;
+};
+
 bool VerifyManifest(const fs::path& root, std::string_view snapshotId,
-                    std::string_view manifestHash, GameExportMode* mode = nullptr)
+                    std::string_view manifestHash, PublishedProfile* profile = nullptr)
 {
     Json manifest;
     const auto data = ManifestDirectory(root);
@@ -158,11 +164,14 @@ bool VerifyManifest(const fs::path& root, std::string_view snapshotId,
     const auto identity = manifest.find("contentIdentity");
     if (identity == manifest.end() || !identity->is_object() ||
         identity->value("snapshotId", "") != snapshotId) return false;
-    // Flat exports and manifests predating the two modes were release builds.
-    if (identity->contains("exportMode") && !identity->at("exportMode").is_string()) return false;
-    GameExportMode storedMode{};
-    if (!ParseGameExportMode(identity->value("exportMode", "Release"), storedMode)) return false;
-    if (mode) *mode = storedMode;
+    // Older exports always included the multiplayer tools.
+    PublishedProfile stored;
+    if ((identity->contains("exportMode") && !identity->at("exportMode").is_string()) ||
+        (identity->contains("distribution") && !identity->at("distribution").is_string()) ||
+        !ParseGameExportMode(identity->value("exportMode", "Release"), stored.mode) ||
+        !ParseDistribution(identity->value("distribution", "GameAndServer"), stored.distribution))
+        return false;
+    if (profile) *profile = stored;
     const auto artifacts = identity->find("artifacts");
     if (artifacts == identity->end() || !artifacts->is_object() ||
         artifacts->value("snapshot", "") != snapshotId) return false;
@@ -189,14 +198,14 @@ bool VerifyManifest(const fs::path& root, std::string_view snapshotId,
         !error;
 }
 
-bool VerifyExistingManifest(const fs::path& root, GameExportMode* mode = nullptr)
+bool VerifyExistingManifest(const fs::path& root, PublishedProfile* profile = nullptr)
 {
     Json manifest;
     if (!ReadJson(ManifestDirectory(root) / "StandaloneManifest.saga.json", manifest)) return false;
     const auto identity = manifest.find("contentIdentity");
     if (identity == manifest.end() || !identity->is_object()) return false;
     return VerifyManifest(root, identity->value("snapshotId", ""),
-        manifest.value("contentIdentityHash", ""), mode);
+        manifest.value("contentIdentityHash", ""), profile);
 }
 
 bool WriteJournal(const fs::path& path, Json& journal, std::string_view phase,
@@ -581,8 +590,8 @@ StandalonePublicationResult StandalonePublicationTransaction::Publish(
             request.stagingDirectory));
         return result;
     }
-    GameExportMode candidateMode{}, previousMode{};
-    if (!VerifyManifest(request.candidateDirectory, request.snapshotId, request.manifestHash, &candidateMode) ||
+    PublishedProfile candidateProfile, previousProfile;
+    if (!VerifyManifest(request.candidateDirectory, request.snapshotId, request.manifestHash, &candidateProfile) ||
         !InventoryTree(request.candidateDirectory, candidateInventory))
     {
         result.diagnostics.push_back(Diagnostic("Build.Publish.CandidateInvalid",
@@ -592,16 +601,17 @@ StandalonePublicationResult StandalonePublicationTransaction::Publish(
     }
     const bool hadPrevious = fs::exists(request.destinationDirectory, error);
     const bool previousValid = hadPrevious &&
-        VerifyExistingManifest(request.destinationDirectory, &previousMode) &&
+        VerifyExistingManifest(request.destinationDirectory, &previousProfile) &&
         InventoryTree(request.destinationDirectory, previousInventory);
-    if (hadPrevious && (!previousValid || previousMode != candidateMode))
+    if (hadPrevious && (!previousValid || previousProfile.mode != candidateProfile.mode ||
+                        previousProfile.distribution != candidateProfile.distribution))
     {
         if (previousValid)
         {
             result.preservedPreviousOutput = true;
             result.recovery.preservedPreviousOutput = true;
             result.diagnostics.push_back(Diagnostic("Build.Publish.ProfileConflict",
-                "This folder contains a different export profile. Choose a separate output folder.",
+                "This folder contains another build profile or distribution. Choose a separate output folder.",
                 request.destinationDirectory));
         }
         else

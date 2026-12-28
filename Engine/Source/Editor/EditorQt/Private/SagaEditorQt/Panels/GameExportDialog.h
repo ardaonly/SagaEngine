@@ -42,6 +42,10 @@ private:
     QLabel* appTitle_;
     QLabel* appDetails_;
     QLabel* profileHint_;
+    QLabel* distributionHint_;
+    QTreeWidgetItem* join_;
+    QTreeWidgetItem* server_;
+    QTreeWidgetItem* startServer_;
     QPushButton* removeIcon_ = nullptr;
     bool iconValid_ = true;
     QCheckBox* zip_;

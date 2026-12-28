@@ -290,6 +290,40 @@ class LaunchAndReportTests(unittest.TestCase):
             symbols.unlink()
             self.assertFalse(check("Development"))
 
+    def test_game_only_rejects_leftover_host_and_join_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "StandaloneRun.saga.json").write_text('{"distribution":"GameOnly"}', encoding="utf-8")
+            self.assertTrue(smoke.check_distribution(smoke.Report("Game"), data, data, False))
+            for name in ("join", "Join.exe", "Join.cmd", "server-launch-v1.json", "Server"):
+                other = data / name
+                other.touch()
+                self.assertFalse(smoke.check_distribution(smoke.Report("Game"), data, data, False))
+                other.unlink()
+
+    def test_multiplayer_uses_shipped_launchers_and_separate_stop_path(self) -> None:
+        for platform in ("win32", "linux"):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as tmp, patch.object(
+                    smoke.sys, "platform", platform):
+                data = Path(tmp) / "Moved Game"
+                (data / "Server").mkdir(parents=True)
+                (data / "StandaloneRun.saga.json").write_text('{"distribution":"GameAndServer"}', encoding="utf-8")
+                for path in smoke.multiplayer_tools(data):
+                    path.touch()
+                server = data / "server-launch-v1.json"
+                server.write_text('{"stopPath":"../stop-server-v1.json"}', encoding="utf-8")
+                settings = data / "Server/server-settings.txt"
+                settings.write_text("port=27015\nopen-port=no\nmax-players=8\n", encoding="utf-8")
+                self.assertTrue(smoke.check_distribution(smoke.Report("Game"), data, data, True))
+                commands = smoke.multiplayer_commands(data, 29100)
+                self.assertIn("port=29100", settings.read_text(encoding="utf-8").splitlines())
+                host, join, _ = smoke.multiplayer_tools(data)
+                self.assertEqual(commands["server"][0], str(host))
+                self.assertEqual(commands["player-1"][0], str(join))
+                self.assertIn("127.0.0.1:29100", commands["player-2"])
+                server.write_text('{"stopPath":"../stop-request-v1.json"}', encoding="utf-8")
+                self.assertFalse(smoke.check_distribution(smoke.Report("Game"), data, data, True))
+
     def test_release_rejects_debug_symbols_in_project(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)

@@ -19,6 +19,8 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSpinBox>
+#include <QFormLayout>
 #include <QStyle>
 #include <QTabWidget>
 #include <QTreeWidget>
@@ -82,7 +84,7 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     setObjectName("SagaGameExportDialog");
     setWindowTitle(tr("Export Game"));
     setSizeGripEnabled(true);
-    resize(800, 568);
+    resize(850, 600);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(20, 18, 20, 16);
     layout->setSpacing(14);
@@ -109,8 +111,25 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     mode->setCurrentIndex(mode->findData(static_cast<int>(settings_.options.mode)));
     auto* modeLabel = new QLabel(tr("Build profile"));
     modeLabel->setBuddy(mode);
-    form->addWidget(modeLabel);
-    form->addWidget(mode);
+    auto* distribution = new QComboBox;
+    distribution->setObjectName("exportDistribution");
+    distribution->addItem(tr("Game Only"), static_cast<int>(GameDistribution::GameOnly));
+    distribution->addItem(tr("Game + Server"), static_cast<int>(GameDistribution::GameAndServer));
+    distribution->addItem(tr("Dedicated Server"), static_cast<int>(GameDistribution::DedicatedServer));
+    distribution->addItem(tr("Join Server (Client)"), static_cast<int>(GameDistribution::Client));
+    distribution->setCurrentIndex(distribution->findData(static_cast<int>(settings_.options.distribution)));
+    auto* distributionLabel = new QLabel(tr("Distribution"));
+    distributionLabel->setBuddy(distribution);
+    auto* profiles = new QHBoxLayout;
+    auto* modes = new QVBoxLayout;
+    modes->addWidget(modeLabel);
+    modes->addWidget(mode);
+    auto* destinations = new QVBoxLayout;
+    destinations->addWidget(distributionLabel);
+    destinations->addWidget(distribution);
+    profiles->addLayout(modes, 4);
+    profiles->addLayout(destinations, 5);
+    form->addLayout(profiles);
     const auto field = [](QVBoxLayout* section, const QString& label, const char* objectName, const QString& text)
     {
         auto* caption = new QLabel(label);
@@ -221,6 +240,66 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
 #endif
     details->addStretch();
 
+    auto* serverTab = new QWidget;
+    const int serverIndex = tabs->addTab(serverTab, tr("Server"));
+    tabs->setTabEnabled(serverIndex, IncludesServer(settings_.options.distribution));
+    auto* hosting = new QVBoxLayout(serverTab);
+    hosting->setContentsMargins(14, 14, 14, 14);
+    hosting->setSpacing(12);
+    auto* serverInfo = new QLabel(tr("Server defaults are written to Server/server-settings.txt. "
+                                      "Hosts can edit that file and restart the server."));
+    serverInfo->setWordWrap(true);
+    hosting->addWidget(serverInfo);
+    auto* controls = new QFormLayout;
+    const auto spin = [controls](const QString& title, const char* id, int low, int high, int value)
+    {
+        auto* input = new QSpinBox;
+        input->setObjectName(id);
+        input->setRange(low, high);
+        input->setValue(value);
+        input->setGroupSeparatorShown(false);
+        controls->addRow(title, input);
+        return input;
+    };
+    const auto& defaults = settings_.options.server;
+    auto* port = spin(tr("UDP port"), "exportServerPort", 1, 65535, defaults.port);
+    auto* players = spin(tr("Maximum players"), "exportMaxPlayers", 1, 64, defaults.maxPlayers);
+    auto* range = spin(tr("Visibility range"), "exportPlayerRange", 0, 100000, defaults.playerRange);
+    range->setSpecialValueText(tr("Unlimited"));
+    range->setSuffix(tr(" m"));
+    hosting->addLayout(controls);
+    auto* openPort = new QCheckBox(tr("Request automatic port forwarding (UPnP)"));
+    openPort->setObjectName("exportOpenPort");
+    openPort->setChecked(defaults.openPort);
+    hosting->addWidget(openPort);
+    auto* note = new QLabel(tr("Leave this off for LAN games. On supported routers, enabling it can "
+                               "make this server reachable from the internet."));
+    note->setWordWrap(true);
+    note->setProperty("role", "muted");
+    hosting->addWidget(note);
+#ifdef _WIN32
+    auto* consoleNote = new QLabel(tr("The server opens a console unless Game console is Disabled. "
+                                      "The player keeps the selected console behavior."));
+    consoleNote->setWordWrap(true);
+    consoleNote->setProperty("role", "muted");
+    hosting->addWidget(consoleNote);
+#endif
+    hosting->addStretch();
+    const auto updateServer = [this, port, players, range, openPort]
+    {
+        settings_.options.server = {port->value(), players->value(), range->value(), openPort->isChecked()};
+        Refresh();
+    };
+    for (auto* input : {port, players, range}) connect(input, &QSpinBox::valueChanged, this, updateServer);
+    connect(openPort, &QCheckBox::toggled, this, updateServer);
+    connect(distribution, &QComboBox::currentIndexChanged, this, [this, distribution, tabs, serverIndex]
+    {
+        auto& selected = settings_.options.distribution;
+        selected = static_cast<GameDistribution>(distribution->currentData().toInt());
+        tabs->setTabEnabled(serverIndex, IncludesServer(selected));
+        Refresh();
+    });
+
     auto* preview = new QVBoxLayout;
     row->addLayout(preview, 5);
     auto* previewTitle = new QLabel(tr("Output preview"));
@@ -269,12 +348,26 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
         child->setIcon(0, icon);
         return child;
     };
-    item(DisplayPath(StandaloneJoinFileName()), fileIcon);
+    join_ = item(DisplayPath(StandaloneJoinFileName()), fileIcon);
     item("bin", folderIcon);
     auto* project = item("Project", folderIcon);
     diagnosticsFolder_ = new QTreeWidgetItem(project, QStringList{QStringLiteral("Diagnostics")});
     diagnosticsFolder_->setIcon(0, folderIcon);
-    item("Server", folderIcon);
+    server_ = item("Server", folderIcon);
+    const auto serverItem = [&](const QString& name)
+    {
+        auto* entry = new QTreeWidgetItem(server_, QStringList{name});
+        entry->setIcon(0, fileIcon);
+        return entry;
+    };
+    startServer_ = serverItem(DisplayPath(StandaloneServerLauncherPath().filename()));
+#ifdef _WIN32
+    serverItem(QStringLiteral("Stop Server.exe"));
+#else
+    serverItem(QStringLiteral("stop-server.sh"));
+#endif
+    serverItem(QStringLiteral("server-settings.txt"));
+    serverItem(QStringLiteral("README.txt"));
     runtimeFolder_ = item("runtime", folderIcon);
     for (const auto* file : {"StandaloneManifest.saga.json", "StandalonePublication.saga.json",
                               "StandaloneRun.saga.json"})
@@ -286,14 +379,11 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     profileHint_->setObjectName("exportProfileHint");
     profileHint_->setWordWrap(true);
     preview->addWidget(profileHint_);
-#ifdef _WIN32
-    auto* runtimeHint = new QLabel(tr("Keep the EXE and Data together. Multiplayer tools are inside Data."));
-#else
-    auto* runtimeHint = new QLabel(tr("Keep the launcher and game folders together."));
-#endif
-    runtimeHint->setProperty("role", "muted");
-    runtimeHint->setWordWrap(true);
-    preview->addWidget(runtimeHint);
+    distributionHint_ = new QLabel;
+    distributionHint_->setObjectName("exportDistributionHint");
+    distributionHint_->setProperty("role", "muted");
+    distributionHint_->setWordWrap(true);
+    preview->addWidget(distributionHint_);
 
     status_ = new QLabel;
     status_->setObjectName("exportStatus");
@@ -391,11 +481,35 @@ void GameExportDialog::Refresh()
     for (auto* label : {appTitle_, appDetails_}) label->setToolTip(label->text());
     const bool development = settings_.options.mode == GameExportMode::Development;
     const auto outputName = DisplayPath(GameExportDirectory({}, settings_.options.gameName,
-                                                            settings_.options.mode));
+                                                            settings_.options.mode,
+                                                            settings_.options.distribution));
     folder_->setText(0, outputName);
     diagnosticsFolder_->setHidden(!development);
+    const auto distribution = settings_.options.distribution;
+    server_->setHidden(!IncludesServer(distribution));
+    join_->setHidden(distribution != GameDistribution::GameAndServer);
+    switch (distribution)
+    {
+    case GameDistribution::GameOnly:
+        distributionHint_->setText(tr("Opens the game directly. No server or join tools."));
+        break;
+    case GameDistribution::GameAndServer:
+        distributionHint_->setText(tr("Includes the game, Join and hosting tools. Configure hosting in Server."));
+        break;
+    case GameDistribution::DedicatedServer:
+        distributionHint_->setText(tr("Starts a headless server on UDP port %1 for up to %2 players.")
+            .arg(settings_.options.server.port).arg(settings_.options.server.maxPlayers));
+        break;
+    case GameDistribution::Client:
+        distributionHint_->setText(tr("Asks for a join code or server address. No hosting tools."));
+        break;
+    }
+    GameExportOptions defaults;
+    defaults.gameName = settings_.options.gameName;
+    defaults.distribution = distribution;
+    launcher_->setPlaceholderText(DisplayPath(GameLauncherFile(GameLauncherStem(defaults)).stem()));
 #ifdef _WIN32
-    launcher_->setPlaceholderText(folder);
+    startServer_->setHidden(distribution == GameDistribution::DedicatedServer);
     runtimeFolder_->setHidden(!development);
     const auto releaseHint = tr("Release uses native game code when available. Managed builds include the runtime folder.");
 #else
@@ -404,7 +518,9 @@ void GameExportDialog::Refresh()
     profileHint_->setText(development
         ? tr("For testing. Includes .NET, C# debug symbols and diagnostics. Keep this build private.")
         : releaseHint);
-    zip_->setText(development ? tr("Also create a test ZIP") : tr("Also create a ZIP to share"));
+    zip_->setText(development ? tr("Also create a test ZIP") :
+        distribution == GameDistribution::DedicatedServer ? tr("Also create a server ZIP") :
+        tr("Also create a ZIP to share"));
     play_->setText(0, DisplayPath(GameLauncherFile(GameLauncherStem(settings_.options))));
     archive_->setHidden(!settings_.options.ZipEnabled());
     archive_->setText(0, outputName + ".zip");
@@ -420,7 +536,7 @@ void GameExportDialog::Submit()
     if (settings_.options.ZipEnabled())
     {
         const auto archive = GameExportDirectory(settings_.exportsRoot,
-            settings_.options.gameName, settings_.options.mode).concat(".zip");
+            settings_.options.gameName, settings_.options.mode, settings_.options.distribution).concat(".zip");
         std::error_code error;
         if (std::filesystem::exists(archive, error) &&
             QMessageBox::question(this, tr("Replace ZIP?"),

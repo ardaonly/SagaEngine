@@ -26,6 +26,7 @@ struct GameExportSettings
 [[nodiscard]] std::filesystem::path GameLauncherFile(const std::string& name);
 [[nodiscard]] std::filesystem::path GameExportDirectory(
     const std::filesystem::path& exportsRoot, const std::string& gameName,
-    GameExportMode mode = GameExportMode::Release);
+    GameExportMode mode = GameExportMode::Release,
+    GameDistribution distribution = GameDistribution::GameOnly);
 [[nodiscard]] std::filesystem::path DefaultGameExportsRoot();
 } // namespace SagaEditor
