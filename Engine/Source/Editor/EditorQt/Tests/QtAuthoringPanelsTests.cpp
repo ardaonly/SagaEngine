@@ -3049,7 +3049,7 @@ TEST(QtAuthoringPanelsTests, CanvasEditsOnlyTheVisibleChildAndKeepsTheParentSele
     inspector.OnInit();
 
     // Exercise the actual Kit action. Never leave a modal loop open on failure.
-    auto* create = kit.Widget()->findChild<QAction*>("SagaKitNewBox");
+    auto* create = kit.Widget()->findChild<QAction*>("SagaKitBuild3D");
     ASSERT_TRUE(create);
     const auto respond = [](bool cancel, bool edit)
     {
@@ -3057,10 +3057,16 @@ TEST(QtAuthoringPanelsTests, CanvasEditsOnlyTheVisibleChildAndKeepsTheParentSele
         {
             auto* window = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             ASSERT_TRUE(window);
-            auto* save = window->findChild<QPushButton*>("DrawingSave");
+            auto* save = window->findChild<QPushButton*>(edit ? "DrawingSave" : "AssemblySave");
             if (!save) { window->done(0); FAIL() << "Expected Canvas"; }
             if (cancel) { window->reject(); return; }
-            if (edit)
+            if (!edit)
+            {
+                auto* cube = window->findChild<QToolButton*>("CanvasCube");
+                if (!cube) { window->done(0); FAIL() << "Expected Cube"; }
+                cube->click();
+            }
+            else
             {
                 EXPECT_FALSE(save->isEnabled());
                 window->findChild<QPushButton*>("FaceInset")->click();
@@ -3076,6 +3082,8 @@ TEST(QtAuthoringPanelsTests, CanvasEditsOnlyTheVisibleChildAndKeepsTheParentSele
     };
     respond(false, false);
     create->trigger();
+    ASSERT_TRUE(journal.CanUndo());
+    journal.Undo(); // Keep the reusable model, remove the placement before editing the door.
     const auto box = fixture.workspace.OpenDrawing("drawing.box");
     ASSERT_TRUE(box);
     auto* scene = fixture.workspace.ActiveScene();

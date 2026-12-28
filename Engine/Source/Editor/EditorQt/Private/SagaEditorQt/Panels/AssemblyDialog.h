@@ -13,6 +13,8 @@
 #include <set>
 #include <vector>
 
+class QHBoxLayout;
+
 namespace SagaEditor
 {
 struct PictureObject;
@@ -55,6 +57,37 @@ struct LayerMotion
     bool Apply(std::vector<AssemblyPart>& parts, const std::set<int>& rows, QPointF center);
 };
 
+struct CanvasModel
+{
+    using Read = std::function<std::string(const std::string&)>;
+    using Apply = std::function<std::string(const DrawingAssembly&)>;
+    DrawingAssembly draft;
+    std::vector<std::string> models;
+    Read read;
+    Apply place, store;
+    bool startIn3D = false;
+};
+
+class AssemblyWorkspace final : public QWidget
+{
+public:
+    using Read = CanvasModel::Read;
+    using Apply = CanvasModel::Apply;
+    AssemblyWorkspace(QDialog& host, DrawingAssembly draft, const std::vector<std::string>& models,
+                      Read read, Apply apply, QHBoxLayout* header = nullptr, Apply store = {});
+    ~AssemblyWorkspace() override;
+    bool CancelGesture();
+    bool ClearGroupSelection();
+    bool Dirty() const;
+    bool Layers() const;
+    // A Kit-only save can finish the 3D draft without closing an unsaved painting.
+    std::function<bool()> resumePainting;
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
 class AssemblyDialog final : public QDialog
 {
 public:
@@ -62,12 +95,10 @@ public:
     using Apply = std::function<std::string(const DrawingAssembly&)>;
     AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std::vector<std::string>& models,
                    Read read, Apply apply);
-    ~AssemblyDialog() override;
     void reject() override;
 
 private:
     void keyPressEvent(QKeyEvent* event) override;
-    struct State;
-    std::unique_ptr<State> state_;
+    AssemblyWorkspace* page_;
 };
 } // namespace SagaEditor

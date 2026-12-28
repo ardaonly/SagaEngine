@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "FaceModel.h"
+#include "SagaEditor/Kit/PartPicture.h"
 #include "CanvasWorkspace.h"
 
 #include <QButtonGroup>
@@ -1184,11 +1185,10 @@ bool FaceModel::CanRedo() const { return !view_->redo.empty(); }
 void FaceModel::Step(bool undo) { if (Supported()) view_->History(undo); }
 bool FaceModel::CancelGesture() { return view_->Finish(true); }
 
-std::string FaceModel::Source(const std::string& id) const
+namespace
 {
-    if (!Supported() || Busy()) return {};
-    const auto& mesh = view_->state.mesh;
-    auto model = view_->original;
+std::string SerializeSolid(const std::string& id, const Solid& mesh, QJsonObject model, QColor initial)
+{
     if (model.isEmpty())
     {
         model["kind"] = "static-model";
@@ -1204,10 +1204,37 @@ std::string FaceModel::Source(const std::string& id) const
     model["geometry"] = QJsonObject{{"quadMesh",data}};
     auto material = model["material"].toObject();
     const auto& c = mesh.color;
-    if (material.isEmpty() || c != view_->initial.color)
+    if (material.isEmpty() || c != initial)
         material["baseColor"] = QJsonArray{c.redF(),c.greenF(),c.blueF(),1};
     material["shaderDependency"] = "renderer.solid";
     model["material"] = material;
     return QJsonDocument(model).toJson(QJsonDocument::Indented).toStdString();
+}
+} // namespace
+
+std::string FaceModel::Source(const std::string& id) const
+{
+    if (!Supported() || Busy()) return {};
+    return SerializeSolid(id, view_->state.mesh, view_->original, view_->initial.color);
+}
+
+std::string FaceModel::Cube(const std::string& id, QColor color, PictureMesh& picture)
+{
+    auto mesh = Box();
+    mesh.color = color;
+    picture = {};
+    picture.color = {float(color.redF()), float(color.greenF()), float(color.blueF()), 1.f};
+    for (const auto& face : mesh.faces)
+    {
+        const auto n = mesh.Normal(face);
+        const auto base = static_cast<std::uint32_t>(picture.vertices.size());
+        for (int i : face)
+        {
+            const auto& v = mesh.vertices[i];
+            picture.vertices.push_back({v.x(), v.y(), v.z(), n.x(), n.y(), n.z(), 0, 0});
+        }
+        for (auto corner : {0u, 1u, 2u, 0u, 2u, 3u}) picture.indices.push_back(base + corner);
+    }
+    return SerializeSolid(id, mesh, {}, {});
 }
 } // namespace SagaEditor

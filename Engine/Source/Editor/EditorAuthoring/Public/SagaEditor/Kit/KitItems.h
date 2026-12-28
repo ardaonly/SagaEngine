@@ -259,6 +259,10 @@ inline constexpr const char* kKitPartFileExtension = ".sagapart";
 /// file someone else can import. Empty on success.
 [[nodiscard]] std::string ExportSavedPart(const KitItem& part, const std::filesystem::path& file);
 
+/// Store a Canvas model and its sources beside existing parts, never over them.
+[[nodiscard]] std::string SaveCanvasPart(const KitItem& part, const std::filesystem::path& backpack,
+                                         std::string* saved);
+
 /// Adds a .sagapart file to `folder` of `backpack`, beside a part of the
 /// same name rather than over it. Empty on success. `imported` gets the
 /// part's name.

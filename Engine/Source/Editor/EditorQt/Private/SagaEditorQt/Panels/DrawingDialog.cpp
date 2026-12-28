@@ -1466,10 +1466,10 @@ QPushButton* Button(const char* title, const char* name, QWidget* parent)
 
 DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std::string& source,
                              bool copy, Save save, Start start, const std::string& targetName,
-                             const Canvas::PaintPreview& paintPreview) : QDialog(parent)
+                             const Canvas::PaintPreview& paintPreview, const CanvasModel* canvas) : QDialog(parent)
 {
     setObjectName("SagaDrawingDialog");
-    setWindowTitle("Saga Canvas  |  Saga Studio");
+    setWindowTitle("Saga Canvas");
     auto* body = new QVBoxLayout(this);
     body->setContentsMargins(12,12,12,12);
     body->setSpacing(12);
@@ -1480,7 +1480,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
     if (forScene || (source.empty() && start == Start::Paint) || model["geometry"].toObject().contains("paint"))
     {
         cancelGesture_ = Canvas::BuildPaint(*this, *body, model, QString::fromStdString(name),
-            copy, QString::fromStdString(targetName), paintPreview, std::move(save), dirty_, forScene);
+            copy, QString::fromStdString(targetName), paintPreview, std::move(save), dirty_, forScene, canvas);
         return;
     }
     const bool solid = model["geometry"].toObject().contains("quadMesh") || (source.empty() && start == Start::Box);
@@ -2043,7 +2043,7 @@ DrawingDialog::DrawingDialog(QWidget* parent, const std::string& name, const std
 void DrawingDialog::reject()
 {
     if (cancelGesture_ && cancelGesture_()) return;
-    if (dirty_ && QMessageBox::question(this, "Discard drawing changes?",
+    if (dirty_ && QMessageBox::question(this, "Discard Canvas changes?",
         "Your unsaved edits will be lost.", QMessageBox::Discard | QMessageBox::Cancel,
         QMessageBox::Cancel) != QMessageBox::Discard) return;
     QDialog::reject();

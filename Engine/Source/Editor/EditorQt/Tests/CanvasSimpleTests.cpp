@@ -2,6 +2,7 @@
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Panels/KitPanel.h"
+#include "SagaEditor/Kit/DrawingAssembly.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
@@ -12,6 +13,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QDialog>
+#include <QComboBox>
+#include <QMessageBox>
 #include <QFrame>
 #include <QKeySequence>
 #include <QLabel>
@@ -139,6 +142,141 @@ struct CanvasSimpleTest : testing::Test
     }
 };
 
+TEST_F(CanvasSimpleTest, PaintAndBuildShareOneWindowWithSeparateHistories)
+{
+    InCanvas([](QDialog* dialog)
+    {
+        auto* two = dialog->findChild<QPushButton*>("Canvas2D");
+        auto* three = dialog->findChild<QPushButton*>("Canvas3D");
+        auto* paper = dialog->findChild<QWidget*>("PaintPaper");
+        auto* view = dialog->findChild<QWidget*>("AssemblyPreview");
+        auto* cube = dialog->findChild<QToolButton*>("CanvasCube");
+        auto* parts = dialog->findChild<QListWidget*>("AssemblyParts");
+        auto* undo = dialog->findChild<QPushButton*>("DrawingUndo");
+        auto* undo3D = dialog->findChild<QPushButton*>("AssemblyUndo");
+        auto* save = dialog->findChild<QPushButton*>("DrawingSave");
+        ASSERT_TRUE(two && three && paper && view && cube && parts && undo && undo3D && save);
+        EXPECT_TRUE(dialog->windowTitle().endsWith("Saga Canvas"));
+        EXPECT_TRUE(two->isChecked() && paper->isVisible() && !view->isVisible());
+        ASSERT_NO_FATAL_FAILURE(Stamp(dialog));
+        EXPECT_TRUE(undo->isEnabled());
+        three->click();
+        EXPECT_EQ(QApplication::activeModalWidget(), dialog);
+        EXPECT_TRUE(three->isChecked() && !paper->isVisible() && view->isVisible());
+        EXPECT_FALSE(undo3D->isEnabled());
+        cube->click();
+        cube->click();
+        ASSERT_EQ(parts->count(), 2);
+        undo3D->click();
+        EXPECT_EQ(parts->count(), 1);
+        two->click();
+        EXPECT_TRUE(paper->isVisible() && save->isEnabled());
+        QTimer::singleShot(0, []
+        {
+            auto* question = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(question);
+            question->reject();
+        });
+        save->click();
+        EXPECT_TRUE(dialog->isVisible());
+        undo->click();
+        EXPECT_FALSE(save->isEnabled());
+        three->click();
+        EXPECT_EQ(parts->count(), 1);
+        undo3D->click();
+        EXPECT_EQ(parts->count(), 0);
+        dialog->reject();
+    });
+    EXPECT_FALSE(workspace.OpenDrawing("drawing.drawing"));
+    EXPECT_FALSE(workspace.OpenDrawing("drawing.box"));
+    EXPECT_FALSE(journal.CanUndo());
+}
+
+TEST_F(CanvasSimpleTest, SaveToKitResumesAnUnfinishedPaintingWithoutDiscardingEitherDraft)
+{
+    InCanvas([](QDialog* dialog)
+    {
+        ASSERT_NO_FATAL_FAILURE(Stamp(dialog));
+        auto* build = dialog->findChild<QPushButton*>("Canvas3D");
+        auto* cube = dialog->findChild<QToolButton*>("CanvasCube");
+        auto* store = dialog->findChild<QPushButton*>("AssemblyKeep");
+        auto* save = dialog->findChild<QPushButton*>("DrawingSaveOnly");
+        ASSERT_TRUE(build && cube && store && save);
+        build->click();
+        cube->click();
+        store->click();
+        ASSERT_TRUE(dialog->isVisible() && save->isVisible() && save->isEnabled());
+        save->click();
+    });
+    EXPECT_EQ(SagaEditor::LoadBackpack(root / "Kit").size(), 1u);
+    EXPECT_TRUE(workspace.OpenDrawing("drawing.drawing"));
+    EXPECT_FALSE(journal.CanUndo());
+}
+
+TEST_F(CanvasSimpleTest, AFirstCubeNeedsNoExistingModelAndPlacementIsUndoable)
+{
+    using namespace SagaEditor;
+    auto* scene = workspace.ActiveScene();
+    ASSERT_EQ(scene->Dimension(), SceneDimension::ThreeD);
+    const auto count = scene->Entities().size();
+    auto* build = kit.Widget()->findChild<QAction*>("SagaKitBuild3D");
+    ASSERT_TRUE(build);
+    InCanvas([](QDialog* dialog)
+    {
+        auto* cube = dialog->findChild<QToolButton*>("CanvasCube");
+        auto* save = dialog->findChild<QPushButton*>("AssemblySave");
+        auto* camera = dialog->findChild<QComboBox*>("CanvasView");
+        ASSERT_TRUE(cube && save && camera);
+        EXPECT_TRUE(cube->isVisible() && !save->isEnabled());
+        EXPECT_EQ(camera->count(), 7);
+        cube->click();
+        ASSERT_TRUE(save->isEnabled());
+        EXPECT_EQ(save->text(), QStringLiteral("Add to scene"));
+        save->click();
+    }, [build] { build->trigger(); });
+    ASSERT_EQ(scene->Entities().size(), count + 2);
+    const auto source = workspace.OpenDrawing("drawing.box");
+    ASSERT_TRUE(source);
+    EXPECT_NE(source->source.find("quadMesh"), std::string::npos);
+    EXPECT_TRUE(journal.CanUndo());
+    journal.Undo();
+    EXPECT_EQ(scene->Entities().size(), count);
+    EXPECT_TRUE(workspace.OpenDrawing("drawing.box"));
+    journal.Redo();
+    EXPECT_EQ(scene->Entities().size(), count + 2);
+}
+
+TEST_F(CanvasSimpleTest, BuildingInA2DProjectKeepsOnlyUsedSourcesAndNeverPlacesIntoTheScene)
+{
+    using namespace SagaEditor;
+    auto* scene = workspace.ActiveScene();
+    ASSERT_TRUE(scene->SetDimension(SceneDimension::TwoD));
+    const auto count = scene->Entities().size();
+    InCanvas([](QDialog* dialog)
+    {
+        auto* three = dialog->findChild<QPushButton*>("Canvas3D");
+        auto* cube = dialog->findChild<QToolButton*>("CanvasCube");
+        auto* red = dialog->findChild<QToolButton*>("CubeColoree4b64");
+        auto* save = dialog->findChild<QPushButton*>("AssemblySave");
+        ASSERT_TRUE(three && cube && red && save);
+        three->click();
+        cube->click();
+        red->click();
+        cube->click();
+        EXPECT_EQ(save->text(), QStringLiteral("Save to My Kit"));
+        save->click();
+    });
+    ASSERT_EQ(scene->Entities().size(), count);
+    EXPECT_FALSE(journal.CanUndo());
+    const auto saved = LoadBackpack(root / "Kit");
+    ASSERT_EQ(saved.size(), 1u);
+    ASSERT_EQ(saved.front().objects.size(), 3u);
+    ASSERT_EQ(saved.front().models.size(), 1u);
+    EXPECT_EQ(saved.front().models.front().id, "drawing.box-2");
+    EXPECT_TRUE(CanCopyKitCanvas(saved.front()));
+    EXPECT_FALSE(workspace.OpenDrawing("drawing.box-2"));
+}
+
 TEST_F(CanvasSimpleTest, DrawFromMyKitKeepsTheSearchAndPlacesOneUndoableDrawingIn2D)
 {
     using namespace SagaEditor;
@@ -146,14 +284,10 @@ TEST_F(CanvasSimpleTest, DrawFromMyKitKeepsTheSearchAndPlacesOneUndoableDrawingI
     ASSERT_TRUE(scene->SetDimension(SceneDimension::TwoD));
     auto* tabs = kit.Widget()->findChild<QTabBar*>("SagaKitSections");
     auto* search = kit.Widget()->findChild<QLineEdit*>("SagaKitSearch");
-    auto* model = kit.Widget()->findChild<QToolButton*>("SagaKitNewModel");
-    auto* shapes = kit.Widget()->findChild<QMenu*>("SagaKitSolidShapes");
-    ASSERT_TRUE(tabs && search && model && shapes && draw->menu());
-    EXPECT_TRUE(model->isHidden());
-    Q_EMIT draw->menu()->aboutToShow();
-    EXPECT_TRUE(shapes->menuAction()->isVisible());
-    EXPECT_EQ(shapes->actions().size(), 2);
-    EXPECT_TRUE(shapes->actions().contains(kit.Widget()->findChild<QAction*>("SagaKitNewBox")));
+    ASSERT_TRUE(tabs && search && draw->menu());
+    EXPECT_FALSE(kit.Widget()->findChild<QToolButton*>("SagaKitNewModel"));
+    EXPECT_FALSE(kit.Widget()->findChild<QMenu*>("SagaKitSolidShapes"));
+    EXPECT_TRUE(draw->menu()->actions().contains(kit.Widget()->findChild<QAction*>("SagaKitBuild3D")));
     for (int i = 0; i < tabs->count(); ++i)
     {
         tabs->setCurrentIndex(i);
@@ -162,7 +296,7 @@ TEST_F(CanvasSimpleTest, DrawFromMyKitKeepsTheSearchAndPlacesOneUndoableDrawingI
     for (int i = 0; i < tabs->count(); ++i)
         if (tabs->tabText(i) == QStringLiteral("My Kit")) tabs->setCurrentIndex(i);
     ASSERT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("My Kit"));
-    EXPECT_EQ(draw->text(), QStringLiteral("Draw"));
+    EXPECT_EQ(draw->text(), QStringLiteral("Canvas"));
     EXPECT_NE(draw->toolButtonStyle(), Qt::ToolButtonIconOnly);
     search->setText(QStringLiteral("star"));
     const auto count = scene->Entities().size();
@@ -212,6 +346,7 @@ TEST_F(CanvasSimpleTest, SaveOnlyAndEditingAnExistingDrawingDoNotCreateSceneObje
     InCanvas([](QDialog* dialog)
     {
         EXPECT_FALSE(dialog->findChild<QPushButton*>("DrawingSaveOnly"));
+        EXPECT_TRUE(dialog->findChild<QPushButton*>("Canvas3D"));
         auto* save = dialog->findChild<QPushButton*>("DrawingSave");
         ASSERT_TRUE(save);
         EXPECT_EQ(save->text(), QStringLiteral("Save drawing"));
@@ -338,6 +473,9 @@ TEST_F(CanvasSimpleTest, QuickInsertOffersDrawWithoutReplacingOrdinarySuggestion
                results->currentItem()->data(Qt::UserRole + 1).toString() == QStringLiteral("command/draw");
     };
     EXPECT_FALSE(isDraw());
+    box->setText(QStringLiteral("canvas"));
+    ASSERT_TRUE(isDraw());
+    EXPECT_EQ(results->currentItem()->text(), QStringLiteral("Saga Canvas"));
     box->setText(QStringLiteral("paint"));
     EXPECT_TRUE(isDraw());
     box->setText(QStringLiteral("locked door"));

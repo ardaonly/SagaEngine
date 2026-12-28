@@ -3,6 +3,10 @@
 #include "CanvasWorkspace.h"
 
 #include "AssemblyGizmo.h"
+#include "FaceModel.h"
+#include "SagaEditorQt/EditorIcons.h"
+#include <QToolButton>
+#include <QShortcut>
 #include "DrawingDialog.h"
 #include "DrawingPreview.h"
 #include "SagaEditor/Kit/PartPicture.h"
@@ -364,6 +368,7 @@ public:
     std::optional<SceneTransformReadModel> target;
     std::function<void(std::array<double, 3>, bool, bool)> movePart;
     QString hint;
+    bool building = false;
 
     void Tool(std::optional<GizmoMode> mode)
     {
@@ -378,7 +383,7 @@ public:
         if (objects.size() != objects_.size()) ResetFraming();
         objects_ = std::move(objects);
         current_ = current;
-        if (!pressed_) setCursor(objects_.empty() ? Qt::ArrowCursor : Qt::OpenHandCursor);
+        if (!pressed_) setCursor(view_.flatLayers && objects_.empty() ? Qt::ArrowCursor : Qt::OpenHandCursor);
         Invalidate();
     }
 
@@ -408,6 +413,8 @@ public:
         return true;
     }
 
+    bool Orthographic() const { return framing_.axis.has_value(); }
+
     void Camera(std::optional<AxisSnap> axis)
     {
         if (pressed_ || view_.flatLayers) return;
@@ -429,7 +436,7 @@ public:
 
     void Fit(bool selection)
     {
-        if (pressed_ || view_.flatLayers || objects_.empty() || (selection && selectedRows.empty())) return;
+        if (pressed_ || view_.flatLayers || (selection && selectedRows.empty())) return;
         ResetFraming();
         if (selection)
             for (int i : selectedRows)
@@ -533,10 +540,15 @@ private:
     void Render()
     {
         const int side = Frame().width();
-        const int limit = view_.flatLayers ? 448 : 576;
+        const int limit = view_.flatLayers ? 448 : building && objects_.size() <= 8 ? 896 : 576;
+        // Without a fixed camera, releasing a move handle recenters a single
+        // cube and makes the move look like it was undone. Fit on insertion
+        // and keep that frame until the user asks for a new one.
+        if (building && framing_.fit.empty()) framing_.fit = objects_;
         view_.size = orbit_ || panning_ || picking_.holdFrame ? (view_.flatLayers ? 168 : 192) : std::min(limit, side);
         auto camera = framing_;
         if (!view_.flatLayers) camera.zoom *= double(std::min(width(), height())) / side;
+        if (building) camera.zoom *= 0.72;
         const auto picture = RenderPicture(objects_, view_, &picking_, camera);
         if (picture.rgba8.empty()) return;
         if (!framing_.fit.empty()) framing_.eye = picking_.eye;
@@ -576,19 +588,39 @@ private:
     {
         QPainter painter(this);
         painter.fillRect(rect(), palette().base());
-        auto dot = palette().text().color();
-        dot.setAlpha(32);
-        painter.setPen(dot);
-        for (int y = height() / 2 % 20; y < height(); y += 20)
-            for (int x = width() / 2 % 20; x < width(); x += 20)
-                painter.drawPoint(x, y);
+        if (view_.flatLayers)
+        {
+            auto dot = palette().text().color();
+            dot.setAlpha(32);
+            painter.setPen(dot);
+            for (int y = height() / 2 % 20; y < height(); y += 20)
+                for (int x = width() / 2 % 20; x < width(); x += 20)
+                    painter.drawPoint(x, y);
+        }
+        if (!objects_.empty() && image_.isNull()) Render();
+        if (!view_.flatLayers)
+        {
+            // The empty floor has an orbit target but no fake pickable mesh.
+            if (objects_.empty())
+            {
+                picking_.offsetX = float(0.5 + framing_.panX);
+                picking_.offsetY = float(0.5 + framing_.panY);
+                const auto scale = framing_.zoom * std::min(width(),height()) / Frame().width();
+                picking_.scale = float(scale * (framing_.axis ? 0.1 : 1.2));
+                const AssemblyProjection empty(view_, picking_, Frame(), framing_.axis);
+                const auto eye = empty.camera.GetForward() * -12.f;
+                picking_.eye = {eye.x, eye.y, eye.z};
+            }
+            const AssemblyProjection grid(view_, picking_, Frame(), framing_.axis);
+            grid.PaintGrid(painter, rect(), 0.1, palette().base().color().lightness() < 128);
+        }
         if (objects_.empty())
         {
             painter.setPen(palette().text().color());
-            painter.drawText(rect().adjusted(24, 12, -24, -12), Qt::AlignCenter | Qt::TextWordWrap, hint);
+            painter.drawText(rect().adjusted(24, 24, -24, -24), Qt::AlignHCenter |
+                             (view_.flatLayers ? Qt::AlignVCenter : Qt::AlignTop) | Qt::TextWordWrap, hint);
             return;
         }
-        if (image_.isNull()) Render();
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
         const auto frame = Frame();
         painter.drawImage(frame, image_);
@@ -660,7 +692,7 @@ private:
 
     void wheelEvent(QWheelEvent* e) override
     {
-        if (view_.flatLayers || objects_.empty()) { QWidget::wheelEvent(e); return; }
+        if (view_.flatLayers) { QWidget::wheelEvent(e); return; }
         e->accept();
         if (pressed_) return;
         const auto frame = Frame();
@@ -675,7 +707,7 @@ private:
 
     void mousePressEvent(QMouseEvent* e) override
     {
-        if (pressed_ || objects_.empty()) return;
+        if (pressed_ || (objects_.empty() && view_.flatLayers)) return;
         if (!view_.flatLayers && e->button() == Qt::MiddleButton)
         {
             pressed_ = panning_ = true;
@@ -687,7 +719,7 @@ private:
             return;
         }
         if (e->button() != Qt::LeftButton) return;
-        if (image_.isNull()) Render();
+        if (image_.isNull() && !objects_.empty()) Render();
         press_ = last_ = e->pos();
         hit_ = {};
         const bool toggle = e->modifiers().testFlag(Qt::ControlModifier);
@@ -852,11 +884,18 @@ void Align(AssemblyPart& part, const PictureBounds& from, const PictureBounds& t
 }
 } // namespace
 
-struct AssemblyDialog::State
+struct AssemblyWorkspace::State
 {
     DrawingAssembly draft;
     Read read;
-    Apply apply;
+    Apply apply, store;
+    QToolButton* cube = nullptr;
+    QWidget* colors = nullptr;
+    QPushButton *keep = nullptr, *details = nullptr;
+    std::map<QRgb, std::string> cubes;
+    QColor color{"#4a8be3"};
+    std::string originalName;
+    std::vector<AssemblyPart> storedParts;
     int current = -1;
     std::set<int> rows;
     struct Step
@@ -1104,7 +1143,10 @@ struct AssemblyDialog::State
 
     void UpdateSave()
     {
-        save->setEnabled(!dragStart && Ready() && draft.parts.size() >= 2 && !name->text().trimmed().isEmpty());
+        const auto minimum = cube || (Existing() && !draft.layers) ? 1u : 2u;
+        const bool ok = !dragStart && Ready() && draft.parts.size() >= minimum && !name->text().trimmed().isEmpty();
+        save->setEnabled(ok);
+        if (keep) keep->setEnabled(ok);
     }
 
     void Refresh(int relativeTo = -1)
@@ -1116,6 +1158,18 @@ struct AssemblyDialog::State
         const bool active = ready && current >= 0;
         preview->setEnabled(loaded);
         const bool space = ready && draft.parts.size() < DrawingAssembly::MaxParts;
+        if (cube)
+        {
+            cube->setEnabled(space);
+            colors->setVisible(current >= 0 && std::all_of(rows.begin(), rows.end(), [&](int row)
+            { return draft.pendingDrawings.contains(draft.parts[row].modelId); }));
+            colors->setEnabled(active);
+            details->setEnabled(active);
+            fields->setVisible(current >= 0 && details->isChecked());
+            const bool canAlign = current >= 0 && draft.parts.size() > rows.size();
+            alignment->setVisible(canAlign && details->isChecked());
+            drop->setVisible(canAlign);
+        }
         back->setEnabled(ready && !undo.empty());
         forward->setEnabled(ready && !redo.empty());
         list->setEnabled(ready);
@@ -1136,7 +1190,7 @@ struct AssemblyDialog::State
         alignment->setEnabled(active && draft.parts.size() > copies);
         if (drop) drop->setEnabled(active && draft.parts.size() > copies);
         if (focus) focus->setEnabled(active);
-        if (fit) fit->setEnabled(ready && !draft.parts.empty());
+        if (fit) fit->setEnabled(ready && (cube || !draft.parts.empty()));
         UpdateSave();
         count->setText(group ? QString("%1 selected").arg(rows.size()) :
                        QString(draft.layers ? "Layers  ·  %1" : "Parts  ·  %1").arg(draft.parts.size()));
@@ -1176,6 +1230,7 @@ struct AssemblyDialog::State
         reference->setCurrentIndex(std::max(0, reference->findData(relativeTo)));
         preview->hint = cancel ? "Preparing models..." : Existing() ? "Could not load the group." :
             draft.layers ? "Draw a layer or choose a flat drawing from Kit. The top row is in front." :
+            cube ? "Choose Cube on the left to start building." :
             "Choose a project model and click Add part.\nNew parts stack on the selected part.";
         preview->selectedRows = rows;
         preview->selectionBox = draft.layers && group && loaded ? SelectionBox() : QRectF{};
@@ -1263,6 +1318,13 @@ struct AssemblyDialog::State
                 : "Add one group to the scene. New drawings stay in Kit even if you undo placement.");
             return;
         }
+        if (cube && !cancel)
+        {
+            status->setText(preview->Orthographic()
+                ? "Drag parts to move. Middle-drag to pan. Scroll to zoom. W returns to perspective."
+                : "Drag to orbit. Middle-drag to pan. Scroll to zoom. F focuses the selection.");
+            return;
+        }
         status->setText(cancel ? "Preparing models..." : Existing() ?
             "Only local transforms will change. The group keeps its parts." :
             draft.parts.size() < 2 ? "Add at least two parts to create a group." :
@@ -1305,7 +1367,7 @@ struct AssemblyDialog::State
             auto part = draft.parts[row];
             if (row == current) active = insert;
             next.insert(insert++);
-            const auto base = Title(part.modelId);
+            const auto base = cube && draft.pendingDrawings.contains(part.modelId) ? "Cube" : Title(part.modelId);
             part.name = base;
             for (int suffix = 2; names.contains(part.name); ++suffix)
                 part.name = base + " " + std::to_string(suffix);
@@ -1373,6 +1435,35 @@ struct AssemblyDialog::State
         if (!moved) status->setText("Position limit reached. No parts were moved.");
     }
 
+    // One native source per color, shared by identical blocks. History only
+    // stores references. The writer publishes only the sources still in use.
+    std::string CubeId()
+    {
+        if (const auto found = cubes.find(color.rgb()); found != cubes.end()) return found->second;
+        std::string id = "drawing.box";
+        for (int n = 2; draft.sources.contains(id) || models->findData(Text(id)) >= 0 ||
+             (read && !read(id).empty()); ++n) id = "drawing.box-" + std::to_string(n);
+        auto mesh = std::make_shared<PictureMesh>();
+        draft.sources[id] = FaceModel::Cube(id, color, *mesh);
+        draft.pendingDrawings.insert(id);
+        meshes.emplace(id, std::move(mesh));
+        cubes[color.rgb()] = id;
+        return id;
+    }
+
+    void PaintCubes(QColor next)
+    {
+        if (!Ready() || dragStart || rows.empty() || !next.isValid()) return;
+        for (int row : rows)
+            if (!draft.pendingDrawings.contains(draft.parts[row].modelId)) return;
+        color = next;
+        const auto id = CubeId();
+        if (std::all_of(rows.begin(), rows.end(), [&](int row) { return draft.parts[row].modelId == id; })) return;
+        Remember();
+        for (int row : rows) draft.parts[row].modelId = id;
+        Refresh();
+    }
+
     void Add(AssemblyPart part, bool duplicate = false)
     {
         Remember();
@@ -1399,7 +1490,17 @@ struct AssemblyDialog::State
         }
         const auto referenceRow = current;
         const auto box = Bounds(part);
-        if (current >= 0) Align(part, box, PartBounds(), Dock::Above);
+        if (cube && !duplicate && draft.pendingDrawings.contains(part.modelId))
+        {
+            Align(part, box, PictureBounds{}, Dock::Above);
+            if (!draft.parts.empty())
+            {
+                double edge = Bounds(draft.parts.front()).high[0];
+                for (const auto& other : draft.parts) edge = std::max(edge, Bounds(other).high[0]);
+                part.transform.position[0] = std::min(1e5, edge - box.low[0]);
+            }
+        }
+        else if (current >= 0) Align(part, box, PartBounds(), Dock::Above);
         else Align(part, box, PictureBounds{}, Dock::Above);
         draft.parts.push_back(std::move(part));
         current = int(draft.parts.size()) - 1;
@@ -1455,7 +1556,7 @@ struct AssemblyDialog::State
                 id = key;
                 source = bytes;
                 return {};
-            }, DrawingDialog::Start::Layer);
+            }, original.empty() ? DrawingDialog::Start::Paint : DrawingDialog::Start::Layer);
         if (editor.exec() != QDialog::Accepted || id.empty()) return;
         replacing = replace ? current : -1;
         draft.pendingDrawings.insert(id);
@@ -1555,15 +1656,29 @@ struct AssemblyDialog::State
 
 AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std::vector<std::string>& models,
                                Read read, Apply apply)
-    : QDialog(parent), state_(std::make_unique<State>())
+    : QDialog(parent)
+{
+    setObjectName("SagaAssemblyDialog");
+    setWindowTitle(draft.layers ? "2D layers  |  Saga Canvas" : "3D  |  Saga Canvas");
+    auto* body = new QVBoxLayout(this);
+    body->setContentsMargins(0,0,0,0);
+    page_ = new AssemblyWorkspace(*this, std::move(draft), models, std::move(read), std::move(apply));
+    body->addWidget(page_);
+}
+
+AssemblyWorkspace::AssemblyWorkspace(QDialog& host, DrawingAssembly draft, const std::vector<std::string>& models,
+                                     Read read, Apply apply, QHBoxLayout* header, Apply store)
+    : QWidget(&host), state_(std::make_unique<State>())
 {
     auto& s = *state_;
     s.draft = std::move(draft);
     s.read = std::move(read);
     s.apply = std::move(apply);
     if (s.Existing()) s.current = 0;
-    setObjectName("SagaAssemblyDialog");
-    setWindowTitle(s.draft.layers ? "2D layers  |  Saga Canvas" : "Assemble parts  |  Saga Canvas");
+    const bool embedded = header != nullptr;
+    s.originalName = s.draft.name;
+    s.store = std::move(store);
+    setObjectName(s.draft.layers ? "CanvasLayers" : "CanvasWorkspace3D");
 
     const auto button = [this](const QString& text, const QString& id)
     {
@@ -1582,10 +1697,11 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         return label;
     };
     auto* body = new QVBoxLayout(this);
-    body->setContentsMargins(12, 12, 12, 12);
-    body->setSpacing(12);
-    auto* top = new QHBoxLayout;
-    Canvas::Begin(*this,*top,s.draft.layers ? "LAYERS" : "ASSEMBLE");
+    const int margin = embedded ? 0 : 12;
+    body->setContentsMargins(margin, margin, margin, margin);
+    body->setSpacing(margin);
+    auto* top = embedded ? header : new QHBoxLayout;
+    if (!embedded) Canvas::Begin(host,*top,s.draft.layers ? "LAYERS" : "3D");
     s.name = new QLineEdit(Text(s.draft.name), this);
     s.name->setObjectName("AssemblyName");
     s.name->setAccessibleName("Group name");
@@ -1595,27 +1711,75 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     top->addSpacing(12);
     top->addWidget(s.back = button("Undo", "Undo"));
     top->addWidget(s.forward = button("Redo", "Redo"));
-    Canvas::AddViewActions(*this,*top);
+    if (embedded)
+    {
+        s.name->setMaximumWidth(244);
+        s.name->setMinimumWidth(56);
+        s.name->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        top->insertStretch(2, 1);
+        for (auto* b : {s.back, s.forward})
+        {
+            b->setAccessibleName(b->text());
+            b->setToolTip(b->text());
+            const auto icon = MakeEditorIcon(b == s.back ? EditorIcon::Undo : EditorIcon::Redo);
+            if (!icon.isNull()) { b->setIcon(icon); b->setText({}); b->setFixedWidth(36); }
+            b->setFlat(true);
+        }
+    }
+    else Canvas::AddViewActions(host,*top);
     s.back->setShortcut(QKeySequence::Undo);
     s.forward->setShortcut(QKeySequence::Redo);
     connect(s.back, &QPushButton::clicked, this, [&s] { s.Restore(s.undo, s.redo); });
     connect(s.forward, &QPushButton::clicked, this, [&s] { s.Restore(s.redo, s.undo); });
-    body->addLayout(top);
+    if (!embedded) body->addLayout(top);
 
     auto* content = new QHBoxLayout;
-    content->setSpacing(12);
+    content->setSpacing(margin);
     body->addLayout(content, 1);
+    QVBoxLayout* rail = nullptr;
+    if (embedded)
+    {
+        rail = new QVBoxLayout;
+        rail->setContentsMargins(8,12,8,8);
+        rail->setSpacing(5);
+        content->addLayout(rail);
+    }
+    const auto toolButton = [this, rail](QString title, QString id, Canvas::Symbol symbol)
+    {
+        auto* b = new QToolButton(this);
+        b->setText(title);
+        b->setObjectName(id);
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setIcon(Canvas::Icon(symbol));
+        b->setIconSize(QSize(23,23));
+        b->setFixedSize(64,57);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setProperty("modelTool", true);
+        rail->addWidget(b);
+        return b;
+    };
     auto* left = new QVBoxLayout;
     content->addLayout(left, 1);
     s.preview = new AssemblyPreview(this);
+    s.preview->building = embedded;
     auto* tools = new ButtonRow;
     left->addLayout(tools);
     left->addWidget(s.preview, 1);
-    auto* views = new ButtonRow;
+    QLayout* views;
+    if (embedded) views = new QHBoxLayout;
+    else views = new ButtonRow;
     auto* guide = new QLabel("Click to select. Drag to orbit.", this);
     guide->setWordWrap(true);
-    left->addLayout(views);
-    left->addWidget(guide);
+    if (embedded)
+    {
+        guide->hide();
+        views->setContentsMargins(0,0,0,0);
+    }
+    else
+    {
+        left->addLayout(views);
+        left->addWidget(guide);
+    }
 
     s.preview->pick = [&s](int row, bool toggle) { s.Pick(row, toggle); };
     s.preview->selectAll = [&s] { if (s.list->isEnabled()) s.list->selectAll(); };
@@ -1638,16 +1802,37 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         for (int index = 0; index < labels.size(); ++index)
         {
             const auto key = QString("QWER").mid(index, 1);
-            auto* tool = button(labels[index] + "   " + key, "Tool" + labels[index]);
+            constexpr std::array symbols{Canvas::Symbol::Select, Canvas::Symbol::Move,
+                                         Canvas::Symbol::Rotate, Canvas::Symbol::Scale};
+            QAbstractButton* tool;
+            if (embedded) tool = toolButton(labels[index], "AssemblyTool" + labels[index], symbols[index]);
+            else
+            {
+                auto* b = button(labels[index] + "   " + key, "Tool" + labels[index]);
+                tools->addWidget(b);
+                tool = b;
+            }
             tool->setProperty("kind", "chip");
             tool->setCheckable(true);
             tool->setToolTip(hints[index] + " (" + key + ")");
             modes->addButton(tool, index);
-            tools->addWidget(tool);
         }
         s.drop = button("Drop to surface", "Drop");
         s.drop->setToolTip("Move down until any selected part touches another part (End in preview).");
-        tools->addWidget(s.drop);
+        if (embedded)
+        {
+            rail->addSpacing(10);
+            s.cube = toolButton("Cube","CanvasCube",Canvas::Symbol::Cube);
+            s.cube->setToolTip("Place a cube on the floor");
+            rail->addStretch();
+            connect(s.cube, &QToolButton::clicked, this, [&s]
+            {
+                if (!s.Ready() || s.dragStart || s.draft.parts.size() >= DrawingAssembly::MaxParts) return;
+                s.Add({{}, s.CubeId(), {}, {}});
+                s.preview->chooseTool(1);
+            });
+        }
+        else tools->addWidget(s.drop);
         connect(s.drop, &QPushButton::clicked, this, [&s] { s.Drop(); });
         s.preview->drop = [&s] { s.Drop(); };
         const auto choose = [&s, modes, guide, hints](int index)
@@ -1666,6 +1851,16 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         connect(modes, &QButtonGroup::idClicked, this, choose);
         auto* directions = new QButtonGroup(this);
         views->setSpacing(4);
+        QComboBox* camera = nullptr;
+        if (embedded)
+        {
+            camera = new QComboBox(this);
+            camera->setObjectName("CanvasView");
+            camera->setAccessibleName("Camera view");
+            views->addWidget(camera);
+            connect(camera, &QComboBox::activated, this, [directions](int index)
+            { if (auto* b = directions->button(index)) b->click(); });
+        }
         const auto view = [&](const QString& label, std::optional<AxisSnap> axis)
         {
             auto* b = button(label, axis ? label : "ThreeD");
@@ -1673,14 +1868,26 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
             b->setCheckable(true);
             b->setChecked(!axis);
             b->setToolTip(axis ? label + " view. Drag parts in the screen plane." : "Perspective view. Drag to orbit.");
-            directions->addButton(b);
-            views->addWidget(b);
+            if (camera)
+            {
+                b->hide();
+                const int index = camera->count();
+                camera->addItem(axis ? label : "Perspective");
+                directions->addButton(b, index);
+                connect(b, &QPushButton::clicked, this, [camera,index] { camera->setCurrentIndex(index); });
+            }
+            else
+            {
+                directions->addButton(b);
+                views->addWidget(b);
+            }
             connect(b, &QPushButton::clicked, this, [&s, axis, modes, guide, choose]
             {
                 s.preview->Camera(axis);
                 for (auto* tool : modes->buttons()) tool->setEnabled(!axis);
                 if (axis) guide->setText("Drag to move. Shift snaps to 0.1 units. Scroll to zoom. Middle-drag to pan.");
                 else choose(modes->checkedId());
+                if (s.cube) s.Refresh();
             });
             return b;
         };
@@ -1713,7 +1920,7 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     auto* side = new QVBoxLayout(panel);
     side->setContentsMargins(12, 12, 12, 12);
     side->setSpacing(8);
-    content->addWidget(Canvas::Inspector(panel,380));
+    content->addWidget(Canvas::Inspector(panel, embedded ? 304 : 380));
     auto* choose = new QHBoxLayout;
     s.models = new QComboBox(this);
     s.models->setObjectName("AssemblyModels");
@@ -1729,7 +1936,7 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     choose->addWidget(s.add = button(s.draft.layers ? "Add" : "Add part", "Add"));
     choose->addWidget(s.draw = button("Draw layer...", "DrawLayer"));
     side->addLayout(choose);
-    const bool chooseModel = !s.Existing() && (!s.draft.layers || !models.empty());
+    const bool chooseModel = !s.Existing() && ((!s.draft.layers && !embedded) || !models.empty());
     s.add->setVisible(chooseModel);
     s.models->setVisible(chooseModel);
     s.draw->setVisible(s.draft.layers && !s.Existing());
@@ -1813,14 +2020,50 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
         s.Refresh(s.draft.layers || s.rows.size() != 1 ? -1 : previous);
     });
 
+    if (embedded)
+    {
+        s.colors = new QWidget(panel);
+        auto* swatches = new QHBoxLayout(s.colors);
+        swatches->setContentsMargins(0,6,0,6);
+        swatches->setSpacing(5);
+        for (const char* hex : {"#4a8be3","#19b899","#69c65c","#ffcc46","#ff8b32","#ee4b64","#996beb","#e3e6ef"})
+        {
+            const QColor color(QString::fromLatin1(hex));
+            auto* chip = new QToolButton(s.colors);
+            chip->setAccessibleName("Cube color " + color.name());
+            chip->setToolTip(color.name());
+            chip->setObjectName("CubeColor" + color.name().mid(1));
+            chip->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+            chip->setFixedHeight(30);
+            chip->setCursor(Qt::PointingHandCursor);
+            chip->setStyleSheet("background:" + color.name() + "; border:0;");
+            swatches->addWidget(chip);
+            connect(chip,&QToolButton::clicked,this,[&s,color] { s.PaintCubes(color); });
+        }
+        side->addWidget(s.colors);
+    }
     auto* metrics = new QHBoxLayout;
-    metrics->addWidget(section("Transform"));
+    if (!embedded) metrics->addWidget(section("Transform"));
     metrics->addStretch();
     metrics->addWidget(s.size = new QLabel(this));
     s.size->setObjectName("AssemblySize");
     s.size->setToolTip(s.draft.layers ? "Width × height in group coordinates" :
                        "Width × height × depth in group coordinates");
     side->addLayout(metrics);
+    if (embedded)
+    {
+        auto* details = button("Transform", "Details");
+        details->setCheckable(true);
+        details->setFlat(true);
+        metrics->insertWidget(0, details);
+        connect(details,&QPushButton::toggled,this,[&s,details](bool open)
+        {
+            details->setText(open ? "Hide transform" : "Transform");
+            s.fields->setVisible(open && s.current >= 0);
+            s.alignment->setVisible(open && s.current >= 0 && s.draft.parts.size() > s.rows.size());
+        });
+        s.details = details;
+    }
     s.fields = new QWidget(this);
     auto* grid = new QGridLayout(s.fields);
     grid->setContentsMargins(0, 0, 0, 0);
@@ -1901,6 +2144,7 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
             s.Refresh(at);
         });
     }
+    if (embedded) side->addWidget(s.drop);
     side->addWidget(s.alignment);
 
     auto* bottom = new QHBoxLayout;
@@ -1910,20 +2154,57 @@ AssemblyDialog::AssemblyDialog(QWidget* parent, DrawingAssembly draft, const std
     s.status->setWordWrap(true);
     bottom->addWidget(s.status, 1);
     auto* close = button("Cancel", "Cancel");
-    bottom->addWidget(close);
-    connect(close, &QPushButton::clicked, this, &QDialog::reject);
-    s.save = button(s.Existing() ? "Apply changes" : "Add group to scene", "Save");
+    auto* actionsRow = embedded ? top : bottom;
+    actionsRow->addWidget(close);
+    connect(close, &QPushButton::clicked, &host, &QDialog::reject);
+    if (embedded)
+    {
+        close->setFlat(true);
+        bottom->setContentsMargins(16,6,8,6);
+        bottom->addLayout(views);
+        if (s.apply)
+        {
+            s.keep = button("Save to My Kit","Keep");
+            s.keep->setFlat(true);
+            actionsRow->addWidget(s.keep);
+        }
+    }
+    s.save = button(embedded ? (s.apply ? "Add to scene" : "Save to My Kit") :
+                    s.Existing() ? "Apply changes" : "Add group to scene", "Save");
     s.save->setProperty("kind", "primary");
-    bottom->addWidget(s.save);
+    actionsRow->addWidget(s.save);
     body->addLayout(bottom);
     connect(s.name, &QLineEdit::textChanged, this, [&s] { s.UpdateSave(); });
-    connect(s.save, &QPushButton::clicked, this, [this, &s]
+    const auto finish = [this, &host, &s](bool toKit)
     {
-        if (!s.Existing()) s.draft.name = s.name->text().trimmed().toStdString();
-        const auto error = s.apply(s.draft);
-        if (error.empty()) accept();
-        else s.status->setText(Text(error));
-    });
+        if (!s.save->isEnabled()) return;
+        auto result = s.draft;
+        if (!s.Existing()) result.name = s.name->text().trimmed().toStdString();
+        const auto& applyDraft = toKit ? s.store : s.apply;
+        if (!applyDraft) return;
+        const auto error = applyDraft(result);
+        if (!error.empty()) { s.status->setText(Text(error)); return; }
+        if (toKit && resumePainting)
+        {
+            s.originalName = result.name;
+            s.storedParts = result.parts;
+            if (resumePainting())
+            {
+                s.status->setText("Model saved to My Kit.");
+                return;
+            }
+        }
+        host.accept();
+    };
+    connect(s.save, &QPushButton::clicked, this, [finish, &s] { finish(!s.apply); });
+    if (s.keep) connect(s.keep,&QPushButton::clicked,this,[finish] { finish(true); });
+    if (embedded)
+    {
+        (s.keep ? s.keep : s.save)->setShortcut(QKeySequence::Save);
+        s.copy->setShortcut(QKeySequence(Qt::ControlModifier | Qt::Key_D));
+        new QShortcut(QKeySequence::Delete,s.preview,[&s] { s.remove->click(); },Qt::WidgetShortcut);
+        setFocusProxy(s.preview);
+    }
     connect(&s.job, &QFutureWatcher<DrawingMeshes>::finished, this, [&s] { s.Finished(); });
     if (s.Existing()) s.Build(s.draft.sources);
     else s.Refresh();
@@ -1933,20 +2214,14 @@ void AssemblyDialog::keyPressEvent(QKeyEvent* event)
 {
     // The list and preview share a selection. Escape should not discard
     // an entire assembly just because focus is on the list or toolbar.
-    auto& s = *state_;
-    if (event->key() == Qt::Key_Escape && s.rows.size() > 1 && s.Ready() && !s.dragStart)
-    {
-        s.Pick(s.current, false);
-        return;
-    }
+    if (event->key() == Qt::Key_Escape && page_->ClearGroupSelection()) return;
     QDialog::keyPressEvent(event);
 }
 
 void AssemblyDialog::reject()
 {
-    const auto& s = *state_;
-    if (s.preview->CancelDrag()) return;
-    if (s.draft.layers && (!s.undo.empty() || s.draft.pendingDrawings.contains(s.adding)) &&
+    if (page_->CancelGesture()) return;
+    if (page_->Layers() && page_->Dirty() &&
         QMessageBox::question(this, "Discard layer changes?",
             "The new drawings and layout changes in this draft will be lost.",
             QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Discard)
@@ -1954,7 +2229,30 @@ void AssemblyDialog::reject()
     QDialog::reject();
 }
 
-AssemblyDialog::~AssemblyDialog()
+bool AssemblyWorkspace::ClearGroupSelection()
+{
+    auto& s = *state_;
+    if (s.rows.size() < 2 || !s.Ready() || s.dragStart) return false;
+    s.Pick(s.current, false);
+    return true;
+}
+
+bool AssemblyWorkspace::CancelGesture() { return state_->preview->CancelDrag(); }
+bool AssemblyWorkspace::Layers() const { return state_->draft.layers; }
+bool AssemblyWorkspace::Dirty() const
+{
+    const auto& s = *state_;
+    if (s.name->text().trimmed().toStdString() != s.originalName) return true;
+    if (!s.cube) return !s.undo.empty() || s.draft.pendingDrawings.contains(s.adding);
+    return !std::equal(s.draft.parts.begin(), s.draft.parts.end(), s.storedParts.begin(), s.storedParts.end(),
+        [](const auto& a, const auto& b)
+        {
+            return a.modelId == b.modelId && a.name == b.name && a.transform.position == b.transform.position &&
+                   a.transform.rotation == b.transform.rotation && a.transform.scale == b.transform.scale;
+        });
+}
+
+AssemblyWorkspace::~AssemblyWorkspace()
 {
     state_->preview->CancelDrag();
     if (state_->cancel) state_->cancel->store(true);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "AssemblyGizmo.h"
+#include "SagaEditor/Viewport/ViewportRay.h"
 
 #include <QPainter>
 
@@ -10,6 +11,103 @@
 namespace SagaEditor
 {
 using SagaEngine::Math::Quat;
+
+AssemblyProjection::AssemblyProjection(const PictureView& view, const PicturePicking& picking,
+                                       const QRectF& frame, std::optional<AxisSnap> axis)
+{
+    if (view.flatLayers || !(picking.scale > 0) || frame.width() <= 0) return;
+    side = float(frame.width());
+    // Kit fits projected extents. Its principal point can be off centre.
+    offset = frame.topLeft() + QPointF(picking.offsetX - 0.5, picking.offsetY - 0.5) * side;
+    camera.orbitRadius = 0;
+    camera.pivot = {picking.eye[0], picking.eye[1], picking.eye[2]};
+    camera.nearPlane = 0.0001f;
+    if (axis)
+    {
+        camera.SnapToAxis(*axis);
+        // Match PartPicture's exact basis at the two orbit poles.
+        if (*axis == AxisSnap::Top) camera.pitchRadians = -std::numbers::pi / 2;
+        if (*axis == AxisSnap::Bottom) camera.pitchRadians = std::numbers::pi / 2;
+        camera.orthoHalfHeight = 0.5f / picking.scale;
+    }
+    else
+    {
+        camera.yawRadians = view.yawDegrees * std::numbers::pi / 180.0;
+        camera.pitchRadians = -view.pitchDegrees * std::numbers::pi / 180.0;
+        camera.fovYRadians = 2.f * std::atan(0.5f / picking.scale);
+    }
+}
+
+std::optional<QPointF> AssemblyProjection::Project(Point world) const
+{
+    const auto p = WorldToScreen(camera, world, side, side);
+    if (!p || !std::isfinite((*p)[0]) || !std::isfinite((*p)[1])) return {};
+    return offset + QPointF((*p)[0], (*p)[1]);
+}
+
+double AssemblyProjection::GridStep(double pixelsPerUnit, double snap)
+{
+    if (!(pixelsPerUnit > 0) || !(snap > 0) || !std::isfinite(pixelsPerUnit) || !std::isfinite(snap)) return 0;
+    const double multiple = std::max(1., 19. / (pixelsPerUnit * snap));
+    const double base = std::pow(10., std::floor(std::log10(multiple)));
+    const double mantissa = multiple / base;
+    return snap * base * (mantissa <= 1 ? 1 : mantissa <= 2 ? 2 : mantissa <= 5 ? 5 : 10);
+}
+
+double AssemblyProjection::PaintGrid(QPainter& painter, const QRectF& pane, double snap, bool dark) const
+{
+    if (side <= 0) return 0;
+    const auto center = pane.center() - offset;
+    const auto ray = ScreenToWorldRay(camera, float(center.x()), float(center.y()), side, side);
+    const bool ortho = camera.mode == ProjectionMode::Orthographic;
+    const auto normal = ortho ? camera.GetForward() : Point::Up();
+    const auto t = IntersectRayPlane(ray, {}, normal);
+    if (!t || (!ortho && *t <= 0)) return 0;
+    const auto anchor = ray.PointAt(*t);
+    const auto depth = (anchor - camera.GetPosition()).Dot(camera.GetForward());
+    const double pixels = ortho ? side / (2 * camera.orthoHalfHeight)
+                                : side / (2 * depth * std::tan(camera.fovYRadians * 0.5));
+    const auto step = GridStep(pixels, snap);
+    if (!(step > 0) || !std::isfinite(step) || !anchor.IsFinite()) return 0;
+    const int hidden = std::abs(normal.x) > 0.5f ? 0 : std::abs(normal.y) > 0.5f ? 1 : 2;
+    const int count = std::clamp(int(std::ceil(side / (step * pixels))), 12, 80);
+    const QColor axes[] = {QColor("#E15B58"), QColor("#65B965"), QColor("#508EEC")};
+    painter.save();
+    painter.setClipRect(pane);
+    painter.setRenderHint(QPainter::Antialiasing);
+    for (int pass = 1; pass <= 2; ++pass)
+    {
+        const int along = (hidden + pass) % 3, across = 3 - hidden - along;
+        const double nearest = std::round(anchor[across] / step);
+        for (int i = -count; i <= count; ++i)
+        {
+            const double index = nearest + i;
+            Point a{}, b{};
+            a[across] = b[across] = float(index * step);
+            a[along] = float(anchor[along] - count * step);
+            b[along] = float(anchor[along] + count * step);
+            if (!ortho)
+            {
+                // Clip before projecting lines that cross the camera plane.
+                const auto forward = camera.GetForward();
+                const auto da = (a - camera.GetPosition()).Dot(forward);
+                const auto db = (b - camera.GetPosition()).Dot(forward);
+                const auto limit = std::max(0.001f, depth * 0.12f);
+                if (da < limit && db < limit) continue;
+                if (da < limit) a = a + (b - a) * ((limit - da) / (db - da));
+                else if (db < limit) b = b + (a - b) * ((limit - db) / (da - db));
+            }
+            const auto start = Project(a), end = Project(b);
+            if (!start || !end) continue;
+            auto color = index == 0 ? axes[along] : dark ? QColor(Qt::white) : QColor(Qt::black);
+            color.setAlpha(index == 0 ? 155 : std::fmod(index, 5) == 0 ? 52 : 23);
+            painter.setPen(QPen(color, index == 0 ? 1.4 : 1.0));
+            painter.drawLine(*start, *end);
+        }
+    }
+    painter.restore();
+    return step;
+}
 
 void AssemblyGizmo::SetMode(GizmoMode mode)
 {
@@ -27,16 +125,10 @@ void AssemblyGizmo::Fit(const PictureView& view, const PicturePicking& picking, 
     side_ = 0;
     if (view.flatLayers || picking.scale <= 0 || frame.width() <= 0) return;
 
-    // RenderPicture fits the projected bounds, which usually puts the
-    // principal point off centre. Apply that shift to BOTH drawing and rays.
-    side_ = float(frame.width());
-    offset_ = frame.topLeft() + QPointF(picking.offsetX - 0.5, picking.offsetY - 0.5) * side_;
-    camera_.orbitRadius = 0;
-    camera_.pivot = {picking.eye[0], picking.eye[1], picking.eye[2]};
-    camera_.yawRadians = view.yawDegrees * std::numbers::pi / 180.0;
-    camera_.pitchRadians = -view.pitchDegrees * std::numbers::pi / 180.0;
-    camera_.fovYRadians = 2.f * std::atan(0.5f / picking.scale);
-    camera_.nearPlane = 0.0001f;
+    const AssemblyProjection projection(view, picking, frame);
+    side_ = projection.side;
+    camera_ = projection.camera;
+    offset_ = projection.offset;
 
     frame_.pivot = drawAt_;
     // Scale is stored along each part's own axes. Translation and rotation

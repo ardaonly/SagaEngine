@@ -17,6 +17,7 @@ namespace SagaEditor::Canvas
 enum class Symbol
 {
     Canvas, Focus, FullScreen, Pen, Pencil, Curve, Rectangle, Ellipse, Mirror,
+    Select, Move, Rotate, Scale, Cube,
     Pull, Inset, Taper, Panel, Star, Bolt, Shield, Bot, Tower, Rocket
 };
 QIcon Icon(Symbol symbol);

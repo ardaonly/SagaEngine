@@ -38,7 +38,8 @@ public:
         const auto palette = QApplication::palette();
         QColor ink = palette.color(mode == QIcon::Disabled ? QPalette::Disabled : QPalette::Active,
                                    QPalette::Text);
-        if (state == QIcon::On && mode != QIcon::Disabled) ink = palette.link().color();
+        if (state == QIcon::On && mode != QIcon::Disabled)
+            ink = symbol_ >= Symbol::Select && symbol_ <= Symbol::Scale ? QColor(Qt::white) : palette.link().color();
         auto& p = *painter;
         p.save();
         p.translate(rect.topLeft());
@@ -59,6 +60,28 @@ public:
             if (!logo.isNull()) p.drawPixmap(QRect(0,0,24,24),logo);
             break;
         }
+        case Symbol::Select:
+            p.setBrush(p.pen().color());
+            p.drawPolygon(QPolygonF{{5,3},{19,13},{13,14},{17,20},{14,22},{10,15},{5,19}});
+            break;
+        case Symbol::Move:
+            lines({{12,2},{12,22}}); lines({{2,12},{22,12}});
+            lines({{9,5},{12,2},{15,5}}); lines({{9,19},{12,22},{15,19}});
+            lines({{5,9},{2,12},{5,15}}); lines({{19,9},{22,12},{19,15}});
+            break;
+        case Symbol::Rotate:
+            p.drawArc(QRectF(4,4,16,16), 30*16, 300*16);
+            lines({{15,8},{20,8},{20,3}});
+            break;
+        case Symbol::Scale:
+            p.drawRect(QRectF(4,11,9,9));
+            lines({{10,14},{20,4}}); lines({{14,4},{20,4},{20,10}});
+            break;
+        case Symbol::Cube:
+            plate(7);
+            lines({{3,7},{3,17},{12,21},{21,17},{21,7}});
+            lines({{12,11},{12,21}});
+            break;
         case Symbol::FullScreen:
             lines({{3,9},{3,4},{8,4}}); lines({{16,4},{21,4},{21,9}});
             lines({{3,15},{3,20},{8,20}}); lines({{16,20},{21,20},{21,15}});
@@ -137,7 +160,7 @@ QLabel* Begin(QDialog& dialog, QHBoxLayout& top, const QString& mode)
     auto* mark = new QLabel(&dialog);
     mark->setPixmap(Icon(Symbol::Canvas).pixmap(QSize(28,28), dialog.devicePixelRatioF()));
     top.addWidget(mark);
-    auto* title = new QLabel(mode.isEmpty() ? "Saga" : "Saga Canvas", &dialog);
+    auto* title = new QLabel("Saga Canvas", &dialog);
     title->setObjectName("CanvasBrand");
     title->setProperty("role","sectionTitle");
     top.addWidget(title);

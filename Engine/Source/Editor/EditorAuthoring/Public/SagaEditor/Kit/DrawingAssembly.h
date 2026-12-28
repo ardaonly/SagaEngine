@@ -69,6 +69,10 @@ struct AssemblyContact
 [[nodiscard]] std::optional<DrawingAssembly> OpenDrawingAssembly(
     const EditorDocumentWorkspace& workspace, const std::string& rootId = {});
 
+/// Save the local 3D layout without modifying a scene or registering unused drafts.
+[[nodiscard]] std::string SaveDrawingModel(const DrawingAssembly& draft, const std::filesystem::path& backpack,
+                                           std::string* saved);
+
 [[nodiscard]] KitPlacement ApplyDrawingAssembly(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
     const DrawingAssembly& draft, std::optional<KitPlacementAt> at = {});
 } // namespace SagaEditor

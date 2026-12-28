@@ -394,7 +394,6 @@ struct KitPanel::Impl
     QLabel* notice = nullptr;
     QToolButton* save = nullptr;
     QToolButton* drawing = nullptr;
-    QToolButton* newModel = nullptr;
     QToolButton* importPart = nullptr;
     std::string lastChosenPart; ///< The last part chosen in the Library or My Kit.
     /// Lives exactly as long as this Impl, so calls queued for it and its
@@ -575,61 +574,18 @@ struct KitPanel::Impl
         top->addWidget(sorting);
         drawing = new QToolButton(widget);
         drawing->setObjectName("SagaKitNewDrawing");
-        drawing->setText("Draw");
-        drawing->setToolTip("Draw with a brush or shapes. Use the arrow for more tools.");
+        drawing->setText("Canvas");
+        drawing->setToolTip("Open Saga Canvas to paint in 2D or build in 3D.");
         drawing->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         BindThemedIcon(drawing, [this](const QIcon& icon) { drawing->setIcon(icon); }, EditorIcon::Add,
                        EditorIconSurface::Theme, EditorIconColor::Mono);
         auto* drawingMenu = new QMenu(drawing);
         drawing->setMenu(drawingMenu);
         drawing->setPopupMode(QToolButton::MenuButtonPopup);
-        drawingMenu->addAction("Outline and depth...", [this] { EditDrawing({}); });
-        auto* layers = drawingMenu->addAction("2D layers...", [this]
-        {
-            if (!workspace || !journal) return;
-            if (auto draft = OpenDrawingLayers(*workspace)) EditAssembly(std::move(*draft));
-            else ShowNotice("Open a 2D scene to arrange layers.");
-        });
-        layers->setObjectName("SagaKitNewLayers");
+        drawingMenu->addAction("Paint in 2D", [this] { EditDrawing({}, DrawingDialog::Start::Paint); });
+        drawingMenu->addAction("Build in 3D", [this] { EditDrawing({}, DrawingDialog::Start::Model); })
+            ->setObjectName("SagaKitBuild3D");
         top->addWidget(drawing);
-        newModel = new QToolButton(widget);
-        newModel->setObjectName("SagaKitNewModel");
-        newModel->setText("New model");
-        newModel->setToolTip("Start with a box, a cylinder or a group of Canvas parts");
-        newModel->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        newModel->setPopupMode(QToolButton::InstantPopup);
-        BindThemedIcon(newModel, [this](const QIcon& icon) { newModel->setIcon(icon); }, EditorIcon::Part,
-                       EditorIconSurface::Theme, EditorIconColor::Mono);
-        auto* solids = new QMenu(newModel);
-        solids->addAction("Box", [this] { EditDrawing({}, DrawingDialog::Start::Box); })
-            ->setObjectName("SagaKitNewBox");
-        solids->addAction("Cylinder", [this] { EditDrawing({}, DrawingDialog::Start::Cylinder); })
-            ->setObjectName("SagaKitNewCylinder");
-        // In 2D keep the same solid tools within reach without a second create button.
-        auto* shapes = drawingMenu->addMenu("3D shapes");
-        shapes->setObjectName("SagaKitSolidShapes");
-        shapes->addActions(solids->actions());
-        QObject::connect(drawingMenu, &QMenu::aboutToShow, widget, [this, layers, shapes]
-        {
-            const bool twoD = SceneIsTwoDimensional().value_or(false);
-            layers->setVisible(twoD);
-            layers->setEnabled(journal && twoD);
-            shapes->menuAction()->setVisible(newModel->isHidden());
-        });
-        solids->addSeparator();
-        auto* assemble = solids->addAction("Assemble parts...", [this]
-        {
-            if (!workspace || !journal) return;
-            if (auto draft = OpenDrawingAssembly(*workspace)) EditAssembly(std::move(*draft));
-            else ShowNotice("Open a 3D scene to assemble parts.");
-        });
-        assemble->setObjectName("SagaKitAssemble");
-        QObject::connect(solids, &QMenu::aboutToShow, widget, [this, assemble]
-        {
-            assemble->setEnabled(journal && !SceneIsTwoDimensional().value_or(true));
-        });
-        newModel->setMenu(solids);
-        top->addWidget(newModel);
         save = new QToolButton(widget);
         save->setObjectName("SagaKitSave");
         save->setText("Save selected to My Kit");
@@ -719,7 +675,7 @@ struct KitPanel::Impl
                 body->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
                 parts->setDirection(tall ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
                 for (QWidget* item : std::initializer_list<QWidget*>{category, filter, sorting, drawing,
-                                                                     newModel, save, importPart, search, packages})
+                                                                     save, importPart, search, packages})
                 {
                     top->removeWidget(item);
                     findRow->removeWidget(item);
@@ -734,7 +690,7 @@ struct KitPanel::Impl
                 divider->setVisible(!tall);
                 caption->setVisible(!tall);
                 drawing->setToolButtonStyle(tall ? Qt::ToolButtonTextOnly : Qt::ToolButtonTextBesideIcon);
-                for (QToolButton* button : {newModel, save, importPart, packages})
+                for (QToolButton* button : {save, importPart, packages})
                     button->setToolButtonStyle(tall ? Qt::ToolButtonIconOnly
                                                     : Qt::ToolButtonTextBesideIcon);
             }));
@@ -1825,9 +1781,6 @@ struct KitPanel::Impl
         save->setVisible(Current() == kMineTab);
         save->setEnabled(canSave);
         drawing->setEnabled(workspace && workspace->IsOpen());
-        newModel->setVisible(!SceneIsTwoDimensional().value_or(false) &&
-                             (Current() == kLibraryTab || Current() == kProjectTab));
-        newModel->setEnabled(drawing->isEnabled());
         importPart->setVisible(Current() == kMineTab);
     }
 
@@ -1866,24 +1819,13 @@ struct KitPanel::Impl
     {
         StopPointing();
         std::vector<std::string> models;
-        if (draft.rootId.empty())
+        if (draft.layers && draft.rootId.empty())
         {
             for (const auto& entry : workspace->SourceListing())
             {
-                if (entry.kind != "static-model") continue;
-                if (draft.layers)
-                {
-                    if (EditorDocumentWorkspace::IsImportedModelId(entry.id)) continue;
-                    const auto drawingSource = workspace->OpenDrawing(entry.id);
-                    if (drawingSource && IsFlatDrawing(entry.id, drawingSource->source)) models.push_back(entry.id);
-                }
-                else if (entry.id.starts_with("drawing.") || workspace->OpenDrawing(entry.id))
-                    models.push_back(entry.id);
-            }
-            if (models.empty() && !draft.layers)
-            {
-                ShowNotice("Create a Canvas drawing, box or cylinder in Kit first. You can use it more than once.");
-                return;
+                if (entry.kind != "static-model" || EditorDocumentWorkspace::IsImportedModelId(entry.id)) continue;
+                const auto drawingSource = workspace->OpenDrawing(entry.id);
+                if (drawingSource && IsFlatDrawing(entry.id, drawingSource->source)) models.push_back(entry.id);
             }
         }
         const auto original = workspace;
@@ -1996,7 +1938,7 @@ struct KitPanel::Impl
         std::string name = opened ? (id.starts_with("drawing.") ? id.substr(8) : id)
             : start == DrawingDialog::Start::Box ? "box" :
               start == DrawingDialog::Start::Cylinder ? "cylinder" :
-              start == DrawingDialog::Start::Paint ? "drawing" : "shape";
+              (start == DrawingDialog::Start::Paint || start == DrawingDialog::Start::Model) ? "drawing" : "shape";
         std::replace(name.begin(), name.end(), '.', '-');
         if (copy) name = name.substr(0, 36) + "-copy";
         if (!opened || copy)
@@ -2011,11 +1953,11 @@ struct KitPanel::Impl
         const auto generation = workspace->Generation();
         const auto selected = target ? SelectedEntity() : std::string{};
         Canvas::PaintPreview preview;
-        if (target && opened)
+        const bool painting = opened && QJsonDocument::fromJson(QByteArray::fromStdString(opened->source))
+            .object()["geometry"].toObject().contains("paint");
+        if (target && painting)
         {
-            const auto geometry = QJsonDocument::fromJson(QByteArray::fromStdString(opened->source))
-                                      .object()["geometry"].toObject();
-            if (const auto* scene = workspace->ActiveScene(); scene && geometry.contains("paint"))
+            if (const auto* scene = workspace->ActiveScene())
             {
                 const auto* entity = scene->FindEntity(target->entityId);
                 if (entity && scene->Dimension() == SceneDimension::TwoD)
@@ -2025,11 +1967,51 @@ struct KitPanel::Impl
         }
         const auto* scene = workspace->ActiveScene();
         const auto* historyAtOpen = journal;
-        const bool forScene = id.empty() && !target && start == DrawingDialog::Start::Paint &&
-                              scene && historyAtOpen;
+        const bool creating = id.empty() && !target &&
+            (start == DrawingDialog::Start::Paint || start == DrawingDialog::Start::Model);
+        const bool unified = creating || (painting && !target);
+        const bool forScene = creating && scene && historyAtOpen;
         const auto root = ProjectRoot();
         auto savedGeneration = generation;
-        std::string saved;
+        std::string saved, storedPart;
+        KitPlacement placed;
+        CanvasModel canvas;
+        if (unified)
+        {
+            canvas.startIn3D = start == DrawingDialog::Start::Model;
+            for (const auto& entry : workspace->SourceListing())
+                if (entry.kind == "static-model" && (entry.id.starts_with("drawing.") || workspace->OpenDrawing(entry.id)))
+                    canvas.models.push_back(entry.id);
+            canvas.read = [&, this](const std::string& key) -> std::string
+            {
+                if (workspace == original && workspace->Generation() == generation)
+                    if (auto drawingSource = workspace->OpenDrawing(key)) return std::move(drawingSource->source);
+                return {};
+            };
+            canvas.store = [&, this](const DrawingAssembly& draft) -> std::string
+            {
+                if (workspace != original || workspace->Generation() != generation || ProjectRoot() != root)
+                    return "The project changed. Reopen Canvas before saving.";
+                return SaveDrawingModel(draft, backpackFolder, &storedPart);
+            };
+            const auto model = scene && historyAtOpen ? OpenDrawingAssembly(*workspace) : std::nullopt;
+            if (model)
+            {
+                canvas.draft = *model;
+                canvas.place = [&, this](const DrawingAssembly& draft) -> std::string
+                {
+                    if (workspace != original || journal != historyAtOpen || ProjectRoot() != root ||
+                        workspace->Generation() != generation || workspace->ActiveScene() != scene)
+                        return "The scene changed. Reopen Canvas before adding the model.";
+                    std::optional<KitPlacementAt> at;
+                    if (viewCentre)
+                        if (const auto centre = viewCentre()) at = KitPlacementAt{*centre, 0.f, false};
+                    placed = ApplyDrawingAssembly(*workspace, *journal, draft, at);
+                    return placed.failure;
+                };
+            }
+            canvas.draft.name = "Model";
+        }
         DrawingDialog dialog(widget, name, opened ? opened->source : std::string{}, copy,
             [&](const std::string& next, const std::string& bytes) -> std::string
             {
@@ -2054,9 +2036,30 @@ struct KitPanel::Impl
                     if (workspace == original) savedGeneration = workspace->Generation();
                 }
                 return problem;
-            }, forScene ? DrawingDialog::Start::PaintForScene : start,
-            target ? (target->name.empty() ? target->entityId : target->name) : std::string{}, preview);
+            }, forScene ? DrawingDialog::Start::PaintForScene : creating ? DrawingDialog::Start::Paint : start,
+            target ? (target->name.empty() ? target->entityId : target->name) : std::string{}, preview,
+            unified ? &canvas : nullptr);
         const int result = dialog.exec();
+        if (!storedPart.empty())
+        {
+            if (saved.empty() && !placed.entityId)
+            {
+                Show(kMineTab);
+                AfterMineChange("Saved " + storedPart + " to My Kit.");
+                return;
+            }
+            ReloadBackpack();
+        }
+        if (result == QDialog::Accepted && placed.entityId)
+        {
+            if (workspace == original && workspace->ActiveScene() == scene)
+            {
+                RefreshAppearance();
+                if (selection) selection->SetSelection(SceneSelectionId(scene->SceneId(), *placed.entityId));
+                ShowNotice(placed.note);
+            }
+            return;
+        }
         if (saved.empty() || (result != QDialog::Accepted && result != DrawingDialog::AddToScene)) return;
         if (forScene && result == DrawingDialog::AddToScene)
         {
@@ -2701,9 +2704,10 @@ struct KitPanel::Impl
             // An explicit request can start a drawing without opening the Kit.
             // Keep empty searches and ordinary part suggestions in their usual order.
             const auto request = text.trimmed().toLower();
-            if (workspace && workspace->IsOpen() && (request == "draw" || request == "paint"))
+            if (workspace && workspace->IsOpen() &&
+                (request == "draw" || request == "paint" || request == "canvas" || request == "saga canvas"))
             {
-                auto* draw = new QListWidgetItem(drawing->icon(), QStringLiteral("Draw"), found);
+                auto* draw = new QListWidgetItem(drawing->icon(), QStringLiteral("Saga Canvas"), found);
                 draw->setData(kKeyRole, QStringLiteral("command/draw"));
             }
             std::set<std::string> shown;
@@ -2899,6 +2903,12 @@ struct KitPanel::Impl
                     ->setObjectName("SagaKitEditDrawing");
                 menu.addAction("Add to scene", [this, id] { AddDrawing(id); })
                     ->setObjectName("SagaKitAddDrawing");
+                if (journal && SceneIsTwoDimensional().value_or(false))
+                    menu.addAction("Arrange drawing layers...", [this]
+                    {
+                        if (!workspace || !journal) return;
+                        if (auto draft = OpenDrawingLayers(*workspace)) EditAssembly(std::move(*draft));
+                    })->setObjectName("SagaKitNewLayers");
             }
             else if (EditorDocumentWorkspace::IsImportedModelId(id))
             {

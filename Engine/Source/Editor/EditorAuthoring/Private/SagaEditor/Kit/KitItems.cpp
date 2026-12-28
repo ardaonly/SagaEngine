@@ -1528,15 +1528,11 @@ std::string ExportSavedPart(const KitItem& part, const fs::path& file)
     return {};
 }
 
-std::string ImportPartFile(const fs::path& file, const fs::path& backpack, const std::string& folder,
-                           std::string* imported)
+namespace
 {
-    const auto text = ReadText(file);
-    if (!text) return "Couldn't read " + file.filename().string() + ".";
-    const auto bundle = Json::parse(*text, nullptr, false);
-    if (!bundle.is_object() || bundle.value("format", std::string{}) != kPartFileFormat ||
-        bundle.value("schemaVersion", 0) != 1 || !bundle.contains("item") || !bundle["item"].is_object())
-        return file.filename().string() + " is not a Saga part.";
+std::string StorePartBundle(const Json& bundle, const fs::path& file, const fs::path& backpack,
+                            const std::string& folder, std::string* imported)
+{
     auto item = bundle["item"];
     if (!item.contains("objects") || !item["objects"].is_array() || item["objects"].empty())
         return file.filename().string() + " has no objects.";
@@ -1592,6 +1588,42 @@ std::string ImportPartFile(const fs::path& file, const fs::path& backpack, const
     if (!WriteText(target / kItemFile, item.dump(2) + "\n")) return "Couldn't write " + target.string() + ".";
     if (imported) *imported = name;
     return {};
+}
+} // namespace
+
+std::string SaveCanvasPart(const KitItem& part, const fs::path& backpack, std::string* saved)
+{
+    if (backpack.empty() || FolderName(part.displayName).empty()) return "Choose a name for your model.";
+    Json item = {{"schemaVersion", 1}, {"name", part.displayName}, {"description", ""},
+                 {"objects", Json::array()}, {"models", Json::array()}};
+    Json models = Json::object();
+    for (const auto& model : part.models)
+    {
+        item["models"].push_back(model.id);
+        models[model.id] = model.assetJson;
+    }
+    for (const auto& object : part.objects)
+    {
+        auto components = Json::parse(object.componentsJson, nullptr, false);
+        if (!components.is_array()) return "Invalid model components.";
+        Json child = {{"name", object.name}, {"components", std::move(components)}};
+        if (object.parent) child["parent"] = *object.parent;
+        item["objects"].push_back(std::move(child));
+    }
+    return StorePartBundle({{"item", std::move(item)}, {"models", std::move(models)}},
+                           "Canvas", backpack, {}, saved);
+}
+
+std::string ImportPartFile(const fs::path& file, const fs::path& backpack, const std::string& folder,
+                           std::string* imported)
+{
+    const auto text = ReadText(file);
+    if (!text) return "Couldn't read " + file.filename().string() + ".";
+    const auto bundle = Json::parse(*text, nullptr, false);
+    if (!bundle.is_object() || bundle.value("format", std::string{}) != kPartFileFormat ||
+        bundle.value("schemaVersion", 0) != 1 || !bundle.contains("item") || !bundle["item"].is_object())
+        return file.filename().string() + " is not a Saga part.";
+    return StorePartBundle(bundle, file, backpack, folder, imported);
 }
 
 } // namespace SagaEditor

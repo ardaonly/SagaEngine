@@ -12,6 +12,21 @@ class QPainter;
 
 namespace SagaEditor
 {
+// One camera for the grid and manipulation handles.
+struct AssemblyProjection
+{
+    using Point = SagaEngine::Math::Vec3;
+    ViewportCamera camera;
+    QPointF offset;
+    float side = 0;
+
+    AssemblyProjection(const PictureView& view, const PicturePicking& picking, const QRectF& frame,
+                       std::optional<AxisSnap> axis = {});
+    [[nodiscard]] std::optional<QPointF> Project(Point world) const;
+    [[nodiscard]] static double GridStep(double pixelsPerUnit, double snap);
+    double PaintGrid(QPainter& painter, const QRectF& pane, double snap, bool dark) const;
+};
+
 /// Adapts the Kit picture's fitted camera to the scene viewport's handles.
 /// Coordinates are logical widget pixels, independent of the raster resolution.
 class AssemblyGizmo

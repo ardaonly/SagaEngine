@@ -211,7 +211,7 @@ std::optional<DrawingAssembly> OpenGroup(const EditorDocumentWorkspace& workspac
     }
     draft.name = root->name;
     const auto targets = DrawingTargets(workspace, rootId);
-    if (targets.size() < 2 || targets.size() > DrawingAssembly::MaxParts) return {};
+    if (targets.size() < (layers ? 2u : 1u) || targets.size() > DrawingAssembly::MaxParts) return {};
     std::set<std::string> children;
     for (const auto& target : targets)
     {
@@ -254,6 +254,41 @@ std::optional<DrawingAssembly> OpenDrawingAssembly(const EditorDocumentWorkspace
     return OpenGroup(workspace, rootId, false);
 }
 
+namespace
+{
+void AddObjects(KitItem& group, const DrawingAssembly& draft)
+{
+    group.displayName = draft.name;
+    group.objects.push_back({draft.name, Json::array({TransformFields({})}).dump(), {}, "Group", "World"});
+    for (const auto& part : draft.parts)
+    {
+        const auto fields = Json::array({TransformFields(part.transform),
+            {{"type", "MeshRenderer"}, {"meshAssetId", part.modelId + ".mesh"},
+             {"materialAssetId", part.modelId + ".material"}}});
+        group.objects.push_back({part.name, fields.dump(), 0, "Part", {}});
+    }
+}
+} // namespace
+
+std::string SaveDrawingModel(const DrawingAssembly& draft, const std::filesystem::path& backpack,
+                             std::string* saved)
+{
+    if (draft.layers || !draft.rootId.empty() || draft.parts.empty() ||
+        draft.parts.size() > DrawingAssembly::MaxParts) return "Choose 1 to 32 parts.";
+    KitItem group;
+    std::set<std::string> used;
+    for (const auto& part : draft.parts)
+    {
+        if (part.name.empty() || !Editable(part.transform)) return "Check each part's transform and name.";
+        if (!used.insert(part.modelId).second) continue;
+        const auto source = draft.sources.find(part.modelId);
+        if (source == draft.sources.end()) return "Missing source for " + part.modelId + ".";
+        group.models.push_back({part.modelId, source->second});
+    }
+    AddObjects(group, draft);
+    return SaveCanvasPart(group, backpack, saved);
+}
+
 KitPlacement ApplyDrawingAssembly(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                                    const DrawingAssembly& draft, std::optional<KitPlacementAt> at)
 {
@@ -264,8 +299,8 @@ KitPlacement ApplyDrawingAssembly(EditorDocumentWorkspace& workspace, UndoRedoSt
         project->CheckExternalChange() != DocumentExternalChangeState::Unchanged ||
         scene->CheckExternalChange() != DocumentExternalChangeState::Unchanged)
         return {{}, {}, "The project or scene changed. Reopen the assembly."};
-    if (draft.name.empty() || draft.parts.size() < 2 || draft.parts.size() > DrawingAssembly::MaxParts)
-        return {{}, {}, "Name the group and use 2 to 32 parts."};
+    if (draft.name.empty() || draft.parts.size() < (draft.layers ? 2u : 1u) || draft.parts.size() > DrawingAssembly::MaxParts)
+        return {{}, {}, draft.layers ? "Name the group and use 2 to 32 layers." : "Name the model and use 1 to 32 parts."};
 
     KitItem group;
     std::set<std::string> checked;
@@ -288,13 +323,13 @@ KitPlacement ApplyDrawingAssembly(EditorDocumentWorkspace& workspace, UndoRedoSt
         const auto current = workspace.OpenDrawing(part.modelId);
         if (draft.pendingDrawings.contains(part.modelId))
         {
-            if (!draft.layers || !draft.rootId.empty() || !part.modelId.starts_with("drawing.") ||
+            if (!draft.rootId.empty() || !part.modelId.starts_with("drawing.") ||
                 part.modelId.size() <= 8 || part.modelId.size() > 56 ||
                 part.modelId.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_", 8)
                     != std::string::npos || current ||
                 std::any_of(workspace.SourceListing().begin(), workspace.SourceListing().end(),
                     [&](const auto& entry) { return entry.id == part.modelId; }))
-                return {{}, {}, "This layer name is unavailable. Choose a new drawing name."};
+                return {{}, {}, "This drawing name is unavailable. Reopen Canvas to refresh the project."};
             group.models.push_back({part.modelId, source->second});
             continue;
         }
@@ -329,15 +364,7 @@ KitPlacement ApplyDrawingAssembly(EditorDocumentWorkspace& workspace, UndoRedoSt
         return {draft.rootId, draft.name + " updated.", {}};
     }
 
-    group.displayName = draft.name;
-    group.objects.push_back({draft.name, Json::array({TransformFields({})}).dump(), {}, "Group", "World"});
-    for (const auto& part : draft.parts)
-    {
-        const auto fields = Json::array({TransformFields(part.transform),
-            {{"type", "MeshRenderer"}, {"meshAssetId", part.modelId + ".mesh"},
-             {"materialAssetId", part.modelId + ".material"}}});
-        group.objects.push_back({part.name, fields.dump(), 0, "Part", {}});
-    }
+    AddObjects(group, draft);
     // PlaceKitItem registers the new sources as one batch before creating the
     // scene subtree. Undo removes the group and keeps its drawings in Kit.
     auto result = PlaceKitItem(workspace, journal, group, {}, at);

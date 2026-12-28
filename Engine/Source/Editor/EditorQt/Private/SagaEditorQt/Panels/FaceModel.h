@@ -7,10 +7,13 @@
 
 namespace SagaEditor
 {
+struct PictureMesh;
 // An editable solid lives in the same draft, save and copy workflow as a drawing.
 class FaceModel final : public QWidget
 {
 public:
+    // Create the Kit preview and the editable source from the very same faces.
+    static std::string Cube(const std::string& id, QColor color, PictureMesh& picture);
     explicit FaceModel(QWidget* parent, const std::string& source);
     [[nodiscard]] bool Supported() const;
     [[nodiscard]] bool Dirty() const;

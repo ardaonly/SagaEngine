@@ -615,8 +615,13 @@ TEST_F(ProjectDrawingTest, AssemblyRejectsChangedFilesStaleDraftsAndHiddenDescen
     auto draft = OpenDrawingAssembly(workspace);
     ASSERT_TRUE(draft);
     draft->sources[id] = source;
-    draft->parts = {{"First", id, {}, {}}};
     EXPECT_FALSE(ApplyDrawingAssembly(workspace, journal, *draft).entityId);
+    draft->parts = {{"First", id, {}, {}}};
+    const auto single = ApplyDrawingAssembly(workspace, journal, *draft);
+    ASSERT_TRUE(single.entityId) << single.failure;
+    ASSERT_TRUE(OpenDrawingAssembly(workspace, *single.entityId));
+    journal.Undo();
+    draft->generation = workspace.Generation();
     draft->parts.push_back({"Second", id, {}, {}});
     Write(file, source + "\n");
     EXPECT_FALSE(ApplyDrawingAssembly(workspace, journal, *draft).entityId);

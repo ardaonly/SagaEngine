@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "PaintCanvas.h"
+#include "AssemblyDialog.h"
+#include <QMessageBox>
 #include "PaintDocument.h"
 #include "CanvasWorkspace.h"
 #include "SagaEditorQt/EditorIcons.h"
@@ -850,7 +852,7 @@ public:
 
 std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const QJsonObject& model,
                                  const QString& name, bool copy, const QString& target, const PaintPreview& preview,
-                                 DrawingDialog::Save save, bool& dirty, bool forScene)
+                                 DrawingDialog::Save save, bool& dirty, bool forScene, const CanvasModel* canvas)
 {
     auto* host = &dialog;
     const bool applying = !target.isEmpty();
@@ -859,7 +861,8 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
     const auto base = dark ? "#19191b" : "#ffffff";
     const auto ink = dark ? "#f7f7f6" : "#171719";
     const auto muted = dark ? "#b3b3ba" : "#62646b";
-    dialog.setWindowTitle((applying ? target + " | Appearance" : name) + " | Saga Studio");
+    const QString paintTitle = (applying ? target + " | Appearance" : name) + " | Saga Canvas";
+    dialog.setWindowTitle(paintTitle);
     dialog.setStyleSheet(QString(R"(
         QDialog#SagaDrawingDialog, QWidget#PaintControls, QScrollArea#PaintOptions { background: %1; }
         QLabel, QLineEdit, QPushButton { color: %2; font-size: 13px; background: transparent; }
@@ -873,6 +876,18 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
         QPushButton#DrawingSave { color: %1; background: %2; font-weight: bold; padding: 0 16px; border: 0; }
         QPushButton#DrawingSave:disabled { background: %3; color: %4; }
         QPushButton#DrawingSave:hover:enabled { background: #1f5eff; color: white; }
+        QPushButton[canvasMode="true"] { min-width: 30px; font-weight: bold; }
+        QToolButton[modelTool="true"] { background: transparent; border: 0; color: %2; font-size: 12px; }
+        QToolButton[modelTool="true"]:hover { background: %3; }
+        QToolButton[modelTool="true"]:checked, QPushButton[canvasMode="true"]:checked {
+            background: #1f5eff; color: white; font-weight: bold;
+        }
+        QPushButton#AssemblySave { background: %2; color: %1; border: 0; font-weight: bold; min-height: 36px; }
+        QPushButton#AssemblySave:disabled { background: %3; color: %4; }
+        QPushButton#AssemblySave:hover:enabled { background: #1f5eff; color: white; }
+        QWidget#CanvasWorkspace3D QScrollArea { border: 0; border-left: 1px solid %3; }
+        QWidget#CanvasWorkspace3D QListWidget { border: 0; font-size: 13px; }
+        QWidget#CanvasWorkspace3D QListWidget::item { padding: 5px; }
         QSlider::groove:horizontal { height: 4px; background: %3; }
         QSlider::handle:horizontal { background: #1f5eff; width: 12px; margin: -6px 0; }
         QSlider::sub-page:horizontal { background: #1f5eff; }
@@ -904,12 +919,33 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
         row->addWidget(b);
         return b;
     };
-    auto* header = new QHBoxLayout;
-    header->setContentsMargins(16,9,18,9);
-    header->setSpacing(8);
-    Begin(dialog,*header,"")->hide();
-    body.addLayout(header);
+    auto* bar = new QHBoxLayout;
+    bar->setContentsMargins(16,9,18,9);
+    bar->setSpacing(8);
+    Begin(dialog,*bar,"")->hide();
+    body.addLayout(bar);
     body.addWidget(rule());
+    const bool unified = canvas && !applying;
+    QPushButton *two = nullptr, *three = nullptr;
+    if (unified)
+    {
+        auto* modes = new QButtonGroup(host);
+        two = button(bar,"2D","Canvas2D");
+        three = button(bar,"3D","Canvas3D");
+        for (auto* b : {two,three})
+        {
+            b->setProperty("canvasMode",true);
+            b->setCheckable(true);
+            modes->addButton(b);
+        }
+        two->setToolTip("Paint a drawing");
+        three->setToolTip("Build a model with cubes and project parts");
+    }
+    auto* paintHeader = new QWidget(host);
+    auto* header = new QHBoxLayout(paintHeader);
+    header->setContentsMargins(0,0,0,0);
+    header->setSpacing(8);
+    bar->addWidget(paintHeader,1);
     const auto initial = Read(model);
     if (!initial)
     {
@@ -953,7 +989,7 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
     }
     else
     {
-        header->addWidget(label(forScene ? "Draw" : "Kit   ›   Drawing   ›","paintTitle"));
+        if (!unified) header->addWidget(label(forScene ? "Draw" : "Kit   ›   Drawing   ›","paintTitle"));
         header->addWidget(field,2);
     }
     header->addStretch(1);
@@ -987,7 +1023,13 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
     auto* surface = new Paper(host,*initial);
     auto* area = new QHBoxLayout;
     area->setSpacing(0);
-    body.addLayout(area,1);
+    auto* paintPage = new QWidget(host);
+    paintPage->setObjectName("CanvasWorkspace2D");
+    auto* page = new QVBoxLayout(paintPage);
+    page->setContentsMargins(0,0,0,0);
+    page->setSpacing(0);
+    body.addWidget(paintPage,1);
+    page->addLayout(area,1);
     auto* tools = new QVBoxLayout;
     tools->setContentsMargins(8,12,8,8);
     tools->setSpacing(5);
@@ -1156,11 +1198,11 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
     action(remove,Qt::Key_Delete);
     action(lower,Qt::Key_PageDown);
     action(raise,Qt::Key_PageUp);
-    body.addWidget(rule());
+    page->addWidget(rule());
     auto* footer = new QHBoxLayout;
     footer->setSpacing(2);
     footer->setContentsMargins(20,1,16,1);
-    body.addLayout(footer);
+    page->addLayout(footer);
     auto* alpha = button(footer,"","PaintTransparency");
     alpha->setCheckable(true);
     alpha->setAccessibleName("Show transparency");
@@ -1198,6 +1240,42 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
     QObject::connect(more,&QPushButton::clicked,host,[surface] { surface->magnify(surface->zoom*1.25); });
     QObject::connect(fit,&QPushButton::clicked,host,[surface] { surface->magnify(1); });
 
+    // The two drafts stay alive while switching. Saving closes the window,
+    // so confirm explicitly if the other draft also has unsaved work.
+    const auto confirmOther = [host](const QString& other)
+    {
+        return QMessageBox::question(host, "Save only this draft?",
+            "The " + other + " draft has unsaved changes. Save this draft and discard the other one?",
+            QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Save;
+    };
+    const auto paintChanged = [surface,initial,drawingName,name]
+    {
+        return surface->state.marks != *initial || drawingName() != name;
+    };
+    AssemblyWorkspace* modelPage = nullptr;
+    QWidget* modelHeader = nullptr;
+    if (unified)
+    {
+        modelHeader = new QWidget(host);
+        bar->addWidget(modelHeader,1);
+        auto* actions = new QHBoxLayout(modelHeader);
+        actions->setContentsMargins(0,0,0,0);
+        actions->setSpacing(8);
+        actions->addWidget(rule(true));
+        const auto guard = [paintChanged,confirmOther](CanvasModel::Apply action) -> CanvasModel::Apply
+        {
+            if (!action) return {};
+            return [=](const DrawingAssembly& draft) -> std::string
+            {
+                if (paintChanged() && !confirmOther("2D")) return "Both drafts are still open.";
+                return action(draft);
+            };
+        };
+        modelPage = new AssemblyWorkspace(dialog,canvas->draft,canvas->models,canvas->read,
+                                          guard(canvas->place),actions,canvas->store);
+        body.addWidget(modelPage,1);
+    }
+
     surface->changed = [=,&dirty]
     {
         static const QRegularExpression pattern("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$");
@@ -1206,7 +1284,7 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
         const bool selected = surface->selected();
         const bool idle = !surface->busy();
         const bool modified = surface->state.marks != *initial;
-        dirty = modified || currentName != name;
+        dirty = modified || currentName != name || (modelPage && modelPage->Dirty());
         undo->setEnabled(idle && !surface->undo.empty());
         redo->setEnabled(idle && !surface->redo.empty());
         commit->setEnabled(named && idle && !surface->state.marks.isEmpty() && (!applying || modified));
@@ -1267,7 +1345,7 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
     QObject::connect(cancel,&QPushButton::clicked,host,&QDialog::reject);
     const auto finish = [=](int result)
     {
-        if (!commit->isEnabled()) return;
+        if (!commit->isEnabled() || (modelPage && modelPage->Dirty() && !confirmOther("3D"))) return;
         const auto id = "drawing." + drawingName().toStdString();
         const auto error = save(id,Write(surface->state.marks,model,id));
         if (!error.empty())
@@ -1284,10 +1362,45 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
     });
     if (saveOnly)
         QObject::connect(saveOnly,&QPushButton::clicked,host,[finish] { finish(QDialog::Accepted); });
-    new QShortcut(QKeySequence::Undo,host,[undo] { undo->click(); });
-    new QShortcut(QKeySequence::Redo,host,[redo] { redo->click(); });
-    new QShortcut(QKeySequence::Save,host,[saveButton = saveOnly ? saveOnly : commit] { saveButton->click(); });
+    auto* undoKey = new QShortcut(QKeySequence::Undo,host,[undo] { undo->click(); });
+    auto* redoKey = new QShortcut(QKeySequence::Redo,host,[redo] { redo->click(); });
+    auto* saveKey = new QShortcut(QKeySequence::Save,host,[saveButton = saveOnly ? saveOnly : commit] { saveButton->click(); });
     surface->choose(Tool::Brush);
+    if (modelPage)
+    {
+        const auto switchTo = [=](bool modelMode)
+        {
+            if (modelMode) surface->cancel();
+            else modelPage->CancelGesture();
+            two->setChecked(!modelMode);
+            three->setChecked(modelMode);
+            for (auto* key : {undoKey,redoKey,saveKey}) key->setEnabled(!modelMode);
+            paintHeader->setVisible(!modelMode);
+            paintPage->setVisible(!modelMode);
+            modelHeader->setVisible(modelMode);
+            modelPage->setVisible(modelMode);
+            host->setWindowTitle(modelMode ? "3D | Saga Canvas" : paintTitle);
+            if (modelMode) modelPage->setFocus(Qt::OtherFocusReason);
+            else surface->setFocus(Qt::OtherFocusReason);
+        };
+        QObject::connect(two,&QPushButton::clicked,host,[switchTo] { switchTo(false); });
+        QObject::connect(three,&QPushButton::clicked,host,[switchTo] { switchTo(true); });
+        modelPage->resumePainting = [paintChanged,switchTo,surface]
+        {
+            if (!paintChanged()) return false;
+            switchTo(false);
+            surface->message = "Model saved to My Kit. Your drawing is still open.";
+            surface->refresh();
+            return true;
+        };
+        switchTo(canvas->startIn3D);
+        return [=,&dirty]
+        {
+            if (modelPage->isVisible() ? modelPage->CancelGesture() : surface->cancel()) return true;
+            dirty = paintChanged() || modelPage->Dirty();
+            return false;
+        };
+    }
     return [surface] { return surface->cancel(); };
 }
 } // namespace SagaEditor::Canvas
