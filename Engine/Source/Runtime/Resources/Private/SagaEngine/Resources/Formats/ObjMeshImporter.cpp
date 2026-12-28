@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEngine/Resources/Formats/StaticModel.h"
+#include "SagaEngine/Resources/Formats/StaticMeshNormals.h"
 
 #include <charconv>
 #include <cmath>
@@ -10,7 +11,9 @@ namespace SagaEngine::Resources
 {
 namespace
 {
-using Vec3 = std::array<float, 3>;
+using StaticMeshNormals::Vec3;
+using StaticMeshNormals::Normalize;
+using StaticMeshNormals::FaceNormal;
 using UV = std::array<float, 2>;
 using Corner = std::array<int, 3>; // Position, UV, normal. -1 means absent.
 
@@ -60,20 +63,6 @@ bool ReadCorner(std::string_view token, const std::array<std::size_t, 3>& counts
     return next == token.npos || Index(token.substr(next + 1), counts[2], c[2]);
 }
 
-bool Normalize(Vec3& result, double x, double y, double z)
-{
-    const double length = std::sqrt(x*x + y*y + z*z);
-    if (!std::isfinite(length) || length == 0) return false;
-    result = {static_cast<float>(x / length), static_cast<float>(y / length), static_cast<float>(z / length)};
-    return true;
-}
-
-bool FaceNormal(const Vec3& a, const Vec3& b, const Vec3& c, Vec3& normal)
-{
-    const double x = double(b[0]) - a[0], y = double(b[1]) - a[1], z = double(b[2]) - a[2];
-    const double u = double(c[0]) - a[0], v = double(c[1]) - a[1], w = double(c[2]) - a[2];
-    return Normalize(normal, y*w - z*v, z*u - x*w, x*v - y*u);
-}
 } // namespace
 
 std::optional<StaticModel> ImportObjModel(std::string_view text, std::string& problem)

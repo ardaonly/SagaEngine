@@ -201,6 +201,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/CSharpOutlineTests.cpp
         Tests/NewBehaviorTests.cpp
         Tests/SagaAssetsTests.cpp
+        Tests/StaticSceneImportTests.cpp
         Tests/PartPictureTests.cpp
         Tests/KitLibraryTests.cpp
         Tests/ToolboxTests.cpp

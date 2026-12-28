@@ -16,6 +16,7 @@ saga_add_runtime_module(Resources
         Private/SagaEngine/Resources/Formats/LittleEndian.h
         Private/SagaEngine/Resources/Formats/ObjMeshImporter.cpp
         Private/SagaEngine/Resources/Formats/StaticModelBuffers.cpp
+        Private/SagaEngine/Resources/Formats/StaticMeshNormals.h
         Private/SagaEngine/Resources/Formats/TextureImporter.cpp
         Private/SagaEngine/Resources/ResourceManager.cpp
         Private/SagaEngine/Resources/RuntimeAssetRegistryBootstrapper.cpp

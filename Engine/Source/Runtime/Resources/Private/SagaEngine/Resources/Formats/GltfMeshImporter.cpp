@@ -7,6 +7,7 @@
 #include "SagaEngine/Math/PolarDecomposition.h"
 #include "SagaEngine/Resources/Formats/StaticModel.h"
 #include "SagaEngine/Resources/Formats/LittleEndian.h"
+#include "SagaEngine/Resources/Formats/StaticMeshNormals.h"
 
 #include <algorithm>
 #include <array>
@@ -62,10 +63,12 @@ Accessor ResolveAccessor(const Json& root, const std::vector<std::uint8_t>& byte
     const auto count = Unsigned(a.at("count"));
     const auto component = Unsigned(a.at("componentType"));
     const bool indices = components == 1;
+    const bool normalized = a.value("normalized", false);
+    const bool packedUv = components == 2 && normalized && (component == 5121 || component == 5123);
     if (!count || count > limit || a.at("type") != type || a.contains("sparse") ||
-        a.value("normalized", false) || Unsigned(view.at("buffer")) != 0 || buffer.contains("uri"))
+        (normalized && !packedUv) || Unsigned(view.at("buffer")) != 0 || buffer.contains("uri"))
         throw std::runtime_error("unsupported accessor layout");
-    if (indices ? (component != 5121 && component != 5123 && component != 5125) : component != 5126)
+    if (indices ? (component != 5121 && component != 5123 && component != 5125) : component != 5126 && !packedUv)
         throw std::runtime_error("unsupported component type");
 
     const std::size_t width = component == 5121 ? 1 : component == 5123 ? 2 : 4;
@@ -111,20 +114,28 @@ void CheckSingleModel(const Json& root)
     }
 }
 
+// Only the editor scene reader expands topology. The asset catalog still
+// requires baked triangle geometry and one single-sided material.
+struct SceneSurface
+{
+    bool doubleSided = false;
+};
+
 void ReadStaticSurface(const Json& root, const Json& primitive,
-                       const std::vector<std::uint8_t>& bin, StaticModel& model)
+                       const std::vector<std::uint8_t>& bin, StaticModel& model, SceneSurface* scene)
 {
     if (primitive.contains("targets"))
         throw std::runtime_error("morph targets are unsupported");
     const auto& attributes = primitive.at("attributes");
-    if (!attributes.contains("NORMAL"))
+    if (!scene && !attributes.contains("NORMAL"))
         throw std::runtime_error("the mesh needs vertex normals");
     if (attributes.contains("COLOR_0"))
         throw std::runtime_error("vertex colour is not supported for placed models");
     if (!primitive.contains("material"))
         return;
     const auto& material = root.at("materials").at(Unsigned(primitive.at("material")));
-    if (material.value("alphaMode", "OPAQUE") != "OPAQUE" || material.value("doubleSided", false) ||
+    if (scene) scene->doubleSided = material.value("doubleSided", false);
+    if (material.value("alphaMode", "OPAQUE") != "OPAQUE" || (!scene && material.value("doubleSided", false)) ||
         material.contains("normalTexture") || material.contains("occlusionTexture") ||
         material.contains("emissiveTexture") || material.contains("extensions") ||
         (material.contains("emissiveFactor") && material.at("emissiveFactor") != Json::array({0, 0, 0})))
@@ -221,11 +232,14 @@ bool ExtractGlbChunks(const std::vector<std::uint8_t>& bytes,
 
 Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
                                 const std::vector<std::uint8_t>& binData,
-                                const std::string& sourcePath, std::uint64_t meshId, StaticModel* model)
+                                const std::string& sourcePath, std::uint64_t meshId, StaticModel* model,
+                                SceneSurface* scene = nullptr)
 {
-    if (Field(primitive, "mode", 4) != 4) throw std::runtime_error("expected triangles");
+    const auto mode = Field(primitive, "mode", 4);
+    if (mode != 4 && (!scene || (mode != 5 && mode != 6)))
+        throw std::runtime_error("expected triangles, a triangle strip or a triangle fan");
     if (model)
-        ReadStaticSurface(root, primitive, binData, *model);
+        ReadStaticSurface(root, primitive, binData, *model, scene);
     const auto& attributes = primitive.at("attributes");
     const auto positions = ResolveAccessor(root, binData, attributes.at("POSITION"),
                                            "VEC3", 3, Render::kMaxMeshVerticesPerLod);
@@ -257,7 +271,10 @@ Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
     for (std::uint32_t i = 0; i < vertexCount; ++i)
     {
         auto f = [i](const Accessor& a, unsigned axis) {
-            const float value = ReadLeFloat(a.data + i * a.stride + axis * sizeof(float));
+            const auto* p = a.data + i * a.stride + axis * a.width;
+            if (a.width == 1) return p[0] / 255.0f;
+            if (a.width == 2) return (p[0] | (std::uint32_t{p[1]} << 8)) / 65535.0f;
+            const float value = ReadLeFloat(p);
             if (!std::isfinite(value)) throw std::runtime_error("non-finite vertex");
             return value;
         };
@@ -284,13 +301,13 @@ Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
     const auto indices = primitive.contains("indices")
         ? ResolveAccessor(root, binData, primitive.at("indices"), "SCALAR", 1,
                           Render::kMaxMeshIndicesPerLod) : Accessor{};
-    const auto indexCount = indices.data ? indices.count : vertexCount;
-    if (model && indexCount > StaticModel::kMaxIndices)
+    const auto inputCount = indices.data ? indices.count : vertexCount;
+    if (inputCount < 3 || (mode == 4 && inputCount % 3)) throw std::runtime_error("incomplete triangle");
+    if (model && (mode == 4 ? inputCount : (inputCount - 2) * 3ULL) > StaticModel::kMaxIndices)
         throw std::runtime_error("a placed model supports up to 524288 triangles");
-    if (indexCount % 3) throw std::runtime_error("incomplete triangle");
-    lod.indexCountHint = indexCount;
-    lod.indices.resize(indexCount);
-    for (std::uint32_t i = 0; i < indexCount; ++i)
+    lod.indices.reserve(mode == 4 ? inputCount : (inputCount - 2) * 3);
+    std::uint32_t a = 0, b = 0;
+    for (std::uint32_t i = 0; i < inputCount; ++i)
     {
         std::uint32_t index = i;
         if (indices.data)
@@ -301,8 +318,24 @@ Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
             else index = p[0];
         }
         if (index >= vertexCount) throw std::runtime_error("index out of range");
-        lod.indices[i] = index;
+        if (mode == 4) lod.indices.push_back(index);
+        else
+        {
+            // A strip alternates winding even across degenerate connectors.
+            // A fan always keeps its first vertex as the hub.
+            if (i >= 2 && a != b && b != index && a != index)
+            {
+                const bool flip = mode == 5 && i % 2;
+                lod.indices.insert(lod.indices.end(), {flip ? b : a, flip ? a : b, index});
+            }
+            if (!i) a = index;
+            else if (i >= 2 && mode == 5) a = b;
+            b = index;
+        }
     }
+    if (lod.indices.empty()) throw std::runtime_error("no triangles in primitive");
+    const auto indexCount = static_cast<std::uint32_t>(lod.indices.size());
+    lod.indexCountHint = indexCount;
     Render::MeshSubmesh submesh;
     submesh.indexOffset = 0;
     submesh.indexCount  = indexCount > 0 ? indexCount : vertexCount;
@@ -357,10 +390,65 @@ Json ReadStaticGlb(const std::vector<std::uint8_t>& glb, std::vector<std::uint8_
     return Json::parse(json);
 }
 
-StaticModel ReadModel(const Json& root, const Json& primitive, const std::vector<std::uint8_t>& bin)
+void GenerateFlatNormals(StaticModel& model)
+{
+    // glTF specifies flat shading without NORMAL. Split shared corners so
+    // adjacent faces keep their own normals, including along UV seams.
+    const auto position = [&](std::uint32_t index)
+    {
+        const auto& v = model.vertices[index];
+        return StaticMeshNormals::Vec3{v[0], v[1], v[2]};
+    };
+    std::vector<StaticModel::Vertex> vertices;
+    vertices.reserve(std::min(StaticModel::kMaxVertices, model.indices.size()));
+    for (std::size_t i = 0; i < model.indices.size(); i += 3)
+    {
+        StaticMeshNormals::Vec3 normal{};
+        if (!StaticMeshNormals::FaceNormal(position(model.indices[i]), position(model.indices[i + 1]),
+                                           position(model.indices[i + 2]), normal)) continue;
+        if (vertices.size() > StaticModel::kMaxVertices - 3)
+            throw std::runtime_error("too many flat-shaded vertices; export the mesh with normals");
+        for (std::size_t corner = 0; corner < 3; ++corner)
+        {
+            auto vertex = model.vertices[model.indices[i + corner]];
+            std::copy(normal.begin(), normal.end(), vertex.begin() + 3);
+            vertices.push_back(vertex);
+        }
+    }
+    if (vertices.empty()) throw std::runtime_error("cannot generate normals for a degenerate mesh");
+    model.vertices = std::move(vertices);
+    model.indices.resize(model.vertices.size());
+    for (std::size_t i = 0; i < model.indices.size(); ++i)
+        model.indices[i] = static_cast<std::uint32_t>(i);
+}
+
+void AddBackFaces(StaticModel& model)
+{
+    // Saga's static material is one-sided. A second winding needs its own
+    // reversed normals for correct lighting from the back.
+    if (model.vertices.size() > StaticModel::kMaxVertices / 2 ||
+        model.indices.size() > StaticModel::kMaxIndices / 2)
+        throw std::runtime_error("double-sided mesh exceeds the surface limit; split the mesh");
+    const auto count = static_cast<std::uint32_t>(model.vertices.size());
+    const auto indices = model.indices.size();
+    model.vertices.reserve(2 * count);
+    model.indices.reserve(2 * indices);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        auto back = model.vertices[i];
+        for (int axis = 3; axis < 6; ++axis) back[axis] = -back[axis];
+        model.vertices.push_back(back);
+    }
+    for (std::size_t i = 0; i < indices; i += 3)
+        model.indices.insert(model.indices.end(), {count + model.indices[i], count + model.indices[i + 2],
+                                                  count + model.indices[i + 1]});
+}
+
+StaticModel ReadModel(const Json& root, const Json& primitive, const std::vector<std::uint8_t>& bin,
+                      SceneSurface* scene = nullptr)
 {
     StaticModel model;
-    auto mesh = ReadPrimitive(root, primitive, bin, {}, 0, &model);
+    auto mesh = ReadPrimitive(root, primitive, bin, {}, 0, &model, scene);
     auto& lod = mesh.lods[0];
     model.vertices.reserve(lod.vertices.size());
     for (const auto& vertex : lod.vertices)
@@ -370,6 +458,8 @@ StaticModel ReadModel(const Json& root, const Json& primitive, const std::vector
         model.vertices.push_back({p.x, p.y, p.z, n.x, n.y, n.z, vertex.uv0.u, vertex.uv0.v});
     }
     model.indices = std::move(lod.indices);
+    if (scene && !primitive.at("attributes").contains("NORMAL")) GenerateFlatNormals(model);
+    if (scene && scene->doubleSided) AddBackFaces(model);
     return model;
 }
 
@@ -483,7 +573,8 @@ StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin)
                 StaticSurface surface;
                 try
                 {
-                    surface.model = ReadModel(root, primitive, bin);
+                    SceneSurface options;
+                    surface.model = ReadModel(root, primitive, bin, &options);
                     surface.name = "Surface " + number;
                     if (primitive.contains("material"))
                         surface.name = Label(root.at("materials").at(Unsigned(primitive.at("material"))), surface.name);
