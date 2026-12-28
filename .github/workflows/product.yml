@@ -248,7 +248,7 @@ jobs:
       - name: Measure the package
         run: |
           python3 Tools/Developer/CI/package_metrics.py "dist/${{ steps.package.outputs.name }}.tar.gz" \
-            --tree "dist/${{ steps.package.outputs.name }}" --out package-metrics/now.json
+            --tree "dist/${{ steps.package.outputs.name }}" --out package-metrics/now.json --play
 
       - name: Restore the last package numbers
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

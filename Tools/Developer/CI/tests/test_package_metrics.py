@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -12,6 +13,52 @@ import perf_history  # noqa: E402
 
 
 class PackageMetricsTests(unittest.TestCase):
+    def test_play_uses_ready_time_and_requires_clean_completion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker = root / "Build/Editor/Play/session-a/startup-ready-v1.json"
+            marker.parent.mkdir(parents=True)
+            marker.write_text('{"status":"Ready","playSessionId":"session-a"}', encoding="utf-8")
+            stamp = marker.stat().st_mtime_ns
+            report = {"schema": "saga.play-smoke.v1", "ok": True, "reachedRunning": True,
+                      "state": "Completed", "runtime": {"status": "Succeeded", "exitCode": 0}}
+            start, end = stamp - 12_500_000, stamp + 1_000_000_000
+            self.assertEqual(package_metrics.first_ready_ms(root, report, start, end), 12.5)
+            with self.assertRaisesRegex(ValueError, "cleanly"):
+                package_metrics.first_ready_ms(root, dict(report, reachedRunning=False), start, end)
+            with self.assertRaisesRegex(ValueError, "interval"):
+                package_metrics.first_ready_ms(root, report, stamp + 1, end)
+            marker.write_text('{"status":"Ready","playSessionId":"other"}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "session"):
+                package_metrics.first_ready_ms(root, report, start, end)
+            second = marker.parent.parent / "session-b" / marker.name
+            second.parent.mkdir()
+            second.write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "found 2"):
+                package_metrics.first_ready_ms(root, report, start, end)
+
+    def test_play_records_build_and_keeps_unavailable_values_out_of_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tree = root / "tree"
+            tree.mkdir()
+            (tree / "version.json").write_text('{"gitCommit":"12345678"}', encoding="utf-8")
+            archive = root / "pkg.zip"
+            archive.write_bytes(b"x")
+            out = root / "data.json"
+            args = [str(archive), "--tree", str(tree), "--out", str(out), "--play"]
+            with patch.object(package_metrics, "measure_play", return_value={"play.first_ready_ms": 12.5}):
+                self.assertEqual(package_metrics.main(args), 0)
+            result = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(result["play"]["commit"], "12345678")
+            self.assertEqual(result["play"]["status"], "measured")
+            self.assertEqual(perf_history.load(out)["play.first_ready_ms"], 12.5)
+            with patch.object(package_metrics, "measure_play", side_effect=TimeoutError("timeout")):
+                self.assertEqual(package_metrics.main(args), 0)
+            self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["play"]["status"], "unavailable")
+            self.assertNotIn("play.first_ready_ms", perf_history.load(out))
+            self.assertIn("package.download_mib", perf_history.load(out))
+
     def test_sizes_without_programs(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

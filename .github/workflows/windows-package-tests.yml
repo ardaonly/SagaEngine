@@ -60,7 +60,7 @@ jobs:
           $zip = (Get-ChildItem package\*.zip).FullName
           $tree = Join-Path $env:RUNNER_TEMP 'measured'
           Expand-Archive $zip $tree
-          python Tools/Developer/CI/package_metrics.py $zip --tree (Get-ChildItem $tree -Directory).FullName --out package-metrics/now.json
+          python Tools/Developer/CI/package_metrics.py $zip --tree (Get-ChildItem $tree -Directory).FullName --out package-metrics/now.json --play
 
       - name: Restore the last package numbers
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
