@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditorQt/Panels/DrawingDialog.h"
+#include "SagaEditorQt/Panels/FaceModel.h"
+#include "SagaEditor/Kit/PartPicture.h"
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QJsonArray>
@@ -93,6 +96,47 @@ protected:
     QJsonObject Model() const { return QJsonDocument::fromJson(QByteArray::fromStdString(saved)).object(); }
     QJsonObject Geometry() const { return Model()["geometry"].toObject()["quadMesh"].toObject(); }
 };
+
+TEST_F(FaceModelTest, RoundShapesReopenAsClosedEditableSolidsMatchingTheirPreview)
+{
+    using namespace SagaEditor;
+    using Primitive = FaceModel::Primitive;
+    for (const auto kind : {Primitive::Sphere, Primitive::Cylinder})
+    {
+        PictureMesh picture;
+        const auto bytes = FaceModel::MakePrimitive(kind, "drawing.round", QColor("#ff8b32"), picture);
+        FaceModel reopened(nullptr, bytes);
+        ASSERT_TRUE(reopened.Supported());
+        EXPECT_FALSE(reopened.Dirty());
+        const auto source = QJsonDocument::fromJson(QByteArray::fromStdString(bytes)).object();
+        const auto data = source["geometry"].toObject()["quadMesh"].toObject();
+        const auto points = data["vertices"].toArray(), faces = data["faces"].toArray();
+        ASSERT_EQ(points.size(), faces.size() + 2);
+        ASSERT_LE(faces.size(), 512);
+        ASSERT_EQ(picture.vertices.size(), std::size_t(faces.size()) * 4);
+        ASSERT_EQ(picture.indices.size(), std::size_t(faces.size()) * 6);
+        const auto bounds = MeasurePicture(PictureObject{&picture});
+        ASSERT_TRUE(bounds);
+        for (int i = 0; i < 3; ++i)
+        {
+            EXPECT_NEAR(bounds->low[i], -1, 1e-5);
+            EXPECT_NEAR(bounds->high[i], 1, 1e-5);
+        }
+        for (const auto& v : picture.vertices)
+        {
+            const auto radial = std::hypot(v[0],v[2]);
+            if (kind == Primitive::Sphere) { EXPECT_NEAR(std::hypot(radial,v[1]), 1, 0.006); }
+            else
+            {
+                EXPECT_NEAR(std::abs(v[1]), 1, 1e-6);
+                EXPECT_TRUE(radial == 0 || std::abs(radial - 1) < 1e-5);
+            }
+            EXPECT_GT(v[0]*v[3] + v[1]*v[4] + v[2]*v[5], 0);
+        }
+        const auto savedAgain = QJsonDocument::fromJson(QByteArray::fromStdString(reopened.Source("drawing.round")));
+        EXPECT_EQ(savedAgain.object()["geometry"].toObject()["quadMesh"].toObject(), data);
+    }
+}
 
 TEST_F(FaceModelTest, InsetPullAndTaperKeepTheNewFacesAcrossSaveReopenAndCopy)
 {

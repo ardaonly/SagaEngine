@@ -126,6 +126,7 @@ void AssemblyGizmo::Fit(const PictureView& view, const PicturePicking& picking, 
     if (view.flatLayers || picking.scale <= 0 || frame.width() <= 0) return;
 
     const AssemblyProjection projection(view, picking, frame);
+    if (!projection.Project(drawAt_)) return;
     side_ = projection.side;
     camera_ = projection.camera;
     offset_ = projection.offset;

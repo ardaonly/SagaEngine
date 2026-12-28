@@ -167,6 +167,51 @@ TEST(PartPictureTests, ZoomKeepsThePointUnderTheCursorAndFocusDoesNotHideOcclude
     EXPECT_EQ(picking.hits[48 * 96 + 22].object, 0);
 }
 
+TEST(PartPictureTests, WalkingMovesThePictureAndPickingTogetherWithoutRefitting)
+{
+    PictureMeshes meshes(nullptr, {}, nullptr);
+    const auto* cube = meshes.Find("saga.primitive.cube.mesh");
+    ASSERT_TRUE(cube);
+    const PictureView view{96, 0, 0, false};
+    PictureFraming framing;
+    framing.perspectiveScale = 1;
+    PicturePicking picking;
+    const auto forward = [&](float x, float z)
+    {
+        framing.eye = std::array<float,3>{x, 0, z};
+        return RenderPicture({PictureObject{cube}}, view, &picking, framing);
+    };
+    const auto first = forward(0, 4);
+    ASSERT_EQ(picking.hits.size(), 96u * 96u);
+    EXPECT_EQ(picking.hits[48 * 96 + 48].object, 0);
+    EXPECT_GT(Covered(forward(0, 2)), Covered(first));
+    const auto side = forward(1, 4);
+    EXPECT_EQ(picking.hits[48 * 96 + 48].object, -1);
+    EXPECT_EQ(picking.hits[48 * 96 + 24].object, 0);
+    EXPECT_GT(Alpha(side, 24, 48), 200);
+    const auto past = forward(0, -2);
+    ASSERT_EQ(picking.hits.size(), 96u * 96u);
+    EXPECT_EQ(Covered(past), 0u);
+    EXPECT_EQ(picking.hits[48 * 96 + 48].object, -1);
+}
+
+TEST(PartPictureTests, AFaceCrossingTheEyeStillDrawsAndPicksItsVisibleHalf)
+{
+    PictureMesh tri;
+    tri.vertices = {{-0.35f,-0.35f,-1,0,0,1,0,0}, {0.35f,-0.35f,-1,0,0,1,1,0},
+                    {0,0.4f,0.3f,0,0,1,0,1}};
+    tri.indices = {0,1,2};
+    PicturePicking picking;
+    PictureFraming framing;
+    framing.eye = std::array<float,3>{};
+    framing.perspectiveScale = 1;
+    auto image = RenderPicture({PictureObject{&tri}}, PictureView{64,0,0,false}, &picking, framing);
+    ASSERT_EQ(picking.hits.size(), 64u * 64u);
+    EXPECT_EQ(picking.hits[32 * 64 + 32].object, 0);
+    EXPECT_GT(Alpha(image, 32, 32), 200);
+    EXPECT_EQ(picking.hits[63 * 64 + 32].object, -1);
+}
+
 TEST(PartPictureTests, ThePartFillsThePictureWhateverItsSize)
 {
     PictureMeshes meshes(nullptr, {}, nullptr);

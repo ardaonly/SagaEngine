@@ -82,6 +82,46 @@ Solid Box()
             {{4,5,6,7}, {1,0,3,2}, {5,1,2,6}, {0,4,7,3}, {7,6,2,3}, {0,1,5,4}}};
 }
 
+// Latitude rings share longitudes so the sloped sides stay planar. Stop
+// half a latitude step short of each pole and close the small flat ends
+// with pairs of rim edges. This avoids both triangles and repeated corners
+// in the editable quad mesh. All three tools create a 2 x 2 x 2 part.
+Solid RoundSolid(bool sphere)
+{
+    constexpr int sides = 32;
+    const int rings = sphere ? 15 : 2;
+    const double step = std::numbers::pi / rings;
+    const double height = std::cos(step * 0.5);
+    Solid mesh;
+    mesh.vertices.reserve(sides * rings + 2);
+    mesh.faces.reserve(sides * rings);
+    for (int row = 0; row < rings; ++row)
+    {
+        const double latitude = (row - (rings - 1) * 0.5) * step;
+        const double r = sphere ? std::cos(latitude) : 1.0;
+        const double y = sphere ? std::sin(latitude) / height : (row ? 1.0 : -1.0);
+        for (int i = 0; i < sides; ++i)
+        {
+            const double angle = i * (2 * std::numbers::pi / sides);
+            mesh.vertices.emplace_back(float(r * std::cos(angle)), float(y), float(r * std::sin(angle)));
+            if (!row) continue;
+            const int a = (row - 1) * sides + i;
+            const int b = (row - 1) * sides + (i + 1) % sides;
+            mesh.faces.push_back({a, a + sides, b + sides, b});
+        }
+    }
+    const int bottom = rings * sides, top = bottom + 1, last = bottom - sides;
+    mesh.vertices.emplace_back(0, -1, 0);
+    mesh.vertices.emplace_back(0, 1, 0);
+    for (int i = 0; i < sides; i += 2)
+    {
+        const int end = (i + 2) % sides;
+        mesh.faces.push_back({bottom, i, i + 1, end});
+        mesh.faces.push_back({top, last + end, last + i + 1, last + i});
+    }
+    return mesh;
+}
+
 bool ValidFace(const Solid& mesh, const Face& f)
 {
     const auto normal = mesh.Normal(f);
@@ -1218,11 +1258,13 @@ std::string FaceModel::Source(const std::string& id) const
     return SerializeSolid(id, view_->state.mesh, view_->original, view_->initial.color);
 }
 
-std::string FaceModel::Cube(const std::string& id, QColor color, PictureMesh& picture)
+std::string FaceModel::MakePrimitive(Primitive kind, const std::string& id, QColor color, PictureMesh& picture)
 {
-    auto mesh = Box();
+    auto mesh = kind == Primitive::Cube ? Box() : RoundSolid(kind == Primitive::Sphere);
     mesh.color = color;
     picture = {};
+    picture.vertices.reserve(mesh.faces.size() * 4);
+    picture.indices.reserve(mesh.faces.size() * 6);
     picture.color = {float(color.redF()), float(color.greenF()), float(color.blueF()), 1.f};
     for (const auto& face : mesh.faces)
     {

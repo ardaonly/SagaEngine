@@ -16,6 +16,10 @@
 #include <QComboBox>
 #include <QMessageBox>
 #include <QFrame>
+#include <QKeyEvent>
+#include <QImage>
+#include <QItemSelectionModel>
+#include <QPixmap>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -246,6 +250,127 @@ TEST_F(CanvasSimpleTest, AFirstCubeNeedsNoExistingModelAndPlacementIsUndoable)
     EXPECT_EQ(scene->Entities().size(), count + 2);
 }
 
+TEST_F(CanvasSimpleTest, MixedShapesKeepTheirTypesAcrossColorUndoDuplicationAndKitSave)
+{
+    using namespace SagaEditor;
+    InCanvas([](QDialog* dialog)
+    {
+        auto* build = dialog->findChild<QPushButton*>("Canvas3D");
+        auto* parts = dialog->findChild<QListWidget*>("AssemblyParts");
+        auto* tint = dialog->findChild<QToolButton*>("ShapeColoree4b64");
+        auto* undo = dialog->findChild<QPushButton*>("AssemblyUndo");
+        auto* redo = dialog->findChild<QPushButton*>("AssemblyRedo");
+        auto* copy = dialog->findChild<QPushButton*>("AssemblyDuplicate");
+        auto* store = dialog->findChild<QPushButton*>("AssemblyKeep");
+        ASSERT_TRUE(build && parts && tint && undo && redo && copy && store);
+        build->click();
+        for (const auto* tool : {"CanvasCube", "CanvasSphere", "CanvasCylinder"})
+        {
+            auto* shape = dialog->findChild<QToolButton*>(tool);
+            ASSERT_TRUE(shape && shape->isVisible());
+            shape->click();
+        }
+        ASSERT_EQ(parts->count(), 3);
+        const auto key = [parts](int i) { return parts->item(i)->data(Qt::UserRole).toString(); };
+        EXPECT_EQ(key(0), QStringLiteral("drawing.box"));
+        EXPECT_EQ(key(1), QStringLiteral("drawing.sphere"));
+        EXPECT_EQ(key(2), QStringLiteral("drawing.cylinder"));
+        parts->selectAll();
+        ASSERT_TRUE(tint->isEnabled());
+        tint->click();
+        EXPECT_EQ(key(0), QStringLiteral("drawing.box-2"));
+        EXPECT_EQ(key(1), QStringLiteral("drawing.sphere-2"));
+        EXPECT_EQ(key(2), QStringLiteral("drawing.cylinder-2"));
+        undo->click();
+        EXPECT_EQ(key(1), QStringLiteral("drawing.sphere"));
+        EXPECT_EQ(key(2), QStringLiteral("drawing.cylinder"));
+        redo->click();
+        parts->setCurrentRow(1, QItemSelectionModel::ClearAndSelect);
+        copy->click();
+        ASSERT_EQ(parts->count(), 4);
+        EXPECT_EQ(key(3), QStringLiteral("drawing.sphere-2"));
+        EXPECT_EQ(parts->item(3)->text(), QStringLiteral("Sphere 2"));
+        store->click();
+    });
+    const auto saved = LoadBackpack(root / "Kit");
+    ASSERT_EQ(saved.size(), 1u);
+    EXPECT_EQ(saved[0].objects.size(), 5u);
+    ASSERT_EQ(saved[0].models.size(), 3u);
+    EXPECT_TRUE(CanCopyKitCanvas(saved[0]));
+    for (const auto& model : saved[0].models)
+    {
+        EXPECT_TRUE(model.id.ends_with("-2"));
+        EXPECT_NE(model.assetJson.find("quadMesh"), std::string::npos);
+    }
+    EXPECT_FALSE(journal.CanUndo());
+}
+
+TEST_F(CanvasSimpleTest, FlyKeysAndRightLookBelongOnlyToTheFocusedPerspectiveView)
+{
+    InCanvas([](QDialog* dialog)
+    {
+        auto* build = dialog->findChild<QPushButton*>("Canvas3D");
+        auto* paint = dialog->findChild<QPushButton*>("Canvas2D");
+        auto* view = dialog->findChild<QWidget*>("AssemblyPreview");
+        auto* timer = dialog->findChild<QTimer*>("CanvasFlyTimer");
+        auto* name = dialog->findChild<QLineEdit*>("AssemblyName");
+        auto* rotate = dialog->findChild<QToolButton*>("AssemblyToolRotate");
+        auto* move = dialog->findChild<QToolButton*>("AssemblyToolMove");
+        auto* undo = dialog->findChild<QPushButton*>("AssemblyUndo");
+        ASSERT_TRUE(build && paint && view && timer && name && rotate && move && undo);
+        build->click();
+        rotate->click();
+        const auto send = [view](QEvent::Type type, int key, Qt::KeyboardModifiers mods = Qt::NoModifier)
+        {
+            QKeyEvent e(type,key,mods);
+            QApplication::sendEvent(view,&e);
+        };
+        send(QEvent::KeyPress, Qt::Key_W);
+        EXPECT_TRUE(timer->isActive());
+        EXPECT_TRUE(rotate->isChecked());
+        send(QEvent::KeyPress, Qt::Key_D);
+        send(QEvent::KeyRelease, Qt::Key_W);
+        EXPECT_TRUE(timer->isActive());
+        send(QEvent::KeyRelease, Qt::Key_D);
+        EXPECT_FALSE(timer->isActive());
+        send(QEvent::KeyPress, Qt::Key_1);
+        EXPECT_TRUE(move->isChecked());
+        send(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
+        EXPECT_FALSE(timer->isActive());
+        send(QEvent::KeyPress, Qt::Key_A, Qt::ShiftModifier);
+        EXPECT_TRUE(timer->isActive());
+        QFocusEvent lost(QEvent::FocusOut);
+        QApplication::sendEvent(view,&lost);
+        EXPECT_FALSE(timer->isActive());
+        const auto original = name->text();
+        name->setFocus();
+        name->selectAll();
+        QKeyEvent typing(QEvent::KeyPress, Qt::Key_W, Qt::NoModifier, "w");
+        QApplication::sendEvent(name,&typing);
+        EXPECT_EQ(name->text(), QStringLiteral("w"));
+        EXPECT_FALSE(timer->isActive());
+        name->setText(original);
+        view->setFocus();
+        const auto before = view->grab().toImage();
+        const QPointF at = view->rect().center();
+        const QPointF end = at + QPointF(95,35);
+        QMouseEvent down(QEvent::MouseButtonPress,at,view->mapToGlobal(at),
+                         Qt::RightButton,Qt::RightButton,Qt::NoModifier);
+        QMouseEvent up(QEvent::MouseButtonRelease,end,view->mapToGlobal(end),
+                       Qt::RightButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(view,&down);
+        QApplication::sendEvent(view,&up);
+        EXPECT_NE(before, view->grab().toImage());
+        EXPECT_FALSE(undo->isEnabled());
+        send(QEvent::KeyPress, Qt::Key_S);
+        EXPECT_TRUE(timer->isActive());
+        paint->click();
+        EXPECT_FALSE(timer->isActive());
+        dialog->reject();
+    });
+    EXPECT_FALSE(journal.CanUndo());
+}
+
 TEST_F(CanvasSimpleTest, BuildingInA2DProjectKeepsOnlyUsedSourcesAndNeverPlacesIntoTheScene)
 {
     using namespace SagaEditor;
@@ -256,7 +381,7 @@ TEST_F(CanvasSimpleTest, BuildingInA2DProjectKeepsOnlyUsedSourcesAndNeverPlacesI
     {
         auto* three = dialog->findChild<QPushButton*>("Canvas3D");
         auto* cube = dialog->findChild<QToolButton*>("CanvasCube");
-        auto* red = dialog->findChild<QToolButton*>("CubeColoree4b64");
+        auto* red = dialog->findChild<QToolButton*>("ShapeColoree4b64");
         auto* save = dialog->findChild<QPushButton*>("AssemblySave");
         ASSERT_TRUE(three && cube && red && save);
         three->click();

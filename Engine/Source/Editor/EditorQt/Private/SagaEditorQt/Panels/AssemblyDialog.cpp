@@ -10,6 +10,11 @@
 #include "DrawingDialog.h"
 #include "DrawingPreview.h"
 #include "SagaEditor/Kit/PartPicture.h"
+#include "SagaEditor/Viewport/CameraController.h"
+
+#include <QElapsedTimer>
+#include <QGuiApplication>
+#include <QTimer>
 
 #include <QtConcurrent/QtConcurrentRun>
 #include <QButtonGroup>
@@ -336,13 +341,35 @@ QString Text(const std::string& text) { return QString::fromStdString(text); }
 
 std::string Title(const std::string& id) { return id.starts_with("drawing.") ? id.substr(8) : id; }
 
+struct ShapeTool
+{
+    FaceModel::Primitive kind;
+    const char* label;
+    const char* source;
+    Canvas::Symbol icon;
+};
+
+constexpr std::array ShapeTools{
+    ShapeTool{FaceModel::Primitive::Cube, "Cube", "drawing.box", Canvas::Symbol::Cube},
+    ShapeTool{FaceModel::Primitive::Sphere, "Sphere", "drawing.sphere", Canvas::Symbol::Sphere},
+    ShapeTool{FaceModel::Primitive::Cylinder, "Cylinder", "drawing.cylinder", Canvas::Symbol::Cylinder}
+};
+
 class AssemblyPreview final : public QWidget
 {
 public:
-    explicit AssemblyPreview(QWidget* parent) : QWidget(parent)
+    explicit AssemblyPreview(QWidget* parent) : QWidget(parent), movement_(this)
     {
         setObjectName("AssemblyPreview");
         setAccessibleName("Assembly preview");
+        movement_.setObjectName("CanvasFlyTimer");
+        movement_.setTimerType(Qt::PreciseTimer);
+        movement_.setInterval(16);
+        connect(&movement_, &QTimer::timeout, this, [this]
+        {
+            if (!hasFocus() || !isVisible() || !isActiveWindow()) { StopMotion(); return; }
+            AdvanceMotion();
+        });
         setFocusPolicy(Qt::ClickFocus);
         setMouseTracking(true);
         setMinimumSize(300, 300);
@@ -401,6 +428,7 @@ public:
     bool CancelDrag()
     {
         if (gesture_) { EndLayerDrag(true); return true; }
+        if (looking_ || movement_.isActive()) { StopMotion(); return true; }
         if (!pressed_) return false;
         if (panning_)
         {
@@ -418,8 +446,10 @@ public:
     void Camera(std::optional<AxisSnap> axis)
     {
         if (pressed_ || view_.flatLayers) return;
+        StopMotion();
         framing_.axis = axis;
         framing_.eye.reset();
+        framing_.perspectiveScale = 0;
         view_.shadow = !axis;
         if (!axis)
         {
@@ -438,6 +468,11 @@ public:
     {
         if (pressed_ || view_.flatLayers || (selection && selectedRows.empty())) return;
         ResetFraming();
+        if (objects_.empty() && !framing_.axis)
+        {
+            view_.yawDegrees = 28;
+            view_.pitchDegrees = 16;
+        }
         if (selection)
             for (int i : selectedRows)
                 if (i >= 0 && i < int(objects_.size())) framing_.fit.push_back(objects_[i]);
@@ -450,8 +485,120 @@ private:
     QPointF panStart_;
     bool panning_ = false, startedFit_ = false;
 
+    QTimer movement_;
+    QElapsedTimer elapsed_;
+    std::set<int> keys_;
+    ViewportCamera flight_;
+    bool looking_ = false;
+
+    double FrameZoom() const
+    {
+        const auto ratio = double(std::min(width(), height())) / Frame().width();
+        return framing_.zoom * ratio * (building ? 0.72 : 1.0);
+    }
+
+    void EmptyCamera()
+    {
+        picking_.offsetX = float(0.5 + framing_.panX);
+        picking_.offsetY = float(0.5 + framing_.panY);
+        if (framing_.perspectiveScale > 0 && framing_.eye)
+        {
+            picking_.eye = *framing_.eye;
+            picking_.scale = float(framing_.perspectiveScale * FrameZoom());
+            return;
+        }
+        const auto scale = framing_.zoom * std::min(width(), height()) / Frame().width();
+        picking_.scale = float(scale * (framing_.axis ? 0.1 : 1.2));
+        const AssemblyProjection empty(view_, picking_, Frame(), framing_.axis);
+        const auto eye = empty.camera.GetForward() * -12.f;
+        picking_.eye = {eye.x, eye.y, eye.z};
+    }
+
+    // Start from the exact fitted view, including off-centre pan and zoom.
+    // Once the eye moves the renderer must not fit the objects again.
+    bool BeginFlight()
+    {
+        if (view_.flatLayers || framing_.axis) return false;
+        if (framing_.perspectiveScale > 0) return true;
+        if (objects_.empty()) EmptyCamera();
+        else if (image_.isNull()) Render();
+        if (!(picking_.scale > 0) || !(FrameZoom() > 0)) return false;
+        flight_ = AssemblyProjection(view_, picking_, Frame()).camera;
+        const auto eye = flight_.GetPosition();
+        const auto forward = flight_.GetForward();
+        flight_.orbitRadius = 12.f;
+        if (!objects_.empty())
+        {
+            const auto index = current_ >= 0 && current_ < int(objects_.size()) ? current_ : 0;
+            if (const auto bounds = MeasurePicture(objects_[index]))
+            {
+                ViewportCamera::Vec3 center;
+                for (int i = 0; i < 3; ++i) center[i] = float((bounds->low[i] + bounds->high[i]) / 2);
+                flight_.orbitRadius = std::clamp((center - eye).Dot(forward),
+                                                  flight_.minOrbitRadius, flight_.maxOrbitRadius);
+            }
+        }
+        flight_.pivot = eye + forward * flight_.orbitRadius;
+        framing_.eye = picking_.eye;
+        framing_.perspectiveScale = picking_.scale / FrameZoom();
+        framing_.panX = picking_.offsetX - 0.5;
+        framing_.panY = picking_.offsetY - 0.5;
+        return true;
+    }
+
+    void Navigate(const ViewportInputState& input)
+    {
+        CameraController controller(&flight_);
+        auto config = controller.GetConfig();
+        config.flyBaseSpeed = 4.f;
+        controller.SetConfig(config);
+        (void)controller.Tick(input);
+        const auto eye = flight_.GetPosition();
+        framing_.eye = std::array<float, 3>{eye.x, eye.y, eye.z};
+        view_.yawDegrees = float(flight_.yawRadians * 180 / std::numbers::pi);
+        view_.pitchDegrees = float(-flight_.pitchRadians * 180 / std::numbers::pi);
+        Invalidate();
+    }
+
+    static FlyDirection Direction(int key)
+    {
+        switch (key)
+        {
+            case Qt::Key_W: return FlyDirection::Forward;
+            case Qt::Key_S: return FlyDirection::Backward;
+            case Qt::Key_A: return FlyDirection::Left;
+            case Qt::Key_D: return FlyDirection::Right;
+            default: return FlyDirection::None;
+        }
+    }
+
+    void AdvanceMotion()
+    {
+        ViewportInputState input;
+        input.deltaSeconds = std::min(0.075f, float(elapsed_.nsecsElapsed() * 1.e-9));
+        elapsed_.restart();
+        for (int key : keys_) input.flyMask |= Direction(key);
+        if (QGuiApplication::keyboardModifiers().testFlag(Qt::ShiftModifier))
+            input.modifiers = KeyModifiers::Shift;
+        Navigate(input);
+    }
+
+    void StopMotion()
+    {
+        if (!looking_ && !movement_.isActive()) return;
+        movement_.stop();
+        keys_.clear();
+        if (looking_)
+        {
+            looking_ = pressed_ = false;
+            setCursor(Qt::OpenHandCursor);
+        }
+        Invalidate();
+    }
+
     void ResetFraming()
     {
+        StopMotion();
         const auto axis = framing_.axis;
         framing_ = {};
         framing_.axis = axis;
@@ -542,16 +689,16 @@ private:
         const int side = Frame().width();
         const int limit = view_.flatLayers ? 448 : building && objects_.size() <= 8 ? 896 : 576;
         // Without a fixed camera, releasing a move handle recenters a single
-        // cube and makes the move look like it was undone. Fit on insertion
+        // part and makes the move look like it was undone. Fit on insertion
         // and keep that frame until the user asks for a new one.
-        if (building && framing_.fit.empty()) framing_.fit = objects_;
-        view_.size = orbit_ || panning_ || picking_.holdFrame ? (view_.flatLayers ? 168 : 192) : std::min(limit, side);
+        if (building && framing_.fit.empty() && framing_.perspectiveScale == 0) framing_.fit = objects_;
+        const bool moving = orbit_ || panning_ || looking_ || movement_.isActive() || picking_.holdFrame;
+        view_.size = moving ? (view_.flatLayers ? 168 : 224) : std::min(limit, side);
         auto camera = framing_;
-        if (!view_.flatLayers) camera.zoom *= double(std::min(width(), height())) / side;
-        if (building) camera.zoom *= 0.72;
+        if (!view_.flatLayers) camera.zoom = FrameZoom();
         const auto picture = RenderPicture(objects_, view_, &picking_, camera);
         if (picture.rgba8.empty()) return;
-        if (!framing_.fit.empty()) framing_.eye = picking_.eye;
+        if (!framing_.fit.empty() && framing_.perspectiveScale == 0) framing_.eye = picking_.eye;
         const int n = view_.size;
         image_ = QImage(picture.rgba8.data(), n, n, QImage::Format_RGBA8888).copy();
         if (current_ < 0 || current_ >= int(objects_.size())) return;
@@ -601,16 +748,7 @@ private:
         if (!view_.flatLayers)
         {
             // The empty floor has an orbit target but no fake pickable mesh.
-            if (objects_.empty())
-            {
-                picking_.offsetX = float(0.5 + framing_.panX);
-                picking_.offsetY = float(0.5 + framing_.panY);
-                const auto scale = framing_.zoom * std::min(width(),height()) / Frame().width();
-                picking_.scale = float(scale * (framing_.axis ? 0.1 : 1.2));
-                const AssemblyProjection empty(view_, picking_, Frame(), framing_.axis);
-                const auto eye = empty.camera.GetForward() * -12.f;
-                picking_.eye = {eye.x, eye.y, eye.z};
-            }
+            if (objects_.empty()) EmptyCamera();
             const AssemblyProjection grid(view_, picking_, Frame(), framing_.axis);
             grid.PaintGrid(painter, rect(), 0.1, palette().base().color().lightness() < 128);
         }
@@ -624,7 +762,7 @@ private:
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
         const auto frame = Frame();
         painter.drawImage(frame, image_);
-        if (HasHandles() && !orbit_ && !panning_) gizmo_.Paint(painter);
+        if (HasHandles() && !orbit_ && !panning_ && !looking_ && !movement_.isActive()) gizmo_.Paint(painter);
         if (!handles_) return;
         const auto& box = *handles_;
         painter.setPen(QPen(QColor(222, 69, 158), 1.5, Qt::DashLine));
@@ -708,12 +846,21 @@ private:
     void mousePressEvent(QMouseEvent* e) override
     {
         if (pressed_ || (objects_.empty() && view_.flatLayers)) return;
+        if (e->button() == Qt::RightButton && BeginFlight())
+        {
+            setFocus(Qt::MouseFocusReason);
+            looking_ = pressed_ = true;
+            last_ = e->pos();
+            setCursor(Qt::ClosedHandCursor);
+            return;
+        }
+        StopMotion();
         if (!view_.flatLayers && e->button() == Qt::MiddleButton)
         {
             pressed_ = panning_ = true;
             press_ = e->pos();
             panStart_ = {framing_.panX, framing_.panY};
-            startedFit_ = framing_.fit.empty();
+            startedFit_ = framing_.fit.empty() && framing_.perspectiveScale == 0;
             if (startedFit_) framing_.fit = objects_;
             setCursor(Qt::ClosedHandCursor);
             return;
@@ -777,6 +924,11 @@ private:
             }
             return;
         }
+        if (looking_)
+        {
+            TurnCamera(e->pos(), MouseButton::Right);
+            return;
+        }
         if (panning_) { Pan(e->pos()); return; }
         if (!orbit_ && !picking_.holdFrame && (e->pos() - press_).manhattanLength() < 4) return;
         if (gesture_)
@@ -791,6 +943,11 @@ private:
             return;
         }
         orbit_ = true;
+        if (framing_.perspectiveScale > 0)
+        {
+            TurnCamera(e->pos(), MouseButton::Left);
+            return;
+        }
         framing_.eye.reset();
         const auto d = e->pos() - last_;
         last_ = e->pos();
@@ -799,8 +956,29 @@ private:
         Invalidate();
     }
 
+    void TurnCamera(QPoint at, MouseButton button)
+    {
+        const auto d = at - last_;
+        if (d.isNull()) return;
+        last_ = at;
+        ViewportInputState input;
+        input.buttons = button;
+        input.mouseDeltaX = float(d.x());
+        input.mouseDeltaY = float(d.y());
+        Navigate(input);
+    }
+
     void mouseReleaseEvent(QMouseEvent* e) override
     {
+        if (looking_)
+        {
+            if (e->button() != Qt::RightButton) return;
+            TurnCamera(e->pos(), MouseButton::Right);
+            looking_ = pressed_ = false;
+            setCursor(Qt::OpenHandCursor);
+            Invalidate();
+            return;
+        }
         if (panning_)
         {
             if (e->button() != Qt::MiddleButton) return;
@@ -835,6 +1013,20 @@ private:
     void keyPressEvent(QKeyEvent* event) override
     {
         if (event->key() == Qt::Key_Escape && CancelDrag()) return;
+        if (!view_.flatLayers && !framing_.axis && (!pressed_ || looking_) &&
+            (event->modifiers() == Qt::NoModifier || event->modifiers() == Qt::ShiftModifier) &&
+            Direction(event->key()) != FlyDirection::None)
+        {
+            if (event->isAutoRepeat() || keys_.contains(event->key()) || !BeginFlight()) return;
+            if (keys_.empty())
+            {
+                elapsed_.start();
+                movement_.start();
+            }
+            else AdvanceMotion();
+            keys_.insert(event->key());
+            return;
+        }
         if (!pressed_ && !view_.flatLayers && chooseTool && event->modifiers() == Qt::NoModifier)
         {
             switch (event->key())
@@ -842,7 +1034,8 @@ private:
                 case Qt::Key_Q: chooseTool(0); return;
                 case Qt::Key_F: Fit(true); return;
                 case Qt::Key_Home: Fit(false); return;
-                case Qt::Key_1: case Qt::Key_W: chooseTool(1); return;
+                case Qt::Key_W: if (framing_.axis) chooseTool(1); return;
+                case Qt::Key_1: chooseTool(1); return;
                 case Qt::Key_2: case Qt::Key_E: chooseTool(2); return;
                 case Qt::Key_3: case Qt::Key_R: chooseTool(3); return;
                 case Qt::Key_End: if (drop) drop(); return;
@@ -853,6 +1046,21 @@ private:
             if (event->matches(QKeySequence::SelectAll) && selectAll) { selectAll(); return; }
         }
         QWidget::keyPressEvent(event);
+    }
+
+    void keyReleaseEvent(QKeyEvent* event) override
+    {
+        if (!keys_.contains(event->key())) { QWidget::keyReleaseEvent(event); return; }
+        if (event->isAutoRepeat()) return;
+        AdvanceMotion();
+        keys_.erase(event->key());
+        if (keys_.empty()) movement_.stop();
+    }
+
+    bool event(QEvent* e) override
+    {
+        if (e->type() == QEvent::WindowDeactivate || e->type() == QEvent::Hide) StopMotion();
+        return QWidget::event(e);
     }
 
     void focusOutEvent(QFocusEvent* event) override
@@ -889,10 +1097,11 @@ struct AssemblyWorkspace::State
     DrawingAssembly draft;
     Read read;
     Apply apply, store;
-    QToolButton* cube = nullptr;
+    std::vector<QToolButton*> shapeButtons;
     QWidget* colors = nullptr;
     QPushButton *keep = nullptr, *details = nullptr;
-    std::map<QRgb, std::string> cubes;
+    struct Variant { ShapeTool tool; QRgb rgb; };
+    std::map<std::string, Variant> variants;
     QColor color{"#4a8be3"};
     std::string originalName;
     std::vector<AssemblyPart> storedParts;
@@ -1143,7 +1352,7 @@ struct AssemblyWorkspace::State
 
     void UpdateSave()
     {
-        const auto minimum = cube || (Existing() && !draft.layers) ? 1u : 2u;
+        const auto minimum = preview->building || (Existing() && !draft.layers) ? 1u : 2u;
         const bool ok = !dragStart && Ready() && draft.parts.size() >= minimum && !name->text().trimmed().isEmpty();
         save->setEnabled(ok);
         if (keep) keep->setEnabled(ok);
@@ -1158,11 +1367,11 @@ struct AssemblyWorkspace::State
         const bool active = ready && current >= 0;
         preview->setEnabled(loaded);
         const bool space = ready && draft.parts.size() < DrawingAssembly::MaxParts;
-        if (cube)
+        if (preview->building)
         {
-            cube->setEnabled(space);
+            for (auto* button : shapeButtons) button->setEnabled(space);
             colors->setVisible(current >= 0 && std::all_of(rows.begin(), rows.end(), [&](int row)
-            { return draft.pendingDrawings.contains(draft.parts[row].modelId); }));
+            { return variants.contains(draft.parts[row].modelId); }));
             colors->setEnabled(active);
             details->setEnabled(active);
             fields->setVisible(current >= 0 && details->isChecked());
@@ -1190,7 +1399,7 @@ struct AssemblyWorkspace::State
         alignment->setEnabled(active && draft.parts.size() > copies);
         if (drop) drop->setEnabled(active && draft.parts.size() > copies);
         if (focus) focus->setEnabled(active);
-        if (fit) fit->setEnabled(ready && (cube || !draft.parts.empty()));
+        if (fit) fit->setEnabled(ready && (preview->building || !draft.parts.empty()));
         UpdateSave();
         count->setText(group ? QString("%1 selected").arg(rows.size()) :
                        QString(draft.layers ? "Layers  ·  %1" : "Parts  ·  %1").arg(draft.parts.size()));
@@ -1230,7 +1439,7 @@ struct AssemblyWorkspace::State
         reference->setCurrentIndex(std::max(0, reference->findData(relativeTo)));
         preview->hint = cancel ? "Preparing models..." : Existing() ? "Could not load the group." :
             draft.layers ? "Draw a layer or choose a flat drawing from Kit. The top row is in front." :
-            cube ? "Choose Cube on the left to start building." :
+            preview->building ? "Choose a shape on the left to start building." :
             "Choose a project model and click Add part.\nNew parts stack on the selected part.";
         preview->selectedRows = rows;
         preview->selectionBox = draft.layers && group && loaded ? SelectionBox() : QRectF{};
@@ -1318,11 +1527,11 @@ struct AssemblyWorkspace::State
                 : "Add one group to the scene. New drawings stay in Kit even if you undo placement.");
             return;
         }
-        if (cube && !cancel)
+        if (preview->building && !cancel)
         {
             status->setText(preview->Orthographic()
                 ? "Drag parts to move. Middle-drag to pan. Scroll to zoom. W returns to perspective."
-                : "Drag to orbit. Middle-drag to pan. Scroll to zoom. F focuses the selection.");
+                : "WASD to move. Right-drag to look. Drag to orbit. F to focus.");
             return;
         }
         status->setText(cancel ? "Preparing models..." : Existing() ?
@@ -1367,7 +1576,7 @@ struct AssemblyWorkspace::State
             auto part = draft.parts[row];
             if (row == current) active = insert;
             next.insert(insert++);
-            const auto base = cube && draft.pendingDrawings.contains(part.modelId) ? "Cube" : Title(part.modelId);
+            const auto base = PartTitle(part.modelId);
             part.name = base;
             for (int suffix = 2; names.contains(part.name); ++suffix)
                 part.name = base + " " + std::to_string(suffix);
@@ -1435,39 +1644,55 @@ struct AssemblyWorkspace::State
         if (!moved) status->setText("Position limit reached. No parts were moved.");
     }
 
-    // One native source per color, shared by identical blocks. History only
-    // stores references. The writer publishes only the sources still in use.
-    std::string CubeId()
+    std::string PartTitle(const std::string& id) const
     {
-        if (const auto found = cubes.find(color.rgb()); found != cubes.end()) return found->second;
-        std::string id = "drawing.box";
+        const auto found = variants.find(id);
+        return found == variants.end() ? Title(id) : std::string(found->second.tool.label);
+    }
+
+    // Keep the shape as well as the color when sharing sources. Undo and
+    // redo refer to immutable variants, and only used sources are saved.
+    std::string ShapeId(ShapeTool tool, QColor tint)
+    {
+        for (const auto& [id, variant] : variants)
+            if (variant.tool.kind == tool.kind && variant.rgb == tint.rgb()) return id;
+        const std::string base = tool.source;
+        auto id = base;
         for (int n = 2; draft.sources.contains(id) || models->findData(Text(id)) >= 0 ||
-             (read && !read(id).empty()); ++n) id = "drawing.box-" + std::to_string(n);
+             (read && !read(id).empty()); ++n) id = base + "-" + std::to_string(n);
         auto mesh = std::make_shared<PictureMesh>();
-        draft.sources[id] = FaceModel::Cube(id, color, *mesh);
+        draft.sources[id] = FaceModel::MakePrimitive(tool.kind, id, tint, *mesh);
         draft.pendingDrawings.insert(id);
         meshes.emplace(id, std::move(mesh));
-        cubes[color.rgb()] = id;
+        variants.emplace(id, Variant{tool, tint.rgb()});
         return id;
     }
 
-    void PaintCubes(QColor next)
+    void PaintShapes(QColor next)
     {
         if (!Ready() || dragStart || rows.empty() || !next.isValid()) return;
+        bool changed = false;
         for (int row : rows)
-            if (!draft.pendingDrawings.contains(draft.parts[row].modelId)) return;
+        {
+            const auto it = variants.find(draft.parts[row].modelId);
+            if (it == variants.end()) return;
+            if (it->second.rgb != next.rgb()) changed = true;
+        }
         color = next;
-        const auto id = CubeId();
-        if (std::all_of(rows.begin(), rows.end(), [&](int row) { return draft.parts[row].modelId == id; })) return;
+        if (!changed) return;
         Remember();
-        for (int row : rows) draft.parts[row].modelId = id;
+        for (int row : rows)
+        {
+            auto& part = draft.parts[row];
+            part.modelId = ShapeId(variants.at(part.modelId).tool, next);
+        }
         Refresh();
     }
 
     void Add(AssemblyPart part, bool duplicate = false)
     {
         Remember();
-        const auto base = Title(part.modelId);
+        const auto base = PartTitle(part.modelId);
         part.name = base;
         for (int n = 2; std::any_of(draft.parts.begin(), draft.parts.end(),
              [&](const auto& p) { return p.name == part.name; }); ++n) part.name = base + " " + std::to_string(n);
@@ -1490,7 +1715,7 @@ struct AssemblyWorkspace::State
         }
         const auto referenceRow = current;
         const auto box = Bounds(part);
-        if (cube && !duplicate && draft.pendingDrawings.contains(part.modelId))
+        if (!duplicate && variants.contains(part.modelId))
         {
             Align(part, box, PictureBounds{}, Dock::Above);
             if (!draft.parts.empty())
@@ -1796,12 +2021,12 @@ AssemblyWorkspace::AssemblyWorkspace(QDialog& host, DrawingAssembly draft, const
         auto* modes = new QButtonGroup(this);
         const QStringList labels{"Select", "Move", "Rotate", "Scale"};
         const QStringList hints{"Ctrl-click to select multiple parts. Drag to orbit.",
-            "Ctrl-click to select parts. Scroll to zoom. Middle-drag to pan.",
+            "Drag a handle to move. WASD to navigate. Right-drag to look.",
             "Drag a ring to rotate around the selection center. Shift snaps to 15 degrees.",
             "Drag an axis or the center. Multiple parts always scale proportionally."};
         for (int index = 0; index < labels.size(); ++index)
         {
-            const auto key = QString("QWER").mid(index, 1);
+            const auto key = QString("Q123").mid(index, 1);
             constexpr std::array symbols{Canvas::Symbol::Select, Canvas::Symbol::Move,
                                          Canvas::Symbol::Rotate, Canvas::Symbol::Scale};
             QAbstractButton* tool;
@@ -1822,15 +2047,20 @@ AssemblyWorkspace::AssemblyWorkspace(QDialog& host, DrawingAssembly draft, const
         if (embedded)
         {
             rail->addSpacing(10);
-            s.cube = toolButton("Cube","CanvasCube",Canvas::Symbol::Cube);
-            s.cube->setToolTip("Place a cube on the floor");
-            rail->addStretch();
-            connect(s.cube, &QToolButton::clicked, this, [&s]
+            for (const auto& shape : ShapeTools)
             {
-                if (!s.Ready() || s.dragStart || s.draft.parts.size() >= DrawingAssembly::MaxParts) return;
-                s.Add({{}, s.CubeId(), {}, {}});
-                s.preview->chooseTool(1);
-            });
+                const auto title = QString::fromLatin1(shape.label);
+                auto* b = toolButton(title, "Canvas" + title, shape.icon);
+                b->setToolTip("Place a " + title.toLower() + " on the floor");
+                s.shapeButtons.push_back(b);
+                connect(b, &QToolButton::clicked, this, [&s, shape]
+                {
+                    if (!s.Ready() || s.dragStart || s.draft.parts.size() >= DrawingAssembly::MaxParts) return;
+                    s.Add({{}, s.ShapeId(shape, s.color), {}, {}});
+                    s.preview->chooseTool(1);
+                });
+            }
+            rail->addStretch();
         }
         else tools->addWidget(s.drop);
         connect(s.drop, &QPushButton::clicked, this, [&s] { s.Drop(); });
@@ -1887,7 +2117,7 @@ AssemblyWorkspace::AssemblyWorkspace(QDialog& host, DrawingAssembly draft, const
                 for (auto* tool : modes->buttons()) tool->setEnabled(!axis);
                 if (axis) guide->setText("Drag to move. Shift snaps to 0.1 units. Scroll to zoom. Middle-drag to pan.");
                 else choose(modes->checkedId());
-                if (s.cube) s.Refresh();
+                if (s.preview->building) s.Refresh();
             });
             return b;
         };
@@ -1906,7 +2136,8 @@ AssemblyWorkspace::AssemblyWorkspace(QDialog& host, DrawingAssembly draft, const
         views->addWidget(fit);
         connect(focus, &QPushButton::clicked, this, [&s] { s.preview->Fit(true); });
         connect(fit, &QPushButton::clicked, this, [&s] { s.preview->Fit(false); });
-        s.preview->setToolTip("Scroll to zoom at the cursor. Middle-drag to pan. F focuses the selection. Home fits all parts.");
+        s.preview->setToolTip("WASD to move. Shift to go faster. Right-drag to look.\n"
+                               "Scroll to zoom. Middle-drag to pan. F to focus. Home to fit all.");
         s.preview->chooseTool = [modes, iso, choose](int index)
         {
             if (!modes->button(index)->isEnabled()) iso->click();
@@ -2030,15 +2261,19 @@ AssemblyWorkspace::AssemblyWorkspace(QDialog& host, DrawingAssembly draft, const
         {
             const QColor color(QString::fromLatin1(hex));
             auto* chip = new QToolButton(s.colors);
-            chip->setAccessibleName("Cube color " + color.name());
+            chip->setAccessibleName("Shape color " + color.name());
             chip->setToolTip(color.name());
-            chip->setObjectName("CubeColor" + color.name().mid(1));
+            chip->setObjectName("ShapeColor" + color.name().mid(1));
             chip->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
             chip->setFixedHeight(30);
             chip->setCursor(Qt::PointingHandCursor);
             chip->setStyleSheet("background:" + color.name() + "; border:0;");
             swatches->addWidget(chip);
-            connect(chip,&QToolButton::clicked,this,[&s,color] { s.PaintCubes(color); });
+            connect(chip,&QToolButton::clicked,this,[&s,color]
+            {
+                s.PaintShapes(color);
+                s.preview->setFocus(Qt::OtherFocusReason);
+            });
         }
         side->addWidget(s.colors);
     }
@@ -2243,7 +2478,7 @@ bool AssemblyWorkspace::Dirty() const
 {
     const auto& s = *state_;
     if (s.name->text().trimmed().toStdString() != s.originalName) return true;
-    if (!s.cube) return !s.undo.empty() || s.draft.pendingDrawings.contains(s.adding);
+    if (!s.preview->building) return !s.undo.empty() || s.draft.pendingDrawings.contains(s.adding);
     return !std::equal(s.draft.parts.begin(), s.draft.parts.end(), s.storedParts.begin(), s.storedParts.end(),
         [](const auto& a, const auto& b)
         {

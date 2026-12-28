@@ -13,7 +13,8 @@ class FaceModel final : public QWidget
 {
 public:
     // Create the Kit preview and the editable source from the very same faces.
-    static std::string Cube(const std::string& id, QColor color, PictureMesh& picture);
+    enum class Primitive { Cube, Sphere, Cylinder };
+    static std::string MakePrimitive(Primitive kind, const std::string& id, QColor color, PictureMesh& picture);
     explicit FaceModel(QWidget* parent, const std::string& source);
     [[nodiscard]] bool Supported() const;
     [[nodiscard]] bool Dirty() const;

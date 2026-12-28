@@ -91,6 +91,10 @@ struct PictureFraming
     std::vector<PictureObject> fit;
     /// Keep the same viewpoint while editing a manually framed assembly.
     std::optional<std::array<float, 3>> eye;
+    /// A positive focal length (in frame widths, before zoom) and an eye
+    /// give the interactive perspective camera control of the framing.
+    /// By default, continue fitting the picture to the supplied objects.
+    double perspectiveScale = 0;
 
     void ZoomAt(double ratio, double x, double y);
     [[nodiscard]] std::array<double, 3> PlaneDelta(double right, double up) const;

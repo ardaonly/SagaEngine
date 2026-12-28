@@ -82,6 +82,17 @@ public:
             lines({{3,7},{3,17},{12,21},{21,17},{21,7}});
             lines({{12,11},{12,21}});
             break;
+        case Symbol::Sphere:
+            p.drawEllipse(QRectF(3,3,18,18));
+            p.drawEllipse(QRectF(8,3,8,18));
+            p.drawArc(QRectF(3,9,18,6),180*16,180*16);
+            break;
+        case Symbol::Cylinder:
+            p.drawEllipse(QRectF(4,3,16,6));
+            lines({{4,6},{4,18}});
+            lines({{20,6},{20,18}});
+            p.drawArc(QRectF(4,15,16,6),180*16,180*16);
+            break;
         case Symbol::FullScreen:
             lines({{3,9},{3,4},{8,4}}); lines({{16,4},{21,4},{21,9}});
             lines({{3,15},{3,20},{8,20}}); lines({{16,20},{21,20},{21,15}});

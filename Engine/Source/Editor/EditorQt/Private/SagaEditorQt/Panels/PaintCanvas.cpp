@@ -939,7 +939,7 @@ std::function<bool()> BuildPaint(DrawingDialog& dialog, QVBoxLayout& body, const
             modes->addButton(b);
         }
         two->setToolTip("Paint a drawing");
-        three->setToolTip("Build a model with cubes and project parts");
+        three->setToolTip("Build a model with shapes and project parts");
     }
     auto* paintHeader = new QWidget(host);
     auto* header = new QHBoxLayout(paintHeader);

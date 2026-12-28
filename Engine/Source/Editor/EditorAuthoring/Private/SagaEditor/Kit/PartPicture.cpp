@@ -350,11 +350,12 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
     const auto normalToView = [&](Vec3 n) { return Vec3{Dot(n, right), Dot(n, up), Dot(n, forward)}; };
 
     // Project once to find the part's extent on the picture, then fit it.
+    const bool manual = !view.flatLayers && !ortho && framing.eye && framing.perspectiveScale > 0;
     float minX = std::numeric_limits<float>::max(), minY = minX, maxX = -minX, maxY = -minX;
     const auto& fit = framing.fit.empty() ? objects : framing.fit;
     for (const auto& object : fit)
     {
-        if (held) break;
+        if (held || manual) break;
         if (!object.mesh) continue;
         for (const auto& vertex : object.mesh->vertices)
         {
@@ -368,11 +369,14 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
         }
     }
     const int size = view.size * kSupersample;
-    if (!held && minX > maxX) return picture;
-    const float extent = held ? 1.f : std::max({maxX - minX, maxY - minY, 1e-5f});
-    const float scale = held ? size * picking->scale : float(size) * kFill / extent * float(framing.zoom);
-    const float offsetX = held ? size * picking->offsetX : size * float(0.5 + framing.panX) - (minX + maxX) / 2 * scale;
-    const float offsetY = held ? size * picking->offsetY : size * float(0.5 + framing.panY) + (minY + maxY) / 2 * scale;
+    if (!held && !manual && minX > maxX) return picture;
+    const float extent = held || manual ? 1.f : std::max({maxX - minX, maxY - minY, 1e-5f});
+    const float scale = held ? size * picking->scale : manual ? float(size * framing.perspectiveScale * framing.zoom)
+        : float(size) * kFill / extent * float(framing.zoom);
+    const float shiftX = manual || held ? 0.f : (minX + maxX) / 2 * scale;
+    const float shiftY = manual || held ? 0.f : (minY + maxY) / 2 * scale;
+    const float offsetX = held ? size * picking->offsetX : size * float(0.5 + framing.panX) - shiftX;
+    const float offsetY = held ? size * picking->offsetY : size * float(0.5 + framing.panY) + shiftY;
     if (!(scale > 0) || !std::isfinite(scale) || !std::isfinite(offsetX) || !std::isfinite(offsetY)) return picture;
     if (picking)
     {
@@ -427,27 +431,10 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
         if (!object.mesh) continue;
         const auto& mesh = *object.mesh;
         const auto normals = NormalMatrix(object.world);
-        std::vector<Projected> points(mesh.vertices.size());
-        std::vector<bool> visible(mesh.vertices.size());
-        for (std::size_t i = 0; i < mesh.vertices.size(); ++i)
+        const auto drawTriangle = [&](const Projected& a, const Projected& b, const Projected& c)
         {
-            const auto& vertex = mesh.vertices[i];
-            const Vec3 v = toView(TransformPoint(object.world, {vertex[0], vertex[1], vertex[2]}));
-            visible[i] = v.z > 1e-4f;
-            if (!visible[i]) continue;
-            const auto [sx, sy] = project(v);
-            points[i] = {sx, sy, 1.0f / v.z,
-                         normalToView(TransformNormal(normals, {vertex[3], vertex[4], vertex[5]})),
-                         vertex[6], vertex[7]};
-        }
-        for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3)
-        {
-            const auto ia = mesh.indices[t], ib = mesh.indices[t + 1], ic = mesh.indices[t + 2];
-            if (ia >= points.size() || ib >= points.size() || ic >= points.size()) continue;
-            if (!visible[ia] || !visible[ib] || !visible[ic]) continue;
-            const auto &a = points[ia], &b = points[ib], &c = points[ic];
             const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-            if (std::fabs(area) < 1e-9f) continue;
+            if (std::fabs(area) < 1e-9f) return;
             // Focusing a tiny part can project other triangles far outside
             // the frame. Clip in floating point before converting to pixels.
             const auto first = [size](float v) { return int(std::clamp(std::floor(v), 0.f, float(size))); };
@@ -494,6 +481,60 @@ SagaModelImage RenderPicture(const std::vector<PictureObject>& objects, const Pi
                     color[at] = {std::min(1.0f, albedo[0] * light), std::min(1.0f, albedo[1] * light),
                                  std::min(1.0f, albedo[2] * light), albedo[3]};
                 }
+        };
+
+        constexpr float nearZ = 1e-4f;
+        struct Corner { Vec3 position, normal; float u, v; };
+        const auto corner = [&](std::size_t i) -> Corner
+        {
+            const auto& v = mesh.vertices[i];
+            return {toView(TransformPoint(object.world, {v[0], v[1], v[2]})),
+                    normalToView(TransformNormal(normals, {v[3], v[4], v[5]})), v[6], v[7]};
+        };
+        const auto projected = [&](const Corner& v) -> Projected
+        {
+            const auto [x, y] = project(v.position);
+            return {x, y, 1.f / v.position.z, v.normal, v.u, v.v};
+        };
+        std::vector<Projected> points(mesh.vertices.size());
+        for (std::size_t i = 0; i < mesh.vertices.size(); ++i)
+        {
+            const auto v = corner(i);
+            if (v.position.z > nearZ) points[i] = projected(v);
+        }
+        for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3)
+        {
+            const auto ia = mesh.indices[t], ib = mesh.indices[t + 1], ic = mesh.indices[t + 2];
+            if (ia >= points.size() || ib >= points.size() || ic >= points.size()) continue;
+            const auto &a = points[ia], &b = points[ib], &c = points[ic];
+            if (a.invZ > 0 && b.invZ > 0 && c.invZ > 0)
+            {
+                drawTriangle(a, b, c);
+                continue;
+            }
+            if (!manual || (a.invZ == 0 && b.invZ == 0 && c.invZ == 0)) continue;
+
+            // Walking past a face can put one or two corners behind the eye.
+            // Clip in view space before projecting, including UVs and normals.
+            std::array<Projected, 4> clipped;
+            int count = 0;
+            auto prev = corner(ic);
+            for (auto i : {ia, ib, ic})
+            {
+                const auto at = corner(i);
+                const bool inside = at.position.z > nearZ;
+                if (inside != (prev.position.z > nearZ))
+                {
+                    const float f = (nearZ - prev.position.z) / (at.position.z - prev.position.z);
+                    auto p = prev.position + (at.position - prev.position) * f;
+                    p.z = nearZ;
+                    clipped[count++] = projected({p, prev.normal + (at.normal - prev.normal) * f,
+                        prev.u + (at.u - prev.u) * f, prev.v + (at.v - prev.v) * f});
+                }
+                if (inside) clipped[count++] = points[i];
+                prev = at;
+            }
+            for (int i = 2; i < count; ++i) drawTriangle(clipped[0], clipped[i - 1], clipped[i]);
         }
     }
 
