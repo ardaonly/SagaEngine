@@ -13,6 +13,33 @@ import perf_history  # noqa: E402
 
 
 class PackageMetricsTests(unittest.TestCase):
+    def test_layout_uses_relative_names_and_stable_top_ten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "tools").mkdir()
+            (tree / "version.json").write_bytes(b"{}")
+            for i in reversed(range(11)):
+                (tree / "tools" / f"tool {i:02}.dll").write_bytes(b"data")
+            layout = package_metrics.installed_layout(tree)
+            self.assertEqual(layout["directoryBytes"], {".": 2, "tools": 44})
+            self.assertEqual(layout["largestFiles"], [
+                {"path": f"tools/tool {i:02}.dll", "bytes": 4} for i in range(10)])
+
+    def test_elf_layout_distinguishes_stripped_from_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "Saga"
+            binary.write_bytes(b"\x7fELF")
+            text = b"  [ 3] .text PROGBITS 00004000 004000 000030 00 AX 0 0 16\n"
+            debug = (b"  [19] .debug_info PROGBITS 00000000 004030 000a10 00 0 0 1\n"
+                     b"  [20] .zdebug_line PROGBITS 00000000 004a40 00001F 00 0 0 1\n")
+            with patch.object(package_metrics.subprocess, "check_output",
+                              side_effect=[text + debug, text, b"?", FileNotFoundError()]):
+                entry = package_metrics.installed_layout(binary.parent)["largestFiles"][0]
+                self.assertEqual(entry["elfDebugBytes"], 0xa10 + 0x1f)
+                self.assertEqual(package_metrics.elf_debug_bytes(binary), 0)
+                self.assertIsNone(package_metrics.elf_debug_bytes(binary))
+                self.assertIsNone(package_metrics.elf_debug_bytes(binary))
+
     def test_play_uses_ready_time_and_requires_clean_completion(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -72,7 +99,10 @@ class PackageMetricsTests(unittest.TestCase):
             self.assertEqual(package_metrics.main(
                 [str(archive), "--tree", str(tree), "--out", str(out), "--runs", "1"]), 0)
 
-            metrics = json.loads(out.read_text(encoding="utf-8"))["metrics"]
+            result = json.loads(out.read_text(encoding="utf-8"))
+            metrics = result["metrics"]
+            self.assertEqual(result["layout"]["directoryBytes"], {"bin": 2 * package_metrics.MEBIBYTE})
+            self.assertEqual(perf_history.load(out), metrics)
             self.assertAlmostEqual(metrics["package.download_mib"], 1.0)
             self.assertAlmostEqual(metrics["package.installed_mib"], 2.0)
             self.assertNotIn("start.Saga_ms", metrics)

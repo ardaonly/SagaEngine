@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
+import re
 import shutil
 import statistics
 import subprocess
@@ -28,9 +30,47 @@ from pathlib import Path
 MEBIBYTE = 1024 * 1024
 
 
-def tree_size(root: Path) -> int:
-    return sum(path.stat().st_size for path in root.rglob("*")
-               if path.is_file() and not path.is_symlink())
+def elf_debug_bytes(path: Path) -> int | None:
+    """On-disk debug sections only. Missing tools and unknown formats are not zero."""
+    try:
+        with path.open("rb") as source:
+            if source.read(4) != b"\x7fELF":
+                return None
+        output = subprocess.check_output(
+            ["readelf", "--wide", "--section-headers", str(path.resolve())],
+            stderr=subprocess.DEVNULL, timeout=15, env={**os.environ, "LC_ALL": "C"})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    # Wide format: [Nr] Name Type Address Offset Size ...
+    sections = re.findall(
+        rb"^\s*\[\s*\d+\]\s+(\S+)\s+PROGBITS\s+\w+\s+\w+\s+([0-9a-fA-F]+)\s",
+        output, re.MULTILINE)
+    if not sections:
+        return None
+    return sum(int(size, 16) for name, size in sections
+               if name.startswith((b".debug_", b".zdebug_")))
+
+
+def installed_layout(root: Path) -> dict:
+    """Use the same files for the total and breakdown, excluding symlink aliases."""
+    groups: dict[str, int] = {}
+    files = []
+    for path in root.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        relative = path.relative_to(root)
+        group = relative.parts[0] if len(relative.parts) > 1 else "."
+        size = path.stat().st_size
+        groups[group] = groups.get(group, 0) + size
+        files.append((relative.as_posix(), size))
+    largest = []
+    for name, size in sorted(files, key=lambda item: (-item[1], item[0]))[:10]:
+        entry = {"path": name, "bytes": size}
+        debug = elf_debug_bytes(root / name)
+        if debug is not None:
+            entry["elfDebugBytes"] = debug
+        largest.append(entry)
+    return {"directoryBytes": dict(sorted(groups.items())), "largestFiles": largest}
 
 
 def start_time_ms(command: list[str], runs: int) -> float:
@@ -50,10 +90,10 @@ def find_program(tree: Path, name: str) -> Path | None:
     return None
 
 
-def measure(archive: Path, tree: Path, runs: int) -> dict[str, float]:
+def measure(archive: Path, tree: Path, runs: int, installed_bytes: int) -> dict[str, float]:
     metrics = {
         "package.download_mib": archive.stat().st_size / MEBIBYTE,
-        "package.installed_mib": tree_size(tree) / MEBIBYTE,
+        "package.installed_mib": installed_bytes / MEBIBYTE,
     }
     for name, flag in (("Saga", "--version"), ("SagaRuntime", "--help")):
         program = find_program(tree, name)
@@ -139,8 +179,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--play", action="store_true", help="measure one fresh StarterArena Play")
     args = parser.parse_args(argv)
 
-    metrics = measure(args.archive, args.tree, args.runs)
-    result = {"schemaVersion": 1, "unit": "MiB or ms", "metrics": metrics}
+    layout = installed_layout(args.tree)
+    metrics = measure(args.archive, args.tree, args.runs, sum(layout["directoryBytes"].values()))
+    # Paths vary with dependency versions. Keep them out of perf_history comparisons.
+    result = {"schemaVersion": 1, "unit": "MiB or ms", "metrics": metrics, "layout": layout}
     if args.play:
         context = {"host": platform.system(), "machine": platform.machine(), "sample": "StarterArena",
                    "mode": "headless", "runs": 1, "status": "unavailable"}
@@ -157,6 +199,12 @@ def main(argv: list[str] | None = None) -> int:
     args.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     for name, value in metrics.items():
         print(f"{name}: {value:.2f}")
+    for directory, size in layout["directoryBytes"].items():
+        print(f"Directory: {size / MEBIBYTE:.2f} MiB {json.dumps(directory)}")
+    for entry in layout["largestFiles"]:
+        detail = (f" ({entry['elfDebugBytes'] / MEBIBYTE:.2f} MiB debug sections)"
+                  if "elfDebugBytes" in entry else "")
+        print(f"Installed: {entry['bytes'] / MEBIBYTE:.2f} MiB {json.dumps(entry['path'])}{detail}")
     return 0
 
 
