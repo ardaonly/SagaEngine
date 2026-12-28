@@ -23,6 +23,7 @@ class QStackedWidget;
 namespace SagaProduct
 {
 class SagaProjectsPage;
+class SagaLearnGuide;
 
 enum class SagaMainWindowState
 {
@@ -71,6 +72,7 @@ private:
     QWidget* home_ = nullptr;
     SagaProjectsPage* projects_ = nullptr;
     QLabel* editorPreview_ = nullptr;
+    SagaLearnGuide* guide_ = nullptr;
     QButtonGroup* themes_ = nullptr;
     std::unique_ptr<SagaEditor::ThemeRegistry> themeRegistry_;
     std::unique_ptr<SagaEditor::QtSettingsStore> settings_;

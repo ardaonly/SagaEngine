@@ -23,6 +23,8 @@ saga_add_program(SagaLauncher
         Private/Launcher/SagaLauncherController.h
         Private/Launcher/SagaLauncherModel.cpp
         Private/Launcher/SagaLauncherModel.h
+        Private/Launcher/SagaLearnGuide.cpp
+        Private/Launcher/SagaLearnGuide.h
         Private/Launcher/SagaMainWindow.cpp
         Private/Launcher/SagaMainWindow.h
         Private/Launcher/SagaNewProjectDialog.cpp

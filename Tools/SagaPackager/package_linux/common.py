@@ -276,11 +276,12 @@ def copy_file(source: Path, destination: Path, staged_inputs: list[dict[str, obj
     )
 
 
-def copy_tree(source: Path, destination: Path, staged_inputs: list[dict[str, object]], label: str) -> None:
+def copy_tree(source: Path, destination: Path, staged_inputs: list[dict[str, object]], label: str,
+              *, exclude: tuple[str, ...] = ()) -> None:
     if destination.exists():
         shutil.rmtree(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source, destination)
+    shutil.copytree(source, destination, ignore=shutil.ignore_patterns(*exclude) if exclude else None)
     staged_inputs.append(
         {
             "label": label,

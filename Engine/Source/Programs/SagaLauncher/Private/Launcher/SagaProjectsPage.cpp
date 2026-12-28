@@ -48,9 +48,9 @@ struct TemplateChoice
 
 constexpr TemplateChoice kTemplates[] = {
     {SagaEditor::ProjectTemplateId::Empty, "SagaHomeTemplate3D", "3D",
-     "A 3D scene with ground and Sagox", SagaEditor::EditorIcon::Part},
+     "Orbit the camera and place 3D models around Sagox.", SagaEditor::EditorIcon::Part},
     {SagaEditor::ProjectTemplateId::Empty2D, "SagaHomeTemplate2D", "2D",
-     "A 2D scene with Sagox, seen flat", SagaEditor::EditorIcon::Player},
+     "Arrange sprites on a flat canvas with Sagox.", SagaEditor::EditorIcon::Player},
 };
 
 /// A template's picture: the theme's soft accent with the template's icon
@@ -58,7 +58,8 @@ constexpr TemplateChoice kTemplates[] = {
 class TemplatePicture final : public QWidget
 {
 public:
-    TemplatePicture(SagaEditor::EditorIcon icon, QWidget* parent) : QWidget(parent), icon_(icon)
+    TemplatePicture(const TemplateChoice& choice, QWidget* parent)
+        : QWidget(parent), icon_(choice.icon), flat_(choice.id == SagaEditor::ProjectTemplateId::Empty2D)
     {
         setFixedHeight(120);
         setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -74,14 +75,29 @@ protected:
         auto grid = colors.color(QPalette::Link);
         grid.setAlpha(40);
         painter.setPen(QPen(grid, 1));
-        // A floor seen from above and a little behind: lines meet far away.
-        const QPointF far(width() / 2.0, -height() * 0.6);
-        for (int step = -8; step <= 8; ++step)
-            painter.drawLine(QPointF(width() / 2.0 + step * width() / 8.0, height()), far);
-        for (int row = 1; row < 6; ++row)
+        if (flat_)
         {
-            const double y = height() * (0.35 + 0.13 * row);
-            painter.drawLine(QPointF(0, y), QPointF(width(), y));
+            // Flat grid and side-on platforms distinguish the 2D view at a glance.
+            for (int x = width() / 2 % 20; x < width(); x += 20)
+                painter.drawLine(x, 0, x, height());
+            for (int y = 8; y < height(); y += 20)
+                painter.drawLine(0, y, width(), y);
+            auto platform = colors.color(QPalette::Link);
+            platform.setAlpha(150);
+            painter.fillRect(width() / 2 - 40, 88, 80, 6, platform);
+            painter.fillRect(0, 68, width() / 2 - 60, 6, platform);
+            painter.fillRect(width() / 2 + 60, 48, width() / 2 - 60, 6, platform);
+        }
+        else
+        {
+            const QPointF far(width() / 2.0, -height() * 0.6);
+            for (int step = -8; step <= 8; ++step)
+                painter.drawLine(QPointF(width() / 2.0 + step * width() / 8.0, height()), far);
+            for (int row = 1; row < 6; ++row)
+            {
+                const double y = height() * (0.35 + 0.13 * row);
+                painter.drawLine(QPointF(0, y), QPointF(width(), y));
+            }
         }
         const int size = 44;
         const QRect place((width() - size) / 2, (height() - size) / 2 + 6, size, size);
@@ -92,6 +108,7 @@ protected:
 
 private:
     SagaEditor::EditorIcon icon_;
+    bool flat_;
 };
 } // namespace
 
@@ -134,7 +151,8 @@ SagaProjectsPage::SagaProjectsPage(QWidget* parent)
     column->addSpacing(24);
 
     // Recent projects come first: most days the creator carries on.
-    column->addWidget(SagaEditor::MakeKickerLabel(QStringLiteral("Recent"), this));
+    recentTitle_ = SagaEditor::MakeKickerLabel(QStringLiteral("Recent"), this);
+    column->addWidget(recentTitle_);
     column->addSpacing(8);
     recents_ = new QListWidget(this);
     recents_->setObjectName(QStringLiteral("SagaHomeRecentProjects"));
@@ -144,9 +162,30 @@ SagaProjectsPage::SagaProjectsPage(QWidget* parent)
     recents_->setFrameShape(QFrame::NoFrame);
     recents_->setSelectionMode(QAbstractItemView::NoSelection);
     column->addWidget(recents_);
-    recentsEmpty_ = RoleText(QStringLiteral(
-        "No projects yet. Create one below, or open a project you already have."), "faint", this);
+    recentsEmpty_ = new QFrame(this);
     recentsEmpty_->setObjectName(QStringLiteral("SagaHomeRecentEmpty"));
+    SagaEditor::SetStyleRole(recentsEmpty_, "card");
+    auto* welcome = new QHBoxLayout(recentsEmpty_);
+    welcome->setContentsMargins(20, 16, 20, 16);
+    welcome->setSpacing(12);
+    auto* words = new QVBoxLayout();
+    words->setSpacing(4);
+    words->addWidget(RoleText(QStringLiteral("Your first game"), "sectionTitle", recentsEmpty_));
+    auto* description = RoleText(QStringLiteral(
+        "Open a door, change its speed and play again. Start with your own copy of a small arena."),
+        "muted", recentsEmpty_);
+    description->setWordWrap(true);
+    words->addWidget(description);
+    welcome->addLayout(words, 1);
+    auto* guide = new QPushButton(QStringLiteral("View guide"), recentsEmpty_);
+    guide->setObjectName(QStringLiteral("SagaHomeViewGuide"));
+    QObject::connect(guide, &QPushButton::clicked, this, [this] { if (onLearn) onLearn(); });
+    welcome->addWidget(guide);
+    firstGame_ = new QPushButton(QStringLiteral("Start first game"), recentsEmpty_);
+    firstGame_->setObjectName(QStringLiteral("SagaHomeStartFirstGame"));
+    SagaEditor::SetButtonKind(firstGame_, "accent");
+    QObject::connect(firstGame_, &QPushButton::clicked, this, [this] { if (onFirstGame) onFirstGame(); });
+    welcome->addWidget(firstGame_);
     column->addWidget(recentsEmpty_);
     column->addSpacing(32);
 
@@ -180,7 +219,7 @@ SagaProjectsPage::SagaProjectsPage(QWidget* parent)
         // Inside the card's border, which turns blue when it is picked.
         layout->setContentsMargins(2, 2, 2, 12);
         layout->setSpacing(4);
-        layout->addWidget(new TemplatePicture(choice.icon, tile));
+        layout->addWidget(new TemplatePicture(choice, tile));
         layout->addSpacing(8);
         auto* title = RoleText(QString::fromLatin1(choice.title), "sectionTitle", tile);
         title->setContentsMargins(12, 0, 12, 0);
@@ -205,7 +244,7 @@ SagaProjectsPage::SagaProjectsPage(QWidget* parent)
     auto* form = new QVBoxLayout();
     form->setSpacing(8);
     form->addWidget(RoleText(QStringLiteral("Project name"), "sectionTitle", card));
-    name_ = new QLineEdit(QStringLiteral("My game"), card);
+    name_ = new QLineEdit(SagaNewProjectDialog::SuggestedName(QStringLiteral("My game"), folder_), card);
     name_->setObjectName(QStringLiteral("SagaHomeProjectName"));
     name_->setAccessibleName(QStringLiteral("Project name"));
     form->addWidget(name_);
@@ -269,10 +308,13 @@ SagaProjectsPage::SagaProjectsPage(QWidget* parent)
         if (onCreate) onCreate(Prompt());
     });
     SetLocation(folder_);
-    // A name that is free where the project goes: My game, My game 2, ...
-    for (int number = 2; number < 100 && create_ && !create_->isEnabled(); ++number)
-        name_->setText(QStringLiteral("My game %1").arg(number));
     SetRecents({});
+}
+
+void SagaProjectsPage::SetFirstGameAvailable(bool available)
+{
+    firstGame_->setEnabled(available);
+    firstGame_->setText(available ? QStringLiteral("Start first game") : QStringLiteral("Sample missing"));
 }
 
 void SagaProjectsPage::SetRecents(const std::vector<SagaProjectsPageRecent>& recents)
@@ -331,6 +373,7 @@ void SagaProjectsPage::SetRecents(const std::vector<SagaProjectsPageRecent>& rec
         recents_->setItemWidget(item, row);
     }
     const bool empty = recents.empty();
+    recentTitle_->setText(empty ? QStringLiteral("START HERE") : QStringLiteral("RECENT"));
     recents_->setVisible(!empty);
     recentsEmpty_->setVisible(empty);
     int height = 0;

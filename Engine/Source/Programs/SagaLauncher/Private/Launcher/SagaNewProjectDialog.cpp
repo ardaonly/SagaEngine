@@ -27,23 +27,24 @@ namespace
 struct TemplateChoice
 {
     SagaEditor::ProjectTemplateId id;
+    const char* key;
     const char* label;
     const char* description;
 };
 
-/// A new game is 3D or 2D. Either way it opens with Sagox in its first scene.
 constexpr TemplateChoice kTemplates[] = {
-    {SagaEditor::ProjectTemplateId::Empty, "3D",
-     "A 3D scene with ground, a light, a camera and Sagox. Build from there."},
-    {SagaEditor::ProjectTemplateId::Empty2D, "2D",
-     "A 2D scene seen flat from the front, with a camera, a light and Sagox. Build from there."},
+    {SagaEditor::ProjectTemplateId::Empty, "3d", "3D",
+     "Build with 3D models on a ground plane. Orbit the camera to see depth."},
+    {SagaEditor::ProjectTemplateId::Empty2D, "2d", "2D",
+     "Start with a flat camera and a Sagox sprite. Arrange images in the 2D view."},
 };
 
-/// The Learn page's tutorial plays and changes the First game arena, so it
-/// asks for that project alone. It is not offered for a new game.
+// Learn creates a new project from one specific example.
 constexpr TemplateChoice kTutorial[] = {
-    {SagaEditor::ProjectTemplateId::StarterArena, "First game",
-     "The tutorial's small arena with a door that opens when you press E. Play it, then change it."},
+    {SagaEditor::ProjectTemplateId::StarterArena, "starter-arena", "First game",
+     "Press Play, walk with WASD and press E to open the door. You can edit your copy."},
+    {SagaEditor::ProjectTemplateId::CoinRushArena, "coin-rush-arena", "Coin Rush Arena",
+     "Choose Server + 2 Players beside Play, then press Play. Press Space in a player window to race."},
 };
 
 QString FolderNameProblem(const QString& name)
@@ -103,16 +104,17 @@ SagaNewProjectDialog::SagaNewProjectDialog(
     auto* templateDescription = new QLabel(this);
     SagaEditor::SetStyleRole(templateDescription, "muted");
     templateDescription->setWordWrap(true);
-    const bool tutorial = initialTemplate == SagaEditor::ProjectTemplateId::StarterArena;
+    const bool tutorial = initialTemplate == SagaEditor::ProjectTemplateId::StarterArena ||
+                          initialTemplate == SagaEditor::ProjectTemplateId::CoinRushArena;
     const std::span<const TemplateChoice> choices = tutorial ?
         std::span<const TemplateChoice>(kTutorial) : std::span<const TemplateChoice>(kTemplates);
     for (const auto& choice : choices)
     {
+        if (tutorial && choice.id != initialTemplate)
+            continue;
         auto* chip = new QPushButton(QString::fromLatin1(choice.label), this);
         chip->setObjectName(QStringLiteral("SagaNewProjectTemplate.%1")
-            .arg(choice.id == SagaEditor::ProjectTemplateId::Empty2D ? QStringLiteral("2d") :
-                 choice.id == SagaEditor::ProjectTemplateId::Empty ? QStringLiteral("3d") :
-                 QStringLiteral("starter-arena")));
+            .arg(QString::fromLatin1(choice.key)));
         chip->setCheckable(true);
         SagaEditor::SetButtonKind(chip, "chip");
         templates_->addButton(chip, static_cast<int>(choice.id));
@@ -129,7 +131,8 @@ SagaNewProjectDialog::SagaNewProjectDialog(
     root->addSpacing(16);
 
     root->addWidget(FieldLabel(QStringLiteral("Name"), this));
-    name_ = new QLineEdit(QStringLiteral("My Game"), this);
+    const auto base = tutorial ? templates_->checkedButton()->text() : QStringLiteral("My Game");
+    name_ = new QLineEdit(SuggestedName(base, DefaultLocation()), this);
     name_->setObjectName(QStringLiteral("SagaNewProjectName"));
     name_->selectAll();
     root->addWidget(name_);
@@ -207,6 +210,18 @@ SagaNewProjectDialog::SagaNewProjectDialog(
         accept();
     });
     Validate();
+}
+
+QString SagaNewProjectDialog::SuggestedName(const QString& base, const std::filesystem::path& folder)
+{
+    for (int number = 1; number <= 100; ++number)
+    {
+        const auto name = number == 1 ? base : QStringLiteral("%1 %2").arg(base).arg(number);
+        std::error_code error;
+        if (!std::filesystem::exists(folder / name.toStdWString(), error))
+            return name;
+    }
+    return base; // Validation will ask the user to pick another name.
 }
 
 QString SagaNewProjectDialog::DestinationProblem(const QString& name, const std::filesystem::path& location)

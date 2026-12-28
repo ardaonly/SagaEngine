@@ -28,6 +28,8 @@ test -f managed-tool-runtime.json
 test -f tools/SagaProjectKit/sagaproject.dll
 test -f tools/SagaScript/sagascript.dll
 test -f tools/SagaPackager/sagapack.dll
+test -f samples/CoinRushArena/CoinRushArena.sagaproj
+test -f samples/LICENSE
 test -d samples/StarterArena
 test -d samples/EmptyProject
 test -d samples/Empty2DProject
@@ -113,6 +115,10 @@ def stage_layout(
         missing_inputs=missing_inputs,
     )
 
+    copy_file(resolved_input(available_inputs, "samples license"), output / "samples" / "LICENSE",
+              staged_inputs, "samples license")
+    copy_tree(resolved_input(available_inputs, "CoinRushArena sample"), output / "samples" / "CoinRushArena",
+              staged_inputs, "CoinRushArena sample", exclude=("Build", "Diagnostics", ".saga", "bin", "obj"))
     copy_tree(resolved_input(available_inputs, "StarterArena sample"), output / "samples" / "StarterArena", staged_inputs, "StarterArena sample")
     copy_tree(resolved_input(available_inputs, "EmptyProject sample"), output / "samples" / "EmptyProject", staged_inputs, "EmptyProject sample")
     copy_tree(resolved_input(available_inputs, "Empty2DProject sample"), output / "samples" / "Empty2DProject", staged_inputs, "Empty2DProject sample")
@@ -219,7 +225,7 @@ def stage_layout(
         "notices": "licenses/THIRD_PARTY_NOTICES.md",
         "thirdPartyManifests": [],
         "limitations": list(LIMITATIONS),
-        "samples": ["Empty2DProject", "EmptyProject", "StarterArena"],
+        "samples": ["CoinRushArena", "Empty2DProject", "EmptyProject", "StarterArena"],
         "knownLimitationsFile": "KNOWN_LIMITATIONS.md",
         "verification": {
             "verified": False,
@@ -329,6 +335,7 @@ def staged_layout_missing(output: Path) -> list[str]:
         "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.dll",
     ]
     required_dirs = [
+        "samples/CoinRushArena",
         "samples/Empty2DProject",
         "samples/EmptyProject",
         "samples/StarterArena",

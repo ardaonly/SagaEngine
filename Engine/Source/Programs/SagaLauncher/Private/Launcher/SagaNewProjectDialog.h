@@ -32,6 +32,10 @@ public:
     /// Documents\Saga Projects.
     [[nodiscard]] static std::filesystem::path DefaultLocation();
 
+    /// Pick a free starting name without replacing the user's own edits.
+    [[nodiscard]] static QString SuggestedName(const QString& base,
+                                               const std::filesystem::path& folder);
+
     /// Why a project named `name` cannot be made in `location`, in a
     /// sentence; empty when it can.
     [[nodiscard]] static QString DestinationProblem(const QString& name,

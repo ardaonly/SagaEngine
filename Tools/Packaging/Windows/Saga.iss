@@ -65,7 +65,9 @@ Root: HKA; Subkey: "Software\Classes\Saga.Project\shell\open\command"; ValueType
 ; Opening a bundled sample in place generates per-machine editor and package
 ; state the installer never wrote; remove only that generated state.
 Type: filesandordirs; Name: "{app}\samples\StarterArena\Build"
+Type: filesandordirs; Name: "{app}\samples\CoinRushArena\Build"
 Type: filesandordirs; Name: "{app}\samples\StarterArena\.saga"
+Type: filesandordirs; Name: "{app}\samples\CoinRushArena\.saga"
 Type: filesandordirs; Name: "{app}\samples\EmptyProject\Build"
 Type: filesandordirs; Name: "{app}\samples\EmptyProject\.saga"
 Type: filesandordirs; Name: "{app}\samples\Empty2DProject\Build"
@@ -75,6 +77,7 @@ Type: filesandordirs; Name: "{app}\samples\Empty2DProject\.saga"
 Type: filesandordirs; Name: "{app}\samples\ArenaRush\Build"
 Type: filesandordirs; Name: "{app}\samples\ArenaRush\.saga"
 Type: dirifempty; Name: "{app}\samples\StarterArena"
+Type: dirifempty; Name: "{app}\samples\CoinRushArena"
 Type: dirifempty; Name: "{app}\samples\ArenaRush"
 Type: dirifempty; Name: "{app}\samples\EmptyProject"
 Type: dirifempty; Name: "{app}\samples\Empty2DProject"

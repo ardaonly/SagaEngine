@@ -62,6 +62,32 @@ def test_template_plan_is_non_mutating_and_create_is_atomic() -> None:
         assert verify.returncode == 0, verify.stderr + verify.stdout
         assert not list(root.glob(".CreatedProject.saga-staging-*"))
 
+def test_coin_rush_creates_an_independent_playable_project() -> None:
+    seed = REPO_ROOT / "Samples" / "CoinRushArena"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        destination = root / "My race"
+        plan, report = root / "plan.json", root / "report.json"
+        result = run_cli("template-plan", "--destination", str(destination),
+                         "--display-name", "My race", "--template-id", "coin-rush-arena",
+                         "--template", str(seed), "--out", str(plan))
+        assert result.returncode == 0, result.stderr
+        assert not destination.exists()
+        result = run_cli("template-create", "--plan", str(plan), "--sagapack", str(SAGAPACK),
+                         "--engine-root", str(REPO_ROOT), "--runtime-bridge", str(RUNTIME_BRIDGE),
+                         "--out", str(report))
+        assert result.returncode == 0, result.stderr + result.stdout
+        manifest = "CoinRushArena.sagaproj"
+        game = json.loads((destination / manifest).read_text(encoding="utf-8"))
+        assert game["displayName"] == "My race"
+        assert game["projectId"] != json.loads((seed / manifest).read_text(encoding="utf-8"))["projectId"]
+        lock = json.loads((destination / "SagaPackage.lock").read_text(encoding="utf-8"))
+        assert lock["projectId"] == game["projectId"]
+        for path in ("Scenes/CoinRushArena.sagascene", "Input/Input.saga.json", "Scripts/CoinRushGame.cs",
+                     "Scripts/Runner.cs", "Scripts/CoinRushHud.cs", "Content/UI/HUD/hud.rml"):
+            assert (destination / path).read_bytes() == (seed / path).read_bytes()
+
+
 def test_template_create_rejects_tampered_plan_without_destination() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

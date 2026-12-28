@@ -63,7 +63,7 @@ Your projects stay in local files. Saga requires no account or revenue share.
 
 **Make a door open twice as fast.** [Starter Arena](Samples/StarterArena/) comes with the editor.
 
-1. Open `samples/StarterArena/StarterArena.sagaproj` from the extracted editor folder.
+1. Choose **Learn → Start first game**. Name your copy and click **Create project**. The **First game guide** in the status bar stays available while you edit.
 2. Press <kbd>F5</kbd> to play. Press <kbd>E</kbd> to raise the door, then press it again to close it.
 3. Stop play. Set `Speed` to `5.0` in **Values**, or change `2.5f` to `5f` in [DoorController.cs](Samples/StarterArena/Scripts/DoorController.cs). Save the change.
 4. Play again. The door travels the same distance in half the time.
@@ -94,8 +94,9 @@ The placement marker follows the snap settings. Use **Import 3D** to place a mod
   </tr>
 </table>
 
-Open the `.sagaproj` file in each [sample folder](Samples/) from a repository checkout.
-A new project is 3D or 2D, and Sagox waits in its first scene. The portable editor includes their two templates and Starter Arena, which the tutorial uses. The other examples live in the repository.
+In **Projects**, choose **3D** for models and depth or **2D** for sprites and a flat camera.
+In **Learn**, create your own copy of Starter Arena or Coin Rush Arena. Both ship with the editor.
+For other samples, open the `.sagaproj` file in the [sample folder](Samples/) of a repository checkout.
 
 | Project | Try this |
 | --- | --- |
@@ -107,7 +108,7 @@ A new project is 3D or 2D, and Sagox waits in its first scene. The portable edit
 
 ### Inside a multiplayer game
 
-1. Open [CoinRushArena.sagaproj](Samples/CoinRushArena/CoinRushArena.sagaproj) and choose **Play → Server + 2 Players**.
+1. Choose **Learn → Create local race**, name the project and create it. Select **Server + 2 Players** from the arrow beside **Play**, then press **Play**.
 2. Press <kbd>Space</kbd> to start the round. Use <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to reach a coin in one window.
 3. Watch the score change in both windows. The [server script](Samples/CoinRushArena/Scripts/CoinRushGame.cs) decides who reached the coin.
 

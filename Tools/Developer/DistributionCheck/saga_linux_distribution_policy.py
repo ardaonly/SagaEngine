@@ -66,12 +66,20 @@ ALLOWED_EXECUTABLE_PATHS = frozenset(
 ALLOWED_TREE_PREFIXES = tuple(
     sorted(
         ["Engine/Distribution/", "licenses/", "runtime/dotnet/",
-         "samples/Empty2DProject/", "samples/EmptyProject/", "samples/StarterArena/"]
+         "samples/CoinRushArena/", "samples/Empty2DProject/", "samples/EmptyProject/", "samples/StarterArena/"]
         + [f"{item['payloadRoot']}/" for item in PUBLIC_TOOLS]
     )
 )
 REQUIRED_PRODUCT_RESOURCE_PATHS = frozenset(
     {
+        "samples/LICENSE",
+        "samples/CoinRushArena/CoinRushArena.sagaproj",
+        "samples/CoinRushArena/Scenes/CoinRushArena.sagascene",
+        "samples/CoinRushArena/Scripts/CoinRushGame.cs",
+        "samples/CoinRushArena/Scripts/Runner.cs",
+        "samples/CoinRushArena/Scripts/CoinRushHud.cs",
+        "samples/CoinRushArena/Input/Input.saga.json",
+        "samples/CoinRushArena/Content/UI/HUD/hud.rml",
         "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.dll",
         "managed-tool-runtime.json",
         "runtime/dotnet/dotnet",

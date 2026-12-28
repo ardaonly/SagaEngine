@@ -320,6 +320,20 @@ function(saga_setup_distribution)
         PATTERN "Build" EXCLUDE
         PATTERN ".saga" EXCLUDE
     )
+    # Learn creates a writable copy through SagaProjectKit, even on read-only installs.
+    install(DIRECTORY "${SAGA_ROOT}/Samples/CoinRushArena/"
+        DESTINATION samples/CoinRushArena
+        COMPONENT SagaDistribution
+        PATTERN "Build" EXCLUDE
+        PATTERN "Diagnostics" EXCLUDE
+        PATTERN ".saga" EXCLUDE
+        PATTERN "bin" EXCLUDE
+        PATTERN "obj" EXCLUDE
+    )
+    install(FILES "${SAGA_ROOT}/Samples/LICENSE"
+        DESTINATION samples
+        COMPONENT SagaDistribution
+    )
     # The seeds of the "3D" and "2D" new-project templates. Arena Rush stays
     # in the repository as a sample and is not shipped.
     install(DIRECTORY "${SAGA_ROOT}/Samples/EmptyProject/"

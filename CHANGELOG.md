@@ -12,6 +12,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- Start a guided first game from an empty project list. Learn also creates a
+  local two-player Coin Rush Arena. Both examples include an in-editor guide.
 - Preview builds show a one-time backup reminder and links to known issues
   and feedback. Home and the editor show the preview number.
 - Open Feedback from Home or the editor to draft a GitHub issue, suggest

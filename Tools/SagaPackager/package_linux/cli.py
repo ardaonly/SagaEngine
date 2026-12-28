@@ -124,6 +124,8 @@ def main() -> int:
     check_binary("sagaproject CLI", [Path("Tools/SagaProjectKit/sagaproject")], missing, required_inputs, available_inputs, missing_inputs, category="tool")
     check_binary("sagapack CLI", [Path("Tools/SagaPackager/sagapack")], missing, required_inputs, available_inputs, missing_inputs, category="tool")
     check_binary("sagascript CLI", [Path("Tools/SagaScript/sagascript")], missing, required_inputs, available_inputs, missing_inputs, category="tool")
+    check_dir("CoinRushArena sample", Path("Samples/CoinRushArena"), missing, required_inputs, available_inputs, missing_inputs, category="sample")
+    check_file("samples license", Path("Samples/LICENSE"), missing, required_inputs, available_inputs, missing_inputs, category="sample")
     check_dir("StarterArena sample", Path("Samples/StarterArena"), missing, required_inputs, available_inputs, missing_inputs, category="sample")
     check_dir("EmptyProject sample", Path("Samples/EmptyProject"), missing, required_inputs, available_inputs, missing_inputs, category="sample")
     check_dir("Empty2DProject sample", Path("Samples/Empty2DProject"), missing, required_inputs, available_inputs, missing_inputs, category="sample")

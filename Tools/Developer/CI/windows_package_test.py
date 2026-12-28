@@ -132,6 +132,12 @@ def close_windows(process_id: int) -> None:
 
 def check_window(saga: Path, *, open_timeout: float = 90, stay: float = 8) -> None:
     """Opens Saga, leaves it open for a moment and closes its window."""
+    for rel in ("samples/LICENSE", "samples/CoinRushArena/CoinRushArena.sagaproj",
+                "samples/CoinRushArena/Scenes/CoinRushArena.sagascene",
+                "samples/CoinRushArena/Scripts/CoinRushGame.cs",
+                "samples/CoinRushArena/Scripts/Runner.cs", "samples/CoinRushArena/Scripts/CoinRushHud.cs"):
+        if not (saga / rel).is_file():
+            raise Failure(f"Missing Learn sample file: {rel}")
     started = time.monotonic()
     process = subprocess.Popen([str(saga / "bin/Saga.exe")], cwd=saga / "bin")
     try:

@@ -246,6 +246,7 @@ ProjectTemplateRequest MakeProjectTemplateRequest(
     request.engineRoot = toolchain.engineRoot;
     request.seed = templateId == ProjectTemplateId::Empty ? toolchain.emptyProjectSeed :
         templateId == ProjectTemplateId::Empty2D ? toolchain.emptyProject2DSeed :
+        templateId == ProjectTemplateId::CoinRushArena ? toolchain.coinRushArenaSeed :
         toolchain.starterArenaSeed;
     request.runtimeBridge = toolchain.runtimeBridge;
     request.managedRuntime = toolchain.managedRuntime;
@@ -280,6 +281,9 @@ EditorToolchainPaths ResolveEditorToolchain(
     result.starterArenaSeed = !developerRoot.empty() ?
         developerRoot / "Samples/StarterArena" :
         result.productRoot / "samples/StarterArena";
+    result.coinRushArenaSeed = !developerRoot.empty() ?
+        developerRoot / "Samples/CoinRushArena" :
+        result.productRoot / "samples/CoinRushArena";
     result.emptyProjectSeed = !developerRoot.empty() ?
         developerRoot / "Samples/EmptyProject" :
         result.productRoot / "samples/EmptyProject";
@@ -374,6 +378,7 @@ ProjectToolResult SagaProjectKitClient::CreateProject(
         "--display-name", request.displayName, "--template-id",
         request.templateId == ProjectTemplateId::Empty ? "empty" :
         request.templateId == ProjectTemplateId::Empty2D ? "empty-2d" :
+        request.templateId == ProjectTemplateId::CoinRushArena ? "coin-rush-arena" :
             "starter-arena",
         "--template", request.seed.string(),
         "--out", plan.string()}, std::move(planOptions));

@@ -3,6 +3,7 @@
 
 #include "App/SagaAppConfig.h"
 #include "Launcher/SagaFeedbackDialog.h"
+#include "Launcher/SagaLearnGuide.h"
 #include "Launcher/SagaNewProjectDialog.h"
 #include "Launcher/SagaProjectsPage.h"
 #include "Launcher/SagaReleaseNotice.h"
@@ -108,13 +109,18 @@ std::filesystem::path RecentPath()
     return std::filesystem::path(root.toStdString()) / "recent_projects.json";
 }
 
-/// A new 3D or 2D game opens with Sagox in its first scene. The tutorial's
-/// First game is made as the tutorial describes it. A project Sagox could
-/// not join still opens.
+bool HasSample(const std::filesystem::path& seed, const char* manifest)
+{
+    std::error_code error;
+    return !seed.empty() && std::filesystem::is_regular_file(seed / manifest, error);
+}
+
+// The sample scenes already have their own player and game rules.
 void PrepareNewProject(SagaEditor::EditorDocumentWorkspace& workspace,
                        SagaEditor::ProjectTemplateId templateId)
 {
-    if (templateId == SagaEditor::ProjectTemplateId::StarterArena)
+    if (templateId != SagaEditor::ProjectTemplateId::Empty &&
+        templateId != SagaEditor::ProjectTemplateId::Empty2D)
         return;
     if (const auto problem = SagaEditor::AddStarterCharacterToNewProject(workspace);
         !problem.empty())
@@ -315,8 +321,10 @@ void SagaMainWindow::BuildHome()
     auto* projectsNav = addNav(QStringLiteral("Projects"), SagaEditor::EditorIcon::OpenFolder,
         "SagaHomeNavProjects", BuildProjectsPage(pages));
     side->addWidget(projectsNav);
-    side->addWidget(addNav(QStringLiteral("Learn"), SagaEditor::EditorIcon::Learn,
-        "SagaHomeNavLearn", BuildLearnPage(pages)));
+    auto* learnNav = addNav(QStringLiteral("Learn"), SagaEditor::EditorIcon::Learn,
+        "SagaHomeNavLearn", BuildLearnPage(pages));
+    side->addWidget(learnNav);
+    projects_->onLearn = [learnNav] { learnNav->click(); };
     side->addStretch();
     auto* feedback = new QPushButton(QStringLiteral("Feedback"), sidebar);
     feedback->setObjectName(QStringLiteral("SagaHomeFeedback"));
@@ -347,6 +355,7 @@ QWidget* SagaMainWindow::BuildProjectsPage(QWidget* parent)
     scroll->setFrameShape(QFrame::NoFrame);
     projects_ = new SagaProjectsPage(scroll);
     scroll->setWidget(projects_);
+    projects_->onFirstGame = [this] { StartNewProject(SagaEditor::ProjectTemplateId::StarterArena); };
     projects_->onOpenFile = [this]
     {
         const QString path = QFileDialog::getOpenFileName(
@@ -389,61 +398,52 @@ QWidget* SagaMainWindow::BuildLearnPage(QWidget* parent)
     column->addWidget(RoleLabel(QStringLiteral("Learn"), "pageTitle", page));
     column->addSpacing(24);
 
-    column->addWidget(SagaEditor::MakeKickerLabel(QStringLiteral("Guide"), page));
-    column->addSpacing(4);
-    column->addWidget(RoleLabel(QStringLiteral("Your first game"), "sectionTitle", page));
-    column->addSpacing(4);
-    auto* intro = RoleLabel(QStringLiteral(
-        "Seven short steps, about 15 minutes. You play a small arena, change it, "
-        "give an object its own behavior and share the game as a folder."), "muted", page);
-    intro->setWordWrap(true);
-    column->addWidget(intro);
-    column->addSpacing(12);
-    auto* start = new QPushButton(QStringLiteral("Start: create the First game project"), page);
-    start->setObjectName("SagaLearnStartFirstGame");
-    SagaEditor::SetButtonKind(start, "accent");
-    QObject::connect(start, &QPushButton::clicked, this, [this]
+    const auto tools = SagaEditor::ResolveEditorToolchain(executable_);
+    const bool firstAvailable = HasSample(tools.starterArenaSeed, "StarterArena.sagaproj");
+    const bool raceAvailable = HasSample(tools.coinRushArenaSeed, "CoinRushArena.sagaproj");
+    projects_->SetFirstGameAvailable(firstAvailable);
+    const auto sample = [this, page, column](const char* title, const char* description,
+        const char* buttonText, const char* id, SagaEditor::ProjectTemplateId type, bool available)
     {
-        StartNewProject(SagaEditor::ProjectTemplateId::StarterArena);
-    });
-    auto* startRow = new QHBoxLayout();
-    startRow->addWidget(start);
-    startRow->addStretch();
-    column->addLayout(startRow);
-    column->addSpacing(24);
-
-    struct Step { const char* title; const char* body; };
-    static constexpr Step kSteps[] = {
-        {"Create the project",
-         "Press the button above, or New project on the Projects page and pick First game. "
-         "Give it a name; Saga opens it in the editor."},
-        {"Play it",
-         "Press Play at the top. Walk with W A S D and press E near the door to open it. "
-         "Press Stop (the same button) to come back to the editor."},
-        {"Change the scene",
-         "Click the door in Hierarchy. In Inspector, change its Position or Scale. "
-         "Right-click in Hierarchy and choose Add > Cube, then move it with the gizmo "
-         "(W moves, E turns, R scales)."},
-        {"Give an object a behavior",
-         "Select your cube. In Inspector choose Add Component, then New Behavior... "
-         "Saga writes a C# file for it and opens it in the Code box."},
-        {"Build it with blocks",
-         "Open the Blocks tab in the Code box. Drag \"turn ... degrees each second\" into "
-         "Forever. The C# under the blocks changes with them; you can edit either one."},
-        {"Play again",
-         "Press Play. Saga saves for you and runs the game. If something is wrong, it opens "
-         "the line or block to fix, and Problems lists every message."},
-        {"Share your game",
-         "Choose File > Export Game... Saga builds the game into Saga Exports in your home "
-         "folder and opens it. Zip that folder and send it; the player double-clicks Play.cmd."},
+        auto* card = new QFrame(page);
+        SagaEditor::SetStyleRole(card, "card");
+        card->setMaximumWidth(800);
+        auto* row = new QHBoxLayout(card);
+        row->setContentsMargins(16, 14, 16, 14);
+        row->setSpacing(16);
+        auto* words = new QVBoxLayout();
+        words->addWidget(RoleLabel(QString::fromUtf8(title), "sectionTitle", card));
+        auto* body = RoleLabel(available ? QString::fromUtf8(description) :
+            QStringLiteral("Sample missing. Reinstall the complete editor package to restore it."),
+            "muted", card);
+        body->setWordWrap(true);
+        words->addWidget(body);
+        row->addLayout(words, 1);
+        auto* start = new QPushButton(QString::fromUtf8(buttonText), card);
+        start->setObjectName(QString::fromLatin1(id));
+        start->setEnabled(available);
+        if (type == SagaEditor::ProjectTemplateId::StarterArena)
+            SagaEditor::SetButtonKind(start, "accent");
+        QObject::connect(start, &QPushButton::clicked, this, [this, type] { StartNewProject(type); });
+        row->addWidget(start);
+        column->addWidget(card);
+        column->addSpacing(8);
     };
+    sample("Your first game", "Open the door with E, double its speed and build a spinning cube with Blocks.",
+           "Start first game", "SagaLearnStartFirstGame", SagaEditor::ProjectTemplateId::StarterArena, firstAvailable);
+    sample("Coin Rush Arena", "Race for coins on one computer. Choose Server + 2 Players beside Play, "
+           "then press Play. Press Space to start the round.",
+           "Create local race", "SagaLearnStartCoinRush", SagaEditor::ProjectTemplateId::CoinRushArena, raceAvailable);
+    column->addSpacing(16);
+    column->addWidget(SagaEditor::MakeKickerLabel(QStringLiteral("First game / 7 steps"), page));
+    column->addSpacing(8);
     int number = 1;
-    for (const Step& step : kSteps)
+    for (const auto& step : SagaLearnGuide::Steps(SagaLearnGuide::Sample::FirstGame))
     {
         auto* card = new QFrame(page);
         card->setObjectName(QStringLiteral("SagaLearnStep%1").arg(number));
         SagaEditor::SetStyleRole(card, "card");
-        card->setMaximumWidth(720);
+        card->setMaximumWidth(800);
         auto* row = new QHBoxLayout(card);
         row->setContentsMargins(16, 12, 16, 12);
         row->setSpacing(16);
@@ -461,15 +461,6 @@ QWidget* SagaMainWindow::BuildLearnPage(QWidget* parent)
         column->addSpacing(8);
         ++number;
     }
-    column->addSpacing(16);
-    auto* next = RoleLabel(QStringLiteral(
-        "Next: choose C# under How deep in Properties to write the behavior directly, or "
-        "turn on technical details in Customize Editor to see every setting. Blocks and C# "
-        "are the same behavior, so you can go back and forth."),
-        "faint", page);
-    next->setWordWrap(true);
-    next->setMaximumWidth(720);
-    column->addWidget(next);
     column->addStretch();
     return scroll;
 }
@@ -585,7 +576,12 @@ void SagaMainWindow::StartNewProject(SagaEditor::ProjectTemplateId templateId)
         return;
     const auto result = CreateProject(prompt->destination, prompt->displayName,
                                       prompt->templateId);
-    if (!result.passed) ShowProjectCreationFailure(this, result);
+    if (!result.passed)
+        ShowProjectCreationFailure(this, result);
+    else if (guide_ && editor_ && editor_->GetShell())
+        editor_->GetShell()->GetMainWindow().ShowToast(templateId == SagaEditor::ProjectTemplateId::CoinRushArena
+            ? "Choose Server + 2 Players beside Play, then press Play. Open Coin Rush guide below for help."
+            : "Press F5 to play and E to open the door. Open First game guide below for the next step.");
 }
 
 SagaEditor::ProjectToolResult SagaMainWindow::CreateProject(
@@ -716,6 +712,22 @@ void SagaMainWindow::RefreshEditorProjectPresentation()
     if (!info)
         return;
     RefreshWindowTitle();
+    // The template keeps its manifest filename even when the creator names the copy.
+    const auto file = std::filesystem::path(info->manifestPath).filename();
+    const bool race = file == "CoinRushArena.sagaproj";
+    const bool guided = (race || file == "StarterArena.sagaproj") &&
+        HasSample(info->rootPath, race ? "Scripts/CoinRushGame.cs" : "Scripts/DoorController.cs");
+    const auto sample = race ? SagaLearnGuide::Sample::CoinRush : SagaLearnGuide::Sample::FirstGame;
+    if (guide_ && (!guided || guide_->CurrentSample() != sample))
+    {
+        delete guide_;
+        guide_ = nullptr;
+    }
+    if (guided && !guide_)
+    {
+        guide_ = new SagaLearnGuide(sample, statusBar());
+        statusBar()->addPermanentWidget(guide_);
+    }
     SagaLauncherProjectSummary summary;
     summary.projectId = info->projectId;
     summary.displayName = info->name;
@@ -752,6 +764,8 @@ void SagaMainWindow::ReturnHome()
     state_ = SagaMainWindowState::ReturningHome;
     editor_->Unmount();
     editor_.reset();
+    delete guide_;
+    guide_ = nullptr;
     delete editorPreview_;
     editorPreview_ = nullptr;
     editorDirty_ = false;

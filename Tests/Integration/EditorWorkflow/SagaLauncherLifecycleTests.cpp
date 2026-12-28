@@ -5,7 +5,9 @@
 #include "SagaLauncherUiTestSupport.h"
 
 #include "Launcher/SagaFeedbackDialog.h"
+#include "Launcher/SagaLearnGuide.h"
 #include "Launcher/SagaNewProjectDialog.h"
+#include "Launcher/SagaProjectsPage.h"
 #include "Launcher/SagaReleaseNotice.h"
 #include "SagaEditor/Settings/MemoryEditorSettingsStore.h"
 
@@ -256,6 +258,75 @@ TEST(SagaHomeUiTest, HomeOffersTemplatesAndANameForANewProject)
     EXPECT_FALSE(create->isEnabled());
 }
 
+TEST(SagaHomeUiTest, FirstLaunchOffersAGuideWithoutChangingTheNewProjectTemplate)
+{
+    SagaProduct::SagaProjectsPage page;
+    auto* start = page.findChild<QPushButton*>("SagaHomeStartFirstGame");
+    auto* learn = page.findChild<QPushButton*>("SagaHomeViewGuide");
+    auto* blank = page.findChild<QPushButton*>("SagaHomeTemplate2D");
+    auto* welcome = page.findChild<QWidget*>("SagaHomeRecentEmpty");
+    ASSERT_TRUE(start && learn && blank && welcome);
+    int starts = 0;
+    int guides = 0;
+    page.onFirstGame = [&] { ++starts; };
+    page.onLearn = [&] { ++guides; };
+    blank->click();
+    EXPECT_EQ(page.Prompt().templateId, SagaEditor::ProjectTemplateId::Empty2D);
+    page.SetFirstGameAvailable(false);
+    start->click();
+    EXPECT_EQ(starts, 0);
+    learn->click();
+    EXPECT_EQ(guides, 1);
+    page.SetFirstGameAvailable(true);
+    start->click();
+    EXPECT_EQ(starts, 1);
+    page.SetRecents({{"Existing", "Example.sagaproj", true, "Today"}});
+    EXPECT_TRUE(welcome->isHidden());
+    page.SetRecents({});
+    EXPECT_FALSE(welcome->isHidden());
+    EXPECT_EQ(page.Prompt().templateId, SagaEditor::ProjectTemplateId::Empty2D);
+}
+
+TEST(SagaHomeUiTest, LocalRaceUsesItsOwnSeedAndSuggestsAnUnusedName)
+{
+    using Template = SagaEditor::ProjectTemplateId;
+    QTemporaryDir parent;
+    ASSERT_TRUE(parent.isValid());
+    const std::filesystem::path root(parent.path().toStdWString());
+    std::filesystem::create_directory(root / "Coin Rush Arena");
+    EXPECT_EQ(SagaProduct::SagaNewProjectDialog::SuggestedName("Coin Rush Arena", root),
+              QStringLiteral("Coin Rush Arena 2"));
+    SagaProduct::SagaNewProjectDialog race(Template::CoinRushArena);
+    EXPECT_EQ(race.Prompt().templateId, Template::CoinRushArena);
+    EXPECT_NE(race.findChild<QPushButton*>("SagaNewProjectTemplate.coin-rush-arena"), nullptr);
+    EXPECT_EQ(race.findChild<QPushButton*>("SagaNewProjectTemplate.starter-arena"), nullptr);
+}
+
+TEST(SagaHomeUiTest, SampleGuidesCanBeReopenedWithoutBlockingTheEditor)
+{
+    using Guide = SagaProduct::SagaLearnGuide;
+    QWidget parent;
+    for (auto sample : {Guide::Sample::FirstGame, Guide::Sample::CoinRush})
+    {
+        Guide action(sample, &parent);
+        action.click();
+        auto* dialog = action.findChild<QDialog*>("SagaQuickGuide");
+        auto* pages = action.findChild<QStackedWidget*>("SagaGuidePages");
+        auto* next = action.findChild<QPushButton*>("SagaGuideNext");
+        ASSERT_TRUE(dialog && pages && next);
+        EXPECT_FALSE(dialog->isModal());
+        EXPECT_TRUE(dialog->isVisible());
+        EXPECT_EQ(pages->count(), sample == Guide::Sample::FirstGame ? 6 : 3);
+        next->click();
+        dialog->close();
+        action.click();
+        EXPECT_EQ(pages->currentIndex(), 1);
+        for (int step = 1; step < pages->count(); ++step)
+            next->click();
+        EXPECT_FALSE(dialog->isVisible());
+    }
+}
+
 TEST(SagaHomeUiTest, NewProjectDialogValidatesNameAndDestination)
 {
     QTemporaryDir parent;
@@ -319,6 +390,7 @@ TEST(SagaHomeUiTest, FailedOpenStaysHomeAndEditorCanUnmountAndRemount)
     EXPECT_EQ(window.findChildren<QTimer*>(kDockChromeTimerObjectName).size(), 1);
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Editor);
     EXPECT_EQ(window.windowTitle(), "Saga — StarterArena");
+    EXPECT_NE(window.findChild<QWidget*>("SagaOpenGuide"), nullptr);
     const int badges = SagaProduct::SagaEditorRelease::Current().preview.isEmpty() ? 0 : 1;
     EXPECT_EQ(window.findChildren<QLabel*>("SagaEditorPreview").size(), badges);
     EXPECT_NE(window.findChild<QDockWidget*>("saga.panel.hierarchy"), nullptr);
@@ -330,6 +402,7 @@ TEST(SagaHomeUiTest, FailedOpenStaysHomeAndEditorCanUnmountAndRemount)
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Home);
     EXPECT_EQ(window.windowTitle(), "Saga");
     EXPECT_EQ(window.findChild<QLabel*>("SagaEditorPreview"), nullptr);
+    EXPECT_EQ(window.findChild<QWidget*>("SagaOpenGuide"), nullptr);
     EXPECT_TRUE(window.findChildren<QDockWidget*>().empty());
 
     ASSERT_TRUE(window.OpenProject(project));
@@ -830,6 +903,10 @@ TEST(SagaHomeUiTest, LearnPageGuidesTheFirstGameInSevenSteps)
 
     EXPECT_NE(window.findChild<QWidget*>("SagaLearnPage"), nullptr);
     EXPECT_NE(window.findChild<QPushButton*>("SagaLearnStartFirstGame"), nullptr);
+    EXPECT_NE(window.findChild<QPushButton*>("SagaLearnStartCoinRush"), nullptr);
+    const auto request = SagaEditor::MakeProjectTemplateRequest(
+        SagaEditor::ProjectTemplateId::CoinRushArena, {}, "My race", QApplication::applicationFilePath().toStdString());
+    EXPECT_EQ(request.seed.filename(), "CoinRushArena");
     for (int step = 1; step <= 7; ++step)
         EXPECT_NE(window.findChild<QFrame*>(QStringLiteral("SagaLearnStep%1").arg(step)), nullptr) << step;
     EXPECT_EQ(window.findChild<QFrame*>("SagaLearnStep8"), nullptr);

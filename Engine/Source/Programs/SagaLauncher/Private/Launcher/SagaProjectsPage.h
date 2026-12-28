@@ -38,6 +38,7 @@ class SagaProjectsPage final : public QWidget
 public:
     explicit SagaProjectsPage(QWidget* parent = nullptr);
 
+    void SetFirstGameAvailable(bool available);
     void SetRecents(const std::vector<SagaProjectsPageRecent>& recents);
     /// Where new projects go; Documents\Saga Projects at first.
     void SetLocation(const std::filesystem::path& location);
@@ -45,6 +46,8 @@ public:
 
     std::function<void(const std::filesystem::path&)> onOpen;
     std::function<void()> onOpenFile;
+    std::function<void()> onFirstGame;
+    std::function<void()> onLearn;
     /// A recent project whose file moved: asks where it is now.
     std::function<void(const std::filesystem::path&)> onLocate;
     std::function<void(const SagaEditor::ProjectCreationPrompt&)> onCreate;
@@ -55,7 +58,9 @@ private:
     void Validate();
 
     QListWidget* recents_ = nullptr;
-    QLabel* recentsEmpty_ = nullptr;
+    QLabel* recentTitle_ = nullptr;
+    QWidget* recentsEmpty_ = nullptr;
+    QPushButton* firstGame_ = nullptr;
     QButtonGroup* templates_ = nullptr;
     QLineEdit* name_ = nullptr;
     QLabel* location_ = nullptr;

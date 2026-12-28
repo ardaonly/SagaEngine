@@ -97,6 +97,14 @@ class LinuxDistributionWhitelistTests(unittest.TestCase):
             self.assertEqual(first, second)
             self.assertEqual(sorted(item["path"] for item in first), [item["path"] for item in first])
 
+    def test_coin_rush_requires_gameplay_scripts_and_the_sample_license(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "Saga"
+            exact_layout(root)
+            for rel in ("samples/CoinRushArena/Scripts/Runner.cs", "samples/LICENSE"):
+                (root / rel).unlink()
+                self.assertTrue(any(rel in error for error in validate_layout(root)))
+
     def test_missing_product_application_fails(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "Saga"
