@@ -416,13 +416,13 @@ std::string EncodeModel(const SagaEngine::Resources::StaticModel& model, const s
 {
     Json material = {{"shaderDependency", "renderer.solid"}, {"baseColor", model.baseColor},
                      {"metallic", model.metallic}, {"roughness", model.roughness}};
-    if (!model.albedoPng.empty())
+    if (!model.albedoImage.empty())
     {
-        const auto image = decodePng ? decodePng(model.albedoPng) : std::nullopt;
+        const auto image = decodePng ? decodePng(model.albedoImage) : std::nullopt;
         constexpr auto maxSide = SagaEngine::Resources::StaticModel::kMaxAlbedoSide;
         if (!image || !image->width || !image->height || image->width > maxSide || image->height > maxSide ||
             image->rgba8.size() != image->width * image->height * 4U)
-            return "Expected a PNG texture up to 2048 by 2048 pixels.";
+            return "Expected a decodable PNG or JPEG texture up to 2048 by 2048 pixels.";
         material["albedo"] = {{"width", image->width}, {"height", image->height},
                               {"rgba8", Base64(image->rgba8)}};
     }

@@ -15,7 +15,7 @@ namespace SagaEngine::Resources
 {
 /// One opaque, untransformed triangle mesh prepared for project import.
 /// Vertex lanes are position XYZ, normal XYZ and the first UV pair.
-/// PNG decoding belongs to the authoring host, never to the frame loop.
+/// Embedded image decoding belongs to the authoring host, never to the frame loop.
 struct StaticModel
 {
     using Vertex = std::array<float, 8>;
@@ -29,7 +29,7 @@ struct StaticModel
     std::array<double, 4> baseColor{1, 1, 1, 1};
     double metallic = 1.0;
     double roughness = 1.0;
-    std::vector<std::uint8_t> albedoPng;
+    std::vector<std::uint8_t> albedoImage; ///< Encoded PNG or JPEG bytes, never a path.
 };
 
 /// Project models and cooked triangle meshes share the same packed geometry.

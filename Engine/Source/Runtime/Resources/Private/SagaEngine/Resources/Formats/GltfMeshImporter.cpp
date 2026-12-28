@@ -166,16 +166,20 @@ void ReadStaticSurface(const Json& root, const Json& primitive,
         throw std::runtime_error("a textured model needs untransformed TEXCOORD_0");
     const auto& texture = root.at("textures").at(Unsigned(binding.at("index")));
     const auto& image = root.at("images").at(Unsigned(texture.at("source")));
-    if (image.contains("uri") || image.at("mimeType") != "image/png")
-        throw std::runtime_error("expected an embedded PNG base colour texture");
+    const bool jpeg = image.value("mimeType", "") == "image/jpeg";
+    if (image.contains("uri") || (image.at("mimeType") != "image/png" && !(scene && jpeg)))
+        throw std::runtime_error("embed the base colour texture as PNG or JPEG in the GLB");
     const auto& view = root.at("bufferViews").at(Unsigned(image.at("bufferView")));
     const auto limit = Unsigned(root.at("buffers").at(0).at("byteLength"));
     const auto offset = Field(view, "byteOffset");
     const auto size = Unsigned(view.at("byteLength"));
     if (Unsigned(view.at("buffer")) != 0 || limit > bin.size() || offset > limit ||
         size > limit - offset || size < 24 || size > 8U * 1024U * 1024U || view.contains("byteStride"))
-        throw std::runtime_error("invalid embedded PNG byte range");
-    model.albedoPng.assign(bin.begin() + offset, bin.begin() + offset + size);
+        throw std::runtime_error("invalid embedded texture range or more than 8 MiB");
+    const auto* data = bin.data() + offset;
+    const bool jpegHeader = data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff;
+    if (jpegHeader != jpeg) throw std::runtime_error("texture bytes do not match the declared image type");
+    model.albedoImage.assign(bin.begin() + offset, bin.begin() + offset + size);
 }
 
 // ─── GLB Header ────────────────────────────────────────────────────────────
@@ -551,7 +555,7 @@ StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin)
     StaticScene scene;
     std::vector<bool> visited(nodes.size());
     std::map<std::uint32_t, std::vector<std::size_t>> bindings;
-    std::size_t vertices = 0, indices = 0, pngBytes = 0, objects = 1;
+    std::size_t vertices = 0, indices = 0, imageBytes = 0, objects = 1;
 
     // A mesh may be referenced by several nodes. Decode its primitives once.
     // Bound expanded data as small files can reuse the same accessors many times.
@@ -585,8 +589,8 @@ StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin)
                 }
                 vertices += surface.model.vertices.size();
                 indices += surface.model.indices.size();
-                pngBytes += surface.model.albedoPng.size();
-                if (vertices > 1048576 || indices > 6291456 || pngBytes > 32U * 1024U * 1024U)
+                imageBytes += surface.model.albedoImage.size();
+                if (vertices > 1048576 || indices > 6291456 || imageBytes > 32U * 1024U * 1024U)
                     throw std::runtime_error("the combined geometry or textures are too large for one GLB");
                 surfaces.push_back(scene.surfaces.size());
                 scene.surfaces.push_back(std::move(surface));

@@ -2,6 +2,7 @@
 
 #include "SagaEditorQt/Panels/ModelArchive.h"
 #include "ModelArchiveFixtures.h"
+#include "SagaEditorQt/Panels/ModelPng.h"
 
 #include <gtest/gtest.h>
 #include <QFile>
@@ -23,6 +24,36 @@ void Save(const QString& name, const QByteArray& bytes)
     QFile file(name);
     ASSERT_TRUE(file.open(QIODevice::WriteOnly));
     ASSERT_EQ(file.write(bytes), bytes.size());
+}
+
+TEST(ModelArchiveTests, EmbeddedJpegIsDecodedOnlyForModels)
+{
+    // Solid 16 x 16 texture exported in a Blender GLB.
+    const auto data = QByteArray::fromBase64(
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/4QAMTmVvR2VvAAAAS//+AB5CbGVuZGVyOm9paW86Q29sb3JTcGFjZTpzUkdC//4AHUJsZW5k"
+        "ZXI6UmVzb2x1dGlvblVuaXQ6aW5jaP/+AB1CbGVuZGVyOlhSZXNvbHV0aW9uOjcxLjk4Mzb//gAdQmxlbmRlcjpZUmVzb2x1dGlv"
+        "bjo3MS45ODM2//4AIkJsZW5kZXI6b2lpbzpVbmFzc29jaWF0ZWRBbHBoYTox/9sAQwAIBgYHBgUIBwcHCQkICgwUDQwLCwwZEhMP"
+        "FB0aHx4dGhwcICQuJyAiLCMcHCg3KSwwMTQ0NB8nOT04MjwuMzQy/9sAQwEJCQkMCwwYDQ0YMiEcITIyMjIyMjIyMjIyMjIyMjIy"
+        "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy/8AAEQgAEAAQAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAAB"
+        "AgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBka"
+        "JSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1"
+        "tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkK"
+        "C//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1"
+        "Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLD"
+        "xMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/aAAwDAQACEQMRAD8AxaKKK+ZP0E//2Q==");
+    const std::vector<std::uint8_t> bytes(data.begin(), data.end());
+    EXPECT_FALSE(SagaEditor::DecodeModelPng(bytes));
+    EXPECT_FALSE(SagaEditor::DecodeModelTexture({0xff, 0xd8, 0xff, 0}));
+#ifndef Q_OS_WIN
+    if (!QImageReader::supportedImageFormats().contains("jpeg")) GTEST_SKIP() << "Qt JPEG plugin unavailable";
+#endif
+    const auto image = SagaEditor::DecodeModelTexture(bytes);
+    ASSERT_TRUE(image);
+    EXPECT_EQ(image->width, 16u);
+    EXPECT_EQ(image->height, 16u);
+    ASSERT_EQ(image->rgba8.size(), 16u * 16u * 4u);
+    EXPECT_GT(image->rgba8[0], image->rgba8[2]);
+    EXPECT_EQ(image->rgba8[3], 255);
 }
 
 TEST(ModelArchiveTests, CompressedZipAndRarUseTheSameSourceAsLooseFiles)

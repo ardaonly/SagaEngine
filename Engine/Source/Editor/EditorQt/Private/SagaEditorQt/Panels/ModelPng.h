@@ -8,13 +8,17 @@
 
 namespace SagaEditor
 {
-inline std::optional<SagaModelImage> DecodeModelPng(const std::vector<std::uint8_t>& png)
+/// The model worker accepts embedded JPEG too. Sprites and catalog images
+/// continue to use the PNG-only entry point.
+std::optional<SagaModelImage> DecodeModelTexture(const std::vector<std::uint8_t>& bytes);
+
+inline std::optional<SagaModelImage> ReadModelImage(const std::vector<std::uint8_t>& bytes, const char* format)
 {
-    QByteArray data = QByteArray::fromRawData(reinterpret_cast<const char*>(png.data()),
-                                              static_cast<qsizetype>(png.size()));
+    QByteArray data = QByteArray::fromRawData(reinterpret_cast<const char*>(bytes.data()),
+                                              static_cast<qsizetype>(bytes.size()));
     QBuffer buffer(&data);
     if (!buffer.open(QIODevice::ReadOnly)) return std::nullopt;
-    QImageReader reader(&buffer, "png");
+    QImageReader reader(&buffer, format);
     reader.setAutoDetectImageFormat(false);
     const auto size = reader.size();
     if (size.isEmpty() || size.width() > 2048 || size.height() > 2048) return std::nullopt;
@@ -30,5 +34,10 @@ inline std::optional<SagaModelImage> DecodeModelPng(const std::vector<std::uint8
         result.rgba8.insert(result.rgba8.end(), row, row + image.width() * 4);
     }
     return result;
+}
+
+inline std::optional<SagaModelImage> DecodeModelPng(const std::vector<std::uint8_t>& png)
+{
+    return ReadModelImage(png, "png");
 }
 } // namespace SagaEditor

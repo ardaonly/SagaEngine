@@ -1,4 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
+set(_saga_image_libraries)
+if(WIN32)
+    list(APPEND _saga_image_libraries windowscodecs ole32)
+endif()
 saga_add_editor_module(EditorQt
     MODULE_DIR Engine/Source/Editor/EditorQt
     TARGET SagaEditorLib
@@ -7,6 +11,7 @@ saga_add_editor_module(EditorQt
         Qt6::Widgets
     PRIVATE_DEPS
         Qt6::Concurrent
+        ${_saga_image_libraries}
     SOURCES
         Private/SagaEditorQt/Commands/CommandPalette.cpp
         Private/SagaEditorQt/Host/EditorProjectInspection.cpp
@@ -33,6 +38,7 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/InspectorPanel.cpp
         Private/SagaEditorQt/Panels/KitPanel.cpp
         Private/SagaEditorQt/Panels/ModelPng.h
+        Private/SagaEditorQt/Panels/ModelTexture.cpp
         Private/SagaEditorQt/Panels/ModelArchive.h
         Private/SagaEditorQt/Panels/ModelArchive.cpp
         Private/SagaEditorQt/Panels/ModelPicker.h

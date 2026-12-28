@@ -85,8 +85,8 @@ TEST(SagaAssetsTests, ImportsTheShippedPearlMeshWithItsSurfaceAndRejectsTruncati
     EXPECT_EQ(model->indices.size(), entry.triangles * 3u);
     EXPECT_DOUBLE_EQ(model->metallic, 0.0);
     EXPECT_DOUBLE_EQ(model->roughness, 0.47);
-    ASSERT_GT(model->albedoPng.size(), 24u);
-    EXPECT_EQ(model->albedoPng.front(), 0x89);
+    ASSERT_GT(model->albedoImage.size(), 24u);
+    EXPECT_EQ(model->albedoImage.front(), 0x89);
     bytes.pop_back();
     EXPECT_FALSE(SagaEngine::Resources::ImportStaticModel(bytes, problem));
     EXPECT_FALSE(problem.empty());
@@ -216,7 +216,7 @@ TEST(SagaAssetsTests, ObjImportsQuadsRelativeIndicesAndUvSeamsWithoutReadingSide
     EXPECT_FLOAT_EQ(mesh->vertices[0][5], 1);
     EXPECT_FLOAT_EQ(mesh->vertices[0][7], 1);
     EXPECT_FLOAT_EQ(mesh->vertices[4][7], 0);
-    EXPECT_TRUE(mesh->albedoPng.empty());
+    EXPECT_TRUE(mesh->albedoImage.empty());
     const auto root = TempFolder("obj");
     const auto file = root / "Roof.OBJ";
     std::ofstream(file, std::ios::binary) << quad;

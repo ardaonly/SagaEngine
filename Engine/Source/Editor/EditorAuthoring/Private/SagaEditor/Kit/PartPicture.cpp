@@ -164,8 +164,8 @@ std::unique_ptr<PictureMesh> FromStaticModel(const SagaEngine::Resources::Static
     mesh->vertices = model.vertices;
     mesh->indices = model.indices;
     for (int lane = 0; lane < 4; ++lane) mesh->color[lane] = float(model.baseColor[lane]);
-    if (!model.albedoPng.empty() && decodePng)
-        if (auto image = decodePng(model.albedoPng)) mesh->texture = std::move(*image);
+    if (!model.albedoImage.empty() && decodePng)
+        if (auto image = decodePng(model.albedoImage)) mesh->texture = std::move(*image);
     return mesh;
 }
 
