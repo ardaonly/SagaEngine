@@ -432,6 +432,7 @@ ScriptAnalysisResult ScriptAnalysisCoordinator::Analyze(
         bridge.value("runtimeCompatibility", std::string{});
     workerRequest.runtimeBridge.trust = bridge.value("trust", std::string{});
     workerRequest.operations = {"analyze", "compile", "project-blocks"};
+    workerRequest.development = request.development;
     workerRequest.outputRoot = buildRoot / "Artifacts";
     workerRequest.transportRoot = transport;
     workerRequest.cancellationRequested = request.cancellationRequested;

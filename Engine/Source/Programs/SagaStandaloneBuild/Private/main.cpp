@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <optional>
 
 namespace
 {
@@ -20,6 +21,7 @@ struct Arguments
     std::string profile;
     std::string runtimeIdentifier;
     std::string configuration = "RelWithDebInfo";
+    std::optional<SagaEditor::GameExportMode> exportMode;
 };
 
 bool Parse(int argc, char* argv[], Arguments& result)
@@ -35,7 +37,14 @@ bool Parse(int argc, char* argv[], Arguments& result)
         const std::string option = argv[index];
         if (option == "--help") return false;
         if (index + 1 >= argc) return false;
-        if (const auto found = strings.find(option); found != strings.end())
+        if (option == "--export-mode")
+        {
+            SagaEditor::GameExportMode mode{};
+            if (result.exportMode || !SagaEditor::ParseGameExportMode(argv[++index], mode))
+                return false;
+            result.exportMode = mode;
+        }
+        else if (const auto found = strings.find(option); found != strings.end())
             *found->second = argv[++index];
         else if (const auto found = paths.find(option); found != paths.end())
             *found->second = argv[++index];
@@ -54,7 +63,7 @@ int main(int argc, char* argv[])
     {
         std::cerr << "Usage: SagaStandaloneBuild --project <file> --profile <id> "
                      "--output <directory> --runtime <SagaRuntime> --rid <runtime-id> "
-                     "[--configuration <name>]\n";
+                     "[--configuration <name>] [--export-mode Release|Development]\n";
         return 2;
     }
 
@@ -70,7 +79,7 @@ int main(int argc, char* argv[])
         return 3;
     }
     const std::filesystem::path root = workspace.Project()->rootPath;
-    const auto profiles = SagaEditor::BuildProfiles::Load(
+    auto profiles = SagaEditor::BuildProfiles::Load(
         root / "BuildProfiles.saga.json", root);
     if (!profiles.succeeded)
     {
@@ -105,9 +114,12 @@ int main(int argc, char* argv[])
     request.buildProfilesPath = root / "BuildProfiles.saga.json";
     request.profileId = verified.profileId;
     request.profileHash = verified.profileHash;
-    request.launcherName = SagaEditor::GameLauncherStem(profiles.document.gameExport, workspace.Project()->name);
-    request.consoleMode = profiles.document.gameExport.consoleMode;
-    request.identity = SagaEditor::ResolveGameIdentity(profiles.document.gameExport, workspace.Project()->name);
+    auto& options = profiles.document.gameExport;
+    if (arguments.exportMode) options.mode = *arguments.exportMode;
+    request.exportMode = options.mode;
+    request.launcherName = SagaEditor::GameLauncherStem(options, workspace.Project()->name);
+    request.consoleMode = options.ConsoleMode();
+    request.identity = SagaEditor::ResolveGameIdentity(options, workspace.Project()->name);
     request.runtimeIdentifier = arguments.runtimeIdentifier;
     request.configuration = arguments.configuration;
     request.runtimeExecutable = arguments.runtime;

@@ -24,13 +24,15 @@ struct PlayPreparationRequest
         std::function<bool()> cancellation = {},
         std::function<void(std::string_view)> progressCallback = {},
         std::function<void()> publicationBarrier = {},
-        std::filesystem::path capturedRoot = {})
+        std::filesystem::path capturedRoot = {},
+        bool developmentBuild = false)
         : playSessionId(std::move(sessionId)),
           runtimeExecutable(std::move(executable)),
           cancellationRequested(std::move(cancellation)),
           progress(std::move(progressCallback)),
           beforeLaunchPublication(std::move(publicationBarrier)),
-          capturedRuntimeRoot(std::move(capturedRoot))
+          capturedRuntimeRoot(std::move(capturedRoot)),
+          development(developmentBuild)
     {
     }
 
@@ -44,6 +46,7 @@ struct PlayPreparationRequest
     /// Additional owned root for a captured standalone runtime. Normal Editor
     /// Play leaves this empty and trusts only the project and engine roots.
     std::filesystem::path capturedRuntimeRoot;
+    bool development = false;
 };
 
 struct PlayPreparationResult
@@ -59,6 +62,7 @@ struct PlayPreparationResult
     std::filesystem::path resultPath;
     std::filesystem::path stopPath;
     std::map<std::string, std::string> canonicalHashes;
+    std::filesystem::path scriptSymbols;
     std::vector<DocumentDiagnostic> diagnostics;
     ProjectToolResult projectValidation;
     ScriptAnalysisResult scriptAnalysis;

@@ -1205,6 +1205,19 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
     settings.options = {"Shared Game", "Start Here", false, "Disabled"};
     settings.options.identity.title = "Spinning Cube";
     settings.exportsRoot = exports;
+    settings.options.mode = SagaEditor::GameExportMode::Development;
+    settings.options.developmentZip = true;
+    ASSERT_TRUE(SagaEditor::SaveGameExportSettings(projectRoot, settings).empty());
+    plan = SagaEditor::PlanGameExport(workspace,
+        std::filesystem::path(SAGA_BUILD_ROOT) / "bin" / SagaEditor::StandaloneRuntimeFileName(),
+        SagaEditor::DiscoverScriptAnalysisToolchain(), exports);
+    ASSERT_TRUE(plan.request.has_value());
+    EXPECT_EQ(plan.request->exportMode, SagaEditor::GameExportMode::Development);
+    EXPECT_EQ(plan.request->outputDirectory, exports / "Shared Game (Dev)");
+    EXPECT_EQ(plan.request->launcherName, "Start Here");
+    EXPECT_EQ(plan.request->consoleMode, "Always");
+    EXPECT_TRUE(plan.createZip);
+    settings.options.mode = SagaEditor::GameExportMode::Release;
     ASSERT_TRUE(SagaEditor::SaveGameExportSettings(projectRoot, settings).empty());
     plan = SagaEditor::PlanGameExport(workspace,
         std::filesystem::path(SAGA_BUILD_ROOT) / "bin" / SagaEditor::StandaloneRuntimeFileName(),

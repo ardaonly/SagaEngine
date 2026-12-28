@@ -257,6 +257,50 @@ class LaunchAndReportTests(unittest.TestCase):
                                        "--play-envelope", str(moved / "Data" / relative)])
             self.assertEqual(directory, moved / "Data/Project/Transport")
 
+    def test_development_requires_verified_adjacent_symbols_after_a_move(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "Game (Dev)/Data"
+            (data / "runtime/dotnet").mkdir(parents=True)
+            diagnostics = data / "Project/Diagnostics"
+            diagnostics.mkdir(parents=True)
+            dll = data / "Project/Build/game.dll"
+            dll.parent.mkdir()
+            dll.write_bytes(b"assembly")
+            pdb = dll.with_suffix(".pdb")
+            pdb.write_bytes(b"BSJB-test")
+            (data / "StandaloneRun.saga.json").write_text(json.dumps({
+                "exportMode": "Development", "scriptBackend": "Managed"}), encoding="utf-8")
+            (diagnostics / "build.json").write_text(json.dumps({
+                "exportMode": "Development", "symbols": "../Build/game.pdb",
+                "symbolsHash": "sha256:" + hashlib.sha256(pdb.read_bytes()).hexdigest(),
+                "scriptAssemblyHash": "sha256:" + hashlib.sha256(dll.read_bytes()).hexdigest()}), encoding="utf-8")
+            moved = data.parent.rename(Path(tmp) / "Moved") / "Data"
+            envelope = {"artifacts": {"scripts.assembly": "game.dll"},
+                        "resultPath": "../Diagnostics/runtime-result-v1.json"}
+
+            def check(mode):
+                return smoke.check_export_profile(smoke.Report("Game"), moved, envelope,
+                                                  moved / "Project/Build", mode)
+
+            self.assertTrue(check("Development"))
+            self.assertFalse(check("Release"))
+            symbols = moved / "Project/Build/game.pdb"
+            symbols.write_bytes(b"BSJB-modified")
+            self.assertFalse(check("Development"))
+            symbols.unlink()
+            self.assertFalse(check("Development"))
+
+    def test_release_rejects_debug_symbols_in_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            project = data / "Project"
+            project.mkdir()
+            (data / "StandaloneRun.saga.json").write_text(json.dumps({
+                "exportMode": "Release", "scriptBackend": "NativeAOT"}), encoding="utf-8")
+            self.assertTrue(smoke.check_export_profile(smoke.Report("Game"), data, {}, project, None))
+            (project / "game.pdb").touch()
+            self.assertFalse(smoke.check_export_profile(smoke.Report("Game"), data, {}, project, "Release"))
+
     def test_windows_layout_requires_gui_subsystem_and_clean_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

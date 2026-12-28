@@ -238,7 +238,7 @@ def test_game(args: argparse.Namespace, work: Path) -> None:
     shutil.copy2(args.exporter, exporter)
     scratch = work / "g"
     scratch.mkdir()
-    result = standalone_smoke.main([
+    arguments = [
         "--sample", str(saga / "samples/StarterArena"),
         "--engine-root", str(saga),
         "--dotnet", str(saga / "runtime/dotnet/dotnet.exe"),
@@ -248,12 +248,13 @@ def test_game(args: argparse.Namespace, work: Path) -> None:
         "--standalone-build", str(exporter),
         "--runtime", str(saga / "bin/SagaRuntime.exe"),
         "--rid", "win-x64", "--check-libraries",
-        "--work", str(scratch), "--report", str(work / "game.json")])
-    if result != 0:
-        failed = [f"{check['name']}: {check['detail']}" for check in
-                  standalone_smoke.json.loads((work / "game.json").read_text(encoding="utf-8"))["checks"]
-                  if not check["passed"]]
-        raise Failure("the first game failed. " + "\n".join(failed))
+        "--work", str(scratch)]
+    for mode, name in (("Release", "game.json"), ("Development", "game-development.json")):
+        report = work / name
+        if standalone_smoke.main([*arguments, "--export-mode", mode, "--report", str(report)]) != 0:
+            checks = json.loads(report.read_text(encoding="utf-8"))["checks"]
+            failed = [f"{item['name']}: {item['detail']}" for item in checks if not item["passed"]]
+            raise Failure(f"{mode} export failed. " + "\n".join(failed))
 
 
 def test_play(args: argparse.Namespace, work: Path) -> None:

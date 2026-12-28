@@ -150,17 +150,28 @@ BuildProfilesLoadResult BuildProfiles::Load(const fs::path& profilePath,
                 settings.value("consoleMode", "OnDemand"),
                 {identity.value("title", ""), identity.value("company", ""),
                  identity.value("version", "1.0.0"), identity.value("iconPng", "")}};
-            if (!GameExportOptions::ValidConsoleMode(result.document.gameExport.consoleMode))
+            auto& options = result.document.gameExport;
+            if (!ParseGameExportMode(settings.value("mode", "Release"), options.mode))
             {
                 Add(result.diagnostics, "BuildProfiles.GameExportInvalid",
-                    "gameExport.consoleMode must be Disabled, OnDemand or Always.");
+                    "gameExport.mode must be Release or Development.");
+                return result;
+            }
+            const auto development = settings.value("development", Json::object());
+            options.developmentZip = development.value("createZip", false);
+            options.developmentConsole = development.value("consoleMode", "Always");
+            if (!GameExportOptions::ValidConsoleMode(options.consoleMode) ||
+                !GameExportOptions::ValidConsoleMode(options.developmentConsole))
+            {
+                Add(result.diagnostics, "BuildProfiles.GameExportInvalid",
+                    "Both export profiles require Disabled, OnDemand or Always for consoleMode.");
                 return result;
             }
         }
         catch (const Json::exception&)
         {
             Add(result.diagnostics, "BuildProfiles.GameExportInvalid",
-                "Check the gameExport names, consoleMode, identity text fields and createZip boolean.");
+                "Check the gameExport mode, profile settings, identity fields and createZip booleans.");
             return result;
         }
     }

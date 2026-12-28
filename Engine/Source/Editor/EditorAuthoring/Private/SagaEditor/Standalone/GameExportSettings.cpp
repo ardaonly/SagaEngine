@@ -83,11 +83,14 @@ fs::path DefaultGameExportsRoot()
 #endif
 }
 
-fs::path GameExportDirectory(const fs::path& exportsRoot, const std::string& gameName)
+fs::path GameExportDirectory(const fs::path& exportsRoot, const std::string& gameName,
+                             GameExportMode mode)
 {
     std::string folder = gameName;
     std::replace_if(folder.begin(), folder.end(), InvalidByte, '-');
-    return exportsRoot / PathFromUtf8(PortableName(folder) ? folder : "Game");
+    if (!PortableName(folder)) folder = "Game";
+    if (mode == GameExportMode::Development) folder += " (Dev)";
+    return exportsRoot / PathFromUtf8(folder);
 }
 
 std::string GameLauncherStem(const GameExportOptions& options, const std::string& projectName)
@@ -136,7 +139,8 @@ std::string CheckGameExportSettings(const GameExportSettings& settings)
 {
     if (!PortableName(settings.options.gameName))
         return "Choose a valid game folder name without path separators or reserved characters.";
-    if (!GameExportOptions::ValidConsoleMode(settings.options.consoleMode))
+    if (!GameExportOptions::ValidConsoleMode(settings.options.consoleMode) ||
+        !GameExportOptions::ValidConsoleMode(settings.options.developmentConsole))
         return "Choose a valid console mode.";
     if (GameLauncherFile(GameLauncherStem(settings.options)).empty())
         return "Choose a launch file name without .cmd or .exe. Names such as Join are reserved.";
@@ -172,6 +176,9 @@ std::string SaveGameExportSettings(const fs::path& projectRoot, GameExportSettin
     options["launcherName"] = settings.options.launcherName;
     options["createZip"] = settings.options.createZip;
     options["consoleMode"] = settings.options.consoleMode;
+    options["mode"] = GameExportModeName(settings.options.mode);
+    options["development"]["createZip"] = settings.options.developmentZip;
+    options["development"]["consoleMode"] = settings.options.developmentConsole;
     auto& identity = options["identity"];
     identity["title"] = settings.options.identity.title;
     identity["version"] = settings.options.identity.version;

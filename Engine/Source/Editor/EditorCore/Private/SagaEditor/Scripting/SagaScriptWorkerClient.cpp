@@ -67,7 +67,7 @@ ScriptWorkerResult SagaScriptWorkerClient::Run(const ScriptWorkerRequest& reques
     Json sources = Json::array();
     for (const auto& source : request.sources)
         sources.push_back({{"hash", source.hash}, {"path", source.relativePath.generic_string()}});
-    const Json document = {
+    Json document = {
         {"apiSurfaceManifest", InputJson(request.apiSurfaceManifest)},
         {"ownershipCatalog", InputJson(request.ownershipCatalog)},
         {"cancellation", {{"operationId", request.operationId}, {"path", cancellationPath.string()}}},
@@ -94,6 +94,7 @@ ScriptWorkerResult SagaScriptWorkerClient::Run(const ScriptWorkerRequest& reques
         {"schemaVersion", 1},
         {"sourceRevision", request.sourceRevision},
         {"sources", std::move(sources)}};
+    if (request.development) document["development"] = true;
     std::error_code writeError;
     if (!WriteJson(requestPath, document, writeError))
     {

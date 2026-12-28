@@ -27,6 +27,7 @@ struct ScriptAnalysisRequest
 {
     std::function<bool()> cancellationRequested;
     std::function<void(std::string_view)> progress;
+    bool development = false;
 };
 
 struct ScriptAnalysisResult

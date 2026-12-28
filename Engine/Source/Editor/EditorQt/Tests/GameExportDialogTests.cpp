@@ -90,6 +90,48 @@ TEST(GameExportDialogTests, OpensPreviewsAndClosesWithoutStartingOrSaving)
     EXPECT_EQ(calls, 0);
 }
 
+TEST(GameExportDialogTests, KeepsConsoleAndArchiveChoicesSeparateWhileSwitchingProfiles)
+{
+    EnsureExportApplication();
+    GameExportSettings settings{{"Blue Valley", "", true}, std::filesystem::temp_directory_path(), {}};
+    GameExportDialog dialog(settings, [](GameExportSettings&) { return std::string{}; }, [] {}, nullptr);
+    dialog.open();
+    auto* mode = dialog.findChild<QComboBox*>("exportMode");
+    auto* zip = dialog.findChild<QCheckBox*>("exportZip");
+    auto* preview = dialog.findChild<QTreeWidget*>("exportPreview");
+    ASSERT_NE(mode, nullptr);
+    ASSERT_NE(zip, nullptr);
+    ASSERT_NE(preview, nullptr);
+    ASSERT_EQ(mode->count(), 2);
+    EXPECT_EQ(mode->currentData().toInt(), static_cast<int>(GameExportMode::Release));
+    const auto originalLauncher = preview->topLevelItem(0)->child(0)->text(0);
+    zip->setChecked(false);
+    mode->setCurrentIndex(mode->findData(static_cast<int>(GameExportMode::Development)));
+    EXPECT_FALSE(zip->isChecked());
+    EXPECT_EQ(preview->topLevelItem(0)->text(0), "Blue Valley (Dev)");
+    EXPECT_EQ(preview->topLevelItem(0)->child(0)->text(0), originalLauncher);
+    zip->setChecked(true);
+    EXPECT_EQ(preview->topLevelItem(1)->text(0), "Blue Valley (Dev).zip");
+#ifdef _WIN32
+    auto* console = dialog.findChild<QComboBox*>("exportConsole");
+    ASSERT_NE(console, nullptr);
+    EXPECT_EQ(console->currentData().toString(), "Always");
+    console->setCurrentIndex(console->findData(QStringLiteral("Disabled")));
+#endif
+    mode->setCurrentIndex(mode->findData(static_cast<int>(GameExportMode::Release)));
+    EXPECT_EQ(preview->topLevelItem(0)->text(0), "Blue Valley");
+    EXPECT_FALSE(zip->isChecked());
+#ifdef _WIN32
+    EXPECT_EQ(console->currentData().toString(), "OnDemand");
+#endif
+    mode->setCurrentIndex(mode->findData(static_cast<int>(GameExportMode::Development)));
+    EXPECT_TRUE(zip->isChecked());
+#ifdef _WIN32
+    EXPECT_EQ(console->currentData().toString(), "Disabled");
+#endif
+    dialog.reject();
+}
+
 #ifdef _WIN32
 TEST(GameExportDialogTests, RestoresAndRemovesIconWithoutSavingBeforeExport)
 {

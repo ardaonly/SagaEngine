@@ -51,6 +51,7 @@ struct ScriptWorkerRequest
     std::filesystem::path transportRoot;
     std::function<bool()> cancellationRequested;
     std::function<void(std::string_view)> progress;
+    bool development = false;
 };
 
 struct ScriptWorkerResult

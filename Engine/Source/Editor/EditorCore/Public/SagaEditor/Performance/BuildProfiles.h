@@ -50,19 +50,50 @@ struct GameIdentity final
     std::string iconPng; // Normalized 256 px PNG, base64. No machine-local source path.
 };
 
+// How the project's C# and diagnostics ship. Independent of the toolchain
+// configuration and the project's named benchmark/standalone profile.
+enum class GameExportMode { Release, Development };
+
+[[nodiscard]] constexpr const char* GameExportModeName(GameExportMode mode) noexcept
+{
+    return mode == GameExportMode::Development ? "Development" : "Release";
+}
+
+[[nodiscard]] inline bool ParseGameExportMode(std::string_view text, GameExportMode& mode)
+{
+    if (text == "Release") mode = GameExportMode::Release;
+    else if (text == "Development") mode = GameExportMode::Development;
+    else return false;
+    return true;
+}
+
 /// Portable project defaults. The developer's absolute output path stays in
 /// their editor settings, outside the checked-in profile and its hash.
 struct GameExportOptions final
 {
     std::string gameName;
     std::string launcherName; // Empty follows the game name on Windows, run on Unix.
+    // The original fields remain the Release preferences for existing projects.
     bool createZip = true;
     std::string consoleMode = "OnDemand";
     GameIdentity identity{};
+    GameExportMode mode = GameExportMode::Release;
+    bool developmentZip = false;
+    std::string developmentConsole = "Always";
 
-    static bool ValidConsoleMode(std::string_view mode)
+    [[nodiscard]] bool ZipEnabled() const
     {
-        return mode == "Disabled" || mode == "OnDemand" || mode == "Always";
+        return mode == GameExportMode::Development ? developmentZip : createZip;
+    }
+
+    [[nodiscard]] const std::string& ConsoleMode() const
+    {
+        return mode == GameExportMode::Development ? developmentConsole : consoleMode;
+    }
+
+    static bool ValidConsoleMode(std::string_view value)
+    {
+        return value == "Disabled" || value == "OnDemand" || value == "Always";
     }
 };
 

@@ -69,6 +69,7 @@ struct BuildInputSnapshot
     std::string packageGraphHash;
     std::string profileId;
     std::string profileHash;
+    GameExportMode exportMode = GameExportMode::Release;
     std::string target;
     std::string runtimeIdentifier;
     std::string configuration;
@@ -140,6 +141,7 @@ struct StandaloneBuildRequest
     std::string launcherName; // Optional file stem from BuildProfiles.saga.json.
     std::string consoleMode = "OnDemand";
     GameIdentity identity{};
+    GameExportMode exportMode = GameExportMode::Release;
 };
 
 struct StandaloneBuildExecution
@@ -151,6 +153,7 @@ struct StandaloneBuildExecution
     std::filesystem::path localEnvelopePath;
     std::map<std::string, std::string> hashes;
     std::vector<DocumentDiagnostic> diagnostics;
+    std::filesystem::path scriptSymbols{};
 };
 
 struct StandaloneBuildResult

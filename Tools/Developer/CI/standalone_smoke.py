@@ -219,6 +219,41 @@ def resolve(envelope_dir: Path, value: str) -> Path:
     return path if path.is_absolute() else (envelope_dir / path)
 
 
+def check_export_profile(report: Report, data: Path, envelope: dict, envelope_dir: Path,
+                         expected: str | None) -> bool:
+    run = json.loads((data / "StandaloneRun.saga.json").read_bytes())
+    mode, backend = run.get("exportMode"), run.get("scriptBackend")
+    report.metrics.update(exportMode=mode, scriptBackend=backend)
+    if not report.check("export profile", mode in ("Release", "Development")
+                        and (expected is None or mode == expected),
+                        f"{mode} ({backend}), requested {expected or 'project default'}"):
+        return False
+    project = data / "Project"
+    info = project / "Diagnostics/build.json"
+    if mode == "Release":
+        return report.check("release files", backend in ("Managed", "NativeAOT")
+                            and not info.exists() and not any(project.rglob("*.pdb")),
+                            "Release must omit project debug symbols and development diagnostics")
+    try:
+        debug = json.loads(info.read_bytes())
+        dll = resolve(envelope_dir, envelope["artifacts"]["scripts.assembly"]).resolve()
+        pdb = dll.with_suffix(".pdb")
+        result = resolve(envelope_dir, envelope["resultPath"]).resolve()
+        if not pdb.resolve().is_relative_to(project.resolve()) or not dll.is_relative_to(project.resolve()):
+            return report.check("development paths", False, "game code outside Project")
+        symbols = pdb.read_bytes()
+        valid = (backend == "Managed" and (data / "runtime/dotnet").is_dir()
+                 and debug["exportMode"] == mode and symbols.startswith(b"BSJB")
+                 and not Path(debug["symbols"]).is_absolute()
+                 and (info.parent / debug["symbols"]).resolve() == pdb
+                 and debug["symbolsHash"] == "sha256:" + hashlib.sha256(symbols).hexdigest()
+                 and debug["scriptAssemblyHash"] == "sha256:" + hashlib.sha256(dll.read_bytes()).hexdigest()
+                 and result == (info.parent / "runtime-result-v1.json").resolve())
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return report.check("development files", False, str(error))
+    return report.check("development files", valid, "private .NET, matching C# symbols and diagnostics")
+
+
 def child_environment(envelope: dict) -> dict:
     env = {key: value for key, value in os.environ.items()
            if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE",
@@ -442,6 +477,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runtime", type=Path, required=True, help="SagaRuntime")
     parser.add_argument("--rid", required=True, help="e.g. win-x64, linux-x64")
     parser.add_argument("--profile", default="standalone")
+    parser.add_argument("--export-mode", choices=("Release", "Development"))
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--work", type=Path, help="scratch folder (default: a new temp folder)")
     parser.add_argument("--min-frames", type=int, default=120)
@@ -465,8 +501,9 @@ def main(argv: list[str] | None = None) -> int:
             return finish(report, args.report)
 
         started = time.monotonic()
+        mode_args = ["--export-mode", args.export_mode] if args.export_mode else []
         built = run_tool([args.standalone_build, "--project", project_file, "--profile", args.profile,
-                          "--output", output, "--runtime", args.runtime, "--rid", args.rid],
+                          "--output", output, "--runtime", args.runtime, "--rid", args.rid, *mode_args],
                          timeout=1800)
         report.metrics["exportSeconds"] = round(time.monotonic() - started, 1)
         exported = built.returncode == 0 and (game_data(output) / "StandaloneRun.saga.json").is_file()
@@ -503,6 +540,8 @@ def main(argv: list[str] | None = None) -> int:
                          else "missing " + ", ".join(sorted(missing)))
 
         command, envelope, envelope_dir = load_launch(output)
+        if not check_export_profile(report, data, envelope, envelope_dir, args.export_mode):
+            return finish(report, args.report)
         working_dir = data / "Project"
 
         runs = []

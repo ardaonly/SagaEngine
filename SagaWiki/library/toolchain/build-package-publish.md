@@ -36,6 +36,27 @@ The first standalone profile is used when present. A new project gets a
 default profile. The output folder defaults to `Saga Exports` in your home
 folder. Your absolute output path stays out of the project settings.
 
+Choose a **Build profile** in the **General** tab. The two profiles share
+the launcher name, icon, title, studio and version. Each remembers its own
+Windows console and ZIP settings.
+
+| Profile | Example output folder | Windows console default | ZIP default | Game scripts |
+| --- | --- | --- | --- | --- |
+| **Release** | `My game 12` | On demand | On | Optimized C#, no project PDB |
+| **Development** | `My game 12 (Dev)` | Always open | Off | Debug C#, portable PDB, private .NET runtime |
+
+Existing projects open in **Release** and keep their previous choices.
+The editor remembers the last profile in `gameExport.mode`. Development
+skips NativeAOT. The engine executable keeps its original build configuration.
+Use Development for private testing. The PDB beside the game assembly
+contains source document names and line mappings. Keep it with the DLL
+when moving the game. The exporter leaves the C# source files behind.
+
+Development writes `Project/Diagnostics/build.json` with the snapshot ID,
+the symbol path and the hashes of the DLL and PDB. Look in that directory
+for `startup-ready-v1.json` and `runtime-result-v1.json` after running the game.
+On Windows these files are under `Data/Project/Diagnostics`.
+
 On Windows, a game called `My game 12` produces `My game 12.exe` and a
 `Data` directory. Keep them together. The EXE runs the game directly without
 a command script. An empty launch file name follows the game name.
@@ -50,13 +71,14 @@ can move. The EXE and game window share this icon. Remove it to use
 the default system icon. The preview changes immediately. Changes are
 saved when you choose **Export**.
 
-The **Game console** choice is stored as `gameExport.consoleMode` in
-`BuildProfiles.saga.json`.
+`BuildProfiles.saga.json` stores the **Game console** choice in
+`gameExport.consoleMode` for Release and `gameExport.development.consoleMode`
+for Development.
 
 | Choice | Normal launch | Launch with `--console` |
 | --- | --- | --- |
 | Disabled | Hidden | Hidden |
-| On demand (default) | Hidden | Visible |
+| On demand | Hidden | Visible |
 | Always open | Visible | Visible |
 
 For example, in PowerShell run `& '.\My game 12.exe' --console` to see
@@ -87,7 +109,7 @@ players outside the host's network need the port forwarded by hand. Set
 
 ### Native game code
 
-On Windows the export compiles the game's C# and the script bridge ahead of
+On Windows a Release export can compile the game's C# and the script bridge ahead of
 time with NativeAOT into one machine-code library, `Native/GameCode.dll`. The
 runtime loads it directly, so the exported game ships no .NET runtime and no
 IL assemblies, which keeps the code much harder to read back. The exporter
@@ -125,6 +147,13 @@ build/RelWithDebInfo-$SAGA_ENGINE_VERSION/bin/SagaStandaloneBuild \
   --runtime build/RelWithDebInfo-$SAGA_ENGINE_VERSION/bin/SagaRuntime --rid linux-x64
 MyGame-build/run
 ```
+
+Add `--export-mode Development` or `--export-mode Release` to override the
+saved profile for this invocation. Use a separate `--output` for each profile.
+The command uses that exact path and refuses to replace a build from the
+other profile. `--profile` selects the named project build entry and
+`--configuration` describes the engine configuration. The JSON report
+includes `exportMode` and `scriptBackend`.
 
 On Windows the game launcher defaults to `MyGame-build\MyGame.exe` for
 a project named MyGame. The runtime lives at `Data\bin\SagaRuntime.exe`.

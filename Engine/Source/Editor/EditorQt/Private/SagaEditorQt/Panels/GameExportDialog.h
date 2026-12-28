@@ -41,11 +41,14 @@ private:
     QLabel* appIcon_;
     QLabel* appTitle_;
     QLabel* appDetails_;
+    QLabel* profileHint_;
     QPushButton* removeIcon_ = nullptr;
     bool iconValid_ = true;
     QCheckBox* zip_;
     QTreeWidgetItem* folder_;
     QTreeWidgetItem* play_;
+    QTreeWidgetItem* runtimeFolder_;
+    QTreeWidgetItem* diagnosticsFolder_;
     QTreeWidgetItem* archive_;
     QLabel* status_;
     QProgressBar* progress_;

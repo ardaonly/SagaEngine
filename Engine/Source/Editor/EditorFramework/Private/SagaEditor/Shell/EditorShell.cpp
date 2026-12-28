@@ -1775,6 +1775,16 @@ void EditorShell::FinishGameExport()
         return;
     }
     const bool opened = m_window->RevealFolder(result.outputDirectory.parent_path());
+    if (result.snapshot.exportMode == GameExportMode::Development)
+    {
+        auto diagnostics = StandaloneDataDirectory({}) / "Project/Diagnostics";
+        m_window->SetStatusMessage("Development build ready in " +
+            SagaEngine::Core::PathToUtf8(opened ? result.outputDirectory.filename() : result.outputDirectory) +
+            ". Open " + activity->launcher + " to test. Run reports are in " +
+            SagaEngine::Core::PathToUtf8(diagnostics.make_preferred()) +
+            ". This build contains debug symbols.");
+        return;
+    }
     m_window->SetStatusMessage("Your game is exported" +
         (opened ? std::string{} : " to " + SagaEngine::Core::PathToUtf8(result.outputDirectory)) +
         (zip.zip.empty() ? std::string{} : ". Share " + SagaEngine::Core::PathToUtf8(zip.zip.filename())) +

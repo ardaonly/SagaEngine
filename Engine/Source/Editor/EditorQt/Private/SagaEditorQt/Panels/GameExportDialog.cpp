@@ -18,6 +18,7 @@
 #include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QStyle>
 #include <QTabWidget>
 #include <QTreeWidget>
@@ -81,7 +82,7 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     setObjectName("SagaGameExportDialog");
     setWindowTitle(tr("Export Game"));
     setSizeGripEnabled(true);
-    resize(780, 520);
+    resize(800, 568);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(20, 18, 20, 16);
     layout->setSpacing(14);
@@ -101,6 +102,15 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     form->setContentsMargins(14, 12, 14, 12);
     form->setSpacing(7);
     row->addWidget(fields_, 6);
+    auto* mode = new QComboBox;
+    mode->setObjectName("exportMode");
+    mode->addItem(tr("Release"), static_cast<int>(GameExportMode::Release));
+    mode->addItem(tr("Development"), static_cast<int>(GameExportMode::Development));
+    mode->setCurrentIndex(mode->findData(static_cast<int>(settings_.options.mode)));
+    auto* modeLabel = new QLabel(tr("Build profile"));
+    modeLabel->setBuddy(mode);
+    form->addWidget(modeLabel);
+    form->addWidget(mode);
     const auto field = [](QVBoxLayout* section, const QString& label, const char* objectName, const QString& text)
     {
         auto* caption = new QLabel(label);
@@ -135,21 +145,24 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     console->addItem(tr("Disabled"), QStringLiteral("Disabled"));
     console->addItem(tr("On demand (use --console)"), QStringLiteral("OnDemand"));
     console->addItem(tr("Always open"), QStringLiteral("Always"));
-    console->setCurrentIndex(console->findData(QString::fromStdString(settings_.options.consoleMode)));
+    console->setCurrentIndex(console->findData(QString::fromStdString(settings_.options.ConsoleMode())));
     auto* consoleLabel = new QLabel(tr("Game console"));
     consoleLabel->setBuddy(console);
     form->addWidget(consoleLabel);
     form->addWidget(console);
     connect(console, &QComboBox::currentIndexChanged, this, [this, console]
     {
-        settings_.options.consoleMode = console->currentData().toString().toStdString();
+        auto& options = settings_.options;
+        auto& value = options.mode == GameExportMode::Development
+            ? options.developmentConsole : options.consoleMode;
+        value = console->currentData().toString().toStdString();
         Refresh();
     });
 #endif
     form->addSpacing(4);
     zip_ = new QCheckBox(tr("Also create a ZIP to share"));
     zip_->setObjectName("exportZip");
-    zip_->setChecked(settings_.options.createZip);
+    zip_->setChecked(settings_.options.ZipEnabled());
     form->addWidget(zip_);
     form->addStretch();
 
@@ -254,20 +267,29 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     {
         auto* child = new QTreeWidgetItem(data, QStringList{label});
         child->setIcon(0, icon);
+        return child;
     };
     item(DisplayPath(StandaloneJoinFileName()), fileIcon);
-    for (const auto* directory : {"bin", "Project", "Server"})
-        item(QString::fromLatin1(directory), folderIcon);
+    item("bin", folderIcon);
+    auto* project = item("Project", folderIcon);
+    diagnosticsFolder_ = new QTreeWidgetItem(project, QStringList{QStringLiteral("Diagnostics")});
+    diagnosticsFolder_->setIcon(0, folderIcon);
+    item("Server", folderIcon);
+    runtimeFolder_ = item("runtime", folderIcon);
     for (const auto* file : {"StandaloneManifest.saga.json", "StandalonePublication.saga.json",
                               "StandaloneRun.saga.json"})
         item(QString::fromLatin1(file), fileIcon);
     folder_->setExpanded(true);
     archive_ = new QTreeWidgetItem(tree);
     archive_->setIcon(0, fileIcon);
+    profileHint_ = new QLabel;
+    profileHint_->setObjectName("exportProfileHint");
+    profileHint_->setWordWrap(true);
+    preview->addWidget(profileHint_);
 #ifdef _WIN32
     auto* runtimeHint = new QLabel(tr("Keep the EXE and Data together. Multiplayer tools are inside Data."));
 #else
-    auto* runtimeHint = new QLabel(tr("Managed builds also include the runtime folder."));
+    auto* runtimeHint = new QLabel(tr("Keep the launcher and game folders together."));
 #endif
     runtimeHint->setProperty("role", "muted");
     runtimeHint->setWordWrap(true);
@@ -297,7 +319,25 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     });
     for (auto* edit : {name_, launcher_, location_, title_, company_, version_})
         connect(edit, &QLineEdit::textChanged, this, &GameExportDialog::Refresh);
-    connect(zip_, &QCheckBox::toggled, this, &GameExportDialog::Refresh);
+    connect(zip_, &QCheckBox::toggled, this, [this](bool enabled)
+    {
+        auto& options = settings_.options;
+        if (options.mode == GameExportMode::Development) options.developmentZip = enabled;
+        else options.createZip = enabled;
+        Refresh();
+    });
+    connect(mode, &QComboBox::currentIndexChanged, this, [=, this]
+    {
+        auto& options = settings_.options;
+        options.mode = static_cast<GameExportMode>(mode->currentData().toInt());
+        const QSignalBlocker blockZip(zip_);
+        zip_->setChecked(options.ZipEnabled());
+#ifdef _WIN32
+        const QSignalBlocker blockConsole(console);
+        console->setCurrentIndex(console->findData(QString::fromStdString(options.ConsoleMode())));
+#endif
+        Refresh();
+    });
     connect(submit_, &QPushButton::clicked, this, &GameExportDialog::Submit);
     connect(cancelButton_, &QPushButton::clicked, this, &GameExportDialog::reject);
     RefreshIcon();
@@ -335,7 +375,6 @@ void GameExportDialog::Refresh()
     if (running_) return;
     settings_.options.gameName = name_->text().trimmed().toStdString();
     settings_.options.launcherName = launcher_->text().trimmed().toStdString();
-    settings_.options.createZip = zip_->isChecked();
     auto& identity = settings_.options.identity;
     identity.title = title_->text().trimmed().toStdString();
     identity.company = company_->text().trimmed().toStdString();
@@ -350,13 +389,25 @@ void GameExportDialog::Refresh()
     appDetails_->setText((identity.company.empty() ? QString{} : company_->text().trimmed() + "  /  ") +
                          version_->text().trimmed());
     for (auto* label : {appTitle_, appDetails_}) label->setToolTip(label->text());
-    folder_->setText(0, folder);
+    const bool development = settings_.options.mode == GameExportMode::Development;
+    const auto outputName = DisplayPath(GameExportDirectory({}, settings_.options.gameName,
+                                                            settings_.options.mode));
+    folder_->setText(0, outputName);
+    diagnosticsFolder_->setHidden(!development);
 #ifdef _WIN32
     launcher_->setPlaceholderText(folder);
+    runtimeFolder_->setHidden(!development);
+    const auto releaseHint = tr("Release uses native game code when available. Managed builds include the runtime folder.");
+#else
+    const auto releaseHint = tr("Release includes the private .NET runtime without C# debug symbols.");
 #endif
+    profileHint_->setText(development
+        ? tr("For testing. Includes .NET, C# debug symbols and diagnostics. Keep this build private.")
+        : releaseHint);
+    zip_->setText(development ? tr("Also create a test ZIP") : tr("Also create a ZIP to share"));
     play_->setText(0, DisplayPath(GameLauncherFile(GameLauncherStem(settings_.options))));
-    archive_->setHidden(!settings_.options.createZip);
-    archive_->setText(0, folder + ".zip");
+    archive_->setHidden(!settings_.options.ZipEnabled());
+    archive_->setText(0, outputName + ".zip");
     for (auto* item : {folder_, play_, archive_}) item->setToolTip(0, item->text(0));
     submit_->setEnabled(error.empty());
     status_->setText(error.empty() ? tr("Export saves your project and these settings.")
@@ -366,10 +417,10 @@ void GameExportDialog::Refresh()
 void GameExportDialog::Submit()
 {
     if (running_ || !submit_->isEnabled()) return;
-    if (settings_.options.createZip)
+    if (settings_.options.ZipEnabled())
     {
         const auto archive = GameExportDirectory(settings_.exportsRoot,
-            settings_.options.gameName).concat(".zip");
+            settings_.options.gameName, settings_.options.mode).concat(".zip");
         std::error_code error;
         if (std::filesystem::exists(archive, error) &&
             QMessageBox::question(this, tr("Replace ZIP?"),

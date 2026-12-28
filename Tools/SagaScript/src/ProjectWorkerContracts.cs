@@ -59,6 +59,7 @@ internal sealed record ProjectWorkerRequest
     public WorkerVerifiedInput OwnershipCatalog { get; init; } = new();
     public WorkerRuntimeBridgeInput RuntimeBridge { get; init; } = new();
     public IReadOnlyList<string> Operations { get; init; } = [];
+    public bool Development { get; init; }
     public string OutputRoot { get; init; } = "";
     public WorkerCancellationInput Cancellation { get; init; } = new();
 }

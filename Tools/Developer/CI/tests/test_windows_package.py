@@ -4,6 +4,7 @@ that need no Windows."""
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import io
 import struct
@@ -12,6 +13,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -116,6 +118,17 @@ class PackageTests(unittest.TestCase):
     def test_unpack_returns_the_folder_in_the_zip(self) -> None:
         work = self.make_package("Saga-1/bin/Saga.exe")
         self.assertEqual(package.unpack(self.root, work).name, "Saga-1")
+
+    def test_package_exercises_both_export_profiles_with_separate_reports(self) -> None:
+        work = self.make_package("Saga-1/bin/Saga.exe")
+        exporter = self.root / "SagaStandaloneBuild.exe"
+        exporter.touch()
+        with patch.object(package.standalone_smoke, "main", return_value=0) as run:
+            package.test_game(argparse.Namespace(package=self.root, exporter=exporter), work)
+        calls = [call.args[0] for call in run.call_args_list]
+        self.assertEqual([args[args.index("--export-mode") + 1] for args in calls],
+                         ["Release", "Development"])
+        self.assertEqual(len({args[args.index("--report") + 1] for args in calls}), 2)
 
     def test_unpack_rejects_a_zip_without_saga(self) -> None:
         work = self.make_package("Saga-1/readme.txt")

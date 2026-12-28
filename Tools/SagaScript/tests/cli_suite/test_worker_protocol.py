@@ -60,6 +60,18 @@ def test_project_worker_is_deterministic_across_clean_roots() -> None:
             second_output / "manifests" / "current.json"
         ).read_bytes()
         assert first_artifacts == second_artifacts
+        dev_output = root / "dev-output"
+        dev = prepare_worker_request(root / "dev-work", first_project, dev_output, "deterministic-worker")
+        request = json.loads(dev[0].read_text(encoding="utf-8"))
+        request["development"] = True
+        dev[0].write_text(json.dumps(request), encoding="utf-8")
+        result = run_cli("worker", "--request", str(dev[0]), "--result", str(dev[1]), "--progress", str(dev[2]))
+        assert result.returncode == 0, result.stderr + result.stdout
+        _, debug = read_current_artifacts(dev_output)
+        assert set(debug) == set(first_artifacts) | {"scripts.symbols"}
+        assert debug["scripts.symbols"].startswith(b"BSJB")
+        assert str(root).encode("utf-8") not in debug["scripts.symbols"]
+        assert debug["scripts.assembly"] != first_artifacts["scripts.assembly"]
         assert set(first_artifacts) == {
             "behavior.artifacts",
             "api.operations",

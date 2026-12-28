@@ -20,6 +20,7 @@ internal sealed record SagaScriptCompileRequest
     public required string ArtifactOutputDirectory { get; init; }
     public required string ProjectRoot { get; init; }
     public string AssemblyName { get; init; } = "SagaProjectScripts";
+    public bool Development { get; init; }
     public string RuntimeBridgeAssemblyPath { get; init; } = "";
 }
 
@@ -123,7 +124,7 @@ internal static class SagaScriptCompiler
             BuildMetadataReferences(runtimeBridgeAssembly),
             new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
-                optimizationLevel: OptimizationLevel.Release,
+                optimizationLevel: request.Development ? OptimizationLevel.Debug : OptimizationLevel.Release,
                 deterministic: true,
                 concurrentBuild: false,
                 nullableContextOptions: NullableContextOptions.Enable));
@@ -133,7 +134,8 @@ internal static class SagaScriptCompiler
         var emit = compilation.Emit(
             assemblyStream,
             pdbStream: symbolsStream,
-            options: new EmitOptions(debugInformationFormat: DebugInformationFormat.PortablePdb));
+            options: new EmitOptions(debugInformationFormat: DebugInformationFormat.PortablePdb,
+                pdbFilePath: request.Development ? Path.GetFileName(symbolsPath) : null));
         if (!emit.Success)
         {
             assemblyStream.Close();

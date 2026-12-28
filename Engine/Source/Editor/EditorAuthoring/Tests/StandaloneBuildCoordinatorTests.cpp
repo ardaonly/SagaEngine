@@ -102,7 +102,7 @@ protected:
     }
 
     StandaloneBuildExecution Execute(const PlaySourceSnapshot& source,
-                                     const fs::path&, const StandaloneBuildRequest&)
+                                     const fs::path&, const StandaloneBuildRequest& build)
     {
         const auto session = source.projectRoot / "Build/Editor/Play/standalone-test";
         const auto scripts = source.projectRoot / "Build/Editor/Scripting/Artifacts/objects";
@@ -115,9 +115,17 @@ protected:
                 {"packages.tracked-lock", (source.projectRoot / "SagaPackage.lock").string()}}},
             {"canonicalManifestPath", (session / "launch/runtime-launch-v2.json").string()}})
             .dump() + "\n");
-        return {true, false, session, session / "launch/runtime-launch-v2.json",
+        StandaloneBuildExecution execution{true, false, session, session / "launch/runtime-launch-v2.json",
             session / "Transport/local-launch-envelope-v1.json",
             {{"launchManifest", std::string(64, 'e')}}, {}};
+        if (build.exportMode == GameExportMode::Development)
+        {
+            execution.scriptSymbols = scripts / "c/game.pdb";
+            Write(execution.scriptSymbols, "BSJB-test-symbols");
+            execution.hashes["scriptAssembly"] = Hash(scripts / "b/game.dll");
+            execution.hashes["scriptSymbols"] = Hash(execution.scriptSymbols);
+        }
+        return execution;
     }
 
     fs::path root;
@@ -135,6 +143,9 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     ASSERT_TRUE(ReadGameExportSettings(project, "First Game", settings).empty());
     EXPECT_FALSE(fs::exists(path));
     EXPECT_TRUE(settings.options.createZip);
+    EXPECT_EQ(settings.options.mode, GameExportMode::Release);
+    EXPECT_FALSE(settings.options.developmentZip);
+    EXPECT_EQ(settings.options.developmentConsole, "Always");
     EXPECT_EQ(settings.options.gameName, "First Game");
     EXPECT_EQ(settings.options.consoleMode, "OnDemand");
     EXPECT_EQ(ResolveGameIdentity(settings.options, "Fallback").title, "First Game");
@@ -146,13 +157,16 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     const auto initial = nlohmann::json::parse(Read(path));
     EXPECT_EQ(initial.at("profiles").at(0).at("kind"), "Standalone");
 
-    const auto other = R"({"schemaVersion":1,"future":7,"profiles":[{"id":"perf","kind":"Diagnostics","requestedCounters":["memory"]},{"id":"game","kind":"Standalone"}],"gameExport":{"custom":3}})";
+    const auto other = R"({"schemaVersion":1,"future":7,"profiles":[{"id":"perf","kind":"Diagnostics","requestedCounters":["memory"]},{"id":"game","kind":"Standalone"}],"gameExport":{"custom":3,"development":{"future":8}}})";
     Write(path, other);
     EXPECT_FALSE(SaveGameExportSettings(project, settings).empty());
     EXPECT_EQ(Read(path), other);
     ASSERT_TRUE(ReadGameExportSettings(project, "First Game", settings).empty());
     settings.options = {"Yıldız Tozu", "Start Here", false, "Always",
                         {"Star Dust", "North Studio", "0.8.17.1", {}}};
+    settings.options.mode = GameExportMode::Development;
+    settings.options.developmentZip = true;
+    settings.options.developmentConsole = "Disabled";
     settings.exportsRoot = root / "Private Folder";
     ASSERT_TRUE(SaveGameExportSettings(project, settings).empty());
     const auto saved = Read(path);
@@ -161,6 +175,7 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     EXPECT_EQ(doc["profiles"], nlohmann::json::parse(other)["profiles"]);
     EXPECT_EQ(doc["future"], 7);
     EXPECT_EQ(doc["gameExport"]["custom"], 3);
+    EXPECT_EQ(doc["gameExport"]["development"]["future"], 8);
     GameExportSettings reopened;
     ASSERT_TRUE(ReadGameExportSettings(project, "First Game", reopened).empty());
     EXPECT_EQ(reopened.options.gameName, settings.options.gameName);
@@ -170,8 +185,23 @@ TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOthe
     EXPECT_EQ(reopened.options.identity.company, "North Studio");
     EXPECT_EQ(reopened.options.identity.version, "0.8.17.1");
     EXPECT_FALSE(reopened.options.createZip);
+    EXPECT_EQ(reopened.options.mode, GameExportMode::Development);
+    EXPECT_TRUE(reopened.options.ZipEnabled());
+    EXPECT_EQ(reopened.options.ConsoleMode(), "Disabled");
     EXPECT_EQ(reopened.profileRevision, settings.profileRevision);
     auto invalid = doc;
+    invalid["gameExport"]["mode"] = "Preview";
+    Write(path, invalid.dump());
+    EXPECT_FALSE(ReadGameExportSettings(project, "First Game", reopened).empty());
+    invalid = doc;
+    invalid["gameExport"]["development"]["createZip"] = "yes";
+    Write(path, invalid.dump());
+    EXPECT_FALSE(ReadGameExportSettings(project, "First Game", reopened).empty());
+    invalid = doc;
+    invalid["gameExport"]["development"]["consoleMode"] = "Sometimes";
+    Write(path, invalid.dump());
+    EXPECT_FALSE(ReadGameExportSettings(project, "First Game", reopened).empty());
+    invalid = doc;
     invalid["gameExport"]["consoleMode"] = "Sometimes";
     Write(path, invalid.dump());
     EXPECT_FALSE(ReadGameExportSettings(project, "First Game", reopened).empty());
@@ -209,6 +239,67 @@ TEST_F(StandaloneBuildCoordinatorTests, InvalidNamesCannotEscapeOrReplaceOtherLa
     EXPECT_FALSE(fs::exists(request.outputDirectory));
 }
 
+TEST_F(StandaloneBuildCoordinatorTests, DevelopmentStagesVerifiedSymbolsAndProtectsTheLastGoodBuild)
+{
+    std::vector<DocumentDiagnostic> diagnostics;
+    const auto release = StandaloneBuildCoordinator::Capture(request, diagnostics);
+    ASSERT_TRUE(release.has_value());
+    request.exportMode = GameExportMode::Development;
+    bool tamper = false;
+    const auto build = [&]
+    {
+        return StandaloneBuildCoordinator{}.Build(request,
+            [&](const auto& source, const auto& candidate, const auto& settings)
+            {
+                auto execution = Execute(source, candidate, settings);
+                if (tamper) Write(execution.scriptSymbols, "BSJB-modified");
+                return execution;
+            });
+    };
+    const auto result = build();
+    ASSERT_TRUE(result.Succeeded()) << (result.diagnostics.empty() ? "" : result.diagnostics.front().message);
+    EXPECT_NE(result.snapshot.snapshotId, release->snapshotId);
+    EXPECT_FALSE(result.nativeGameCode);
+    EXPECT_FALSE(result.nativeGameCodeNeedsCppTools);
+    const auto report = nlohmann::json::parse(StandaloneBuildCoordinator::SerializeReport(result));
+    EXPECT_EQ(report.at("exportMode"), "Development");
+    EXPECT_EQ(report.at("scriptBackend"), "Managed");
+    const auto data = StandaloneDataDirectory(result.outputDirectory);
+    const auto run = nlohmann::json::parse(Read(data / "StandaloneRun.saga.json"));
+    EXPECT_EQ(run.at("exportMode"), "Development");
+    EXPECT_EQ(run.at("scriptBackend"), "Managed");
+    EXPECT_TRUE(fs::is_directory(data / "runtime/dotnet"));
+    const auto debug = data / "Project/Diagnostics";
+    const auto info = nlohmann::json::parse(Read(debug / "build.json"));
+    const auto artifacts = data / "Project/Build/Editor/Scripting/Artifacts/objects";
+    const auto pdb = artifacts / "b/game.pdb";
+    EXPECT_EQ(Read(pdb), "BSJB-test-symbols");
+    EXPECT_EQ(info.at("symbolsHash"), Hash(pdb));
+    EXPECT_EQ((debug / info.at("symbols").get<std::string>()).lexically_normal(), pdb);
+    EXPECT_FALSE(fs::exists(artifacts / "a/source_map_v1.json"));
+    EXPECT_FALSE(fs::exists(data / "Project/Scripts/Game.cs"));
+    const auto transport = data / "Project/Build/Editor/Play/standalone-test/Transport";
+    const auto envelope = nlohmann::json::parse(Read(transport / "local-launch-envelope-v1.json"));
+    EXPECT_EQ((transport / envelope.at("resultPath").get<std::string>()).lexically_normal(),
+              debug / "runtime-result-v1.json");
+
+    tamper = true;
+    const auto failed = build();
+    ASSERT_FALSE(failed.Succeeded());
+    ASSERT_FALSE(failed.diagnostics.empty());
+    EXPECT_EQ(failed.diagnostics.back().code, "Build.Development.SymbolsInvalid");
+    EXPECT_EQ(Read(pdb), "BSJB-test-symbols");
+
+    tamper = false;
+    request.exportMode = GameExportMode::Release;
+    const auto collision = build();
+    ASSERT_FALSE(collision.Succeeded());
+    EXPECT_TRUE(collision.preservedPreviousOutput);
+    ASSERT_FALSE(collision.diagnostics.empty());
+    EXPECT_EQ(collision.diagnostics.front().code, "Build.Publish.ProfileConflict");
+    EXPECT_EQ(Read(pdb), "BSJB-test-symbols");
+}
+
 TEST_F(StandaloneBuildCoordinatorTests, PublishesCustomLauncherWithPlatformPermissions)
 {
     request.launcherName = "Start Here";
@@ -225,6 +316,8 @@ TEST_F(StandaloneBuildCoordinatorTests, PublishesCustomLauncherWithPlatformPermi
     const auto run = nlohmann::json::parse(Read(StandaloneDataDirectory(result.outputDirectory) /
                                                  "StandaloneRun.saga.json"));
     EXPECT_EQ(run.at("title"), "Night Flight");
+    EXPECT_EQ(run.at("exportMode"), "Release");
+    EXPECT_FALSE(fs::exists(StandaloneDataDirectory(result.outputDirectory) / "Project/Diagnostics"));
     EXPECT_EQ(run.at("company"), "North Studio");
     EXPECT_EQ(run.at("version"), "2.3.4.5");
 #ifdef _WIN32

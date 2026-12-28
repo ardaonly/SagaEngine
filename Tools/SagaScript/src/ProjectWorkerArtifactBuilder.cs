@@ -219,6 +219,18 @@ internal static class ProjectWorkerArtifactBuilder
         var runtimeConfig = BinaryArtifact("scripts.runtime-config", "runtimeConfig", Path.GetFileName(runtimeConfigPath), File.ReadAllBytes(runtimeConfigPath));
         artifacts.Add(assembly);
         artifacts.Add(runtimeConfig);
+        if (request.Development)
+        {
+            var symbolsPath = Path.ChangeExtension(assemblyPath, ".pdb");
+            if (!File.Exists(symbolsPath))
+            {
+                diagnostics.Add(new WorkerDiagnostic { Code = "Script.Worker.DebugSymbolsMissing", Path = "compile",
+                    Message = "Development compilation did not produce a portable PDB." });
+                return artifacts;
+            }
+            artifacts.Add(BinaryArtifact("scripts.symbols", "portablePdb", Path.GetFileName(symbolsPath),
+                File.ReadAllBytes(symbolsPath)));
+        }
         var assemblyManifest = JsonArtifact("scripts.assembly-manifest", "assemblyManifest", "assembly_manifest_v1.json", new
         {
             common.schemaVersion, common.projectId, common.projectHash, common.sourceRevision,

@@ -190,14 +190,18 @@ function(saga_register_local_test_suites)
     # Export a sample the way a creator does and play the exported game
     # headless. StarterArena runs the interaction smoke; CoinRushArena plays a
     # match with a server and two players. Both then play freely until asked
-    # to stop. Reports: reports/export-smoke/<sample>.json.
+    # to stop. Run StarterArena in both export modes on each desktop host.
     if(TARGET SagaStandaloneBuild AND TARGET SagaRuntime)
-        foreach(_sample IN ITEMS StarterArena CoinRushArena)
-            set(_mode "")
-            if(_sample STREQUAL "CoinRushArena")
-                set(_mode --multiplayer)
+        foreach(_case IN ITEMS StarterArena StarterArenaDevelopment CoinRushArena)
+            set(_sample "${_case}")
+            set(_mode --export-mode Release)
+            if(_case STREQUAL "StarterArenaDevelopment")
+                set(_sample StarterArena)
+                set(_mode --export-mode Development)
+            elseif(_case STREQUAL "CoinRushArena")
+                list(APPEND _mode --multiplayer)
             endif()
-            add_test(NAME "Saga${_sample}ExportSmoke"
+            add_test(NAME "Saga${_case}ExportSmoke"
                 COMMAND "${SAGA_SUITE_PYTHON}"
                     "${SAGA_ROOT}/Tools/Developer/CI/standalone_smoke.py"
                     --sample "${SAGA_ROOT}/Samples/${_sample}" ${_mode}
@@ -208,8 +212,8 @@ function(saga_register_local_test_suites)
                     --standalone-build "$<TARGET_FILE:SagaStandaloneBuild>"
                     --runtime "$<TARGET_FILE:SagaRuntime>"
                     --rid "${SAGA_DOTNET_HOST_RID}"
-                    --report "${CMAKE_BINARY_DIR}/reports/export-smoke/${_sample}.json")
-            set_tests_properties("Saga${_sample}ExportSmoke" PROPERTIES
+                    --report "${CMAKE_BINARY_DIR}/reports/export-smoke/${_case}.json")
+            set_tests_properties("Saga${_case}ExportSmoke" PROPERTIES
                 LABELS "standalone;smoke;sample;export"
                 ENVIRONMENT "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
                 RESOURCE_LOCK "saga-standalone-publication"
@@ -334,7 +338,7 @@ function(saga_register_local_test_suites)
             SagaManagedToolRuntimeStage)
         if(TEST SagaStarterArenaExportSmoke)
             list(APPEND _standalone_tests SagaStarterArenaExportSmoke
-                SagaCoinRushArenaExportSmoke)
+                SagaStarterArenaDevelopmentExportSmoke SagaCoinRushArenaExportSmoke)
             list(APPEND _standalone_targets SagaRuntime)
         endif()
         saga_define_test_suite(

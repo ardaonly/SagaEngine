@@ -82,7 +82,7 @@ internal static class ProjectWorker
                 Directory.Delete(staging, recursive: true);
             }
             Directory.CreateDirectory(staging);
-            var compileResult = Compile(selection, staging, runtimeBridgeAssembly);
+            var compileResult = Compile(selection, staging, runtimeBridgeAssembly, request.Development);
             foreach (var item in compileResult.DiagnosticReport.Diagnostics.Where(SagaScriptAnalyzer.IsBlocking))
             {
                 diagnostics.Add(new WorkerDiagnostic
@@ -199,7 +199,8 @@ internal static class ProjectWorker
             ValidateObject(document.RootElement, "request",
                 ["schemaVersion", "operationId", "project", "sourceRevision", "sources", "packageLock",
                     "packageGenerationId", "packageGenerationHash", "packageGenerationManifestHash", "packageGraphHash",
-                    "referenceManifest", "apiSurfaceManifest", "ownershipCatalog", "runtimeBridge", "operations", "outputRoot", "cancellation"], diagnostics);
+                    "referenceManifest", "apiSurfaceManifest", "ownershipCatalog", "runtimeBridge", "operations",
+                    "outputRoot", "cancellation", "development"], diagnostics);
             if (document.RootElement.ValueKind == JsonValueKind.Object)
             {
                 if (document.RootElement.TryGetProperty("project", out var project))
@@ -1024,7 +1025,7 @@ internal static class ProjectWorker
     }
 
     private static SagaScriptCompileResult Compile(ProjectSourceSelection selection, string staging,
-        string runtimeBridgeAssembly)
+        string runtimeBridgeAssembly, bool development)
     {
         var analysis = new SagaScriptAnalyzer().Analyze(selection.SourceFiles, requireManifestReady: true);
         var assemblyName = "SagaProject_" + selection.Project.Manifest!.ProjectId.Replace("-", "", StringComparison.Ordinal);
@@ -1036,6 +1037,7 @@ internal static class ProjectWorker
             ArtifactOutputDirectory = Path.Combine(staging, "compiled"),
             ProjectRoot = selection.ProjectRoot,
             AssemblyName = assemblyName,
+            Development = development,
             RuntimeBridgeAssemblyPath = runtimeBridgeAssembly,
         });
     }

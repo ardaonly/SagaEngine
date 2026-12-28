@@ -241,6 +241,7 @@ Json SnapshotJson(const BuildInputSnapshot& snapshot)
             {"rid", entry.runtimeIdentifier}, {"role", roleName(entry.role)},
             {"size", entry.size}});
     Json json = {{"configuration", snapshot.configuration}, {"files", std::move(files)},
+        {"exportMode", GameExportModeName(snapshot.exportMode)},
         {"lockHash", snapshot.lockHash},
         {"managedRuntimeClosure", {{"entries", std::move(closureEntries)},
             {"hash", snapshot.managedRuntimeClosure.hash}}},
@@ -455,6 +456,51 @@ bool PublishRuntimeClosure(const std::filesystem::path& materialized,
     return true;
 }
 
+// Keep debugger files out of the runtime artifact list. Only the single
+// verified PDB for this compilation belongs beside the published assembly.
+bool StageDevelopment(const std::filesystem::path& materialized,
+                      const std::filesystem::path& project,
+                      const std::filesystem::path& envelopeRelative,
+                      const BuildInputSnapshot& snapshot,
+                      const StandaloneBuildExecution& execution,
+                      nlohmann::json& envelope, std::error_code& error)
+{
+    const auto symbolHash = execution.hashes.find("scriptSymbols");
+    const auto assemblyHash = execution.hashes.find("scriptAssembly");
+    if (symbolHash == execution.hashes.end() || assemblyHash == execution.hashes.end() ||
+        execution.scriptSymbols.extension() != ".pdb" ||
+        !Contained(materialized, execution.scriptSymbols) ||
+        !std::filesystem::is_regular_file(std::filesystem::symlink_status(execution.scriptSymbols, error)) ||
+        !envelope.contains("artifacts") || !envelope["artifacts"].is_object()) return false;
+    const auto source = SagaEngine::Core::PathFromUtf8(envelope["artifacts"].value("scripts.assembly", ""));
+    const auto relative = source.lexically_normal().lexically_relative(materialized.lexically_normal());
+    const auto assembly = project / relative;
+    if (relative.empty() || relative.has_root_path() || *relative.begin() == ".." ||
+        relative.extension() != ".dll" || !Contained(project, assembly) ||
+        HashFile(assembly, error) != assemblyHash->second || error) return false;
+    const auto bytes = ReadDocumentBytes(execution.scriptSymbols, error);
+    auto pdb = assembly;
+    pdb.replace_extension(".pdb");
+    if (error || !bytes.starts_with("BSJB") || HashDocumentBytes(bytes) != symbolHash->second ||
+        !AtomicWriteDocument(pdb, bytes, snapshot.snapshotId, error)) return false;
+
+    // Keep the existing stop path used by the multiplayer utilities. Tagged
+    // multiplayer runs still get separate result and readiness files.
+    const auto diagnostics = project / "Diagnostics";
+    std::filesystem::create_directories(diagnostics, error);
+    if (error) return false;
+    const auto output = std::filesystem::path("Diagnostics").lexically_relative(envelopeRelative.parent_path());
+    envelope["resultPath"] = (output / "runtime-result-v1.json").generic_string();
+    envelope["startupReadyPath"] = (output / "startup-ready-v1.json").generic_string();
+    envelope["logPath"] = (output / "game.log").generic_string();
+    const Json report = {{"schemaVersion", 1}, {"exportMode", "Development"},
+        {"snapshotId", snapshot.snapshotId}, {"profileId", snapshot.profileId},
+        {"runtimeIdentifier", snapshot.runtimeIdentifier}, {"scriptAssemblyHash", assemblyHash->second},
+        {"symbolsHash", symbolHash->second},
+        {"symbols", SagaEngine::Core::GenericPathToUtf8(pdb.lexically_relative(diagnostics))}};
+    return AtomicWriteDocument(diagnostics / "build.json", report.dump(2) + "\n", snapshot.snapshotId, error);
+}
+
 StandaloneBuildExecution DefaultExecute(const PlaySourceSnapshot& source,
     const std::filesystem::path&, const StandaloneBuildRequest& request)
 {
@@ -463,10 +509,10 @@ StandaloneBuildExecution DefaultExecute(const PlaySourceSnapshot& source,
          request.cancellationRequested,
          [&](std::string_view value)
          { Report(request, StandaloneBuildState::Building, 0, 0, std::string(value)); }, {},
-         request.runtimeExecutable.parent_path()});
+         request.runtimeExecutable.parent_path(), request.exportMode == GameExportMode::Development});
     return {prepared.passed, prepared.cancelled, prepared.buildRoot,
         prepared.canonicalManifestPath, prepared.localEnvelopePath,
-        prepared.canonicalHashes, prepared.diagnostics};
+        prepared.canonicalHashes, prepared.diagnostics, prepared.scriptSymbols};
 }
 
 /// Text for a published build's Server folder and its Join launcher. The
@@ -750,6 +796,7 @@ std::optional<BuildInputSnapshot> StandaloneBuildCoordinator::Capture(
     snapshot.lockHash = request.source.trackedLockHash;
     snapshot.profileId = request.profileId;
     snapshot.profileHash = request.profileHash;
+    snapshot.exportMode = request.exportMode;
     snapshot.target = request.target;
     snapshot.runtimeIdentifier = request.runtimeIdentifier;
     snapshot.configuration = request.configuration;
@@ -1026,6 +1073,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
     catch (const std::exception& error) { reason = error.what(); }
     catch (...) { reason = "unknown error"; }
     StandaloneBuildResult result;
+    result.snapshot.exportMode = request.exportMode;
     result.outputDirectory = request.outputDirectory;
     result.diagnostics.push_back({"Export.Internal.Error",
         "Export stopped because Saga hit an internal error: " + reason,
@@ -1037,6 +1085,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     const StandaloneBuildRequest& request, StandaloneBuildExecutor executor) const
 {
     StandaloneBuildResult result;
+    result.snapshot.exportMode = request.exportMode;
     result.outputDirectory = request.outputDirectory;
     const auto launchFile = GameLauncherFile(request.launcherName);
     if (launchFile.empty())
@@ -1234,9 +1283,15 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         }
         cleanup(); return result;
     }
-    const auto productRoot = ManagedToolRuntime(request.toolchain.managedRuntime)
-        .Resolve(ManagedToolId::Script).trustedRoot;
-    if (!CompileGameCodeAhead(productRoot, staging / "aot", execution, request,
+    const bool development = request.exportMode == GameExportMode::Development;
+    if (development && execution.localEnvelopePath.empty())
+    {
+        result.diagnostics.push_back(Diagnostic("Build.Development.EnvelopeMissing",
+            "The development game needs a verified launch envelope."));
+        cleanup(); return result;
+    }
+    if (!development && !CompileGameCodeAhead(ManagedToolRuntime(request.toolchain.managedRuntime)
+            .Resolve(ManagedToolId::Script).trustedRoot, staging / "aot", execution, request,
             result.nativeGameCode, result.nativeGameCodeNotice,
             result.nativeGameCodeNeedsCppTools, result.diagnostics))
     {
@@ -1281,8 +1336,8 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     // machine-global .NET: carry the captured private runtime beside it.
     // Game code compiled to machine code needs no .NET at all.
     const auto capturedDotnet = managedStage / "runtime/dotnet";
-    if (!result.nativeGameCode && std::filesystem::is_directory(capturedDotnet, error) &&
-        !CopyTree(capturedDotnet, candidate / "runtime/dotnet", error))
+    if (!result.nativeGameCode && (!std::filesystem::is_directory(capturedDotnet, error) ||
+        !CopyTree(capturedDotnet, candidate / "runtime/dotnet", error)))
     {
         result.diagnostics.push_back(Diagnostic("Build.Stage.ManagedRuntimeCopyFailed",
             "The captured private .NET runtime could not be staged: " + SagaEngine::Core::ErrorText(error),
@@ -1302,6 +1357,19 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
             result.diagnostics.push_back(Diagnostic("Build.Stage.EnvelopeInvalid",
                 "The prepared local launch envelope is missing or invalid.", stagedEnvelope));
             cleanup(); return result;
+        }
+        if (development)
+        {
+            Report(request, StandaloneBuildState::Building, 0, 0, "Verify C# debug symbols");
+            if (!StageDevelopment(materialized, candidate / "Project", envelopeRelative,
+                                  result.snapshot, execution, envelope, error))
+            {
+                result.diagnostics.push_back(Diagnostic("Build.Development.SymbolsInvalid",
+                    error ? SagaEngine::Core::ErrorText(error) :
+                        "The game assembly or its portable debug symbols are missing or changed.",
+                    execution.scriptSymbols));
+                cleanup(); return result;
+            }
         }
         const auto envelopeDirectory = execution.localEnvelopePath.parent_path();
         const auto runtimeRelative = (std::filesystem::path("bin") / runtimeName)
@@ -1329,6 +1397,8 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     const auto envelopeFromRoot = "Project/Build/Editor/Play/" + source.playSessionId +
         "/Transport/local-launch-envelope-v1.json";
     Json run = {{"arguments", Json::array({"--play-envelope", envelopeFromRoot})},
+        {"exportMode", GameExportModeName(request.exportMode)},
+        {"scriptBackend", result.nativeGameCode ? "NativeAOT" : "Managed"},
         {"title", game.title}, {"version", game.version}, {"company", game.company},
         {"executable", "bin/" + runtimeName.string()}, {"schemaVersion", 1}};
 #ifdef _WIN32
@@ -1366,6 +1436,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
     }
     result.artifactHashes["run"] = HashDocumentBytes(runBytes);
     Json identity = {{"artifacts", result.artifactHashes},
+        {"exportMode", GameExportModeName(request.exportMode)},
         {"configuration", result.snapshot.configuration},
         // The snapshot id stands for the inputs: their names stay home too.
         {"profileHash", result.snapshot.profileHash}, {"profileId", result.snapshot.profileId},
@@ -1524,6 +1595,8 @@ std::string StandaloneBuildCoordinator::SerializeReport(
         diagnostics.push_back({{"code", diagnostic.code}, {"message", diagnostic.message},
             {"path", SagaEngine::Core::PathToUtf8(diagnostic.path)}});
     return Json{{"buildState", buildState(result.state)},
+        {"exportMode", GameExportModeName(result.snapshot.exportMode)},
+        {"scriptBackend", !result.published ? "None" : result.nativeGameCode ? "NativeAOT" : "Managed"},
         {"diagnostics", std::move(diagnostics)},
         {"managedRuntimeClosure", {{"entryCount",
             result.snapshot.managedRuntimeClosure.entries.size()},

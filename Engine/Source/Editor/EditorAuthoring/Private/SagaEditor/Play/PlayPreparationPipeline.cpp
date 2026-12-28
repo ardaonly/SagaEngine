@@ -140,7 +140,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     }
     if (request.progress) request.progress("AnalyzeAndCompileScripts");
     result.scriptAnalysis = ScriptAnalysisCoordinator(toolchain_).Analyze(snapshot,
-        {request.cancellationRequested, request.progress});
+        {request.cancellationRequested, request.progress, request.development});
     if (!result.scriptAnalysis.passed)
     {
         result.cancelled = result.scriptAnalysis.cancelled;
@@ -282,10 +282,23 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
         otherScenes.push_back(record);
     }
     std::map<std::string, std::filesystem::path> scriptPaths;
-    for (const auto* record : {&*assemblyRecord, &*runtimeConfigRecord,
-                               &*behaviorRecord, &*behaviorModuleRecord,
-                               &*behaviorArtifactRecord, &*apiOperationRecord, &*actionRecord,
-                               &*capabilityRecord, &*assemblyManifestRecord})
+    std::vector<const Json*> scriptRecords{&*assemblyRecord, &*runtimeConfigRecord,
+        &*behaviorRecord, &*behaviorModuleRecord, &*behaviorArtifactRecord,
+        &*apiOperationRecord, &*actionRecord, &*capabilityRecord, &*assemblyManifestRecord};
+    const auto symbols = OneArtifact(scriptCurrent, "artifactId", "scripts.symbols");
+    if (request.development)
+    {
+        if (!symbols || symbols->value("kind", "") != "portablePdb" ||
+            scriptPath(*symbols).extension() != ".pdb")
+        {
+            result.diagnostics.push_back(Diagnostic("Play.Prepare.DebugSymbolsMissing",
+                "Development needs matching portable C# symbols. Check the SagaScript tool version.",
+                scriptCurrentPath));
+            return result;
+        }
+        scriptRecords.push_back(&*symbols);
+    }
+    for (const auto* record : scriptRecords)
     {
         const auto path = scriptPath(*record);
         const auto expected = record->value("artifactHash", std::string{});
@@ -644,6 +657,11 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     if (!hasInput) result.canonicalHashes.erase("input");
     if (!hasUi) result.canonicalHashes.erase("uiSet");
     if (!hasAudio) result.canonicalHashes.erase("audioSet");
+    if (request.development)
+    {
+        result.scriptSymbols = scriptPaths.at("scripts.symbols");
+        result.canonicalHashes["scriptSymbols"] = symbols->at("artifactHash").get<std::string>();
+    }
     result.passed = true;
     if (request.progress) request.progress("Prepared");
     return result;
