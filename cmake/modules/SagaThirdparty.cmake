@@ -1,4 +1,41 @@
 # SPDX-License-Identifier: MPL-2.0
+# Keep native headers, import library and runtime library in one stable pack
+# on the private runtime's major.minor line, even with newer SDKs installed.
+function(saga_resolve_dotnet_host root rid runtime_version)
+    if(NOT runtime_version MATCHES "^([0-9]+[.][0-9]+)[.][0-9]+$")
+        message(FATAL_ERROR "Invalid managed runtime version: ${runtime_version}")
+    endif()
+    set(_line "${CMAKE_MATCH_1}")
+    if(rid STREQUAL "win-x64")
+        set(_library nethost.lib)
+        set(_payload nethost.dll)
+    elseif(rid STREQUAL "linux-x64")
+        set(_library libnethost.so)
+        set(_payload "")
+    else()
+        message(FATAL_ERROR "Unsupported .NET native host target: ${rid}")
+    endif()
+
+    set(_pack "${root}/packs/Microsoft.NETCore.App.Host.${rid}")
+    file(GLOB _versions RELATIVE "${_pack}" "${_pack}/${_line}.*")
+    list(FILTER _versions INCLUDE REGEX "^[0-9]+[.][0-9]+[.][0-9]+$")
+    if(NOT _versions)
+        message(FATAL_ERROR "No stable .NET ${_line}.x native host pack for ${rid} under ${_pack}")
+    endif()
+    list(SORT _versions COMPARE NATURAL ORDER DESCENDING)
+    list(GET _versions 0 _version)
+    set(_native "${_pack}/${_version}/runtimes/${rid}/native")
+    foreach(_file IN ITEMS nethost.h hostfxr.h coreclr_delegates.h ${_library} ${_payload})
+        if(NOT EXISTS "${_native}/${_file}" OR IS_DIRECTORY "${_native}/${_file}")
+            message(FATAL_ERROR "Incomplete .NET native host pack for ${rid}, missing ${_native}/${_file}")
+        endif()
+    endforeach()
+    # Recompute both paths on reconfigure. Cached find_* results may be for a different SDK.
+    set(SAGA_DOTNET_HOST_INCLUDE_DIR "${_native}" PARENT_SCOPE)
+    set(SAGA_DOTNET_NETHOST_LIBRARY "${_native}/${_library}" PARENT_SCOPE)
+    message(STATUS "Saga .NET native host: ${rid} -> ${_native}")
+endfunction()
+
 function(saga_setup_thirdparty)
     find_package(asio CONFIG REQUIRED)
     find_package(Qt6 CONFIG REQUIRED COMPONENTS Core Gui Widgets)
@@ -50,34 +87,8 @@ function(saga_setup_thirdparty)
     # Native host pack and private runtime must target the same ABI.
     set(SAGA_DOTNET_HOST_RID "${SAGA_MANAGED_RUNTIME_RID}")
 
-    file(GLOB SAGA_DOTNET_HOST_NATIVE_DIR_CANDIDATES
-        LIST_DIRECTORIES true
-        "${SAGA_DOTNET_ROOT}/packs/Microsoft.NETCore.App.Host.${SAGA_DOTNET_HOST_RID}/*/runtimes/${SAGA_DOTNET_HOST_RID}/native"
-    )
-    if(NOT SAGA_DOTNET_HOST_NATIVE_DIR_CANDIDATES)
-        message(FATAL_ERROR
-            "No .NET native host pack found for ${SAGA_DOTNET_HOST_RID} under ${SAGA_DOTNET_ROOT}/packs")
-    endif()
-    list(SORT SAGA_DOTNET_HOST_NATIVE_DIR_CANDIDATES
-        COMPARE NATURAL
-        ORDER DESCENDING)
-    list(GET SAGA_DOTNET_HOST_NATIVE_DIR_CANDIDATES 0
-        SAGA_DOTNET_HOST_NATIVE_DIR)
-    message(STATUS
-        "Saga .NET native host: ${SAGA_DOTNET_HOST_RID} -> ${SAGA_DOTNET_HOST_NATIVE_DIR}")
-
-    find_path(SAGA_DOTNET_HOST_INCLUDE_DIR
-        NAMES nethost.h hostfxr.h coreclr_delegates.h
-        HINTS "${SAGA_DOTNET_HOST_NATIVE_DIR}"
-        NO_DEFAULT_PATH
-        REQUIRED
-    )
-    find_library(SAGA_DOTNET_NETHOST_LIBRARY
-        NAMES nethost
-        HINTS "${SAGA_DOTNET_HOST_NATIVE_DIR}"
-        NO_DEFAULT_PATH
-        REQUIRED
-    )
+    saga_resolve_dotnet_host("${SAGA_DOTNET_ROOT}" "${SAGA_DOTNET_HOST_RID}"
+        "${SAGA_MANAGED_RUNTIME_VERSION}")
     set(SAGA_DOTNET_EXECUTABLE "${SAGA_DOTNET_EXECUTABLE}" CACHE INTERNAL
         "dotnet executable for managed SagaScript bridge builds")
     set(SAGA_DOTNET_ROOT "${SAGA_DOTNET_ROOT}" CACHE INTERNAL

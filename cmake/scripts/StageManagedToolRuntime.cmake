@@ -1,12 +1,27 @@
 # SPDX-License-Identifier: MPL-2.0
 
-foreach(_required IN ITEMS SAGA_RUNTIME_ARCHIVE SAGA_RUNTIME_URL
-                           SAGA_RUNTIME_SHA512 SAGA_STAGE_ROOT SAGA_MANIFEST)
+cmake_minimum_required(VERSION 3.28)
+foreach(_required IN ITEMS SAGA_RUNTIME_ARCHIVE SAGA_STAGE_ROOT SAGA_MANIFEST)
     if(NOT DEFINED ${_required} OR "${${_required}}" STREQUAL "")
         message(FATAL_ERROR "StageManagedToolRuntime: missing ${_required}")
     endif()
 endforeach()
 
+# Stage the resolved target, regardless of which machine runs this script.
+file(READ "${SAGA_MANIFEST}" _manifest)
+string(JSON _rid GET "${_manifest}" rid)
+string(JSON _runtime_version GET "${_manifest}" runtimeVersion)
+string(JSON SAGA_RUNTIME_URL GET "${_manifest}" asset url)
+string(JSON SAGA_RUNTIME_SHA512 GET "${_manifest}" asset sha512)
+if(_rid STREQUAL "win-x64")
+    set(_apphost_suffix ".exe")
+    set(_fxr "hostfxr.dll")
+elseif(_rid STREQUAL "linux-x64")
+    set(_apphost_suffix "")
+    set(_fxr "libhostfxr.so")
+else()
+    message(FATAL_ERROR "Unsupported managed runtime stage target: ${_rid}")
+endif()
 string(TOLOWER "${SAGA_RUNTIME_SHA512}" SAGA_RUNTIME_SHA512)
 get_filename_component(_archive_parent "${SAGA_RUNTIME_ARCHIVE}" DIRECTORY)
 file(MAKE_DIRECTORY "${_archive_parent}")
@@ -58,17 +73,11 @@ if(NOT _extract_result EQUAL 0)
     message(FATAL_ERROR "Managed runtime extraction failed: ${_extract_error}")
 endif()
 
-if(CMAKE_HOST_WIN32)
-    set(_runtime_host "${_runtime_root}/dotnet.exe")
-    set(_apphost_suffix ".exe")
-else()
-    set(_runtime_host "${_runtime_root}/dotnet")
-    set(_apphost_suffix "")
-endif()
-
+set(_runtime_host "${_runtime_root}/dotnet${_apphost_suffix}")
 if(NOT EXISTS "${_runtime_host}" OR
-   NOT IS_DIRECTORY "${_runtime_root}/shared/Microsoft.NETCore.App")
-    message(FATAL_ERROR "Extracted archive is not a Microsoft.NETCore.App runtime")
+   NOT EXISTS "${_runtime_root}/host/fxr/${_runtime_version}/${_fxr}" OR
+   NOT EXISTS "${_runtime_root}/shared/Microsoft.NETCore.App/${_runtime_version}/System.Private.CoreLib.dll")
+    message(FATAL_ERROR "Runtime archive does not match ${_rid} .NET ${_runtime_version}")
 endif()
 if(IS_DIRECTORY "${_runtime_root}/sdk" OR
    IS_DIRECTORY "${_runtime_root}/shared/Microsoft.AspNetCore.App")
@@ -123,6 +132,4 @@ file(CHMOD "${_runtime_host}" PERMISSIONS
     GROUP_READ GROUP_EXECUTE
     WORLD_READ WORLD_EXECUTE)
 
-file(READ "${SAGA_MANIFEST}" _manifest)
-string(JSON _runtime_version GET "${_manifest}" runtimeVersion)
 file(WRITE "${SAGA_STAGE_ROOT}/.stage-complete" "managed-runtime=${_runtime_version}\n")

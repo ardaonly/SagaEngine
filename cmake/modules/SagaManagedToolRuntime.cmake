@@ -46,7 +46,8 @@ function(saga_configure_managed_manifest)
     string(JSON _url GET "${_manifest}" asset url)
     string(JSON _hash GET "${_manifest}" asset sha512)
     string(LENGTH "${_hash}" _length)
-    if(NOT _url OR NOT _length EQUAL 128 OR NOT _hash MATCHES "^[0-9a-fA-F]+$")
+    if(NOT _url MATCHES "-${_rid}[.](zip|tar[.]gz)$" OR
+       NOT _length EQUAL 128 OR NOT _hash MATCHES "^[0-9a-fA-F]+$")
         message(FATAL_ERROR "Invalid managed runtime asset for ${_rid}")
     endif()
     string(JSON _resolved ERROR_VARIABLE _error REMOVE "${_manifest}" platformAssets)
@@ -102,8 +103,6 @@ function(saga_setup_managed_tool_runtime)
         "${SAGA_ROOT}/Tools/SagaPackager/*.cs")
     string(JSON _runtime_url GET
         "${SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON}" asset url)
-    string(JSON _runtime_sha512 GET
-        "${SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON}" asset sha512)
 
     set(SAGA_MANAGED_TOOL_RUNTIME_STAGE
         "${CMAKE_BINARY_DIR}/ManagedToolRuntime"
@@ -143,8 +142,6 @@ function(saga_setup_managed_tool_runtime)
             --output "${SAGA_MANAGED_TOOL_RUNTIME_STAGE}/tools/SagaPackager"
         COMMAND "${CMAKE_COMMAND}"
             "-DSAGA_RUNTIME_ARCHIVE=${_archive}"
-            "-DSAGA_RUNTIME_URL=${_runtime_url}"
-            "-DSAGA_RUNTIME_SHA512=${_runtime_sha512}"
             "-DSAGA_STAGE_ROOT=${SAGA_MANAGED_TOOL_RUNTIME_STAGE}"
             "-DSAGA_MANIFEST=${SAGA_MANAGED_TOOL_RUNTIME_RESOLVED_MANIFEST}"
             -P "${SAGA_ROOT}/cmake/scripts/StageManagedToolRuntime.cmake"
