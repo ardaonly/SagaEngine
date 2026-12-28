@@ -51,11 +51,32 @@ struct Accessor
     std::uint32_t count;
     std::size_t stride;
     std::size_t width;
+    bool signedInteger;
+    bool normalized;
+
+    float Value(std::uint32_t vertex, unsigned axis) const
+    {
+        const auto* p = data + vertex * stride + axis * width;
+        if (width == 4)
+        {
+            const auto value = ReadLeFloat(p);
+            if (!std::isfinite(value)) throw std::runtime_error("non-finite vertex");
+            return value;
+        }
+        int value = width == 1 ? p[0] : p[0] | (int{p[1]} << 8);
+        const int range = width == 1 ? 256 : 65536;
+        if (signedInteger && value >= range / 2) value -= range;
+        if (!normalized) return static_cast<float>(value);
+        const int maximum = signedInteger ? range / 2 - 1 : range - 1;
+        return std::max(-1.f, static_cast<float>(value) / static_cast<float>(maximum));
+    }
 };
+
+enum class Quantization { None, PositionOrUv, Direction };
 
 Accessor ResolveAccessor(const Json& root, const std::vector<std::uint8_t>& bytes,
                          const Json& id, const char* type, std::size_t components,
-                         std::size_t limit)
+                         std::size_t limit, Quantization quantization = Quantization::None)
 {
     const auto& a = root.at("accessors").at(Unsigned(id));
     const auto& view = root.at("bufferViews").at(Unsigned(a.at("bufferView")));
@@ -64,14 +85,19 @@ Accessor ResolveAccessor(const Json& root, const std::vector<std::uint8_t>& byte
     const auto component = Unsigned(a.at("componentType"));
     const bool indices = components == 1;
     const bool normalized = a.value("normalized", false);
-    const bool packedUv = components == 2 && normalized && (component == 5121 || component == 5123);
+    const bool signedInteger = component == 5120 || component == 5122;
+    const bool unsignedInteger = component == 5121 || component == 5123;
+    const bool packedUv = components == 2 && normalized && unsignedInteger;
+    const bool packed = packedUv ||
+        (quantization == Quantization::PositionOrUv && (signedInteger || unsignedInteger)) ||
+        (quantization == Quantization::Direction && signedInteger && normalized);
     if (!count || count > limit || a.at("type") != type || a.contains("sparse") ||
-        (normalized && !packedUv) || Unsigned(view.at("buffer")) != 0 || buffer.contains("uri"))
+        (normalized && !packed) || Unsigned(view.at("buffer")) != 0 || buffer.contains("uri"))
         throw std::runtime_error("unsupported accessor layout");
-    if (indices ? (component != 5121 && component != 5123 && component != 5125) : component != 5126 && !packedUv)
+    if (indices ? (!unsignedInteger && component != 5125) : (component != 5126 && !packed))
         throw std::runtime_error("unsupported component type");
 
-    const std::size_t width = component == 5121 ? 1 : component == 5123 ? 2 : 4;
+    const std::size_t width = component <= 5121 ? 1 : component <= 5123 ? 2 : 4;
     const auto element = width * components;
     const std::size_t offset = Field(view, "byteOffset");
     const std::size_t local = Field(a, "byteOffset");
@@ -83,7 +109,7 @@ Accessor ResolveAccessor(const Json& root, const std::vector<std::uint8_t>& byte
         (view.contains("byteStride") && (indices || stride % 4)) ||
         offset % width || local % width || count - 1 > (span - local - element) / stride)
         throw std::runtime_error("accessor exceeds its buffer view or is misaligned");
-    return {bytes.data() + offset + local, count, stride, width};
+    return {bytes.data() + offset + local, count, stride, width, signedInteger, normalized};
 }
 
 double UnitValue(const Json& value)
@@ -119,9 +145,42 @@ void CheckSingleModel(const Json& root)
 struct SceneSurface
 {
     std::vector<std::string>* omissions = nullptr;
+    bool quantized = false;
     bool doubleSided = false;
     bool flattenAlpha = false;
+    std::string uvSet = "TEXCOORD_0";
+    // The project has one UV channel. Bake the base colour binding once.
+    std::optional<std::array<float, 6>> uvTransform;
 };
+
+template<std::size_t N>
+std::array<float, N> Components(const Json& values);
+
+void ReadTextureBinding(const Json& binding, const Json& attributes, SceneSurface& scene)
+{
+    auto channel = Field(binding, "texCoord");
+    if (binding.contains("extensions"))
+    {
+        const auto& extensions = binding.at("extensions");
+        if (!extensions.is_object() || extensions.size() != 1 || !extensions.contains("KHR_texture_transform"))
+            throw std::runtime_error("unsupported base colour texture binding");
+        const auto& transform = extensions.at("KHR_texture_transform");
+        if (!transform.is_object()) throw std::runtime_error("invalid texture transform");
+        channel = Field(transform, "texCoord", channel);
+        const auto offset = transform.contains("offset") ? Components<2>(transform.at("offset"))
+                                                          : std::array{0.f, 0.f};
+        const auto scale = transform.contains("scale") ? Components<2>(transform.at("scale"))
+                                                        : std::array{1.f, 1.f};
+        const auto rotation = transform.value("rotation", 0.f);
+        if (!std::isfinite(rotation)) throw std::runtime_error("invalid texture rotation");
+        const auto c = std::cos(rotation), s = std::sin(rotation);
+        scene.uvTransform = std::array{c * scale[0], -s * scale[1], offset[0],
+                                       s * scale[0],  c * scale[1], offset[1]};
+    }
+    scene.uvSet = "TEXCOORD_" + std::to_string(channel);
+    if (!attributes.contains(scene.uvSet))
+        throw std::runtime_error("missing " + scene.uvSet + " for base colour texture");
+}
 
 // A missing report means that the caller cannot ask for a lossy conversion.
 // Only fixed descriptions go into the report, never arbitrary file contents.
@@ -189,8 +248,9 @@ void ReadStaticSurface(const Json& root, const Json& primitive,
         return;
 
     const auto& binding = pbr.at("baseColorTexture");
-    if (!attributes.contains("TEXCOORD_0") || Field(binding, "texCoord") != 0 ||
-        binding.contains("extensions"))
+    if (scene) ReadTextureBinding(binding, attributes, *scene);
+    else if (!attributes.contains("TEXCOORD_0") || Field(binding, "texCoord") != 0 ||
+             binding.contains("extensions"))
         throw std::runtime_error("a textured model needs untransformed TEXCOORD_0");
     const auto& texture = root.at("textures").at(Unsigned(binding.at("index")));
     const auto& image = root.at("images").at(Unsigned(texture.at("source")));
@@ -273,21 +333,24 @@ Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
     if (model)
         ReadStaticSurface(root, primitive, binData, *model, scene);
     const auto& attributes = primitive.at("attributes");
+    const bool quantized = scene && scene->quantized;
     const auto positions = ResolveAccessor(root, binData, attributes.at("POSITION"),
-                                           "VEC3", 3, Render::kMaxMeshVerticesPerLod);
+                                           "VEC3", 3, Render::kMaxMeshVerticesPerLod,
+                                           quantized ? Quantization::PositionOrUv : Quantization::None);
     const auto vertexCount = positions.count;
     if (model && vertexCount > StaticModel::kMaxVertices)
         throw std::runtime_error("a placed model supports up to 262144 vertices");
     auto attribute = [&](const char* name, const char* format, unsigned components) {
         if (!attributes.contains(name)) return Accessor{};
+        const auto kind = components == 2 ? Quantization::PositionOrUv : Quantization::Direction;
         auto a = ResolveAccessor(root, binData, attributes.at(name), format, components,
-                                 Render::kMaxMeshVerticesPerLod);
+                                 Render::kMaxMeshVerticesPerLod, quantized ? kind : Quantization::None);
         if (a.count != vertexCount) throw std::runtime_error("attribute counts differ");
         return a;
     };
     const auto normals = attribute("NORMAL", "VEC3", 3);
     const auto tangents = attribute("TANGENT", "VEC4", 4);
-    const auto uv = attribute("TEXCOORD_0", "VEC2", 2);
+    const auto uv = attribute(scene ? scene->uvSet.c_str() : "TEXCOORD_0", "VEC2", 2);
     Render::MeshAsset asset;
     asset.meshId = meshId;
     asset.debugName = asset.sourcePath = sourcePath;
@@ -302,14 +365,7 @@ Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
     Render::MeshVec3 boundsMin{}, boundsMax{};
     for (std::uint32_t i = 0; i < vertexCount; ++i)
     {
-        auto f = [i](const Accessor& a, unsigned axis) {
-            const auto* p = a.data + i * a.stride + axis * a.width;
-            if (a.width == 1) return p[0] / 255.0f;
-            if (a.width == 2) return (p[0] | (std::uint32_t{p[1]} << 8)) / 65535.0f;
-            const float value = ReadLeFloat(p);
-            if (!std::isfinite(value)) throw std::runtime_error("non-finite vertex");
-            return value;
-        };
+        const auto f = [i](const Accessor& a, unsigned axis) { return a.Value(i, axis); };
         auto& v = lod.vertices[i];
         v.position = {f(positions, 0), f(positions, 1), f(positions, 2)};
         if (i == 0) boundsMin = boundsMax = v.position;
@@ -319,7 +375,14 @@ Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
         boundsMax.x = std::max(boundsMax.x, v.position.x);
         boundsMax.y = std::max(boundsMax.y, v.position.y);
         boundsMax.z = std::max(boundsMax.z, v.position.z);
-        if (normals.data) v.normal = {f(normals, 0), f(normals, 1), f(normals, 2)};
+        if (normals.data && normals.width != 4)
+        {
+            StaticMeshNormals::Vec3 unit{};
+            if (!StaticMeshNormals::Normalize(unit, f(normals, 0), f(normals, 1), f(normals, 2)))
+                throw std::runtime_error("invalid quantized normal");
+            v.normal = {unit[0], unit[1], unit[2]};
+        }
+        else if (normals.data) v.normal = {f(normals, 0), f(normals, 1), f(normals, 2)};
         else v.normal = {0, 1, 0};
         if (tangents.data)
         {
@@ -327,7 +390,18 @@ Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
             v.handedness = f(tangents, 3);
         }
         else { v.tangent = {1, 0, 0}; v.handedness = 1; }
-        if (uv.data) v.uv0 = {f(uv, 0), f(uv, 1)};
+        if (uv.data)
+        {
+            const float u = f(uv, 0), t = f(uv, 1);
+            if (scene && scene->uvTransform)
+            {
+                const auto& m = *scene->uvTransform;
+                v.uv0 = {m[0]*u + m[1]*t + m[2], m[3]*u + m[4]*t + m[5]};
+                if (!std::isfinite(v.uv0.u) || !std::isfinite(v.uv0.v))
+                    throw std::runtime_error("texture transform exceeds coordinate range");
+            }
+            else v.uv0 = {u, t};
+        }
     }
 
     const auto indices = primitive.contains("indices")
@@ -577,13 +651,17 @@ StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin, st
 {
     if (root.at("asset").at("version") != "2.0" || ArrayField(root, "buffers").size() != 1)
         throw std::runtime_error("export a self-contained GLB 2.0 with one embedded buffer");
+    bool quantized = false;
     if (root.contains("extensionsRequired"))
         for (const auto& extension : ArrayField(root, "extensionsRequired"))
         {
             if (extension == "KHR_draco_mesh_compression" || extension == "EXT_meshopt_compression" ||
                 extension == "KHR_meshopt_compression")
                 throw std::runtime_error("Export the GLB without Draco or meshopt compression.");
-            if (extension == "KHR_materials_unlit")
+            if (extension == "KHR_texture_transform") continue;
+            if (extension == "KHR_mesh_quantization")
+                quantized = true;
+            else if (extension == "KHR_materials_unlit")
                 Omit(omissions, "Unlit materials will react to scene lighting.");
             else throw std::runtime_error("unsupported required GLB extension: " +
                 extension.get<std::string>().substr(0, 80));
@@ -618,7 +696,9 @@ StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin, st
                 StaticSurface surface;
                 try
                 {
-                    SceneSurface options{omissions};
+                    SceneSurface options;
+                    options.omissions = omissions;
+                    options.quantized = quantized;
                     surface.model = ReadModel(root, primitive, bin, &options);
                     surface.flattenAlpha = options.flattenAlpha;
                     if (surface.flattenAlpha) surface.model.baseColor[3] = 1.0;

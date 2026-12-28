@@ -90,6 +90,42 @@ TEST(StaticSceneImportTests, FansKeepTheirHubAndBadAccessorsAreRejected)
     EXPECT_FALSE(ImportStaticScene(quad.Glb(), problem));
 }
 
+TEST(StaticSceneImportTests, QuantizedPositionsAndNormalsRespectSignedRangesAndStride)
+{
+    Quad quad;
+    auto& doc = quad.doc;
+    doc["bufferViews"][0]["byteStride"] = 8;
+    doc["accessors"][0]["componentType"] = 5120;
+    doc["accessors"][0]["normalized"] = true;
+    auto normals = doc["accessors"][0];
+    normals["byteOffset"] = 4;
+    doc["accessors"].push_back(normals);
+    doc["meshes"][0]["primitives"][0]["attributes"]["NORMAL"] = 2;
+    std::string problem;
+    EXPECT_FALSE(ImportStaticScene(quad.Glb(), problem));
+    doc["extensionsRequired"] = {"KHR_mesh_quantization"};
+    auto bytes = quad.Glb();
+    const auto start = bytes.size() - 64;
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        const auto base = start + 8 * i;
+        bytes[base] = i % 2 ? 127 : 128;
+        bytes[base + 1] = i >= 2 ? 127 : 128;
+        bytes[base + 2] = 0;
+        bytes[base + 4] = 0;
+        bytes[base + 5] = 0;
+        bytes[base + 6] = 96;
+    }
+    const auto scene = ImportStaticScene(bytes, problem);
+    ASSERT_TRUE(scene) << problem;
+    const auto& model = scene->surfaces.at(0).model;
+    ASSERT_EQ(model.vertices.size(), 4u);
+    EXPECT_EQ(model.vertices[0][0], -1.f);
+    EXPECT_EQ(model.vertices[1][0], 1.f);
+    EXPECT_EQ(model.vertices[0][5], 1.f);
+    EXPECT_EQ(model.indices, (std::vector<std::uint32_t>{0, 1, 2, 2, 1, 3}));
+}
+
 TEST(StaticSceneImportTests, OnlyCallersThatReviewOmissionsGetASimplifiedModel)
 {
     Quad quad;

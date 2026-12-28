@@ -3,6 +3,7 @@
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Kit/SagaAssets.h"
+#include "SagaEngine/Resources/Formats/StaticModel.h"
 #include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
 #include "SagaEditor/Panels/KitPanel.h"
 #include "SagaEditor/Panels/WorldViewportPanel.h"
@@ -15,6 +16,7 @@
 #include <nlohmann/json.hpp>
 
 #include <QApplication>
+#include <QByteArray>
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -145,6 +147,43 @@ TEST(GlbSceneTests, RejectsInvalidSceneGraphsTransformsAndLaterSurfaces)
     const auto first = primitives[0];
     while (primitives.size() < 257) primitives.push_back(first);
     rejected("256 unique surfaces");
+}
+
+TEST(GlbSceneTests, BaseColourUsesTheSelectedUvSetAndBakesItsTransformOnce)
+{
+    QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
+    const auto file = fs::path(folder.path().toStdU16String()) / "Transformed.glb";
+    MedalScene fixture;
+    const auto read = [&]() -> std::optional<SagaEngine::Resources::StaticScene>
+    {
+        fixture.Write(file);
+        std::ifstream input(file, std::ios::binary);
+        std::string problem;
+        auto result = SagaEngine::Resources::ImportStaticScene({std::istreambuf_iterator<char>(input), {}}, problem);
+        EXPECT_TRUE(result) << problem;
+        return result;
+    };
+    const auto before = read();
+    ASSERT_TRUE(before);
+    auto& attributes = fixture.doc["meshes"][0]["primitives"][0]["attributes"];
+    attributes["TEXCOORD_1"] = attributes.at("TEXCOORD_0");
+    attributes.erase("TEXCOORD_0");
+    auto& texture = fixture.doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"];
+    fixture.doc["extensionsRequired"] = {"KHR_texture_transform"};
+    texture["extensions"]["KHR_texture_transform"] = {
+        {"texCoord", 1}, {"scale", {2, 3}}, {"rotation", 1.57079632679}, {"offset", {0.5, 0.25}}};
+    const auto after = read();
+    ASSERT_TRUE(after);
+    const auto& a = before->surfaces.at(0).model.vertices;
+    const auto& b = after->surfaces.at(0).model.vertices;
+    ASSERT_EQ(a.size(), b.size());
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        ASSERT_NEAR(b[i][6], 0.5f - 3.f * a[i][7], 1.e-5f);
+        ASSERT_NEAR(b[i][7], 0.25f + 2.f * a[i][6], 1.e-5f);
+    }
+    EXPECT_TRUE(before->surfaces.at(1).model.vertices == after->surfaces.at(1).model.vertices);
 }
 
 TEST(GlbSceneTests, FailureOnALaterTextureDiscardsTheWholePart)
@@ -686,6 +725,7 @@ TEST_F(GlbDropTests, PlacesEverySurfaceWithItsOwnMaterialAndSharesInstancesAsOne
     data.setUrls({QUrl::fromLocalFile(QString::fromStdU16String(file.u16string()))});
     MedalScene fixture;
     fixture.doc["materials"][1]["doubleSided"] = true;
+    fixture.doc["materials"][1]["alphaMode"] = "INVALID";
     fixture.Write(file);
     ASSERT_TRUE(drop());
     ASSERT_TRUE(wait());
@@ -693,7 +733,7 @@ TEST_F(GlbDropTests, PlacesEverySurfaceWithItsOwnMaterialAndSharesInstancesAsOne
     EXPECT_EQ(workspace.Project()->sources.size(), sources);
     EXPECT_EQ(refreshed, 0);
 
-    fixture.doc["materials"][1].erase("doubleSided");
+    fixture.doc["materials"][1].erase("alphaMode");
     fixture.Write(file);
     ASSERT_TRUE(drop());
     ASSERT_TRUE(wait());
@@ -742,6 +782,13 @@ TEST_F(GlbDropTests, PlacesEverySurfaceWithItsOwnMaterialAndSharesInstancesAsOne
     };
     const auto satin = source(front), copper = source(back), plain = source(badge);
     EXPECT_TRUE(satin["geometry"]["indicesU32"] != copper["geometry"]["indicesU32"]);
+    const auto indexBytes = [](const Json& model)
+    {
+        const auto& encoded = model.at("geometry").at("indicesU32").get_ref<const std::string&>();
+        return QByteArray::fromBase64(QByteArray::fromStdString(encoded)).size();
+    };
+    ASSERT_GT(indexBytes(satin), 0);
+    EXPECT_EQ(indexBytes(copper), 2 * indexBytes(satin));
     EXPECT_TRUE(satin["material"].contains("albedo"));
     EXPECT_FALSE(copper["material"].contains("albedo"));
     EXPECT_EQ(copper["material"]["baseColor"], Json::array({0.8, 0.3, 0.1, 1}));
