@@ -651,10 +651,11 @@ std::string EditorDocumentWorkspace::RegisterStaticModel(const std::string& id, 
     return RegisterStaticModels({{id, bytes}});
 }
 
-std::string EditorDocumentWorkspace::RegisterStaticModels(const std::map<std::string, std::string_view>& sources)
+std::string EditorDocumentWorkspace::RegisterStaticModels(const std::map<std::string, std::string_view>& sources,
+                                                           const std::function<std::string()>& place)
 {
     namespace fs = std::filesystem;
-    if (sources.empty()) return {};
+    if (sources.empty()) return place ? place() : std::string{};
     if (!IsOpen() || !projectSource_) return "Open a project first.";
     if (projectSource_->Snapshot().dirty) return "Save the project before adding a model.";
     if (projectSource_->CheckExternalChange() != DocumentExternalChangeState::Unchanged)
@@ -667,6 +668,12 @@ std::string EditorDocumentWorkspace::RegisterStaticModels(const std::map<std::st
     const auto root = fs::canonical(Project()->rootPath, error);
     if (error) return "The project folder could not be opened.";
 
+    const auto sameBytes = [](const fs::path& path, std::string_view bytes)
+    {
+        std::error_code ec;
+        return fs::is_regular_file(path, ec) && !ec && fs::file_size(path, ec) == bytes.size() && !ec &&
+               ReadDocumentBytes(path, ec) == bytes && !ec;
+    };
     // Verify the complete set before creating files. Only a matching registration
     // AND matching bytes allow reuse. A scene or script can also own an id.
     struct Pending
@@ -712,21 +719,33 @@ std::string EditorDocumentWorkspace::RegisterStaticModels(const std::map<std::st
             if (fs::is_symlink(path, error) || error || fs::canonical(path, error) != path || error)
                 return "Cannot use " + id + ". Check its model file and folder.";
         }
-        if (!fs::is_regular_file(path, error) || error || fs::file_size(path, error) != bytes.size() || error ||
-            ReadDocumentBytes(path, error) != bytes || error)
+        if (!sameBytes(path, bytes))
             return "The model source for " + id + " is missing or has changed. No files were replaced.";
     }
-    if (pending.empty()) return {};
+    if (pending.empty()) return place ? place() : std::string{};
 
-    // Publish the manifest once. Never remove a pre-existing file or directory.
-    std::vector<fs::path> created;
+    // Remember only paths created here. The model bytes stay owned by the
+    // caller for this synchronous registration, including any rollback.
+    struct Created
+    {
+        fs::path path;
+        std::string_view bytes; // Empty for directories.
+    };
+    std::vector<Created> created;
     const auto rollback = [&](std::string problem)
     {
         for (auto it = created.rbegin(); it != created.rend(); ++it)
         {
             std::error_code cleanup;
-            fs::remove(*it, cleanup);
-            if (cleanup) problem += " Couldn't remove " + it->generic_string() + ".";
+            const auto& path = it->path;
+            if (fs::canonical(path, cleanup) != path || cleanup ||
+                !(it->bytes.empty() ? fs::is_directory(path, cleanup) : sameBytes(path, it->bytes)))
+            {
+                problem += " Kept changed path " + path.generic_string() + ".";
+                continue;
+            }
+            fs::remove(path, cleanup);
+            if (cleanup) problem += " Couldn't remove " + path.generic_string() + ".";
         }
         return problem;
     };
@@ -740,21 +759,53 @@ std::string EditorDocumentWorkspace::RegisterStaticModels(const std::map<std::st
             const bool made = fs::create_directory(folder, error);
             if (error || (!made && folder == path.parent_path()))
                 return rollback("Cannot create " + model.relative.generic_string() + " without replacing files.");
-            if (made) created.push_back(folder);
+            if (made) created.push_back({folder, {}});
             if (fs::is_symlink(folder, error) || error || fs::canonical(folder, error) != folder || error)
                 return rollback("The model folder must be inside the project and cannot be a link.");
         }
         std::ofstream output(path, std::ios::binary);
-        if (output) created.push_back(path);
+        if (!output) return rollback("Couldn't create " + model.relative.generic_string() + ".");
         output.write(model.bytes.data(), static_cast<std::streamsize>(model.bytes.size()));
         output.close();
-        if (!output) return rollback("Couldn't write " + model.relative.generic_string() + ".");
+        if (!output)
+        {
+            fs::remove(path, error);
+            return rollback("Couldn't write " + model.relative.generic_string() + ".");
+        }
+        created.push_back({path, model.bytes});
     }
-    if (!projectSource_->ReplaceText(manifest.dump(2) + "\n") ||
-        projectSource_->Save() != DocumentSaveStatus::Saved)
+    auto* project = projectSource_.get();
+    const auto original = place ? project->Text() : std::string{};
+    const auto updated = manifest.dump(2) + "\n";
+    // ReplaceText and Save both notify observers synchronously. Do not save
+    // through a replacement document or overwrite a different pending edit.
+    const auto saveManifest = [&](const std::string& text)
     {
-        if (projectSource_->Snapshot().dirty) (void)projectSource_->Reload();
-        return rollback("Couldn't add the models to the project file.");
+        if (!project->ReplaceText(text) || projectSource_.get() != project || project->Text() != text)
+            return false;
+        if (project->Save() == DocumentSaveStatus::Saved) return true;
+        if (projectSource_.get() == project && project->Snapshot().dirty && project->Text() == text)
+            (void)project->Reload();
+        return false;
+    };
+    if (!saveManifest(updated)) return rollback("Couldn't add the models to the project file.");
+    if (projectSource_.get() != project || project->Snapshot().dirty || project->Text() != updated)
+        return "The project changed. Check its model entries before retrying.";
+    // Scene validation can still reject the tree. Keep the file journal until
+    // placement succeeds, before publishing new entries to the source list.
+    if (place)
+    {
+        auto problem = place();
+        if (!problem.empty())
+        {
+            if (projectSource_.get() != project || project->Snapshot().dirty || project->Text() != updated ||
+                project->CheckExternalChange() != DocumentExternalChangeState::Unchanged)
+                return problem + " The project changed. Check the model entries before retrying.";
+            if (!saveManifest(original))
+                return problem + " Couldn't restore the project file. The model files were kept.";
+            return rollback(std::move(problem));
+        }
+        if (projectSource_.get() != project) return "The project changed during placement.";
     }
     for (const auto& model : pending)
     {

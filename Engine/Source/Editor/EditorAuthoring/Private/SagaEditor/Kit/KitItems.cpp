@@ -24,6 +24,7 @@
 #include <utility>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <regex>
 #include <set>
@@ -479,13 +480,14 @@ std::vector<std::string> AddCarriedControls(EditorDocumentWorkspace& workspace, 
 
 /// Keeps the models a saved part carries in the project, once. Empty on
 /// success, otherwise why one could not be kept.
-std::string BringModels(EditorDocumentWorkspace& workspace, const KitItem& item)
+std::string BringModels(EditorDocumentWorkspace& workspace, const KitItem& item,
+                        const std::function<std::string()>& place = {})
 {
     std::map<std::string, std::string_view> sources;
     for (const auto& model : item.models)
         if (!sources.emplace(model.id, model.assetJson).second)
             return "The part repeats the model " + model.id + ".";
-    return workspace.RegisterStaticModels(sources);
+    return workspace.RegisterStaticModels(sources, place);
 }
 
 std::string ControlsNote(EditorDocumentWorkspace& workspace, const KitItem& item, bool sayWhenMissing = true)
@@ -545,18 +547,6 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
     if (!scene) { placement.failure = "Open a scene first."; return placement; }
     if (item.objects.empty()) { placement.failure = item.displayName + " has no objects."; return placement; }
     if (parent && !scene->FindEntity(*parent)) parent.reset();
-    if (auto problem = BringModels(workspace, item); !problem.empty())
-    {
-        placement.failure = std::move(problem);
-        return placement;
-    }
-    for (const auto& script : item.scripts)
-        if (!workspace.CreateOrOpenScript(script.fileName, script.source))
-        {
-            placement.failure = "Couldn't make " + script.fileName +
-                " in the project's script folder, so nothing was added.";
-            return placement;
-        }
     Json tree = Json::array();
     for (const auto& object : item.objects)
     {
@@ -571,14 +561,24 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
         if (!object.place.empty() && !object.parent) entry["place"] = object.place;
         tree.push_back(std::move(entry));
     }
-    SceneDocumentTransaction edit(*scene, journal);
-    placement.entityId = edit.CreateEntityTree(parent, tree.dump());
-    if (!placement.entityId)
+    const auto revision = scene->Snapshot().inMemoryRevision;
+    placement.failure = BringModels(workspace, item, [&]() -> std::string
     {
-        placement.failure = "Couldn't add " + item.displayName +
-            " here. It may refer to objects this scene does not have.";
-        return placement;
-    }
+        for (const auto& script : item.scripts)
+            if (!workspace.CreateOrOpenScript(script.fileName, script.source))
+                return "Couldn't make " + script.fileName +
+                    " in the project's script folder, so nothing was added.";
+        // Registration can synchronously notify other panels.
+        if (workspace.ActiveScene() != scene || scene->Snapshot().inMemoryRevision != revision)
+            return "The scene changed. Add the part again.";
+        SceneDocumentTransaction edit(*scene, journal);
+        placement.entityId = edit.CreateEntityTree(parent, tree.dump());
+        if (!placement.entityId)
+            return "Couldn't add " + item.displayName +
+                " here. It may refer to objects this scene does not have.";
+        return {};
+    });
+    if (!placement.failure.empty()) return placement;
     placement.note = item.description.empty() ? item.displayName + " added."
                                               : item.displayName + ": " + item.description;
     placement.note += ControlsNote(workspace, item);

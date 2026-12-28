@@ -1188,6 +1188,94 @@ TEST_F(ProjectDrawingTest, MyKitKeepsForeignFilesAndRollsBackNewModelsOnFailure)
     EXPECT_EQ(Read(file), source);
 }
 
+TEST_F(ProjectDrawingTest, FailedScenePlacementLeavesNoNewModelAndKeepsReusedSources)
+{
+    const auto manifest = Read(root / "Project.sagaproj");
+    const auto count = workspace.SourceListing().size();
+    const auto sources = workspace.Project()->sources.size();
+    const std::string obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    std::string problem;
+    auto part = SagaEditor::ImportModelPartBytes("Boat.obj", {obj.begin(), obj.end()}, nullptr, problem);
+    ASSERT_TRUE(part) << problem;
+    const auto modelId = part->models.front().id;
+    part->models.push_back({id, source}); // Already registered by the fixture.
+    part->objects.front().parent = 0; // A tree cannot be its own parent.
+    SagaEditor::UndoRedoStack journal;
+    const auto result = SagaEditor::PlaceKitItem(workspace, journal, *part, std::nullopt);
+    EXPECT_FALSE(result.entityId);
+    EXPECT_FALSE(result.failure.empty());
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(workspace.ActiveScene()->Entities().size(), 1u);
+    EXPECT_EQ(workspace.SourceListing().size(), count);
+    EXPECT_EQ(workspace.Project()->sources.size(), sources);
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+    EXPECT_FALSE(fs::exists(root / "Content/Models" / modelId));
+    EXPECT_EQ(Read(file), source);
+    EXPECT_TRUE(workspace.OpenDrawing(id));
+}
+
+TEST_F(ProjectDrawingTest, AnEditDuringRegistrationCancelsPlacementAndPreservesThatEdit)
+{
+    const auto manifest = Read(root / "Project.sagaproj");
+    const std::string obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    std::string problem;
+    const auto part = SagaEditor::ImportModelPartBytes("Boat.obj", {obj.begin(), obj.end()}, nullptr, problem);
+    ASSERT_TRUE(part) << problem;
+    const auto& modelId = part->models.front().id;
+    bool edited = false;
+    const auto token = workspace.SubscribeChanges([&]
+    {
+        if (edited || !workspace.HasImportedModel(modelId)) return;
+        edited = true;
+        EXPECT_TRUE(workspace.ActiveScene()->RenameEntity("root", "Another edit"));
+    });
+    SagaEditor::UndoRedoStack journal;
+    const auto result = SagaEditor::PlaceKitItem(workspace, journal, *part, std::nullopt);
+    workspace.UnsubscribeChanges(token);
+    EXPECT_TRUE(edited);
+    EXPECT_FALSE(result.entityId);
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_EQ(workspace.ActiveScene()->FindEntity("root")->name, "Another edit");
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+    EXPECT_FALSE(fs::exists(root / "Content/Models" / modelId));
+}
+
+TEST_F(ProjectDrawingTest, RollbackNeverRemovesAFileEditedAfterRegistration)
+{
+    const auto manifest = Read(root / "Project.sagaproj");
+    const auto models = root / "Content/Models";
+    const auto other = models / "drawing.other/model.asset.json";
+    const auto first = WithModelId(source, "drawing.first");
+    const auto second = WithModelId(source, "drawing.other");
+    const auto problem = workspace.RegisterStaticModels({{"drawing.first", first}, {"drawing.other", second}},
+        [&]
+        {
+            Write(other, "changed outside the editor");
+            return std::string("Failed to place the tree.");
+        });
+    EXPECT_FALSE(problem.empty());
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+    EXPECT_FALSE(fs::exists(models / "drawing.first"));
+    EXPECT_EQ(Read(other), "changed outside the editor");
+    EXPECT_EQ(Read(file), source);
+}
+
+TEST_F(ProjectDrawingTest, AConcurrentManifestChangeStopsRollbackWithoutRemovingReferencedFiles)
+{
+    const auto project = root / "Project.sagaproj";
+    const auto second = WithModelId(source, "drawing.other");
+    std::string edited;
+    const auto problem = workspace.RegisterStaticModels({{"drawing.other", second}}, [&]
+    {
+        edited = Read(project) + "\n";
+        Write(project, edited);
+        return std::string("Failed to place the tree.");
+    });
+    EXPECT_NE(problem.find("project changed"), std::string::npos);
+    EXPECT_EQ(Read(project), edited);
+    EXPECT_EQ(Read(root / "Content/Models/drawing.other/model.asset.json"), second);
+}
+
 TEST_F(ProjectDrawingTest, MyKitPreservesExternalProjectChanges)
 {
     const auto manifest = root / "Project.sagaproj";

@@ -82,7 +82,10 @@ public:
     /// Returns an empty string on success. Never replace existing content.
     [[nodiscard]] std::string RegisterStaticModel(const std::string& id, const std::string& bytes);
     /// Register a part's models together. Matching sources are reused, never overwritten.
-    [[nodiscard]] std::string RegisterStaticModels(const std::map<std::string, std::string_view>& sources);
+    /// The optional placement runs synchronously. A returned error rolls back
+    /// only new registrations. User undo after successful placement keeps them.
+    [[nodiscard]] std::string RegisterStaticModels(const std::map<std::string, std::string_view>& sources,
+                                                   const std::function<std::string()>& place = {});
     struct Drawing
     {
         std::string source;
