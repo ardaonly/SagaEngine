@@ -164,6 +164,40 @@ def test_replay_worker_declares_ghost_and_rejects_dynamic_targets() -> None:
                     "World.Appearance.ReadWrite"} <= set(replay["capabilities"])
 
 
+def test_world_find_accepts_an_instance_setting_but_not_computed_ids() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "StarterArena"
+        shutil.copytree(STARTER_ROOT, project, ignore=shutil.ignore_patterns("Build"))
+        script = project / "Scripts" / "Teleporter.cs"
+        for name, call in (("setting", "Find(Destination)"), ("ordinary", "Find(other)"),
+                           ("computed", 'Find(Destination + "2")'), ("clone", "Clone(Destination)")):
+            script.write_text("""using SagaEngine.Scripting;
+public sealed class Teleporter : SagaBehavior
+{
+    [SagaSetting] public string Destination = "teleport-exit";
+    public string other = "other";
+    public override void OnStart() => World.""" + call + ";\n}\n", encoding="utf-8")
+            output = root / name
+            request, result, progress, _ = prepare_worker_request(root / "work", project, output, name)
+            worker = run_cli("worker", "--request", str(request), "--result", str(result),
+                             "--progress", str(progress))
+            report = json.loads(result.read_text(encoding="utf-8"))
+            if name != "setting":
+                assert worker.returncode != 0, name
+                assert "Script.Worker.EntityIdNotConstant" in [d["code"] for d in report["diagnostics"]], name
+                continue
+            assert worker.returncode == 0, report["diagnostics"]
+            _, artifacts = read_current_artifacts(output)
+            types = json.loads(artifacts["scripts.behaviors"])["behaviors"]
+            portal = next(item for item in types if item["declaringType"] == "Teleporter")
+            assert portal["entityIds"] == []
+            assert portal["configurationAccesses"] == [
+                {"key": "Destination", "operation": "GetString", "valueType": "String"}]
+            assert portal["capabilities"] == [
+                "Gameplay.Configuration.Read", "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity"]
+
+
 def test_screen_keys_use_typed_state_and_reject_dynamic_targets() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1138,6 +1172,7 @@ def test_behavior_identity_migration_is_cancel_safe_and_idempotent() -> None:
 
 TESTS = (
     test_replay_worker_declares_ghost_and_rejects_dynamic_targets,
+    test_world_find_accepts_an_instance_setting_but_not_computed_ids,
     test_project_forms_analyze_compile_and_project_blocks,
     test_project_worker_is_deterministic_across_clean_roots,
     test_worker_grants_profile_management_to_the_settings_caller,
@@ -1155,5 +1190,6 @@ TESTS = (
     test_worker_rejects_invalid_and_duplicate_behavior_module_ids,
     test_behavior_identity_migration_is_cancel_safe_and_idempotent,
     test_worker_infers_capabilities_of_high_and_low_level_behaviors,
+    test_worker_infers_capabilities_of_live_ecs_queries,
     test_worker_accepts_the_editor_new_behavior_template,
 )

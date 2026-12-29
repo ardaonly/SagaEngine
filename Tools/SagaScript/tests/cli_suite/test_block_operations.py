@@ -378,7 +378,8 @@ def test_two_way_authoring_cli_loop_analyzes_and_compiles_patched_copy() -> None
         assert apply_report["mutatesSource"] is False
         assert before[:start] == patched[:start]
         assert before[end:] == patched[start + len(replacement):]
-        patched_text = patched.decode("utf-8")
+        # The byte comparisons above still catch any edit outside the target span.
+        patched_text = patched.decode("utf-8").replace("\r\n", "\n")
         assert '"case17_key"' in patched_text
         assert "using Saga;\nusing SagaEngine.Scripting;" in patched_text
         assert "// preserve this comment" in patched_text

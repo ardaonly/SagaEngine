@@ -75,6 +75,15 @@ class ReleasePathTests(unittest.TestCase):
         self.assertIn("CHANGELOG.md has no", workflow)
         self.assertIn("--version", workflow)
 
+    def test_preview_channel_controls_github_release_status(self) -> None:
+        workflow = read(".github/workflows/release.yml")
+        publish = workflow.split("  publish:\n", 1)[1]
+        self.assertIn("Config/ReleaseChannel.txt", publish)
+        self.assertIn('if [[ "$channel" != Stable ]]; then', publish)
+        self.assertIn("flags+=(--prerelease)", publish)
+        self.assertIn('--title "$title" "${flags[@]}"', publish)
+        self.assertIn("--verify-tag", publish)
+
     def test_release_guide_exists(self) -> None:
         guide = read("SagaWiki/library/engine/releasing.md")
         self.assertIn("git tag v", guide)

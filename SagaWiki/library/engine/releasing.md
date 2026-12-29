@@ -67,8 +67,10 @@ player's computer.
 `Config/ReleaseChannel.txt` holds one line: `Pre-Alpha 1`, `Alpha 1`,
 `Beta 1`, `RC 1` and so on for a numbered preview, or `Stable`. A preview
 shows a one-time notice and a badge in the editor; `Stable` turns both off.
-The channel applies to the editor only. It does not change `Saga --version`,
-package names, tags or exported games.
+The Release workflow marks a numbered preview as a GitHub pre-release and
+includes the channel in its title, for example **Saga 0.1.0 — Pre-Alpha 1**.
+`Stable` publishes a regular release. The channel leaves `Saga --version`,
+package names, tags and exported games unchanged.
 
 ## Choosing the next number
 
@@ -77,10 +79,9 @@ package names, tags or exported games.
   while Saga is before 1.0.
 - `MAJOR` (to 1.0.0): when Saga promises a stable public API.
 
-## A known snag
+## Package compatibility
 
-The built-in packages under `Engine/Distribution/Packages/` and some editor
-code name an engine version directly (today `0.0.11`, while `VERSION` says
-`0.0.12`). Until they read it from `VERSION`, moving the packages to a new
-version means updating those copies by hand; `git grep -n "0\.0\.11"` lists
-them.
+`PackageCompatibility.RuntimeVersion` tracks the package and managed API
+contract separately. A product version bump alone leaves it unchanged.
+For a breaking change, update the bridge assembly version and package
+descriptors together and verify the sample locks.

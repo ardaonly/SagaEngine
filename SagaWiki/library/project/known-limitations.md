@@ -58,7 +58,7 @@ Work that is known and waiting:
 
 | Area | What is left |
 | --- | --- |
-| Versions | The built-in packages and some editor code name the engine version directly instead of reading `VERSION`. See [Releasing Saga](../engine/releasing.md#a-known-snag). |
+| Versions | Changes to the managed API contract require manual updates to the bridge and built-in package descriptors. See [Package compatibility](../engine/releasing.md#package-compatibility). |
 | Large files | Some translation units are too large to review comfortably. Their size is recorded in the maintainability baseline, so they cannot grow unnoticed, and they are split one at a time. |
 | Tool tests | The full command-line tests of the project tools still read the samples' checked-in build state. They need their own generated fixtures before they can join the `managed-tools` suite. |
 | Linux lane | The Nix build lane imports an unpinned `nixpkgs`, so it is not yet reproducible bit for bit. |

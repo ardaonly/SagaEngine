@@ -734,8 +734,24 @@ public sealed class FlagReader : SagaBehavior
 }
 )csharp";
     ASSERT_TRUE(CompileProject(root, source, "HierarchyFlagsProof"));
-    // A script declares only creator capabilities; World.* comes from the
-    // grant, as the editor derives it from what the script reads.
+    // This editorless fixture uses the binding compiler. In the editor the
+    // project worker also requests appearance access for Self.Visible.
+    // Model that request in both manifests before issuing the grants.
+    const auto addVisibilityRequest = [&](const char* file, const char* entries)
+    {
+        const auto path = root / "Build" / "Manifests" / file;
+        auto manifest = ReadJson(path);
+        auto& scripts = manifest.at(entries);
+        ASSERT_EQ(scripts.size(), 1u);
+        auto& script = scripts.at(0);
+        ASSERT_EQ(script.at("scriptId"), "script://gameplay/flags");
+        auto& requested = script.at("requestedCapabilities");
+        ASSERT_EQ(requested, JsonStringArray({"Gameplay.Entity.Active"}));
+        requested.push_back("World.Appearance.ReadWrite");
+        WriteJson(path, manifest);
+    };
+    addVisibilityRequest("script_artifacts.json", "artifacts");
+    addVisibilityRequest("script_capabilities.json", "scripts");
     SetGrantedCapabilities(root, {"Gameplay.Entity.Active", "World.Appearance.ReadWrite"});
     WorldState state;
     WorldStateScriptWorld world(state);

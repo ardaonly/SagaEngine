@@ -37,7 +37,7 @@ jobs:
             echo "::error::Tag $tag does not match VERSION ($version). Expected v$version."
             exit 1
           fi
-          if ! grep -Eq "^## \[$version\]" CHANGELOG.md; then
+          if ! awk -v v="$version" 'index($0, "## [" v "] - ") == 1 { found=1 } END { exit !found }' CHANGELOG.md; then
             echo "::error::CHANGELOG.md has no '## [$version]' section."
             exit 1
           fi
@@ -196,11 +196,27 @@ jobs:
         run: |
           # Release notes are the CHANGELOG section for this version.
           awk -v v="$VERSION" '
-            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            index($0, "## [" v "] - ") == 1 { on = 1; next }
             on && /^## \[/ { exit }
             on { print }
           ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::Missing release notes for $VERSION."
+            exit 1
+          fi
+
+          title="Saga $VERSION"
+          flags=()
+          channel="$(tr -d '\r' < Config/ReleaseChannel.txt)"
+          if [[ "$channel" != Stable ]]; then
+            if [[ ! "$channel" =~ ^(Pre-Alpha|Alpha|Beta|RC)\ [1-9][0-9]*$ ]]; then
+              echo "::error::Invalid release channel."
+              exit 1
+            fi
+            title+=" — $channel"
+            flags+=(--prerelease)
+          fi
           gh release create "v$VERSION" dist/* \
-            --title "Saga $VERSION" \
+            --title "$title" "${flags[@]}" \
             --notes-file notes.md \
             --verify-tag

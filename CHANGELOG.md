@@ -18,7 +18,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   and feedback. Home and the editor show the preview number.
 - Open Feedback from Home or the editor to draft a GitHub issue, suggest
   a feature or copy the version and system details you choose to share.
-
+- Check this computer at first launch or from Settings to see what needs
+  attention before you start a project.
+- Connect 2D bodies with hinges, ropes, springs, sliders, wheels and welds.
 - Friends can join with a join code. An exported server asks your router to
   forward its port (UPnP) and shows a short code, like `K7Q2-9XMB`; friends
   type it in `Join` instead of an address. The code is your public address
@@ -131,17 +133,12 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - Learn page: "Your first game", a seven-step guide (create, play, change
   the scene, add a behavior, build it with blocks, play again, share) with a
   button that creates the First game project.
-- File > Export Game…: one click builds your game into its own folder in
-  `Saga Exports` (in your home folder) and opens it. Double-click `Play.cmd`
-  to play. The folder runs without Saga installed and still runs after you
-  move, copy or zip it.
-  It holds only what the game reads at run time. Your C# files, scenes,
-  project settings and the editor's code maps stay home: the game runs
-  from the compiled code.
-  On Windows the game's code is compiled to machine code, so the folder
-  needs no .NET and your code is much harder to read back. If your PC lacks
-  the free Microsoft C++ build tools this needs, the export still works and
-  Saga offers to install them in one click.
+- **File > Export Game…** checks the project before building a game, a
+  server or a client. Pick a Development or Release profile and try the
+  exported build from the editor.
+- Share the whole export folder or ZIP. On Windows, open the game's
+  `.exe`. On Linux, launch `run`. Keep the `Data` folder beside the launcher.
+  Players can run the game without installing Saga.
 - Play is one button: press it to play, press it again (now Stop) to stop.
 - When Play or Export stops on an error, Saga opens the C# line (or the block
   on the Blocks tab) that needs fixing. Double-click any problem in Problems

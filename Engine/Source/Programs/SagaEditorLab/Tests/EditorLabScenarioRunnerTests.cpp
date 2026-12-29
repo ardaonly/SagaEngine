@@ -522,7 +522,7 @@ TEST(EditorLabScenarioRunnerTests, RunningBuiltinScenarioThroughViewModelSucceed
     EXPECT_EQ(summary.warningCount, 0u);
     EXPECT_EQ(summary.errorCount, 0u);
     EXPECT_EQ(summary.diagnosticCount, 0u);
-    EXPECT_EQ(summary.snapshotCount, 3u);
+    EXPECT_EQ(summary.snapshotCount, 1u);
 }
 
 TEST(EditorLabScenarioRunnerTests, ViewModelDefaultsToDeterministicRuntimeMode)

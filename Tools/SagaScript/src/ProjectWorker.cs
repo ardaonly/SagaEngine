@@ -717,6 +717,22 @@ internal static class ProjectWorker
                             target.Name is "TryFindEntity" or "Find" or "Clone")
                         {
                             var arguments = invocation.ArgumentList.Arguments;
+                            // A Teleporter's destination belongs to each placed instance.
+                            // Only a direct read of this behavior's string setting qualifies.
+                            // The settings pass below records the configuration key.
+                            if (target.Name == "Find" && arguments.Count == 1 &&
+                                model.GetOperation(arguments[0].Expression) is IFieldReferenceOperation
+                                {
+                                    Instance: IInstanceReferenceOperation
+                                        { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
+                                    Field: { Type.SpecialType: SpecialType.System_String } field
+                                } &&
+                                SymbolEqualityComparer.Default.Equals(field.ContainingType, typeSymbol) &&
+                                IsSagaSetting(field))
+                            {
+                                entityCapabilities.Add("Gameplay.World.FindEntity");
+                                continue;
+                            }
                             var constant = arguments.Count > 0
                                 ? model.GetConstantValue(arguments[0].Expression) : default;
                             if (!constant.HasValue || constant.Value is not string key ||
@@ -893,9 +909,7 @@ internal static class ProjectWorker
                 // before the behavior starts, so it is a configuration read too.
                 foreach (var field in typeSymbol.GetMembers().OfType<IFieldSymbol>())
                 {
-                    if (!field.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() ==
-                            "SagaEngine.Scripting.SagaSettingAttribute"))
-                        continue;
+                    if (!IsSagaSetting(field)) continue;
                     var setting = field.Type.SpecialType switch
                     {
                         SpecialType.System_Single => ("GetDouble", "Double"),
@@ -1298,6 +1312,10 @@ internal static class ProjectWorker
         var constant = model.GetConstantValue(argument.Expression);
         return constant.HasValue ? constant.Value : null;
     }
+
+    private static bool IsSagaSetting(IFieldSymbol field) =>
+        field.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() ==
+            "SagaEngine.Scripting.SagaSettingAttribute");
 
     /// <summary>The capability a GameObject member needs, or null when it needs none.</summary>
     private static string? EntityMemberCapability(string member) => member switch
