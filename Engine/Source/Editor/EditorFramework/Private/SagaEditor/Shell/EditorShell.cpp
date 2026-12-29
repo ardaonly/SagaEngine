@@ -26,6 +26,7 @@
 #include "SagaEditor/Play/NetworkCost.h"
 #include "SagaEditor/Play/RuntimeProcessController.h"
 #include "SagaEditor/Standalone/GameExport.h"
+#include "SagaEditor/Standalone/GameExportPreflight.h"
 #include "SagaEngine/Core/Platform/ProcessPaths.h"
 #include "SagaEditor/Standalone/NativeAotCompiler.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
@@ -1645,13 +1646,18 @@ void EditorShell::StartGameExport()
                                                  project->name, settings);
     if (!problem.empty())
     {
-        ShowProblems(kExportDiagnosticSource, {{"Export.Settings.Invalid", problem,
-            SagaEngine::Core::PathFromUtf8(root) / "BuildProfiles.saga.json"}}, "Export stopped");
-        return;
+        // Let the same checks page explain a malformed profile. A sentinel
+        // revision prevents saving these display defaults over a repaired file.
+        settings.options.gameName = SagaEngine::Core::PathToUtf8(GameExportDirectory({}, project->name));
+        settings.exportsRoot = DefaultGameExportsRoot();
+        if (settings.exportsRoot.empty()) settings.exportsRoot = SagaEngine::Core::PathFromUtf8(root) / "Build/Export";
+        settings.profileRevision = "unreadable";
     }
     const auto key = "Editor/Export/Folder/" + HashDocumentBytes(root);
     settings.exportsRoot = SagaEngine::Core::PathFromUtf8(m_host->GetSettingsStore().GetString(
         key, SagaEngine::Core::PathToUtf8(settings.exportsRoot)));
+    const GameExportContext context{SagaEngine::Core::PathFromUtf8(root), project->manifestPath,
+                                    m_runtimeExecutable, DiscoverScriptAnalysisToolchain()};
     m_window->ShowGameExport(settings, [this, root, key](GameExportSettings& options) -> std::string
     {
         const auto* current = m_host->GetDocumentWorkspace().Project();
@@ -1668,7 +1674,8 @@ void EditorShell::StartGameExport()
             return error;
         }
         catch (const std::exception& error) { return error.what(); }
-    }, [this] { if (m_exportActivity) m_exportActivity->cancelled = true; });
+    }, [this] { if (m_exportActivity) m_exportActivity->cancelled = true; },
+    [context](const GameExportSettings& draft) { return InspectGameExport(context, draft); });
 }
 
 std::string EditorShell::BeginGameExport(GameExportSettings& settings)

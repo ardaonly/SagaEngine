@@ -13,6 +13,9 @@
 #include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QThreadPool>
+#include <QTimer>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
@@ -26,6 +29,9 @@
 #include <QTreeWidget>
 #include <QVariant>
 #include <QVBoxLayout>
+
+#include <chrono>
+#include <memory>
 
 namespace SagaEditor
 {
@@ -78,8 +84,10 @@ QByteArray ImportIcon(const QString& path)
 }
 
 GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::ExportCallback start,
-                                   std::function<void()> cancel, QWidget* parent)
-    : QDialog(parent), settings_(std::move(settings)), start_(std::move(start)), cancel_(std::move(cancel))
+                                   std::function<void()> cancel, QWidget* parent,
+                                   IUIMainWindow::ExportInspector inspect)
+    : QDialog(parent), inspect_(std::move(inspect)), settings_(std::move(settings)),
+      start_(std::move(start)), cancel_(std::move(cancel))
 {
     setObjectName("SagaGameExportDialog");
     setWindowTitle(tr("Export Game"));
@@ -306,6 +314,33 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
         Refresh();
     });
 
+    if (inspect_)
+    {
+        auto* page = new QWidget;
+        auto* column = new QVBoxLayout(page);
+        auto* info = new QLabel(tr("Check this export without saving the project. "
+                                   "Point to an item to see its file location."));
+        info->setWordWrap(true);
+        column->addWidget(info);
+        checks_ = new QListWidget;
+        checks_->setObjectName("exportChecks");
+        checks_->setWordWrap(true);
+        checks_->setTextElideMode(Qt::ElideNone);
+        checks_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        checks_->setResizeMode(QListView::Adjust);
+        checks_->setSpacing(4);
+        column->addWidget(checks_, 1);
+        recheck_ = new QPushButton(tr("Check again"));
+        recheck_->setObjectName("exportRecheck");
+        recheck_->setAutoDefault(false);
+        column->addWidget(recheck_, 0, Qt::AlignLeft);
+        checksTab_ = tabs->addTab(page, tr("Checks"));
+        checkTimer_ = new QTimer(this);
+        checkTimer_->setSingleShot(true);
+        connect(checkTimer_, &QTimer::timeout, this, &GameExportDialog::AdvanceChecks);
+        connect(recheck_, &QPushButton::clicked, this, [this] { QueueChecks(0); });
+    }
+
     auto* preview = new QVBoxLayout;
     row->addLayout(preview, 5);
     auto* previewTitle = new QLabel(tr("Output preview"));
@@ -476,7 +511,7 @@ void GameExportDialog::RefreshIcon()
 
 void GameExportDialog::Refresh()
 {
-    if (running_) return;
+    if (running_ || submitting_) return;
     settings_.options.gameName = name_->text().trimmed().toStdString();
     settings_.options.launcherName = launcher_->text().trimmed().toStdString();
     auto& identity = settings_.options.identity;
@@ -540,14 +575,128 @@ void GameExportDialog::Refresh()
     archive_->setHidden(!settings_.options.ZipEnabled());
     archive_->setText(0, outputName + ".zip");
     for (auto* item : {folder_, play_, archive_}) item->setToolTip(0, item->text(0));
-    submit_->setEnabled(error.empty());
+    submit_->setEnabled(error.empty() && !inspect_);
     status_->setText(error.empty() ? tr("Export saves your project and these settings.")
                                    : QString::fromStdString(error));
+    if (!inspect_) return;
+    if (error.empty()) QueueChecks(300);
+    else
+    {
+        ++revision_;
+        checkTimer_->stop();
+        recheck_->setEnabled(false);
+        checks_->clear();
+        checks_->addItem(QString::fromStdString(error));
+        fields_->setTabText(checksTab_, tr("Checks (1)"));
+    }
+}
+
+void GameExportDialog::QueueChecks(int delayMs)
+{
+    ++revision_;
+    submit_->setEnabled(false);
+    recheck_->setEnabled(false);
+    checks_->clear();
+    checks_->addItem(tr("Checking project, tools and destination..."));
+    fields_->setTabText(checksTab_, tr("Checks"));
+    status_->setText(tr("Checking export..."));
+    checkTimer_->start(delayMs);
+}
+
+void GameExportDialog::AdvanceChecks()
+{
+    using namespace std::chrono_literals;
+    if (checkResult_.valid())
+    {
+        if (checkResult_.wait_for(0ms) != std::future_status::ready)
+        {
+            checkTimer_->start(40);
+            return;
+        }
+        if (activeRevision_ == revision_)
+        {
+            GameExportReport report;
+            try { report = checkResult_.get(); }
+            catch (const std::exception&) { report.checks.clear(); }
+            if (report.checks.empty())
+                report.checks.push_back({GameExportSeverity::Error, "Checks",
+                    "Could not check the export. Try again.", {}});
+            const bool start = submitting_;
+            submitting_ = false;
+            fields_->setEnabled(true);
+            ShowChecks(report);
+            if (start && report.CanExport() && isVisible()) StartExport();
+            return;
+        }
+    }
+
+    // One job per dialog at a time. A packaged task owns copies of the
+    // request and inspector. Closing the dialog never waits on a worker.
+    activeRevision_ = revision_;
+    auto task = std::make_shared<std::packaged_task<GameExportReport()>>(
+        [inspect = inspect_, settings = settings_] { return inspect(settings); });
+    checkResult_ = task->get_future();
+    QThreadPool::globalInstance()->start([task] { (*task)(); });
+    checkTimer_->start(40);
+}
+
+void GameExportDialog::ShowChecks(const GameExportReport& report)
+{
+    checks_->clear();
+    int errors = 0;
+    int warnings = 0;
+    QString firstProblem;
+    QString firstWarning;
+    for (const auto& result : report.checks)
+    {
+        const bool blocked = result.severity == GameExportSeverity::Error;
+        const bool warning = result.severity == GameExportSeverity::Warning;
+        const auto icon = blocked ? QStyle::SP_MessageBoxCritical :
+            warning ? QStyle::SP_MessageBoxWarning : QStyle::SP_DialogApplyButton;
+        const auto message = QString::fromStdString(result.message);
+        if (blocked)
+        {
+            ++errors;
+            if (firstProblem.isEmpty()) firstProblem = message;
+        }
+        if (warning)
+        {
+            ++warnings;
+            if (firstWarning.isEmpty()) firstWarning = QString::fromStdString(result.label);
+        }
+        const auto state = blocked ? tr("Blocked") : warning ? tr("Warning") : tr("Passed");
+        auto* item = new QListWidgetItem(style()->standardIcon(icon),
+            state + QStringLiteral("  /  ") + QString::fromStdString(result.label) + "\n" + message, checks_);
+        if (!result.path.empty()) item->setToolTip(DisplayPath(result.path).toHtmlEscaped());
+    }
+    const auto issues = errors + warnings;
+    fields_->setTabText(checksTab_, issues ? tr("Checks (%1)").arg(issues) : tr("Checks"));
+    recheck_->setEnabled(true);
+    submit_->setEnabled(report.CanExport());
+    if (errors)
+        status_->setText(tr("%1 Open Checks for details.").arg(firstProblem));
+    else if (warnings)
+        status_->setText(tr("Ready with warnings. Review %1 in Checks before exporting.").arg(firstWarning));
+    else
+        status_->setText(tr("Checks passed. Export saves your project and these settings."));
 }
 
 void GameExportDialog::Submit()
 {
-    if (running_ || !submit_->isEnabled()) return;
+    if (running_ || submitting_ || !submit_->isEnabled()) return;
+    if (inspect_)
+    {
+        // Validate again before allowing writes if another program changed files.
+        submitting_ = true;
+        fields_->setEnabled(false);
+        QueueChecks(0);
+        return;
+    }
+    StartExport();
+}
+
+void GameExportDialog::StartExport()
+{
     if (settings_.options.ZipEnabled())
     {
         const auto archive = GameExportDirectory(settings_.exportsRoot,
@@ -578,7 +727,13 @@ void GameExportDialog::UpdateProgress(const StandaloneBuildProgress& progress)
 
 void GameExportDialog::reject()
 {
-    if (!running_) { QDialog::reject(); return; }
+    if (!running_)
+    {
+        if (checkTimer_) checkTimer_->stop();
+        submitting_ = false;
+        QDialog::reject();
+        return;
+    }
     if (!cancelButton_->isEnabled()) return;
     cancelButton_->setEnabled(false);
     status_->setText(tr("Cancelling export..."));
@@ -592,7 +747,12 @@ void GameExportDialog::Finish(const std::string& problem)
     fields_->setEnabled(true);
     cancelButton_->setEnabled(true);
     progress_->hide();
-    Refresh();
+    if (!inspect_) Refresh();
+    else
+    {
+        recheck_->setEnabled(true);
+        submit_->setEnabled(true);
+    }
     status_->setText(QString::fromStdString(problem));
 }
 } // namespace SagaEditor

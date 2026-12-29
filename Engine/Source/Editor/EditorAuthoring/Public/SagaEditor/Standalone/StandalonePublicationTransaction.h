@@ -3,6 +3,7 @@
 #pragma once
 
 #include "SagaEditor/Documents/Document.h"
+#include "SagaEditor/Performance/BuildProfiles.h"
 
 #include <filesystem>
 #include <functional>
@@ -13,6 +14,11 @@
 
 namespace SagaEditor
 {
+enum class StandaloneDestination
+{
+    Available, Replaceable, ProfileConflict, Unverified, RecoveryPending
+};
+
 enum class StandalonePublicationRecoveryState
 {
     None,
@@ -82,6 +88,9 @@ struct StandalonePublicationResult
 class StandalonePublicationTransaction final
 {
 public:
+    /// Inspect only. Recovery and the final inventory checks belong to publication.
+    [[nodiscard]] static StandaloneDestination InspectDestination(
+        const std::filesystem::path& output, GameExportMode mode, GameDistribution distribution);
     [[nodiscard]] static std::filesystem::path OwnedTransactionDirectory(
         const std::filesystem::path& outputDirectory,
         std::string_view transactionId);

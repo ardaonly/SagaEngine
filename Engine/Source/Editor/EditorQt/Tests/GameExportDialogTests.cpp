@@ -7,7 +7,10 @@
 #include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QEventLoop>
 #include <QImage>
+#include <QListWidget>
+#include <QTimer>
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
@@ -16,6 +19,10 @@
 #include <QSpinBox>
 #include <QTreeWidget>
 #include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <memory>
 
 namespace SagaEditor::Tests
 {
@@ -225,6 +232,101 @@ TEST(GameExportDialogTests, RestoresAndRemovesIconWithoutSavingBeforeExport)
     dialog.Finish({});
 }
 #endif
+
+bool WaitForChecks(const std::function<bool()>& done)
+{
+    if (done()) return true;
+    QEventLoop loop;
+    QTimer timer;
+    QObject::connect(&timer, &QTimer::timeout, &loop, [&] { if (done()) loop.quit(); });
+    timer.start(10);
+    QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+    loop.exec();
+    return done();
+}
+
+TEST(GameExportDialogTests, RechecksBeforeSavingAndOnlyErrorsBlockExport)
+{
+    EnsureExportApplication();
+    GameExportSettings settings{{"Demo", "", false}, std::filesystem::temp_directory_path(), {}};
+    const auto missing = std::make_shared<std::atomic_bool>(false);
+    int starts = 0;
+    GameExportDialog dialog(settings, [&](GameExportSettings&) { ++starts; return std::string{}; },
+        [] {}, nullptr, [missing](const GameExportSettings&)
+        {
+            GameExportReport report;
+            if (missing->load())
+                report.checks.push_back({GameExportSeverity::Error, "Runtime", "Missing runtime.", {}});
+            else
+                report.checks.push_back({GameExportSeverity::Warning, "Tools", "Managed fallback.", {}});
+            return report;
+        });
+    dialog.open();
+    auto* tabs = dialog.findChild<QTabWidget*>("exportTabs");
+    auto* checks = dialog.findChild<QListWidget*>("exportChecks");
+    auto* retry = dialog.findChild<QPushButton*>("exportRecheck");
+    auto* submit = dialog.findChild<QPushButton*>("exportSubmit");
+    ASSERT_NE(tabs, nullptr);
+    ASSERT_NE(checks, nullptr);
+    ASSERT_NE(retry, nullptr);
+    ASSERT_NE(submit, nullptr);
+    ASSERT_EQ(tabs->count(), 4);
+    tabs->setCurrentIndex(3);
+    EXPECT_FALSE(submit->isEnabled());
+    ASSERT_TRUE(WaitForChecks([&] { return submit->isEnabled(); }));
+    ASSERT_EQ(checks->count(), 1);
+    EXPECT_TRUE(checks->item(0)->text().contains("Managed fallback"));
+    missing->store(true);
+    submit->click();
+    ASSERT_TRUE(WaitForChecks([&] { return retry->isEnabled(); }));
+    EXPECT_FALSE(submit->isEnabled());
+    EXPECT_EQ(starts, 0);
+    ASSERT_EQ(checks->count(), 1);
+    EXPECT_TRUE(checks->item(0)->text().contains("Missing runtime"));
+    missing->store(false);
+    retry->click();
+    ASSERT_TRUE(WaitForChecks([&] { return submit->isEnabled(); }));
+    submit->click();
+    submit->click();
+    ASSERT_TRUE(WaitForChecks([&] { return starts > 0; }));
+    EXPECT_EQ(starts, 1);
+    dialog.Finish({});
+}
+
+TEST(GameExportDialogTests, IgnoresAnObsoleteCheckAfterEditingTheDestination)
+{
+    EnsureExportApplication();
+    GameExportSettings settings{{"Before", "", false}, std::filesystem::temp_directory_path(), {}};
+    auto started = std::make_shared<std::atomic_bool>(false);
+    auto release = std::make_shared<std::promise<void>>();
+    auto gate = release->get_future().share();
+    GameExportDialog dialog(settings, [](GameExportSettings&) { return std::string{}; },
+        [] {}, nullptr, [started, gate](const GameExportSettings& draft)
+        {
+            const bool old = draft.options.gameName == "Before";
+            if (old)
+            {
+                started->store(true);
+                (void)gate.wait_for(std::chrono::seconds(5));
+            }
+            GameExportReport report;
+            report.checks.push_back({old ? GameExportSeverity::Passed : GameExportSeverity::Error,
+                                     "Folder", draft.options.gameName, {}});
+            return report;
+        });
+    dialog.open();
+    ASSERT_TRUE(WaitForChecks([&] { return started->load(); }));
+    dialog.findChild<QLineEdit*>("exportGameName")->setText("After");
+    release->set_value();
+    auto* retry = dialog.findChild<QPushButton*>("exportRecheck");
+    ASSERT_NE(retry, nullptr);
+    ASSERT_TRUE(WaitForChecks([&] { return retry->isEnabled(); }));
+    EXPECT_FALSE(dialog.findChild<QPushButton*>("exportSubmit")->isEnabled());
+    auto* rows = dialog.findChild<QListWidget*>("exportChecks");
+    ASSERT_EQ(rows->count(), 1);
+    EXPECT_TRUE(rows->item(0)->text().contains("After"));
+    dialog.reject();
+}
 
 TEST(GameExportDialogTests, BlocksDuplicateStartsAndAllowsRetryAfterCancel)
 {

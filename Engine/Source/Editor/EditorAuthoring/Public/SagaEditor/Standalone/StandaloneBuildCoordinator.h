@@ -213,6 +213,8 @@ using StandaloneBuildExecutor = std::function<StandaloneBuildExecution(
 class StandaloneBuildCoordinator
 {
 public:
+    [[nodiscard]] static bool CheckOutputPath(const StandaloneBuildRequest& request,
+                                              std::vector<DocumentDiagnostic>& diagnostics);
     [[nodiscard]] StandaloneBuildResult Build(
         const StandaloneBuildRequest& request,
         StandaloneBuildExecutor executor = {}) const;

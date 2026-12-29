@@ -487,6 +487,44 @@ StandalonePublicationRecoveryResult RecoverJournal(
 }
 } // namespace
 
+StandaloneDestination StandalonePublicationTransaction::InspectDestination(
+    const fs::path& output, GameExportMode mode, GameDistribution distribution)
+{
+    std::error_code error;
+    const auto parent = fs::absolute(output.parent_path()).lexically_normal();
+    const auto transactions = parent / NamespaceName / DestinationDirectoryName(output);
+    if (HasSymlink(parent, transactions)) return StandaloneDestination::Unverified;
+    if (fs::exists(transactions, error))
+    {
+        if (!fs::is_directory(transactions, error) || error) return StandaloneDestination::Unverified;
+        fs::directory_iterator it(transactions, error), end;
+        if (error) return StandaloneDestination::Unverified;
+        if (it != end)
+        {
+            const auto journal = it->path() / JournalName;
+            if (HasSymlink(transactions, journal) || !fs::is_regular_file(journal, error) || error)
+                return StandaloneDestination::Unverified;
+            it.increment(error);
+            OwnedJournal owned;
+            if (error || it != end || !ParseOwnedJournal(output, journal, owned))
+                return StandaloneDestination::Unverified;
+            return StandaloneDestination::RecoveryPending;
+        }
+    }
+    if (error) return StandaloneDestination::Unverified;
+    const auto status = fs::symlink_status(output, error);
+    if (status.type() == fs::file_type::not_found) return StandaloneDestination::Available;
+    if (error || !fs::is_directory(status)) return StandaloneDestination::Unverified;
+    try
+    {
+        PublishedProfile profile;
+        if (!VerifyExistingManifest(output, &profile)) return StandaloneDestination::Unverified;
+        return profile.mode == mode && profile.distribution == distribution
+            ? StandaloneDestination::Replaceable : StandaloneDestination::ProfileConflict;
+    }
+    catch (const Json::exception&) { return StandaloneDestination::Unverified; }
+}
+
 StandalonePublicationRecoveryResult StandalonePublicationTransaction::RecoverOwned(
     const fs::path& outputDirectory)
 {

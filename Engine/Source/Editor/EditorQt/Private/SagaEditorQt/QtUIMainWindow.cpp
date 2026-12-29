@@ -1151,7 +1151,7 @@ void QtUIMainWindow::SetPlayActive(bool active)
 }
 
 void QtUIMainWindow::ShowGameExport(const GameExportSettings& settings, ExportCallback start,
-                                    std::function<void()> cancel)
+                                    std::function<void()> cancel, ExportInspector inspect)
 {
     if (auto* dialog = m_impl->exportDialog.data(); dialog && dialog->isVisible())
     {
@@ -1159,7 +1159,8 @@ void QtUIMainWindow::ShowGameExport(const GameExportSettings& settings, ExportCa
         dialog->activateWindow();
         return;
     }
-    auto* dialog = new GameExportDialog(settings, std::move(start), std::move(cancel), m_impl->window);
+    auto* dialog = new GameExportDialog(settings, std::move(start), std::move(cancel),
+                                        m_impl->window, std::move(inspect));
     m_impl->exportDialog = dialog;
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->open();

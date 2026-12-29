@@ -18,6 +18,7 @@ class QWidget;
 namespace SagaEditor
 {
 struct GameExportSettings;
+struct GameExportReport;
 struct StandaloneBuildProgress;
 // ─── Dock Area Hint ───────────────────────────────────────────────────────────
 
@@ -53,9 +54,12 @@ public:
     using CommandCallback = std::function<void(const std::string& commandId)>;
     using WorkflowStateCallback = std::function<void()>;
     using ExportCallback = std::function<std::string(GameExportSettings&)>;
+    // Runs on a worker. Capture immutable data only, never the editor or window.
+    using ExportInspector = std::function<GameExportReport(const GameExportSettings&)>;
 
     /// The callback starts a build or returns a problem for the still-open dialog.
-    virtual void ShowGameExport(const GameExportSettings&, ExportCallback, std::function<void()>) {}
+    virtual void ShowGameExport(const GameExportSettings&, ExportCallback, std::function<void()>,
+                                ExportInspector = {}) {}
     virtual void UpdateGameExport(const StandaloneBuildProgress&) {}
     virtual void EndGameExport(const std::string& /*problem*/) {}
 

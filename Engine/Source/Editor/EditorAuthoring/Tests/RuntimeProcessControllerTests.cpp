@@ -16,6 +16,7 @@
 #include "SagaEditor/Processes/ToolProcessRunner.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/Standalone/GameExport.h"
+#include "SagaEditor/Standalone/GameExportPreflight.h"
 #include "SagaEditor/Standalone/NativeAotCompiler.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "TestSourceRoot.h"
@@ -1237,6 +1238,13 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
     EXPECT_EQ(plan.request->launcherName, "Start Here");
     EXPECT_EQ(plan.request->consoleMode, "Disabled");
     EXPECT_EQ(plan.request->identity.title, "Spinning Cube");
+    const auto inspection = SagaEditor::InspectGameExport(
+        {projectRoot, plan.request->source.projectPath, plan.request->runtimeExecutable, plan.request->toolchain},
+        settings);
+    for (const auto& check : inspection.checks)
+        EXPECT_NE(check.severity, SagaEditor::GameExportSeverity::Error) << check.label << " " << check.message;
+    ASSERT_TRUE(inspection.CanExport());
+    EXPECT_FALSE(std::filesystem::exists(plan.request->outputDirectory));
     const auto result = SagaEditor::StandaloneBuildCoordinator{}.Build(*plan.request);
     ASSERT_TRUE(result.Succeeded()) << (result.diagnostics.empty() ? "" :
         result.diagnostics.front().code + ": " + result.diagnostics.front().message +

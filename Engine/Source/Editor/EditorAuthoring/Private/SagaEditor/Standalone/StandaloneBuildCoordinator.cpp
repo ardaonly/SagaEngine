@@ -168,46 +168,6 @@ void Report(const StandaloneBuildRequest& request, StandaloneBuildState state,
         request.progress({state, completed, total, std::move(message)});
 }
 
-bool SafeOutput(const StandaloneBuildRequest& request,
-                std::vector<DocumentDiagnostic>& diagnostics)
-{
-    if (request.outputDirectory.empty() ||
-        request.outputDirectory == request.outputDirectory.root_path())
-    {
-        diagnostics.push_back(Diagnostic("Build.Output.UnsafeRoot",
-            "Standalone output must be a specific non-root directory."));
-        return false;
-    }
-    std::error_code error;
-    const auto parent = std::filesystem::weakly_canonical(
-        request.outputDirectory.parent_path(), error);
-    if (error) return false;
-    const auto output = parent / request.outputDirectory.filename();
-    const auto project = std::filesystem::weakly_canonical(
-        request.source.projectRoot, error);
-    const auto repository = std::filesystem::weakly_canonical(
-        request.toolchain.engineRoot.empty() ? request.source.projectRoot.parent_path()
-                                             : request.toolchain.engineRoot, error);
-    if (error || output == project || output == repository || Contained(output, project) ||
-        Contained(output, request.source.projectPath))
-    {
-        diagnostics.push_back(Diagnostic("Build.Output.OverlapsSource",
-            "Standalone output may not be the repository, project, or a source path.", output));
-        return false;
-    }
-    for (auto cursor = output; !cursor.empty(); cursor = cursor.parent_path())
-    {
-        if (std::filesystem::is_symlink(cursor, error))
-        {
-            diagnostics.push_back(Diagnostic("Build.Output.SymlinkEscape",
-                "Standalone output ancestors may not be symbolic links.", cursor));
-            return false;
-        }
-        if (cursor == cursor.root_path()) break;
-    }
-    return true;
-}
-
 Json SnapshotJson(const BuildInputSnapshot& snapshot)
 {
     Json files = Json::array();
@@ -730,6 +690,64 @@ std::vector<DistributionFile> DistributionFiles(const StandaloneBuildRequest& re
 }
 } // namespace
 
+bool StandaloneBuildCoordinator::CheckOutputPath(
+    const StandaloneBuildRequest& request,
+    std::vector<DocumentDiagnostic>& diagnostics)
+{
+    if (request.outputDirectory.empty() || request.outputDirectory.filename().empty() ||
+        request.outputDirectory.filename() == "." || request.outputDirectory.filename() == ".." ||
+        request.outputDirectory == request.outputDirectory.root_path())
+    {
+        diagnostics.push_back(Diagnostic("Build.Output.UnsafeRoot",
+            "Standalone output must be a specific non-root directory."));
+        return false;
+    }
+    std::error_code error;
+    const auto invalid = [&](const std::filesystem::path& path)
+    {
+        diagnostics.push_back(Diagnostic("Build.Output.Inaccessible",
+            "Cannot inspect the output or project folder. Check its location and permissions.", path));
+        return false;
+    };
+    const auto absolute = std::filesystem::absolute(request.outputDirectory, error);
+    if (error) return invalid(request.outputDirectory);
+    // Walk the original spelling before canonicalization can erase an alias.
+    auto cursor = absolute.root_path();
+    for (const auto& part : absolute.relative_path())
+    {
+        cursor /= part;
+        const auto status = std::filesystem::symlink_status(cursor, error);
+        if (error && status.type() != std::filesystem::file_type::not_found) return invalid(cursor);
+        if (std::filesystem::is_symlink(status))
+        {
+            diagnostics.push_back(Diagnostic("Build.Output.SymlinkEscape",
+                "Choose an output path without symbolic links.", cursor));
+            return false;
+        }
+        if (std::filesystem::exists(status) && !std::filesystem::is_directory(status))
+        {
+            diagnostics.push_back(Diagnostic("Build.Output.NotDirectory",
+                "A file occupies part of the output path. Choose another folder or game name.", cursor));
+            return false;
+        }
+    }
+    const auto output = std::filesystem::weakly_canonical(absolute, error);
+    if (error) return invalid(absolute);
+    const auto project = std::filesystem::weakly_canonical(request.source.projectRoot, error);
+    if (error) return invalid(request.source.projectRoot);
+    const auto repository = std::filesystem::weakly_canonical(
+        request.toolchain.engineRoot.empty() ? request.source.projectRoot.parent_path()
+                                             : request.toolchain.engineRoot, error);
+    if (error || output == project || output == repository || Contained(output, project) ||
+        Contained(output, request.source.projectPath))
+    {
+        diagnostics.push_back(Diagnostic("Build.Output.OverlapsSource",
+            "Standalone output may not be the repository, project, or a source path.", output));
+        return false;
+    }
+    return true;
+}
+
 std::filesystem::path StandaloneDataDirectory(const std::filesystem::path& root)
 {
     return root / "Data";
@@ -1128,7 +1146,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
             issue, request.buildProfilesPath));
         return result;
     }
-    if (!SafeOutput(request, result.diagnostics)) return result;
+    if (!CheckOutputPath(request, result.diagnostics)) return result;
     result.publicationRecovery =
         StandalonePublicationTransaction::RecoverOwned(request.outputDirectory);
     result.diagnostics.insert(result.diagnostics.end(),

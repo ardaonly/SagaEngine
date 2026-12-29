@@ -90,6 +90,30 @@ The optional ZIP sits beside the export folder. Extract the entire archive
 before playing. A ZIP error, including the 4 GB limit, leaves the game folder
 intact. Export failures appear in Problems under `export`.
 
+### Checks before export
+
+Open **Checks** to inspect the pending export. Checks run in the background
+when the window opens and after you edit settings. They read the saved
+project and package files without saving changes or starting a build.
+Use **Check again** after fixing files outside the editor. Point to an item
+to see the affected path.
+
+- **Blocked** disables Export. Check the project lock, selected package
+  manifest, C# bridge, private tools, runtime and output location. Choose
+  another folder if it belongs to a different distribution or profile.
+- **Warning** allows Export. Replacing a previous game also replaces any
+  saves and edited server settings inside its folder. Copy those files
+  elsewhere first. On Windows, missing NativeAOT tools allow a managed
+  Release build with a private .NET runtime.
+- **Passed** covers the checks shown. Free space is a reading for the
+  destination drive. The minimum check covers two copies of the runtime
+  during staging. Game assets, build tools and ZIP creation need more space.
+
+**Export** repeats the checks before saving. The build still verifies its
+inputs, compiles scripts and checks the full file inventory at publication.
+Only the build can recover an interrupted export. Opening Checks leaves
+the recovery journal untouched.
+
 ### Content packaging
 
 Choose **Pack game content into Content.pak** on the General tab. Release

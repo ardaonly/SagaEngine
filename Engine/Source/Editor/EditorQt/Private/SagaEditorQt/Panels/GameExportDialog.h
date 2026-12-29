@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
-#include "SagaEditor/Standalone/GameExportSettings.h"
+#include "SagaEditor/Standalone/GameExportPreflight.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
 
 #include <QDialog>
 
+#include <cstdint>
+#include <future>
+
 class QCheckBox;
 class QLabel;
+class QListWidget;
+class QTimer;
+class QTabWidget;
 class QLineEdit;
 class QProgressBar;
 class QPushButton;
@@ -19,7 +25,8 @@ class GameExportDialog final : public QDialog
 {
 public:
     GameExportDialog(GameExportSettings settings, IUIMainWindow::ExportCallback start,
-                     std::function<void()> cancel, QWidget* parent);
+                     std::function<void()> cancel, QWidget* parent,
+                     IUIMainWindow::ExportInspector inspect = {});
     void UpdateProgress(const StandaloneBuildProgress& progress);
     void Finish(const std::string& problem);
     void reject() override;
@@ -28,10 +35,23 @@ private:
     void Refresh();
     void RefreshIcon();
     void Submit();
+    void StartExport();
+    void QueueChecks(int delayMs);
+    void AdvanceChecks();
+    void ShowChecks(const GameExportReport& report);
+    IUIMainWindow::ExportInspector inspect_;
+    std::future<GameExportReport> checkResult_;
+    QTimer* checkTimer_ = nullptr;
+    QListWidget* checks_ = nullptr;
+    QPushButton* recheck_ = nullptr;
+    std::uint64_t revision_ = 0;
+    std::uint64_t activeRevision_ = 0;
+    bool submitting_ = false;
     GameExportSettings settings_;
     IUIMainWindow::ExportCallback start_;
     std::function<void()> cancel_;
-    QWidget* fields_;
+    QTabWidget* fields_;
+    int checksTab_ = -1;
     QLineEdit* name_;
     QLineEdit* launcher_;
     QLineEdit* location_;

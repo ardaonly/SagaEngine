@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Standalone/GameExport.h"
+#include "SagaEditor/Standalone/GameExportPreflight.h"
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 #include "SagaEditor/Project/GenerationPaths.h"
 
@@ -830,6 +831,9 @@ TEST_F(StandaloneBuildCoordinatorTests, RecoversIdempotentlyFromEveryJournalBoun
         ASSERT_FALSE(interrupted.Succeeded());
         ASSERT_FALSE(interrupted.diagnostics.empty());
         EXPECT_EQ(interrupted.diagnostics.back().code, "Build.Publish.Interrupted");
+        EXPECT_EQ(StandalonePublicationTransaction::InspectDestination(
+            request.outputDirectory, request.exportMode, request.distribution),
+            StandaloneDestination::RecoveryPending);
         const auto recovered = StandalonePublicationTransaction::RecoverOwned(
             request.outputDirectory);
         ASSERT_TRUE(recovered.Succeeded()) <<
@@ -850,6 +854,10 @@ TEST_F(StandaloneBuildCoordinatorTests, MalformedOwnedJournalFailsClosedWithoutM
         request.outputDirectory, std::string(64, 'f'));
     Write(transaction / "publish-journal.json",
         "{\"schemaVersion\":2,\"candidate\":\"../escaped\"}\n");
+    EXPECT_EQ(StandalonePublicationTransaction::InspectDestination(
+        request.outputDirectory, request.exportMode, request.distribution),
+        StandaloneDestination::Unverified);
+    EXPECT_TRUE(fs::is_regular_file(transaction / "publish-journal.json"));
     const auto recovery = StandalonePublicationTransaction::RecoverOwned(
         request.outputDirectory);
     EXPECT_FALSE(recovery.Succeeded());
@@ -881,6 +889,115 @@ TEST_F(StandaloneBuildCoordinatorTests, ChangedCandidateIsRetainedAndPreviousOut
     EXPECT_EQ(Hash(previous.manifestPath), previousManifest);
 }
 
+TEST_F(StandaloneBuildCoordinatorTests, ChecksCollectProblemsWithoutCreatingProfilesOrOutput)
+{
+    fs::remove(request.buildProfilesPath);
+    GameExportSettings settings;
+    ASSERT_TRUE(ReadGameExportSettings(project, "Preview", settings).empty());
+    settings.exportsRoot = root / "new";
+    const GameExportContext context{project, request.source.projectPath, root / "missing", request.toolchain};
+    const auto report = InspectGameExport(context, settings);
+    EXPECT_FALSE(report.CanExport());
+    const auto has = [](const GameExportReport& result, std::string_view label, GameExportSeverity severity)
+    {
+        for (const auto& check : result.checks)
+            if (check.label == label && check.severity == severity) return true;
+        return false;
+    };
+    EXPECT_TRUE(has(report, "Settings", GameExportSeverity::Passed));
+    EXPECT_TRUE(has(report, "Packages", GameExportSeverity::Error));
+    EXPECT_TRUE(has(report, "Game runtime", GameExportSeverity::Error));
+    EXPECT_TRUE(has(report, "Output folder", GameExportSeverity::Passed));
+    EXPECT_FALSE(fs::exists(request.buildProfilesPath));
+    EXPECT_FALSE(fs::exists(settings.exportsRoot));
+    Write(request.buildProfilesPath, R"({"schemaVersion":1,"profiles":[{"id":"demo","kind":"Standalone"}]})");
+    const auto original = Hash(request.buildProfilesPath);
+    fs::create_directories(settings.exportsRoot / "Preview.zip");
+    const auto changed = InspectGameExport(context, settings);
+    EXPECT_TRUE(has(changed, "Build profiles", GameExportSeverity::Error));
+    EXPECT_TRUE(has(changed, "ZIP", GameExportSeverity::Error));
+    EXPECT_EQ(Hash(request.buildProfilesPath), original);
+    EXPECT_TRUE(fs::is_empty(settings.exportsRoot / "Preview.zip"));
+    EXPECT_FALSE(fs::exists(settings.exportsRoot / "Preview"));
+    settings.options.createZip = false;
+    settings.exportsRoot = root;
+    settings.options.gameName = "project";
+    const auto overlaps = InspectGameExport(context, settings);
+    EXPECT_TRUE(has(overlaps, "Output folder", GameExportSeverity::Error));
+    EXPECT_FALSE(has(overlaps, "ZIP", GameExportSeverity::Error));
+}
+
+TEST_F(StandaloneBuildCoordinatorTests, ChecksUseTheSelectedPackagesAndTheEngineBridge)
+{
+    using Json = nlohmann::json;
+    const auto packages = project / "Build/Packages";
+    const auto folder = "generations/" + GenerationDirectoryName(generation);
+    const auto selected = packages / folder;
+    const auto bridge = selected / "bridge.dll";
+    Write(bridge, "engine bridge");
+    request.toolchain.runtimeBridge = root / "engine-bridge.dll";
+    Write(request.toolchain.runtimeBridge, Read(bridge));
+    Write(selected / "api_surfaces_v1.json", "{}");
+    Write(selected / "SagaPackage.lock", Read(project / "SagaPackage.lock"));
+    Write(selected / "csharp_references_v1.json", Json{{"references", Json::array({
+        Json{{"resolvedAssemblyLogicalPath", "bridge.dll"}, {"resolvedAssemblyHash", Hash(bridge)}}})}}.dump());
+    Json current{{"schemaVersion", 1}, {"generationId", generation},
+        {"generationHash", "sha256:" + generation}, {"projectId", "test"},
+        {"projectHash", Hash(request.source.projectPath)}, {"graphHash", HashDocumentBytes("graph")}};
+    Write(selected / "generation.json", current.dump());
+    current["generationManifestPath"] = folder + "/generation.json";
+    current["generationManifestHash"] = Hash(selected / "generation.json");
+    Write(packages / "manifests/current.json", current.dump());
+    fs::remove(request.buildProfilesPath);
+    GameExportSettings settings;
+    ASSERT_TRUE(ReadGameExportSettings(project, "Test", settings).empty());
+    settings.exportsRoot = root / "exports";
+    const GameExportContext context{project, request.source.projectPath, request.runtimeExecutable, request.toolchain};
+    const auto matches = [&]
+    {
+        const auto report = InspectGameExport(context, settings);
+        for (const auto& check : report.checks)
+            if (check.label == "Packages") return check.severity == GameExportSeverity::Passed;
+        return false;
+    };
+    EXPECT_TRUE(matches());
+    Write(request.toolchain.runtimeBridge, "a different engine");
+    EXPECT_FALSE(matches());
+    Write(request.toolchain.runtimeBridge, Read(bridge));
+    Write(selected / "SagaPackage.lock", "different lock");
+    EXPECT_FALSE(matches());
+    Write(selected / "SagaPackage.lock", Read(project / "SagaPackage.lock"));
+    EXPECT_TRUE(matches());
+    Write(selected / "generation.json", "{}");
+    EXPECT_FALSE(matches());
+    EXPECT_FALSE(fs::exists(settings.exportsRoot));
+}
+
+TEST_F(StandaloneBuildCoordinatorTests, InspectsPreviousGamesWithoutReplacingThem)
+{
+    const auto inspect = [&]
+    {
+        return StandalonePublicationTransaction::InspectDestination(
+            request.outputDirectory, request.exportMode, request.distribution);
+    };
+    EXPECT_EQ(inspect(), StandaloneDestination::Available);
+    ASSERT_FALSE(fs::exists(request.outputDirectory));
+    const auto built = StandaloneBuildCoordinator{}.Build(request,
+        [&](const auto& source, const auto& candidate, const auto& build)
+        { return Execute(source, candidate, build); });
+    ASSERT_TRUE(built.Succeeded());
+    EXPECT_EQ(inspect(), StandaloneDestination::Replaceable);
+    request.exportMode = GameExportMode::Development;
+    EXPECT_EQ(inspect(), StandaloneDestination::ProfileConflict);
+    request.exportMode = GameExportMode::Release;
+    request.distribution = GameDistribution::Client;
+    EXPECT_EQ(inspect(), StandaloneDestination::ProfileConflict);
+    Write(request.outputDirectory / "personal.txt", "keep me");
+    EXPECT_EQ(inspect(), StandaloneDestination::Unverified);
+    EXPECT_EQ(Read(request.outputDirectory / "personal.txt"), "keep me");
+    EXPECT_TRUE(fs::exists(built.manifestPath));
+}
+
 TEST_F(StandaloneBuildCoordinatorTests, RejectsRootSourceAndSymlinkOutputs)
 {
     request.outputDirectory = project;
@@ -889,6 +1006,11 @@ TEST_F(StandaloneBuildCoordinatorTests, RejectsRootSourceAndSymlinkOutputs)
     EXPECT_EQ(source.diagnostics.front().code, "Build.Output.OverlapsSource");
 
     std::error_code error;
+    request.outputDirectory = project / "Game.sagaproj" / "Demo";
+    std::vector<DocumentDiagnostic> issues;
+    EXPECT_FALSE(StandaloneBuildCoordinator::CheckOutputPath(request, issues));
+    ASSERT_FALSE(issues.empty());
+    EXPECT_EQ(issues.front().code, "Build.Output.NotDirectory");
     fs::create_directory_symlink(root / "elsewhere", root / "link", error);
     if (!error)
     {
