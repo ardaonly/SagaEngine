@@ -2,6 +2,7 @@
 
 #include "../Private/SagaEditorQt/Panels/GameExportDialog.h"
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
+#include "SagaEditor/Standalone/ExportedGame.h"
 
 #include <QApplication>
 #include <QBuffer>
@@ -277,9 +278,13 @@ TEST(GameExportDialogTests, RechecksBeforeSavingAndOnlyErrorsBlockExport)
     ASSERT_EQ(checks->count(), 1);
     EXPECT_TRUE(checks->item(0)->text().contains("Managed fallback"));
     missing->store(true);
-    submit->click();
+    auto* run = dialog.findChild<QPushButton*>("exportAndRun");
+    ASSERT_NE(run, nullptr);
+    EXPECT_TRUE(run->isEnabled());
+    run->click();
     ASSERT_TRUE(WaitForChecks([&] { return retry->isEnabled(); }));
     EXPECT_FALSE(submit->isEnabled());
+    EXPECT_FALSE(run->isEnabled());
     EXPECT_EQ(starts, 0);
     ASSERT_EQ(checks->count(), 1);
     EXPECT_TRUE(checks->item(0)->text().contains("Missing runtime"));
@@ -326,6 +331,65 @@ TEST(GameExportDialogTests, IgnoresAnObsoleteCheckAfterEditingTheDestination)
     ASSERT_EQ(rows->count(), 1);
     EXPECT_TRUE(rows->item(0)->text().contains("After"));
     dialog.reject();
+}
+
+TEST(GameExportDialogTests, PlainExportPreservesSettingsAndNeverRunsAutomatically)
+{
+    EnsureExportApplication();
+    GameExportSettings settings{{"Demo", "", false}, std::filesystem::temp_directory_path(), {}};
+    GameExportDialog dialog(settings, [](GameExportSettings&) { return std::string{}; }, [] {}, nullptr);
+    dialog.open();
+    dialog.findChild<QLineEdit*>("exportGameName")->setText("First Game");
+    dialog.findChild<QPushButton*>("exportSubmit")->click();
+    ExportedGame game;
+    game.title = "First Game";
+    game.zip = settings.exportsRoot / "First Game.zip";
+    dialog.Complete(game);
+    ASSERT_TRUE(dialog.isVisible());
+    ASSERT_NE(dialog.findChild<QPushButton*>("exportOpenArchive"), nullptr);
+    EXPECT_TRUE(dialog.findChild<QPushButton*>("exportRun")->isEnabled());
+    EXPECT_FALSE(dialog.findChild<QPushButton*>("exportStop")->isEnabled());
+    EXPECT_FALSE(dialog.findChild<QPushButton*>("exportOpenReports")->isEnabled());
+    dialog.findChild<QPushButton*>("exportBack")->click();
+    EXPECT_TRUE(dialog.findChild<QPushButton*>("exportSubmit")->isEnabled());
+    EXPECT_EQ(dialog.findChild<QLineEdit*>("exportGameName")->text(), "First Game");
+}
+
+TEST(GameExportDialogTests, RunRequiresACompleteExportAndAsksForAClientDestination)
+{
+    EnsureExportApplication();
+    for (int scenario : {0, 1, 2, 3})
+    {
+        GameExportSettings settings{{"Demo", "", false}, std::filesystem::temp_directory_path(), {}};
+        GameExportDialog dialog(settings, [](GameExportSettings&) { return std::string{}; }, [] {}, nullptr);
+        dialog.open();
+        auto* automatic = dialog.findChild<QPushButton*>("exportAndRun");
+        ASSERT_NE(automatic, nullptr);
+        automatic->click();
+        EXPECT_FALSE(automatic->isEnabled());
+        ExportedGame game;
+        if (scenario == 1) game.zipProblem = "Disk full";
+        if (scenario == 2) game.cancelled = true;
+        if (scenario == 3) game.distribution = GameDistribution::Client;
+        dialog.Complete(game);
+        auto* run = dialog.findChild<QPushButton*>("exportRun");
+        ASSERT_NE(run, nullptr);
+        if (scenario == 0)
+        {
+            EXPECT_FALSE(run->isEnabled());
+            ASSERT_TRUE(WaitForChecks([&] { return run->isEnabled(); }));
+            EXPECT_TRUE(dialog.findChild<QLabel*>("exportRunStatus")->text().contains("missing"));
+        }
+        else EXPECT_TRUE(run->isEnabled());
+        if (scenario == 1)
+        {
+            EXPECT_NE(dialog.findChild<QLabel*>("exportZipProblem"), nullptr);
+            EXPECT_EQ(dialog.findChild<QPushButton*>("exportOpenArchive"), nullptr);
+        }
+        if (scenario == 3) EXPECT_NE(dialog.findChild<QLineEdit*>("exportRunAddress"), nullptr);
+        dialog.findChild<QPushButton*>("exportClose")->click();
+        EXPECT_FALSE(dialog.isVisible());
+    }
 }
 
 TEST(GameExportDialogTests, BlocksDuplicateStartsAndAllowsRetryAfterCancel)

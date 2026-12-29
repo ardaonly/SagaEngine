@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "RuntimeGameplayResultWriter.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 
 #include "RuntimeArtifactSession.h"
 #include "RuntimeLaunchSession.h"
@@ -57,7 +58,7 @@ bool WriteRuntimeGameplayResult(
          {"canonicalGameplayStateHash", Play::Sha256Bytes(gameplayBytes)},
          {"crashArtifactPath", nullptr}, {"exitClassification", classification},
          {"exitCode", status == "Succeeded" ? 0 : 1}, {"framesExecuted", frames},
-         {"interactionActionCount", actions}, {"logPath", context.logPath.string()},
+         {"interactionActionCount", actions}, {"logPath", SagaEngine::Core::PathToUtf8(context.logPath)},
          {"observedState", observed}, {"playSessionId", context.playSessionId},
          {"runtimeDiagnostics", diagnostics}, {"schemaVersion", 1},
          {"startupDiagnostics", Json::array()}, {"status", status},

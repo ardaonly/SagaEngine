@@ -11,6 +11,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX // windows.h min/max macros break std::min/std::max below
 #endif
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 #include <windows.h>
 #include <processthreadsapi.h>
 #else
@@ -165,37 +166,67 @@ ToolProcessResult ToolProcessRunner::Run(const ToolProcessRequest& request) cons
         result.diagnosticMessage = std::to_string(GetLastError());
         return result;
     }
-    std::string command = BuildWindowsCommandLine(request.executable.string(), request.arguments);
-    std::vector<char> commandLine(command.begin(), command.end());
-    commandLine.push_back('\0');
     auto environment = WindowsEnvironment(request);
-    STARTUPINFOA startup{};
-    startup.cb = sizeof(startup);
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdOutput = stdoutWrite;
-    startup.hStdError = stderrWrite;
-    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    auto* block = environment.empty() ? nullptr : environment.data();
+    constexpr DWORD flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
     PROCESS_INFORMATION process{};
-    const auto workingDirectory = request.workingDirectory.string();
-    const BOOL created = CreateProcessA(nullptr, commandLine.data(), nullptr, nullptr, TRUE,
-        CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
-        environment.empty() ? nullptr : environment.data(),
-        workingDirectory.empty() ? nullptr : workingDirectory.c_str(), &startup, &process);
+    BOOL created = FALSE;
+    if (request.superviseLauncher)
+    {
+        using namespace SagaEngine::Core;
+        auto command = PathFromUtf8(BuildWindowsCommandLine(
+            PathToUtf8(request.executable), request.arguments)).native();
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdOutput = stdoutWrite;
+        startup.hStdError = stderrWrite;
+        startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        created = CreateProcessW(request.executable.c_str(), command.data(), nullptr, nullptr, TRUE,
+            flags | CREATE_SUSPENDED, block,
+            request.workingDirectory.empty() ? nullptr : request.workingDirectory.c_str(), &startup, &process);
+    }
+    else
+    {
+        auto command = BuildWindowsCommandLine(request.executable.string(), request.arguments);
+        STARTUPINFOA startup{};
+        startup.cb = sizeof(startup);
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdOutput = stdoutWrite;
+        startup.hStdError = stderrWrite;
+        startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        const auto workingDirectory = request.workingDirectory.string();
+        created = CreateProcessA(nullptr, command.data(), nullptr, nullptr, TRUE, flags, block,
+            workingDirectory.empty() ? nullptr : workingDirectory.c_str(), &startup, &process);
+    }
+    const auto startError = GetLastError();
     CloseHandle(stdoutWrite); CloseHandle(stderrWrite);
     if (!created)
     {
         CloseHandle(stdoutRead); CloseHandle(stderrRead);
         result.diagnosticCode = "Editor.Process.StartFailed";
-        result.diagnosticMessage = std::to_string(GetLastError());
+        result.diagnosticMessage = std::to_string(startError);
         return result;
     }
+    bool assigned = false;
     HANDLE job = CreateJobObjectA(nullptr, nullptr);
     if (job)
     {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
-        AssignProcessToJobObject(job, process.hProcess);
+        assigned = SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) &&
+            AssignProcessToJobObject(job, process.hProcess);
+        if (!assigned) { CloseHandle(job); job = nullptr; }
+    }
+    if (request.superviseLauncher && (!assigned || ResumeThread(process.hThread) == DWORD(-1)))
+    {
+        TerminateProcess(process.hProcess, 1);
+        if (job) CloseHandle(job);
+        CloseHandle(process.hThread); CloseHandle(process.hProcess);
+        CloseHandle(stdoutRead); CloseHandle(stderrRead);
+        result.diagnosticCode = "Editor.Process.SupervisionFailed";
+        result.diagnosticMessage = "Windows could not supervise the game and its launcher.";
+        return result;
     }
     const auto deadline = startedAt + request.timeout;
     bool cancellationForwarded = false;
@@ -270,6 +301,16 @@ ToolProcessResult ToolProcessRunner::Run(const ToolProcessRequest& request) cons
         return result;
     }
 
+    // Prepare argv on the parent thread. The editor can have other threads
+    // allocating memory while this launcher's child is between fork and exec.
+    std::vector<std::string> storage;
+    storage.reserve(request.arguments.size() + 1);
+    storage.push_back(request.executable.string());
+    storage.insert(storage.end(), request.arguments.begin(), request.arguments.end());
+    std::vector<char*> argv;
+    argv.reserve(storage.size() + 1);
+    for (auto& item : storage) argv.push_back(item.data());
+    argv.push_back(nullptr);
     const pid_t pid = ::fork();
     if (pid == 0)
     {
@@ -292,14 +333,11 @@ ToolProcessResult ToolProcessRunner::Run(const ToolProcessRequest& request) cons
         }
         for (const auto& [key, value] : request.environment)
             ::setenv(key.c_str(), value.c_str(), 1);
-        std::vector<std::string> storage;
-        storage.reserve(request.arguments.size() + 1);
-        storage.push_back(request.executable.string());
-        storage.insert(storage.end(), request.arguments.begin(), request.arguments.end());
-        std::vector<char*> argv;
-        argv.reserve(storage.size() + 1);
-        for (auto& item : storage) argv.push_back(item.data());
-        argv.push_back(nullptr);
+        if (request.superviseLauncher)
+        {
+            ::execv(argv[0], argv.data());
+            _exit(127);
+        }
         ::execvp(argv[0], argv.data());
         _exit(127);
     }
@@ -369,7 +407,20 @@ ToolProcessResult ToolProcessRunner::Run(const ToolProcessRequest& request) cons
         if (childRunning)
         {
             const auto waited = ::waitpid(pid, &childStatus, WNOHANG);
-            if (waited == pid) childRunning = false;
+            if (waited == pid)
+            {
+                childRunning = false;
+                // Both shipped Unix launchers exec the runtime in place.
+                // A helper retaining a pipe must not hang the dialog at exit.
+                if (request.superviseLauncher)
+                {
+                    if (stdoutOpen) Drain(stdoutPipe[0], result.standardOutput, request.outputLimitBytes, stdoutOpen);
+                    if (stderrOpen) Drain(stderrPipe[0], result.standardError, request.outputLimitBytes, stderrOpen);
+                    if (stdoutOpen) ::close(stdoutPipe[0]);
+                    if (stderrOpen) ::close(stderrPipe[0]);
+                    break;
+                }
+            }
             else if (stopStage == StopStage::Kill &&
                      std::chrono::steady_clock::now() >= stageDeadline)
                 ::kill(-pid, SIGKILL);

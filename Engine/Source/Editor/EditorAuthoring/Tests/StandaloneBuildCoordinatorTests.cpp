@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Standalone/GameExport.h"
+#include "SagaEditor/Standalone/ExportedGame.h"
+#include "SagaRuntime/Play/ExportRunPaths.hpp"
 #include "SagaEditor/Standalone/GameExportPreflight.h"
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 #include "SagaEditor/Project/GenerationPaths.h"
@@ -152,6 +154,161 @@ protected:
     std::shared_ptr<const std::atomic_uint64_t> fence;
     StandaloneBuildRequest request;
 };
+
+TEST_F(StandaloneBuildCoordinatorTests, RunsThePublishedLauncherWithFreshMatchingReportsAndGracefulStop)
+{
+    request.launcherName = "Night Flight";
+    request.outputDirectory = root / "Game folder";
+    request.distribution = GameDistribution::GameAndServer;
+    const auto build = StandaloneBuildCoordinator{}.Build(request,
+        [this](const auto& source, const auto& candidate, const auto& options)
+        { return Execute(source, candidate, options); });
+    ASSERT_TRUE(build.Succeeded());
+    const auto game = ExportedGame::From(build, {});
+    EXPECT_EQ(game.launcher, GameLauncherFile(request.launcherName));
+    const auto shared = StandaloneDataDirectory(game.folder) / "Project/Build/Editor/Play/standalone-test";
+    Write(shared / "stop-server-v1.json", "other server");
+    std::set<fs::path> reports;
+    for (bool server : {false, true})
+    {
+        ExportRunOptions options;
+        options.server = server;
+        options.console = true;
+        ExportRunControl control;
+        const auto run = RunExportedGame(game, options, control, [&](const ToolProcessRequest& process)
+        {
+            EXPECT_EQ(process.workingDirectory, game.folder);
+            EXPECT_EQ(process.executable, game.folder / (server ? StandaloneServerLauncherPath() : game.launcher));
+            EXPECT_TRUE(process.superviseLauncher);
+            EXPECT_EQ(process.arguments.at(process.arguments.size() - 2), "--export-run");
+#ifdef _WIN32
+            EXPECT_EQ(process.arguments.front(), "--console");
+#endif
+            const auto paths = SagaRuntime::Play::ExportRunPaths::ForId(process.arguments.back()).value();
+            EXPECT_TRUE(paths.CanStart());
+            EXPECT_TRUE(reports.insert(paths.directory).second);
+            nlohmann::json record{{"schemaVersion", 1}, {"status", "Ready"}, {"playSessionId", game.session},
+                {"canonicalLaunchManifestHash", game.hashes.at("launchManifest")}};
+            Write(paths.ready, record.dump());
+            process.onPoll();
+            EXPECT_GE(control.readyMs.load(), 0);
+            EXPECT_FALSE(process.cancellationRequested());
+            control.stop = true;
+            EXPECT_TRUE(process.cancellationRequested());
+            process.requestCancellation();
+            EXPECT_TRUE(fs::is_regular_file(paths.stop));
+            record["status"] = "Succeeded";
+            record["exitCode"] = 0;
+            record["shutdownClassification"] = "GracefulStop";
+            record["framesExecuted"] = 42;
+            Write(paths.result, record.dump());
+            ToolProcessResult result;
+            result.exitCode = 0;
+            result.classification = ToolProcessExitClassification::Cancelled;
+            result.shutdownClassification = ToolProcessShutdownClassification::Graceful;
+            return result;
+        });
+        EXPECT_TRUE(run.succeeded) << run.issue;
+        EXPECT_TRUE(run.stopped);
+        EXPECT_EQ(run.frames, 42U);
+        EXPECT_EQ(Read(shared / "stop-server-v1.json"), "other server");
+        if (!run.reports.empty()) fs::remove_all(run.reports);
+    }
+}
+
+TEST_F(StandaloneBuildCoordinatorTests, RejectsBrokenOrUnrelatedRunsAndChecksEveryRetry)
+{
+    request.distribution = GameDistribution::Client;
+    const auto build = StandaloneBuildCoordinator{}.Build(request,
+        [this](const auto& source, const auto& candidate, const auto& options)
+        { return Execute(source, candidate, options); });
+    ASSERT_TRUE(build.Succeeded());
+    const auto game = ExportedGame::From(build, {{}, "Archive full"});
+    EXPECT_TRUE(game.zip.empty());
+    EXPECT_EQ(game.zipProblem, "Archive full");
+    ExportRunOptions options;
+    int calls = 0;
+    const auto attempt = [&](int scenario)
+    {
+        ExportRunControl control;
+        const auto result = RunExportedGame(game, options, control, [&](const ToolProcessRequest& process)
+        {
+            ++calls;
+#ifdef _WIN32
+            EXPECT_EQ(process.arguments.at(0), "--net-join");
+            EXPECT_EQ(process.arguments.at(1), options.address);
+            EXPECT_EQ(process.arguments.at(3), options.playerName);
+#else
+            EXPECT_EQ(process.arguments.at(0), options.address);
+            EXPECT_EQ(process.arguments.at(1), options.playerName);
+#endif
+            const auto paths = SagaRuntime::Play::ExportRunPaths::ForId(process.arguments.back()).value();
+            nlohmann::json record{{"schemaVersion", 1}, {"playSessionId", "stale"},
+                {"canonicalLaunchManifestHash", game.hashes.at("launchManifest")}, {"status", "Ready"}};
+            Write(paths.ready, record.dump());
+            process.onPoll();
+            EXPECT_LT(control.readyMs.load(), 0);
+            if (scenario > 0)
+            {
+                record["playSessionId"] = game.session;
+                record["status"] = scenario == 1 ? "Succeeded" : "Failed";
+                record["shutdownClassification"] = "Clean";
+                record["exitCode"] = 0;
+                record["runtimeDiagnostics"] = nlohmann::json::array({
+                    {{"code", "Game.Script"}, {"message", "Start failed"}}});
+                Write(paths.result, record.dump());
+            }
+            ToolProcessResult outcome;
+            outcome.classification = ToolProcessExitClassification::Succeeded;
+            outcome.exitCode = 0;
+            return outcome;
+        });
+        EXPECT_FALSE(result.succeeded);
+        if (!result.reports.empty()) fs::remove_all(result.reports);
+        return result.issue;
+    };
+    EXPECT_FALSE(attempt(0).empty());
+    options.address = "--console";
+    EXPECT_FALSE(attempt(0).empty());
+    EXPECT_EQ(calls, 0);
+    options.address = "localhost:27111";
+    options.playerName = "Night Owl";
+    EXPECT_NE(attempt(0).find("startup"), std::string::npos);
+    EXPECT_NE(attempt(1).find("startup"), std::string::npos);
+    EXPECT_NE(attempt(2).find("Game.Script"), std::string::npos);
+    EXPECT_EQ(calls, 3);
+    ExportRunControl cancelled;
+    cancelled.stop = true;
+    auto early = RunExportedGame(game, options, cancelled, [](const ToolProcessRequest&)
+    {
+        ADD_FAILURE() << "Cancelled before launch";
+        return ToolProcessResult{};
+    });
+    EXPECT_TRUE(early.stopped);
+    EXPECT_TRUE(early.reports.empty());
+    ExportRunControl forced;
+    auto timeout = RunExportedGame(game, options, forced, [](const ToolProcessRequest&)
+    {
+        ToolProcessResult process;
+        process.classification = ToolProcessExitClassification::Cancelled;
+        process.shutdownClassification = ToolProcessShutdownClassification::Forced;
+        return process;
+    });
+    EXPECT_FALSE(timeout.succeeded);
+    EXPECT_NE(timeout.issue.find("terminated"), std::string::npos);
+    if (!timeout.reports.empty()) fs::remove_all(timeout.reports);
+    const auto data = StandaloneDataDirectory(game.folder);
+    for (const auto& file : {game.folder / game.launcher, data / "StandaloneRun.saga.json",
+             data / "bin" / StandaloneRuntimeFileName(),
+             data / "Project/Build/Editor/Play/standalone-test/Transport/local-launch-envelope-v1.json"})
+    {
+        const auto bytes = Read(file);
+        Write(file, "replaced");
+        EXPECT_NE(attempt(0).find("changed"), std::string::npos);
+        Write(file, bytes);
+    }
+    EXPECT_EQ(calls, 3);
+}
 
 TEST_F(StandaloneBuildCoordinatorTests, ExportSettingsAreOptionalAndPreserveOtherProfiles)
 {

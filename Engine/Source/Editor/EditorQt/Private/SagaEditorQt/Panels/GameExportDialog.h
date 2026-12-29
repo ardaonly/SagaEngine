@@ -21,6 +21,8 @@ class QTreeWidgetItem;
 
 namespace SagaEditor
 {
+class GameExportResultPanel;
+
 class GameExportDialog final : public QDialog
 {
 public:
@@ -29,12 +31,19 @@ public:
                      IUIMainWindow::ExportInspector inspect = {});
     void UpdateProgress(const StandaloneBuildProgress& progress);
     void Finish(const std::string& problem);
+    void Complete(const ExportedGame& game);
     void reject() override;
 
 private:
     void Refresh();
     void RefreshIcon();
-    void Submit();
+    void SetSubmitEnabled(bool enabled);
+    void Submit(bool runAfter);
+    void BackToSettings();
+    QWidget* formPage_ = nullptr;
+    GameExportResultPanel* result_ = nullptr;
+    QPushButton* run_ = nullptr;
+    bool runAfter_ = false;
     void StartExport();
     void QueueChecks(int delayMs);
     void AdvanceChecks();

@@ -60,17 +60,17 @@ GameExportCheck Packages(const GameExportContext& context)
         const auto record = Json::parse(std::ifstream(current, std::ios::binary));
         const auto id = record.at("generationId").get<std::string>();
         if (record.at("schemaVersion") != 1 || !SagaRuntime::Play::IsSha256("sha256:" + id) ||
-            record.at("generationHash") != "sha256:" + id ||
+            record.at("generationHash").get<std::string>() != "sha256:" + id ||
             !SagaRuntime::Play::IsSha256(record.at("graphHash").get<std::string>())) return invalid();
         std::error_code error;
         if (!Inside(root, context.projectManifest) ||
-            HashDocumentFile(context.projectManifest, error) != record.at("projectHash") || error) return invalid();
+            HashDocumentFile(context.projectManifest, error) != record.at("projectHash").get<std::string>() || error) return invalid();
         const auto generation = packages / "generations" / GenerationDirectoryName(id);
         problem = generation / "generation.json";
         const auto selected = packages / record.at("generationManifestPath").get<std::string>();
         if (selected.lexically_normal() != problem.lexically_normal() ||
             !Inside(root, generation) || !Inside(packages, problem) || !Readable(problem) ||
-            HashDocumentFile(problem, error) != record.at("generationManifestHash") || error) return invalid();
+            HashDocumentFile(problem, error) != record.at("generationManifestHash").get<std::string>() || error) return invalid();
         const auto manifest = Json::parse(std::ifstream(problem, std::ios::binary));
         for (const auto* key : {"generationId", "generationHash", "graphHash", "projectHash", "projectId"})
             if (record.at(key) != manifest.at(key)) return invalid();

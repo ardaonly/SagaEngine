@@ -16,6 +16,7 @@
 #include <nlohmann/json.hpp>
 #include <SagaEngine/Resources/AssetRegistry.h>
 
+#include <SagaRuntime/Play/ExportRunPaths.hpp>
 #include <SagaRuntime/RuntimeStartupDiagnostics.hpp>
 #include <SagaRuntime/RuntimeStartupSession.hpp>
 
@@ -319,6 +320,13 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
             commandLine.replayTest = argv[++i];
         else if (arg == "--net-tick" && i + 1 < argc)
             commandLine.netTick = static_cast<std::uint32_t>(ParseWholeNumber(argv[++i], "--net-tick", 0, UINT32_MAX));
+        else if (arg == "--export-run" && i + 1 < argc)
+        {
+            const std::string id = argv[++i];
+            if (!commandLine.exportRunId.empty() || !SagaRuntime::Play::ExportRunPaths::ValidId(id))
+                throw std::invalid_argument("Invalid export test run ID.");
+            commandLine.exportRunId = id;
+        }
         else if (arg == "--net-output-tag" && i + 1 < argc)
         {
             const std::string tag = argv[++i];
@@ -402,7 +410,7 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
            argument == "--write-input-baseline" || argument == "--check-input-baseline" ||
            argument == "--replay-input" || argument == "--replay-map" ||
            argument == "--expect-input-hash" || argument == "--record-input" ||
-           argument == "--play-envelope" || argument == "--net-server" ||
+           argument == "--play-envelope" || argument == "--export-run" || argument == "--net-server" ||
            argument == "--net-join" || argument == "--player-name" ||
            argument == "--net-max-players" || argument == "--net-interest" ||
            argument == "--record-net" || argument == "--replay-net" ||
@@ -584,7 +592,7 @@ int RunRuntimeApplication(int argc, char* argv[])
         SagaRuntimeApp::RuntimeHost(commandLine.playEnvelope,
             commandLine.launchOptions.headless,
             commandLine.smokeInteractions, commandLine.input, commandLine.net,
-            commandLine.graphics).Run();
+            commandLine.graphics, commandLine.exportRunId).Run();
     if (!hostResult.ok)
     {
         LOG_ERROR(kLogTag,

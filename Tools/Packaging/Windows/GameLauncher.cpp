@@ -51,9 +51,11 @@ std::wstring Quote(std::wstring_view value)
     return result;
 }
 
+bool editorRun = false;
+
 int Fail(bool headless, const wchar_t* message)
 {
-    if (!headless)
+    if (!headless && !editorRun)
         MessageBoxW(nullptr, message, L"Could not start the game", MB_ICONERROR | MB_OK);
     else
     {
@@ -289,11 +291,11 @@ int Launch(int count, wchar_t** args, bool headless)
         ServerOptions options;
         if (!ReadServerOptions(data / L"Server/server-settings.txt", options))
             return Fail(headless, L"Check the values in Data\\Server\\server-settings.txt.");
-        if (fs::is_regular_file(stopFile)) fs::remove(stopFile);
+        if (!editorRun && fs::is_regular_file(stopFile)) fs::remove(stopFile);
         command += L" --headless --net-server " + std::to_wstring(options.port) +
                    L" --net-max-players " + std::to_wstring(options.players) +
                    L" --net-interest " + std::to_wstring(options.range) + L" --net-output-tag server";
-        if (options.openPort) command += L" --net-open-port";
+        if (options.openPort && !editorRun) command += L" --net-open-port";
         consoleRequested = true;
     }
 
@@ -303,7 +305,7 @@ int Launch(int count, wchar_t** args, bool headless)
     GetStartupInfoW(&incoming);
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
-    const BOOL inherit = (incoming.dwFlags & STARTF_USESTDHANDLES) != 0;
+    BOOL inherit = (incoming.dwFlags & STARTF_USESTDHANDLES) != 0;
     if (inherit)
     {
         startup.dwFlags = STARTF_USESTDHANDLES;
@@ -313,7 +315,14 @@ int Launch(int count, wchar_t** args, bool headless)
     }
     DWORD flags = CREATE_NO_WINDOW;
     if (!headless && ShowConsole(mode, consoleRequested))
+    {
         flags = AttachConsole(ATTACH_PARENT_PROCESS) ? 0 : CREATE_NEW_CONSOLE;
+        if (editorRun)
+        {
+            startup.dwFlags = 0;
+            inherit = FALSE;
+        }
+    }
     PROCESS_INFORMATION process{};
     if (!CreateProcessW(runtime.c_str(), command.data(), nullptr, nullptr, inherit,
                         flags, nullptr, (data / L"Project").c_str(),
@@ -324,8 +333,8 @@ int Launch(int count, wchar_t** args, bool headless)
     if (WaitForSingleObject(process.hProcess, INFINITE) == WAIT_OBJECT_0)
         GetExitCodeProcess(process.hProcess, &code);
     CloseHandle(process.hProcess);
-    if (server && fs::is_regular_file(stopFile)) fs::remove(stopFile);
-    if (code != 0 && !headless && (server || join))
+    if (server && !editorRun && fs::is_regular_file(stopFile)) fs::remove(stopFile);
+    if (code != 0 && !editorRun && !headless && (server || join))
         return Fail(false, server ? L"Could not run the server. Check its UDP port and settings."
                                   : L"Could not join the server. Check the address and try again.");
     return static_cast<int>(code);
@@ -341,7 +350,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     if (!args) return 1;
     bool headless = false;
     for (int i = 1; i < count; ++i)
-        if (std::wstring_view(args.get()[i]) == L"--headless") headless = true;
+    {
+        const std::wstring_view option(args.get()[i]);
+        if (option == L"--headless") headless = true;
+        if (option == L"--export-run") editorRun = true;
+    }
     try { return Launch(count, args.get(), headless); }
     catch (...) { return Fail(headless, L"Cannot read the game files. Check the Data folder."); }
 }

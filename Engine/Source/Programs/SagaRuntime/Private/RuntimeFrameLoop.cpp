@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "RuntimeFrameLoop.h"
+#include <SagaRuntime/Play/ExportRunPaths.hpp>
 #include "RuntimeZoneInput.h"
 
 #include "RuntimeArtifactSession.h"
@@ -105,7 +106,8 @@ private:
 
 RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     bool headless, bool smokeInteractions, bool legacyGenericMode, const RuntimeInputOptions& inputOptions,
-    const RuntimeNetOptions& netOptions, const RuntimeGraphicsOptions& graphicsOptions)
+    const RuntimeNetOptions& netOptions, const RuntimeGraphicsOptions& graphicsOptions,
+    const std::string& exportRunId)
 {
     if (const auto error = inputOptions.Validate(smokeInteractions); !error.empty())
         return {false, 2, "Runtime.Input.InvalidOptions", error};
@@ -147,6 +149,16 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
             "SagaRuntime requires --play-envelope for canonical project Play."};
 
     auto [envelope, diagnostics] = RuntimeLaunchSession::ReadEnvelope(playEnvelope, netOptions.outputTag);
+    if (!exportRunId.empty())
+    {
+        const auto paths = SagaRuntime::Play::ExportRunPaths::ForId(exportRunId);
+        if (!paths || !paths->CanStart())
+            return {false, 1, "Runtime.ExportRun.Invalid", "The editor run folder is missing or already in use."};
+        envelope.resultPath = paths->result;
+        envelope.startupReadyPath = paths->ready;
+        envelope.logPath = paths->log;
+        envelope.stopPath = paths->stop;
+    }
     RuntimeGameplayResultContext result{};
     result.resultPath = envelope.resultPath;
     result.logPath = envelope.logPath;

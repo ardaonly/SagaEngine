@@ -666,11 +666,13 @@ std::vector<DistributionFile> DistributionFiles(const StandaloneBuildRequest& re
         "    done < \"$here/server-settings.txt\"\n"
         "fi\n"
         "stop=\"$root/" + stopFromRoot + "\"\n"
-        "rm -f \"$stop\"\n"
+        "preview=no\n"
+        "for arg do case \"$arg\" in --export-run) preview=yes ;; esac; done\n"
+        "if [ \"$preview\" = yes ]; then openport=no; else rm -f \"$stop\"; fi\n"
         "echo \"Server running on UDP port $port for up to $players players.\"\n"
         "open=\n"
         "[ \"$openport\" = yes ] && open=--net-open-port\n"
-        "echo \"Press Ctrl+C, or run stop-server.sh, to stop it.\"\n"
+        "if [ \"$preview\" = no ]; then echo \"Press Ctrl+C, or run stop-server.sh, to stop it.\"; fi\n"
         "exec \"$root/bin/" + runtimeName.string() + "\" --play-envelope \"$root/" + envelopeFromRoot +
             "\" --headless --net-server \"$port\" --net-max-players \"$players\""
             " --net-interest \"$range\" --net-output-tag server $open \"$@\"\n", true});
@@ -1451,7 +1453,9 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
             }
             execution.hashes["serverEnvelope"] = HashDocumentBytes(bytes);
         }
-        if (!AtomicWriteDocument(stagedEnvelope, envelope.dump(2) + "\n",
+        const auto localBytes = envelope.dump(2) + "\n";
+        execution.hashes["localEnvelope"] = HashDocumentBytes(localBytes);
+        if (!AtomicWriteDocument(stagedEnvelope, localBytes,
             result.snapshot.snapshotId, error))
         {
             result.diagnostics.push_back(Diagnostic("Build.Stage.EnvelopeWriteFailed",
@@ -1459,6 +1463,10 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         }
     }
 
+    result.launcherFile = launchFile;
+    result.playSessionId = source.playSessionId;
+    result.title = game.title;
+    result.consoleMode = request.consoleMode;
     result.artifactHashes = execution.hashes;
     result.artifactHashes["executable"] = HashDocumentFile(publishedRuntime, error);
     result.artifactHashes["snapshot"] = result.snapshot.snapshotId;
@@ -1529,6 +1537,13 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         cleanup(); return result;
     }
     result.artifactHashes["run"] = HashDocumentBytes(runBytes);
+    const auto distributionFiles = DistributionFiles(request,
+        "Project/Build/Editor/Play/" + source.playSessionId + "/Transport/server-launch-v1.json",
+        "Project/Build/Editor/Play/" + source.playSessionId + "/stop-server-v1.json",
+        runtimeName);
+    for (const auto& file : distributionFiles)
+        if (file.path == "Server/start-server.sh")
+            result.artifactHashes["serverScript"] = HashDocumentBytes(file.text);
     Json identity = {{"artifacts", result.artifactHashes},
         {"exportMode", GameExportModeName(request.exportMode)},
         {"distribution", DistributionName(request.distribution)},
@@ -1555,10 +1570,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         publicationMetadata.dump(2) + "\n", result.snapshot.snapshotId, error))
     { cleanup(); return result; }
     // Keep multiplayer utilities beside the relative paths they use.
-    for (const auto& file : DistributionFiles(request,
-             "Project/Build/Editor/Play/" + source.playSessionId + "/Transport/server-launch-v1.json",
-             "Project/Build/Editor/Play/" + source.playSessionId + "/stop-server-v1.json",
-             runtimeName))
+    for (const auto& file : distributionFiles)
     {
         const auto path = candidate / file.path;
         std::filesystem::create_directories(path.parent_path(), error);

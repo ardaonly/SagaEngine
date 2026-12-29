@@ -25,12 +25,20 @@ FAKE_GAME = textwrap.dedent("""
     envelope_path = pathlib.Path(sys.argv[1])
     envelope = json.loads(envelope_path.read_text())
     here = envelope_path.parent
-    (here / envelope["startupReadyPath"]).write_text("{}")
     mode = sys.argv[2:]
     def option(name):
         return mode[mode.index(name) + 1] if name in mode else ""
     def say(text):
         print(text, flush=True)
+    identity = {}
+    if option("--export-run"):
+        import tempfile
+        folder = pathlib.Path(tempfile.gettempdir()) / ("Saga-export-" + option("--export-run"))
+        envelope.update(startupReadyPath=str(folder / "ready.json"), resultPath=str(folder / "result.json"),
+                        stopPath=str(folder / "stop.json"))
+        identity = {"schemaVersion": 1, "playSessionId": envelope["playSessionId"],
+                    "canonicalLaunchManifestHash": envelope["canonicalManifestHash"]}
+    (here / envelope["startupReadyPath"]).write_text(json.dumps({**identity, "status": "Ready"}))
     tag = option("--net-output-tag")
     if tag:
         envelope["resultPath"] = envelope["resultPath"].replace(".json", f".{tag}.json")
@@ -62,7 +70,7 @@ FAKE_GAME = textwrap.dedent("""
             time.sleep(0.001)
         status, shutdown = "Succeeded", "GracefulStop"
     (here / envelope["resultPath"]).write_text(json.dumps({
-        "status": status, "framesExecuted": frames, "shutdownClassification": shutdown,
+        **identity, "status": status, "framesExecuted": frames, "shutdownClassification": shutdown,
         "interactionActionCount": 2}))
 """)
 
@@ -169,7 +177,7 @@ class GameTest(unittest.TestCase):
         self.envelope_dir = self.root / "Project" / "Transport"
         self.envelope_dir.mkdir(parents=True)
         self.envelope = {"resultPath": "result.json", "startupReadyPath": "ready.json",
-                         "stopPath": "stop.json", "playSessionId": "test",
+                         "stopPath": "stop.json", "playSessionId": "test", "canonicalManifestHash": "sample",
                          "environment": {"SAGA_RUNTIME_PROFILE": "Client"}}
         envelope_path = self.envelope_dir / "envelope.json"
         envelope_path.write_text(json.dumps(self.envelope), encoding="utf-8")
@@ -197,6 +205,19 @@ class PlayTests(GameTest):
         self.assertEqual(outcome["result"]["shutdownClassification"], "GracefulStop")
         self.assertGreater(outcome["result"]["framesExecuted"], 0)
         self.assertTrue((self.envelope_dir / "stop.json").exists())
+
+    def test_editor_run_leaves_player_reports_and_existing_stop_untouched(self) -> None:
+        for name in ("ready.json", "stop.json", "result.json"):
+            (self.envelope_dir / name).write_bytes(b"previous play")
+        self.assertTrue(smoke.check_export_run(smoke.Report("test"), self.command, self.envelope,
+                                              self.envelope_dir, self.root))
+        for name in ("ready.json", "stop.json", "result.json"):
+            self.assertEqual((self.envelope_dir / name).read_bytes(), b"previous play")
+
+    def test_editor_run_rejects_a_different_build_identity(self) -> None:
+        wrong = dict(self.envelope, canonicalManifestHash="other")
+        self.assertFalse(smoke.check_export_run(smoke.Report("test"), self.command, wrong,
+                                               self.envelope_dir, self.root))
 
     def test_crash_leaves_no_result(self) -> None:
         outcome = self.play(["--crash"])

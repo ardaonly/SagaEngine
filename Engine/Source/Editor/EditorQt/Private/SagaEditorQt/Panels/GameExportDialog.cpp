@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "GameExportDialog.h"
+#include "GameExportResultPanel.h"
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 #include "SagaEngine/Core/Platform/ProcessPaths.h"
 
@@ -93,7 +94,11 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     setWindowTitle(tr("Export Game"));
     setSizeGripEnabled(true);
     resize(850, 600);
-    auto* layout = new QVBoxLayout(this);
+    auto* pages = new QVBoxLayout(this);
+    pages->setContentsMargins(0, 0, 0, 0);
+    formPage_ = new QWidget;
+    pages->addWidget(formPage_);
+    auto* layout = new QVBoxLayout(formPage_);
     layout->setContentsMargins(20, 18, 20, 16);
     layout->setSpacing(14);
     auto* heading = new QLabel(tr("Export Game"));
@@ -438,6 +443,9 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
     submit_->setProperty("kind", "primary");
     submit_->setObjectName("exportSubmit");
     submit_->setDefault(true);
+    run_ = buttons->addButton(tr("Export && Run"), QDialogButtonBox::ActionRole);
+    run_->setObjectName("exportAndRun");
+    run_->setAutoDefault(false);
     cancelButton_ = buttons->addButton(QDialogButtonBox::Cancel);
     cancelButton_->setObjectName("exportCancel");
     layout->addWidget(buttons);
@@ -477,7 +485,8 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
 #endif
         Refresh();
     });
-    connect(submit_, &QPushButton::clicked, this, &GameExportDialog::Submit);
+    connect(submit_, &QPushButton::clicked, this, [this] { Submit(false); });
+    connect(run_, &QPushButton::clicked, this, [this] { Submit(true); });
     connect(cancelButton_, &QPushButton::clicked, this, &GameExportDialog::reject);
     RefreshIcon();
     Refresh();
@@ -575,7 +584,9 @@ void GameExportDialog::Refresh()
     archive_->setHidden(!settings_.options.ZipEnabled());
     archive_->setText(0, outputName + ".zip");
     for (auto* item : {folder_, play_, archive_}) item->setToolTip(0, item->text(0));
-    submit_->setEnabled(error.empty() && !inspect_);
+    run_->setText(distribution == GameDistribution::Client ? tr("Export && Join...") :
+        distribution == GameDistribution::DedicatedServer ? tr("Export && Start server") : tr("Export && Run"));
+    SetSubmitEnabled(error.empty() && !inspect_);
     status_->setText(error.empty() ? tr("Export saves your project and these settings.")
                                    : QString::fromStdString(error));
     if (!inspect_) return;
@@ -594,7 +605,7 @@ void GameExportDialog::Refresh()
 void GameExportDialog::QueueChecks(int delayMs)
 {
     ++revision_;
-    submit_->setEnabled(false);
+    SetSubmitEnabled(false);
     recheck_->setEnabled(false);
     checks_->clear();
     checks_->addItem(tr("Checking project, tools and destination..."));
@@ -672,7 +683,7 @@ void GameExportDialog::ShowChecks(const GameExportReport& report)
     const auto issues = errors + warnings;
     fields_->setTabText(checksTab_, issues ? tr("Checks (%1)").arg(issues) : tr("Checks"));
     recheck_->setEnabled(true);
-    submit_->setEnabled(report.CanExport());
+    SetSubmitEnabled(report.CanExport());
     if (errors)
         status_->setText(tr("%1 Open Checks for details.").arg(firstProblem));
     else if (warnings)
@@ -681,9 +692,16 @@ void GameExportDialog::ShowChecks(const GameExportReport& report)
         status_->setText(tr("Checks passed. Export saves your project and these settings."));
 }
 
-void GameExportDialog::Submit()
+void GameExportDialog::SetSubmitEnabled(bool enabled)
 {
-    if (running_ || submitting_ || !submit_->isEnabled()) return;
+    submit_->setEnabled(enabled);
+    run_->setEnabled(enabled);
+}
+
+void GameExportDialog::Submit(bool runAfter)
+{
+    if (running_ || submitting_ || result_ || !submit_->isEnabled()) return;
+    runAfter_ = runAfter;
     if (inspect_)
     {
         // Validate again before allowing writes if another program changed files.
@@ -710,7 +728,7 @@ void GameExportDialog::StartExport()
     }
     running_ = true;
     fields_->setEnabled(false);
-    submit_->setEnabled(false);
+    SetSubmitEnabled(false);
     progress_->setRange(0, 0);
     progress_->show();
     status_->setText(tr("Preparing export..."));
@@ -725,8 +743,38 @@ void GameExportDialog::UpdateProgress(const StandaloneBuildProgress& progress)
     if (progress.total) progress_->setValue(static_cast<int>(progress.completed));
 }
 
+void GameExportDialog::Complete(const ExportedGame& game)
+{
+    if (!running_ || result_) return;
+    running_ = false;
+    const bool automatic = runAfter_ && cancelButton_->isEnabled() && !game.cancelled &&
+        game.zipProblem.empty() && isVisible();
+    formPage_->hide();
+    submit_->setDefault(false);
+    result_ = new GameExportResultPanel(game, [this] { BackToSettings(); }, [this] { reject(); }, this);
+    layout()->addWidget(result_);
+    result_->show();
+    if (automatic) result_->RunOrPrompt();
+}
+
+void GameExportDialog::BackToSettings()
+{
+    if (!result_) return;
+    result_->hide();
+    result_->deleteLater();
+    result_ = nullptr;
+    runAfter_ = false;
+    fields_->setEnabled(true);
+    cancelButton_->setEnabled(true);
+    progress_->hide();
+    formPage_->show();
+    submit_->setDefault(true);
+    Refresh();
+}
+
 void GameExportDialog::reject()
 {
+    if (result_ && result_->StopBeforeClosing()) return;
     if (!running_)
     {
         if (checkTimer_) checkTimer_->stop();
@@ -751,7 +799,7 @@ void GameExportDialog::Finish(const std::string& problem)
     else
     {
         recheck_->setEnabled(true);
-        submit_->setEnabled(true);
+        SetSubmitEnabled(true);
     }
     status_->setText(QString::fromStdString(problem));
 }

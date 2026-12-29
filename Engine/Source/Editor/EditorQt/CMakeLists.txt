@@ -19,7 +19,9 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/ConsolePanel.cpp
         Private/SagaEditorQt/Panels/CustomizeEditorDialog.cpp
         Private/SagaEditorQt/Panels/GameExportDialog.cpp
+        Private/SagaEditorQt/Panels/GameExportResultPanel.cpp
         Private/SagaEditorQt/Panels/GameExportDialog.h
+        Private/SagaEditorQt/Panels/GameExportResultPanel.h
         Private/SagaEditorQt/Panels/CustomizeWorkspacePanel.cpp
         Private/SagaEditorQt/Panels/GpuTimingsPanel.cpp
         Private/SagaEditorQt/Panels/LocalSessionPanel.cpp

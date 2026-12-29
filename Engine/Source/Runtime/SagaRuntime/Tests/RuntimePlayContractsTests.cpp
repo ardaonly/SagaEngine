@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaRuntime/Play/RuntimePlayContracts.hpp"
+#include "SagaRuntime/Play/ExportRunPaths.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -27,6 +28,28 @@ void Write(const std::filesystem::path& path, const std::string& bytes)
     std::filesystem::create_directories(path.parent_path());
     std::ofstream output(path, std::ios::binary | std::ios::trunc);
     output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+TEST(RuntimePlayContracts, IsolatedRunAcceptsOnlyANewDirectoryOrAnEarlyStop)
+{
+    const std::string id(32, 'a');
+    EXPECT_FALSE(ExportRunPaths::ForId("../" + id));
+    EXPECT_FALSE(ExportRunPaths::ForId(id + "0"));
+    EXPECT_FALSE(ExportRunPaths::ForId(std::string(32, 'A')));
+    EXPECT_FALSE(ExportRunPaths::ForId(""));
+    const auto generated = ExportRunPaths::ForId(id);
+    ASSERT_TRUE(generated);
+    EXPECT_EQ(generated->directory.filename(), "Saga-export-" + id);
+    const auto root = Temporary("export-run");
+    ExportRunPaths paths{root, root / "ready.json", root / "result.json", root / "stop.json", root / "game.log"};
+    EXPECT_FALSE(paths.CanStart());
+    ASSERT_TRUE(std::filesystem::create_directory(root));
+    EXPECT_TRUE(paths.CanStart());
+    Write(paths.stop, "{}");
+    EXPECT_TRUE(paths.CanStart());
+    Write(paths.result, "{}");
+    EXPECT_FALSE(paths.CanStart());
+    std::filesystem::remove_all(root);
 }
 
 std::string ArtifactBytes(std::string_view id, std::string_view type, Json payload)

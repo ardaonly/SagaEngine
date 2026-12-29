@@ -57,7 +57,8 @@ public:
     RuntimeHost() = default;
     RuntimeHost(std::filesystem::path playEnvelope, bool headless,
                 bool smokeInteractions, RuntimeInputOptions input = {},
-                RuntimeNetOptions net = {}, RuntimeGraphicsOptions graphics = {});
+                RuntimeNetOptions net = {}, RuntimeGraphicsOptions graphics = {},
+                std::string exportRunId = {});
     [[nodiscard]] RuntimeHostResult Run() const;
 
 private:
@@ -68,6 +69,7 @@ private:
     RuntimeInputOptions input_;
     RuntimeNetOptions net_;
     RuntimeGraphicsOptions graphics_;
+    std::string exportRunId_;
 };
 
 struct RuntimePlayError

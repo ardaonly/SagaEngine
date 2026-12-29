@@ -17,6 +17,7 @@ class QWidget;
 
 namespace SagaEditor
 {
+struct ExportedGame;
 struct GameExportSettings;
 struct GameExportReport;
 struct StandaloneBuildProgress;
@@ -62,6 +63,7 @@ public:
                                 ExportInspector = {}) {}
     virtual void UpdateGameExport(const StandaloneBuildProgress&) {}
     virtual void EndGameExport(const std::string& /*problem*/) {}
+    virtual void CompleteGameExport(const ExportedGame&) { EndGameExport({}); }
 
     virtual ~IUIMainWindow() = default;
 

@@ -15,5 +15,6 @@ namespace SagaRuntimeApp
     bool headless,
     bool smokeInteractions,
     bool legacyGenericMode, const RuntimeInputOptions& inputOptions = {},
-    const RuntimeNetOptions& net = {}, const RuntimeGraphicsOptions& graphics = {});
+    const RuntimeNetOptions& net = {}, const RuntimeGraphicsOptions& graphics = {},
+    const std::string& exportRunId = {});
 } // namespace SagaRuntimeApp

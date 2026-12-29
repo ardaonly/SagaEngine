@@ -24,7 +24,8 @@ std::string RuntimeInputOptions::Validate(bool smokeInteractions) const
 
 RuntimeHost::RuntimeHost(std::filesystem::path playEnvelope, bool headless,
                          bool smokeInteractions, RuntimeInputOptions input,
-                         RuntimeNetOptions net, RuntimeGraphicsOptions graphics)
+                         RuntimeNetOptions net, RuntimeGraphicsOptions graphics,
+                         std::string exportRunId)
     : playEnvelope_(std::move(playEnvelope))
     , headless_(headless)
     , smokeInteractions_(smokeInteractions)
@@ -32,13 +33,14 @@ RuntimeHost::RuntimeHost(std::filesystem::path playEnvelope, bool headless,
     , input_(std::move(input))
     , net_(std::move(net))
     , graphics_(graphics)
+    , exportRunId_(std::move(exportRunId))
 {
 }
 
 RuntimeHostResult RuntimeHost::Run() const
 {
     return RunRuntimeFrameLoop(
-        playEnvelope_, headless_, smokeInteractions_, legacyGenericMode_, input_, net_, graphics_);
+        playEnvelope_, headless_, smokeInteractions_, legacyGenericMode_, input_, net_, graphics_, exportRunId_);
 }
 
 } // namespace SagaRuntimeApp

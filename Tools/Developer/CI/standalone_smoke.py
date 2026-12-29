@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -422,6 +423,44 @@ def play(command: list[str], extra: list[str], envelope: dict, envelope_dir: Pat
     return outcome
 
 
+def check_export_run(report: Report, command: list[str], envelope: dict, envelope_dir: Path,
+                     work: Path) -> bool:
+    """Launch beside a previous player's reports. Only this run may receive Stop."""
+    run_id = uuid.uuid4().hex
+    temp = Path(tempfile.gettempdir())
+    folder = temp / ("Saga-export-" + run_id)
+    keys = {"startupReadyPath": "ready.json", "stopPath": "stop.json", "resultPath": "result.json"}
+    originals = [resolve(envelope_dir, envelope[key]) for key in keys]
+    before = [path.read_bytes() if path.is_file() else None for path in originals]
+    isolated = dict(envelope, **{key: str(folder / name) for key, name in keys.items()})
+    # C++ and Python may prefer different environment variables for the temp root.
+    isolated["environment"] = {**envelope.get("environment", {}), "TMPDIR": str(temp),
+                               "TMP": str(temp), "TEMP": str(temp)}
+    folder.mkdir(mode=0o700)
+    try:
+        flags = [] if Path(command[0]).name == "start-server.sh" else ["--headless"]
+        outcome = play(command, [*flags, "--export-run", run_id], isolated, envelope_dir,
+                       work, stop_after=0.5, timeout=90)
+        ready_file = folder / "ready.json"
+        ready = json.loads(ready_file.read_bytes()) if ready_file.is_file() else {}
+        result = outcome["result"] or {}
+        after = [path.read_bytes() if path.is_file() else None for path in originals]
+        valid = (before == after and not outcome["timedOut"] and outcome["exitCode"] == 0
+                 and ready.get("status") == "Ready" and result.get("status") == "Succeeded"
+                 and result.get("shutdownClassification") == "GracefulStop"
+                 and all(record.get("schemaVersion") == 1
+                         and record.get("playSessionId") == envelope["playSessionId"]
+                         and record.get("canonicalLaunchManifestHash") == envelope["canonicalManifestHash"]
+                         for record in (ready, result)))
+        return report.check("editor export run", valid,
+                            "isolated ready, stop and exit reports" if valid else
+                            f"exit {outcome['exitCode']}, ready {ready.get('status')}, "
+                            f"shutdown {result.get('shutdownClassification')}, "
+                            f"originals intact {before == after}\n{tail(outcome['output'])}")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def free_udp_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
@@ -688,6 +727,15 @@ def main(argv: list[str] | None = None) -> int:
                           f"shutdown {result.get('shutdownClassification')}\n{tail(free['output'])}")
         report.check("frame count", frames >= args.min_frames,
                      f"{frames} frames (needs at least {args.min_frames})")
+
+        if args.multiplayer:
+            # The host must ignore a Stop intended for a separately started server.
+            host = json.loads((envelope_dir / "server-launch-v1.json").read_bytes())
+            marker = envelope_dir.parent / "stop-server-v1.json"
+            marker.write_text('{"operation":"Stop","schemaVersion":1}', encoding="utf-8")
+            check_export_run(report, [str(multiplayer_tools(data)[0])], host, envelope_dir, work)
+        else:
+            check_export_run(report, [str(launcher)], envelope, envelope_dir, work)
 
         startups = [s for s in (run["startupSeconds"] for run in runs) if s is not None]
         if report.check("reports that it is ready", len(startups) == len(runs),

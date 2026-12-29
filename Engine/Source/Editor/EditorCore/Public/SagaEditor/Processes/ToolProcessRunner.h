@@ -46,6 +46,9 @@ struct ToolProcessRequest
     std::chrono::milliseconds cancellationGrace{2000};
     std::chrono::milliseconds terminationGrace{1000};
     std::chrono::milliseconds forceKillGrace{1000};
+    /// Launch an absolute path. Windows assigns the launcher to a job
+    /// before resuming it. Unix launchers exec the game in place.
+    bool superviseLauncher = false;
 };
 
 struct ToolProcessResult

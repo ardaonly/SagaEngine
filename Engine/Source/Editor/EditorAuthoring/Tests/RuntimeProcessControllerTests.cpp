@@ -16,6 +16,7 @@
 #include "SagaEditor/Processes/ToolProcessRunner.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/Standalone/GameExport.h"
+#include "SagaEditor/Standalone/ExportedGame.h"
 #include "SagaEditor/Standalone/GameExportPreflight.h"
 #include "SagaEditor/Standalone/NativeAotCompiler.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
@@ -1251,6 +1252,38 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
         " " + result.diagnostics.front().path.string());
     workspace.Close();
 
+    // First use the editor's real launch path. A later direct launch
+    // from a moved folder must still work without inheriting this Stop.
+    const auto receipt = SagaEditor::ExportedGame::From(result, {});
+    SagaEditor::ExportRunControl control;
+    SagaEditor::ExportRunOptions preview;
+    preview.headless = true;
+    const auto trial = SagaEditor::RunExportedGame(receipt, preview, control,
+        [&](SagaEditor::ToolProcessRequest process)
+        {
+            const auto started = std::chrono::steady_clock::now();
+            process.onPoll = [&, poll = process.onPoll]
+            {
+                poll();
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - started).count();
+                const auto ready = control.readyMs.load();
+                if (ready >= 0 && elapsed >= ready + 500) control.stop = true;
+            };
+            return SagaEditor::ToolProcessRunner{}.Run(process);
+        });
+    EXPECT_TRUE(trial.succeeded) << trial.issue;
+    EXPECT_TRUE(trial.stopped);
+    EXPECT_GT(trial.frames, 0U);
+    EXPECT_GE(control.readyMs.load(), 0);
+    if (!trial.reports.empty())
+    {
+        EXPECT_TRUE(std::filesystem::is_regular_file(trial.reports / "ready.json"));
+        EXPECT_TRUE(std::filesystem::is_regular_file(trial.reports / "result.json"));
+        std::error_code cleanup;
+        std::filesystem::remove_all(trial.reports, cleanup);
+    }
+
     const auto moved = exports / "Shared Copy";
     std::filesystem::create_directories(moved.parent_path());
     std::filesystem::rename(result.outputDirectory, moved);
@@ -1311,6 +1344,8 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
 #endif
 
     const auto playRoot = envelope.parent_path().parent_path();
+    EXPECT_FALSE(std::filesystem::exists(playRoot / "startup-ready-v1.json"));
+    EXPECT_FALSE(std::filesystem::exists(playRoot / "stop-request-v1.json"));
     const auto log = parent / "exported.log";
     std::thread game([&]
     {

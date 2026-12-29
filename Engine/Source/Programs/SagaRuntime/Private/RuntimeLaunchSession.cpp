@@ -49,7 +49,8 @@ bool RuntimeLaunchSession::WriteJson(const std::filesystem::path& path, const Js
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
     if (error) return false;
-    const auto temporary = path.string() + ".tmp";
+    auto temporary = path;
+    temporary += ".tmp";
     {
         std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
         const auto bytes = value.dump(2) + "\n";

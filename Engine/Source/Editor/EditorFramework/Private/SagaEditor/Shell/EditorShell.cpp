@@ -28,7 +28,7 @@
 #include "SagaEditor/Standalone/GameExport.h"
 #include "SagaEditor/Standalone/GameExportPreflight.h"
 #include "SagaEngine/Core/Platform/ProcessPaths.h"
-#include "SagaEditor/Standalone/NativeAotCompiler.h"
+#include "SagaEditor/Standalone/ExportedGame.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
 #include "SagaEditor/Shell/ShellCommands.h"
 #include "SagaEditor/Shell/PlayAvailability.h"
@@ -175,6 +175,7 @@ constexpr const char* kStudioHint =
 // Workers only touch this state. The normal workflow timer owns all UI calls.
 struct EditorShell::ExportActivity
 {
+    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
     std::atomic_bool cancelled{false};
     std::mutex mutex;
     StandaloneBuildProgress progress;
@@ -1780,68 +1781,14 @@ void EditorShell::FinishGameExport()
         ShowProblems(kExportDiagnosticSource, result.diagnostics, "Export stopped");
         return;
     }
-    m_window->EndGameExport(zip.Succeeded() ? "" : zip.problem + " The game folder is complete.");
-    if (!zip.Succeeded())
-    {
-        m_window->SetStatusMessage(zip.problem + " The game folder is complete at " +
-            SagaEngine::Core::PathToUtf8(result.outputDirectory));
-        return;
-    }
-    const bool opened = m_window->RevealFolder(result.outputDirectory.parent_path());
-    const auto sizeLabel = [](std::uint64_t bytes)
-    {
-        if (bytes < 1024) return std::to_string(bytes) + " B";
-        if (bytes < 1024 * 1024) return std::to_string(bytes / 1024) + " KiB";
-        const auto tenths = bytes * 10 / (1024 * 1024);
-        return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " MiB";
-    };
-    std::string launch = ". " + sizeLabel(result.totalBytes) + " across " +
-        std::to_string(result.totalFiles) + " files. " +
-        (result.snapshot.packContent ? "Content.pak " + sizeLabel(result.packBytes)
-                                     : "Loose content " + sizeLabel(result.contentBytes)) +
-        ". Open " + activity->launcher;
-    switch (result.snapshot.distribution)
-    {
-    case GameDistribution::GameOnly: launch += " to play."; break;
-    case GameDistribution::Client: launch += " to join a server."; break;
-    case GameDistribution::DedicatedServer: launch += " to run the headless server."; break;
-    case GameDistribution::GameAndServer:
-        launch += " to play or " + StandaloneServerLauncherPath().make_preferred().string() + " to host.";
-        break;
-    }
-    if (result.snapshot.exportMode == GameExportMode::Development)
-    {
-        auto diagnostics = StandaloneDataDirectory({}) / "Project/Diagnostics";
-        m_window->SetStatusMessage("Development build ready in " +
-            SagaEngine::Core::PathToUtf8(opened ? result.outputDirectory.filename() : result.outputDirectory) +
-            launch + " Run reports are in " +
-            SagaEngine::Core::PathToUtf8(diagnostics.make_preferred()) +
-            ". This build contains debug symbols.");
-        return;
-    }
-    m_window->SetStatusMessage("Export complete" +
-        (opened ? std::string{} : " to " + SagaEngine::Core::PathToUtf8(result.outputDirectory)) +
-        (zip.zip.empty() ? std::string{} : ". Share " + SagaEngine::Core::PathToUtf8(zip.zip.filename())) +
-        launch +
-        (result.nativeGameCode ? std::string{} :
-            " Its code is not compiled to machine code, so it is easier to read: " +
-            result.nativeGameCodeNotice));
-    // Microsoft's C++ Build Tools cannot ship with Saga, so offer to install
-    // them; the next export then protects the code.
-    if (result.nativeGameCodeNeedsCppTools &&
-        m_window->AskYesNo("Protect your game's code",
-            "Your game was exported, but its code was not compiled to machine code, "
-            "so others can read it more easily.\n\n"
-            "Saga needs Microsoft's free C++ Build Tools for that (about 3 GB, "
-            "installed once from Microsoft). Install them now? Export your game "
-            "again when the installer finishes."))
-    {
-        std::string error;
-        m_window->SetStatusMessage(StartCppBuildToolsInstall(error)
-            ? "Microsoft's C++ Build Tools installer has started. Export your game again "
-              "when it finishes."
-            : error);
-    }
+    auto game = ExportedGame::From(result, zip);
+    game.elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - activity->started);
+    game.cancelled = activity->cancelled.load();
+    m_window->CompleteGameExport(game);
+    m_window->SetStatusMessage(zip.Succeeded()
+        ? "Export complete. " + SagaEngine::Core::PathToUtf8(result.outputDirectory)
+        : zip.problem + " The game folder is complete.");
 }
 
 bool EditorShell::ShowSourceLocation(const EditorDiagnosticLocation& location)

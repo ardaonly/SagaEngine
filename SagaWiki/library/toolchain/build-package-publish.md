@@ -90,6 +90,43 @@ The optional ZIP sits beside the export folder. Extract the entire archive
 before playing. A ZIP error, including the 4 GB limit, leaves the game folder
 intact. Export failures appear in Problems under `export`.
 
+### Test the exported game
+
+**Export** leaves the game closed. **Export & Run** repeats the same checks,
+publishes the folder, finishes any requested ZIP and opens the shipped
+launcher. Cancelling or failing to finish a ZIP skips automatic startup.
+If the folder was published, it remains available for a manual test.
+
+The result page shows the launcher, profile, file count, size and archive.
+Use **Open folder** or **Open ZIP location** to inspect the output. **Run again**
+reuses the same folder. Choose **Back to settings** to change
+options and rebuild. Each test checks the launcher, runtime, launch settings
+and required envelopes against this export's hashes. A changed or moved
+launcher requires another export. These checks help catch stale builds.
+They do not authenticate arbitrary files added to the folder.
+
+- **Game + Server** runs the player by default. Select the server checkbox
+  to test its dedicated launcher instead. One test can run at a time.
+- **Dedicated Server** starts the server. A test can listen on the configured
+  UDP port. It skips automatic port forwarding and leaves the stop file
+  used by manually launched servers alone.
+- **Export & Join** asks for the destination and player name on the result
+  page. Select **Join** to connect. The editor does not save those fields.
+- On Windows, **On demand** exposes a console checkbox for manual tests.
+  **Always open** and **Disabled** keep their usual behavior. On Linux the
+  editor captures the launcher's output without opening a terminal.
+
+Running means the runtime reported ready for this session and launch
+manifest. The editor waits up to 90 seconds for that signal. A test has
+a 24-hour limit. **Stop** and closing the dialog request a graceful stop
+and allow five seconds before terminating an unresponsive process.
+
+Use **Open reports** after a test to inspect `ready.json`, `result.json`
+and any captured `launcher.log`. Each attempt uses its own `Saga-export-<id>`
+folder under the system temporary directory. The reports can contain paths
+and game output. Review them before sharing and remove them when no longer
+needed. **Copy details** copies the summary and current status.
+
 ### Checks before export
 
 Open **Checks** to inspect the pending export. Checks run in the background

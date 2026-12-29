@@ -60,6 +60,7 @@ public:
                         ExportInspector = {}) override;
     void UpdateGameExport(const StandaloneBuildProgress&) override;
     void EndGameExport(const std::string& problem) override;
+    void CompleteGameExport(const ExportedGame& game) override;
     bool AskYesNo(const std::string& title, const std::string& question) override;
     std::optional<std::string> AskText(const std::string& title, const std::string& question,
         const std::string& suggestion) override;

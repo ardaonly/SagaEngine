@@ -31,6 +31,7 @@ saga_add_runtime_module(SagaRuntime
         Public/SagaRuntime/RuntimeStartupSession.hpp
         Public/SagaRuntime/Play/RuntimePlayContracts.hpp
         Public/SagaRuntime/Play/ContentPack.hpp
+        Public/SagaRuntime/Play/ExportRunPaths.hpp
 )
 
 saga_register_module_tests(SagaRuntime

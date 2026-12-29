@@ -1176,6 +1176,11 @@ void QtUIMainWindow::EndGameExport(const std::string& problem)
     if (m_impl->exportDialog) m_impl->exportDialog->Finish(problem);
 }
 
+void QtUIMainWindow::CompleteGameExport(const ExportedGame& game)
+{
+    if (m_impl->exportDialog) m_impl->exportDialog->Complete(game);
+}
+
 bool QtUIMainWindow::RevealFolder(const std::filesystem::path& folder)
 {
     // Headless runs (tests, CI) never open a file browser.

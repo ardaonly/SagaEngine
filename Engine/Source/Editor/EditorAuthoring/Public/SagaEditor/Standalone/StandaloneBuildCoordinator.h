@@ -175,6 +175,10 @@ struct StandaloneBuildResult
     std::filesystem::path manifestPath;
     std::string manifestHash;
     std::map<std::string, std::string> artifactHashes;
+    std::filesystem::path launcherFile;
+    std::string playSessionId;
+    std::string title;
+    std::string consoleMode;
     std::vector<DocumentDiagnostic> diagnostics;
     /// The game's C# was compiled to machine code; it ships no IL and no .NET.
     bool nativeGameCode = false;

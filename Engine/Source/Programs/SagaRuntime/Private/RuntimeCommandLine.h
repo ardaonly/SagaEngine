@@ -19,6 +19,7 @@ struct RuntimeCommandLine
 {
     SagaRuntime::RuntimeLaunchOptions launchOptions;
     std::filesystem::path playEnvelope;
+    std::string exportRunId;
     RuntimeInputOptions input;
     bool smokeInteractions = false;
     bool showHelp = false;
