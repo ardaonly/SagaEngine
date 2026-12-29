@@ -5,7 +5,16 @@ using System.Runtime.CompilerServices;
 
 namespace SagaEngine.Scripting;
 
-public abstract class SagaScript : IQueryTerm
+/// <summary>
+/// A behavior that defines a player detection area around its object.
+/// The argument is the offset in world meters from the object to the character.
+/// </summary>
+public interface IPlayerZone
+{
+    bool ContainsPlayer(Vector3 offset);
+}
+
+public abstract partial class SagaScript : IQueryTerm
 {
     public ScriptContext Context { get; internal set; } = ScriptContext.CreateUnavailable();
 
@@ -144,6 +153,117 @@ public abstract class SagaScript : IQueryTerm
     /// "am I touching it?". False when there is no such object.
     /// </summary>
     protected bool IsNear(string target, float distance) => Self.IsNear(World.Find(target), distance);
+
+    /// <summary>
+    /// Awards one pickup to the closest active player in range. Updates both
+    /// Shared.Get(name) and Shared.GetForPlayer(name, player.Id). Only the server
+    /// or a solo game can award points. Hide or remove the pickup on success.
+    /// </summary>
+    protected bool TryAwardNearestPlayer(string name, float amount, float distance)
+    {
+        if (string.IsNullOrWhiteSpace(name) || !float.IsFinite(amount) || amount <= 0) return false;
+        var winner = NearestPlayer(distance, false, out _, out var tied);
+        if (winner is null || !Shared.TryAward(name, winner.Id, amount)) return false;
+        if (tied) Session.LastTiedCollector = winner.Id;
+        Log.Info($"{winner.Name} +{amount} {name} (total: {Shared.Get(name)})");
+        return true;
+    }
+
+    private Player? NearestPlayer(float distance, bool needsKey, out bool nearby, out bool tied)
+    {
+        nearby = tied = false;
+        if (!Game.IsServer || !float.IsFinite(distance) || distance < 0 || Context.Host is not { } host ||
+            !host.TryGetWorldPosition(Self.EntityHandle, out var origin)) return null;
+
+        Player? winner = null;
+        var nearest = distance;
+        var players = Game.Players;
+        for (var i = 0; i < players.Count; ++i)
+        {
+            var player = players[i];
+            if (!TryPlayerPosition(host, player, out var position)) continue;
+
+            var meters = Vector3.Distance(origin, position);
+            if (!float.IsFinite(meters) || meters > nearest) continue;
+            nearby = true;
+            if (needsKey && !(Game.IsMultiplayer ? Shared.GetForPlayer("keys", player.Id) >= 1
+                                                 : Shared.AtLeast("keys", 1))) continue;
+            if (winner is not null && meters == nearest)
+            {
+                // Rotate exact ties in player id order, independent of join order.
+                tied = true;
+                var last = Session.LastTiedCollector;
+                var candidate = (Wrap: player.Id <= last, player.Id);
+                if (candidate.CompareTo((winner.Id <= last, winner.Id)) >= 0) continue;
+            }
+            else tied = false;
+            nearest = meters;
+            winner = player;
+        }
+        return winner;
+    }
+
+    // Use the querying behavior's permissions, even for a character assigned by another script.
+    private bool TryPlayerPosition(NativeScriptHost host, Player player, out Vector3 position) =>
+        TryPlayerPosition(host, player, out position, out _);
+
+    private bool TryPlayerPosition(NativeScriptHost host, Player player, out Vector3 position, out long handle)
+    {
+        position = default;
+        var target = NetHub.Instance.ActiveCharacterCandidate(player);
+        if (target is null && !Game.IsMultiplayer) target = World.Find("player");
+        handle = target?.EntityHandle ?? 0;
+        return handle != 0 && handle != Self.EntityHandle && host.MatchesEntity(handle, 0) &&
+            host.IsActiveInHierarchy(handle) && host.TryGetWorldPosition(handle, out position);
+    }
+
+    /// <summary>Whether a player stands in this behavior's zone, on the server or offline.</summary>
+    protected bool IsZoneOccupied() =>
+        Game.IsServer && this is IPlayerZone zone && Context.Host is { } host &&
+        host.TryGetWorldPosition(Self.EntityHandle, out var center) &&
+        PlayersInZones(host, zone, center, null, default, false);
+
+    /// <summary>
+    /// Checks two scene zones at the same instant. With requireBoth, two different
+    /// players must cover the zones. With either, the second link is optional.
+    /// A missing, inactive or duplicated target cannot satisfy the rule.
+    /// </summary>
+    protected bool AreZonesOccupied(string first, string second, bool requireBoth)
+    {
+        if (!Game.IsServer || Context.Host is not { } host || string.IsNullOrWhiteSpace(first)) return false;
+        var a = World.Find(first);
+        if (!a.IsValid || !a.ActiveInHierarchy || NetHub.Instance.Zone(a.EntityHandle) is not { } zoneA ||
+            !host.TryGetWorldPosition(a.EntityHandle, out var centerA)) return false;
+        if (!requireBoth && string.IsNullOrWhiteSpace(second))
+            return PlayersInZones(host, zoneA, centerA, null, default, false);
+        if (string.IsNullOrWhiteSpace(second) || first == second) return false;
+        var b = World.Find(second);
+        if (!b.IsValid || b.Is(a) || !b.ActiveInHierarchy || NetHub.Instance.Zone(b.EntityHandle) is not { } zoneB ||
+            !host.TryGetWorldPosition(b.EntityHandle, out var centerB)) return false;
+        return PlayersInZones(host, zoneA, centerA, zoneB, centerB, requireBoth);
+    }
+
+    private bool PlayersInZones(NativeScriptHost host, IPlayerZone a, Vector3 centerA,
+        IPlayerZone? b, Vector3 centerB, bool requireBoth)
+    {
+        // The roster has one entry per player. A character touching both
+        // zones contributes to both coverage flags, but counts only once.
+        bool coveredA = false, coveredB = false;
+        int occupants = 0;
+        var players = Game.Players;
+        for (var i = 0; i < players.Count; ++i)
+        {
+            if (!TryPlayerPosition(host, players[i], out var position)) continue;
+            var onA = a.ContainsPlayer(position - centerA);
+            var onB = b is not null && b.ContainsPlayer(position - centerB);
+            if (!onA && !onB) continue;
+            if (!requireBoth) return true;
+            coveredA |= onA;
+            coveredB |= onB;
+            if (++occupants >= 2 && coveredA && coveredB) return true;
+        }
+        return false;
+    }
 
     /// <summary>Meters from this object to the object with the scene id <paramref name="target"/>; infinity when there is none.</summary>
     protected float DistanceTo(string target) => Self.DistanceTo(World.Find(target));

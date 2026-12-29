@@ -50,6 +50,8 @@ public:
         std::optional<std::string> parentEntityId, std::string treeJson);
     [[nodiscard]] bool DeleteEntities(std::vector<std::string> entityIds);
     [[nodiscard]] std::optional<std::string> DuplicateEntity(std::string entityId);
+    /// Copy sibling subtrees together. Result ids follow the selection order.
+    [[nodiscard]] std::vector<std::string> DuplicateEntities(const std::vector<std::string>& entityIds);
     [[nodiscard]] bool SetParent(std::string entityId, std::optional<std::string> parentEntityId);
     /// One "Move to ..." step, as SceneDocument::SetPlace.
     [[nodiscard]] bool SetPlace(std::string entityId, std::string place);

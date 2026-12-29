@@ -23,6 +23,7 @@ GAME_STUBS = BLOCK_STUBS.replace(
     "protected bool Every(float seconds) => false; protected bool After(float seconds) => false; "
     "protected void Broadcast(string message) { } protected bool Received(string message) => false; "
     "protected bool IsNear(string target, float distance) => false; "
+    "protected bool TryAwardNearestPlayer(string name, float amount, float distance) => false; "
     "protected void Chase(string target, float metersPerSecond) { } protected void Face(string target) { } "
     "protected Entity Copy(string target) => new(); "
     "protected Entity CopyAt(string target, float x, float y, float z) => new(); "
@@ -68,6 +69,14 @@ GAME_SOURCE = (
     "        {\n"
     "            Log.Info(\"shine\");\n"
     "        }\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "public sealed class Bonus : SagaBehavior\n"
+    "{\n"
+    "    public override void OnUpdate(float deltaTime)\n"
+    "    {\n"
+    "        if (TryAwardNearestPlayer(\"stars\", 5, 1.2f)) Self.Destroy();\n"
     "    }\n"
     "}\n"
     "\n"
@@ -161,7 +170,8 @@ def test_game_blocks_read_and_insert() -> None:
                                      (28, "game.load-scene"), (29, "game.restart-scene"),
                                      (30, "game.load-scene-at"), (31, "game.arrive"),
                                      (32, "looks.play-animation"), (33, "looks.stop-animation"),
-                                     (34, "control.if-animation"), (35, "control.animation-event")):
+                                     (34, "control.if-animation"), (35, "control.animation-event"),
+                                     (36, "control.award-nearest")):
             messages.append(_request(request_id, "blocks/plan", root, **identity, payload={
                 **exact, "operation": {"kind": "insert", "parentId": "Coin/OnStart", "templateId": template}}))
         messages.append(_request(40, "shutdown", root))
@@ -186,6 +196,10 @@ def test_game_blocks_read_and_insert() -> None:
         assert _words(near["children"][1]) == ["send message", "coin taken"]
         assert every["templateId"] == "control.every"
         assert _words(every) == ["every", "2", "seconds"]
+        (bonus,) = event("Bonus", "OnUpdate")
+        assert bonus["templateId"] == "control.award-nearest"
+        assert _words(bonus) == ["increase", "stars", "by", "5", "for the nearest player within", "1.2", "meters, then"]
+        assert [item["templateId"] for item in bonus["children"]] == ["game.destroy"]
         chase, face, received, after, won = event("Ghost", "OnUpdate")
         assert chase["templateId"] == "motion.chase"
         assert _words(chase) == ["chase", "Player", "at", "2.5", "meters each second"]
@@ -246,6 +260,7 @@ def test_game_blocks_read_and_insert() -> None:
             31: "        ArriveAtEntry();\n",
             32: "        Self.PlayAnimation(\"attack\");\n",
             33: "        Self.StopAnimation();\n",
+            36: "        if (TryAwardNearestPlayer(\"coins\", 1, 1))\n        {\n        }\n",
             34: "        if (Self.IsPlayingAnimation(\"attack\"))\n        {\n        }\n",
             35: "        if (Self.AnimationEvent(\"hit\"))\n        {\n        }\n",
         }

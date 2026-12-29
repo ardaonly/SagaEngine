@@ -131,6 +131,11 @@ internal static partial class BehaviorBlocks
             "if (Received({0}))\n{{\n}}", [Text("message", "start")]),
         new("control.if-near", Control, "if near {target} within {meters} meters", "IsNear", BlockTemplateShape.IfCall,
             "if (IsNear({0}, {1}))\n{{\n}}", [Text("target", "Player"), Number("meters", "1")]),
+        new("control.award-nearest", Control,
+            "increase {name} by {amount} for the nearest player within {meters} meters, then",
+            "TryAwardNearestPlayer", BlockTemplateShape.IfCall,
+            "if (TryAwardNearestPlayer({0}, {1}, {2}))\n{{\n}}",
+            [Text("name", "coins"), Number("amount", "1"), Number("meters", "1")]),
         new("control.if-touching", Control, "if touching {target}", "IsTouching", BlockTemplateShape.IfCall,
             "if (IsTouching({0}))\n{{\n}}", [Text("target", "Coin")]),
         // "other" is what the touch events name the object they touched.

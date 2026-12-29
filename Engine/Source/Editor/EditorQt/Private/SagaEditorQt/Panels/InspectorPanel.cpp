@@ -30,6 +30,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QHash>
 #include <QSlider>
 #include <QSpinBox>
 #include <QFontMetrics>
@@ -1218,6 +1219,106 @@ struct InspectorPanel::Impl
         return std::nullopt;
     }
 
+    // Scene ids belong to one door. Never write them into a shared script default.
+    void AddCoopLinks(const std::string& moduleId, const std::string& attachment)
+    {
+        const auto field = [this, attachment, id = selectedEntityId](const QString& key, const QString& label)
+        {
+            auto* box = new QComboBox(sceneGroup);
+            box->setObjectName(QStringLiteral("SagaInspectorSetting.") + key);
+            box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            box->setMinimumContentsLength(10);
+            sceneForm->addRow(label, box);
+            QObject::connect(box, &QComboBox::currentIndexChanged, box,
+                [this, box, key, attachment, id](int index)
+                {
+                    if (index < 0 || id != selectedEntityId) return;
+                    auto own = OwnSettings(attachment);
+                    own.insert(key, QJsonValue::fromVariant(box->itemData(index)));
+                    WriteOwnSettings(attachment, own);
+                });
+            return box;
+        };
+        auto* rule = field(QStringLiteral("PlayersRequired"), QStringLiteral("Opens for"));
+        auto* first = field(QStringLiteral("FirstPlate"), QStringLiteral("First plate"));
+        auto* second = field(QStringLiteral("SecondPlate"), QStringLiteral("Second plate"));
+        auto* hint = new QLabel(sceneGroup);
+        hint->setObjectName(QStringLiteral("SagaInspectorCoopHint"));
+        hint->setWordWrap(true);
+        SetStyleRole(hint, "muted");
+        sceneForm->addRow(hint);
+        const auto refresh = [this, moduleId, attachment, rule, first, second, hint]
+        {
+            const QSignalBlocker blockRule(rule), blockFirst(first), blockSecond(second);
+            const auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+            if (!scene) return;
+            const auto own = OwnSettings(attachment);
+            const auto link = [&](const char* name)
+            {
+                const auto current = CurrentSetting(moduleId, name);
+                return own.value(QString::fromLatin1(name)).toString(
+                    current ? QString::fromStdString(current->DefaultString()) : QString{});
+            };
+            const auto a = link("FirstPlate");
+            const auto b = link("SecondPlate");
+            const auto declared = CurrentSetting(moduleId, "PlayersRequired");
+            const auto required = own.value(QStringLiteral("PlayersRequired"))
+                .toDouble(declared ? declared->DefaultNumber().value_or(2) : 2);
+            const bool both = required != 1;
+            if (rule->count() == 0)
+            {
+                rule->addItem(QStringLiteral("Two different players"), 2);
+                rule->addItem(QStringLiteral("Either plate"), 1);
+            }
+            rule->setCurrentIndex(both ? 0 : 1);
+
+            const auto plate = QString::fromStdString(BehaviorIdFromClassName("CoopPlate"));
+            std::vector<std::pair<QString, QString>> choices;
+            QHash<QString, int> names;
+            for (const auto& entity : scene->Entities())
+            {
+                if (entity.place != "World" || entity.entityId == selectedEntityId) continue;
+                for (const auto& component : entity.components)
+                {
+                    if (component.type != "BehaviorAttachment") continue;
+                    const auto data = ParseComponent(component);
+                    if (data.value(QStringLiteral("behaviorModuleId")).toString() != plate ||
+                        !data.value(QStringLiteral("enabled")).toBool(true)) continue;
+                    const auto name = QString::fromStdString(entity.name);
+                    ++names[name];
+                    choices.emplace_back(QString::fromStdString(entity.entityId), name);
+                    break;
+                }
+            }
+            const auto fill = [&](QComboBox* box, const QString& value, const QString& other, bool optional)
+            {
+                box->clear();
+                box->addItem(optional ? QStringLiteral("Optional") : QStringLiteral("Choose a plate"), QStringLiteral(""));
+                for (const auto& [id, name] : choices)
+                {
+                    if (id == other && id != value) continue;
+                    box->addItem(names.value(name) > 1 || name.isEmpty() ? name + " (" + id + ")" : name, id);
+                }
+                const bool missing = box->findData(value) < 0;
+                if (missing) box->addItem(QStringLiteral("Unavailable (%1)").arg(value), value);
+                box->setCurrentIndex(box->findData(value));
+                return missing;
+            };
+            const bool missingA = fill(first, a, b, false);
+            const bool missingB = fill(second, b, a, !both);
+            if (missingA || missingB) hint->setText(QStringLiteral("A linked plate is missing or disabled. Choose another plate."));
+            else if (!a.isEmpty() && a == b) hint->setText(QStringLiteral("Choose two different plates."));
+            else if (choices.size() < (both ? 2u : 1u))
+                hint->setText(both ? QStringLiteral("Add two Co-op Plates to the scene.") : QStringLiteral("Add a Co-op Plate to the scene."));
+            else if (a.isEmpty() || (both && b.isEmpty()))
+                hint->setText(both ? QStringLiteral("Choose two different plates.") : QStringLiteral("Choose the first plate."));
+            else hint->setText(both ? QStringLiteral("One player on each plate. Stays open until restart.")
+                                   : QStringLiteral("One player on either plate. Stays open until restart."));
+        };
+        refresh();
+        settingRefreshers.push_back(refresh);
+    }
+
     /// The settings a behavior's C# declares with [SagaSetting], each with
     /// its value for this object, as the editor design shows them. A value
     /// changed here is this object's own unless the creator picks every
@@ -1231,6 +1332,21 @@ struct InspectorPanel::Impl
         const auto settings = ReadBehaviorSettings(script->Text());
         if (settings.empty()) return;
         const auto attachment = AttachmentOf(component);
+        const auto declares = [&](const char* name, const char* type)
+        {
+            return std::any_of(settings.begin(), settings.end(),
+                [&](const auto& field) { return field.name == name && field.type == type; });
+        };
+        if (moduleId == BehaviorIdFromClassName("CoopDoor") && declares("FirstPlate", "string") &&
+            declares("SecondPlate", "string") && declares("PlayersRequired", "int"))
+        {
+            AddCoopLinks(moduleId, attachment);
+            for (const auto& setting : settings)
+                if (setting.name != "FirstPlate" && setting.name != "SecondPlate" && setting.name != "PlayersRequired")
+                    AddSettingRow(setting, moduleId, attachment, nullptr);
+            AddSourceLink(moduleId, *script, settings);
+            return;
+        }
         int users = 0;
         for (const auto& entity : workspace->ActiveScene()->Entities())
             for (const auto& other : entity.components)

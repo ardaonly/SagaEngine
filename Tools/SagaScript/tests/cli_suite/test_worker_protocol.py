@@ -422,6 +422,45 @@ public sealed class CoinSpin : SagaSystem
         coins.SetPositions(positions);
     }
 }
+public sealed class Pickup : SagaBehavior
+{
+    public override void OnUpdate(float dt)
+    {
+        if (TryAwardNearestPlayer("coins", 1, 1)) Self.Destroy();
+    }
+}
+public sealed class Pad : SagaBehavior, IPlayerZone
+{
+    public bool ContainsPlayer(Vector3 offset) => offset.Y < 1;
+    public override void OnUpdate(float dt) { if (IsZoneOccupied()) Log.Info("here"); }
+}
+public sealed class Gate : SagaBehavior
+{
+    public string First = "";
+    public string Second = "";
+    public override void OnUpdate(float dt) { if (AreZonesOccupied(First, Second, true)) Log.Info("open"); }
+}
+public sealed class Lock : SagaBehavior
+{
+    public override void OnUpdate(float dt) { if (TryUsePlayerKey(2, out var nearby)) Log.Info("spent"); }
+}
+public sealed class Post : SagaBehavior
+{
+    public override void OnUpdate(float dt) { if (UpdatePlayerCheckpoint(1)) Log.Info("saved"); }
+}
+public sealed class Trap : SagaBehavior, IPlayerHazard
+{
+    public bool HitsPlayer(Vector3 offset) => offset.Length < 1;
+    public override void OnUpdate(float dt) { RespawnPlayersInZone(); }
+}
+public sealed class Guard : SagaBehavior
+{
+    public override void OnUpdate(float dt) { if (TryShieldNearestPlayer(1)) Log.Info("safe"); }
+}
+public sealed class Hunter : SagaBehavior
+{
+    public override void OnUpdate(float dt) { if (NearestCharacter(1) != null) Log.Info("near"); }
+}
 public sealed class Ghost : SagaBehavior
 {
     public override void OnUpdate(float dt)
@@ -538,6 +577,17 @@ public sealed class Walker : SagaBehavior
         assert behaviors["StarterArena.Ghost"]["capabilities"] == [
             "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Transform.ReadWrite"]
         assert behaviors["StarterArena.Ghost"]["entityIds"] == ["Goal", "Player"]
+        # A template has no fixed "player" id. The solo fallback still needs lookup.
+        assert behaviors["StarterArena.Pickup"]["entityIds"] == []
+        assert behaviors["StarterArena.Pickup"]["capabilities"] == [
+            "Gameplay.Entity.Active", "Gameplay.State.ReadWrite", "Gameplay.World.DestroyEntity",
+            "Gameplay.World.FindEntity", "World.Transform.ReadWrite"]
+        for name in ("StarterArena.Pad", "StarterArena.Gate", "StarterArena.Lock", "StarterArena.Post",
+                     "StarterArena.Trap", "StarterArena.Guard", "StarterArena.Hunter"):
+            assert behaviors[name]["entityIds"] == []
+            assert behaviors[name]["capabilities"] == [
+                "Gameplay.Entity.Active", "Gameplay.State.ReadWrite",
+                "Gameplay.World.FindEntity", "World.Transform.ReadWrite"]
         assert behaviors["StarterArena.Clock"]["capabilities"] == ["Gameplay.State.ReadWrite"]
         # Touches come from physics; a touch event alone asks for it.
         assert behaviors["StarterArena.Collector"]["capabilities"] == [

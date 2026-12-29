@@ -516,7 +516,13 @@ struct HierarchyPanel::Impl
             add->setObjectName(QStringLiteral("SagaHierarchyCardsAddMenu"));
             addPieces(add);
             for (auto* action : presetActions) add->addAction(action);
-            if (!SelectedId().empty())
+            if (selection && selection->Count() > 1)
+            {
+                menu.addSeparator();
+                menu.addAction(duplicateAction);
+                menu.addAction(deleteAction);
+            }
+            else if (!SelectedId().empty())
             {
                 menu.addSeparator();
                 menu.addAction(duplicateAction);
@@ -540,7 +546,13 @@ struct HierarchyPanel::Impl
             add->setObjectName(QStringLiteral("SagaHierarchyAddMenu"));
             addPieces(add);
             for (auto* action : presetActions) add->addAction(action);
-            if (!SelectedId().empty())
+            if (selection && selection->Count() > 1)
+            {
+                menu.addSeparator();
+                menu.addAction(duplicateAction);
+                menu.addAction(deleteAction);
+            }
+            else if (!SelectedId().empty())
             {
                 menu.addSeparator();
                 menu.addAction(duplicateAction);
@@ -697,12 +709,11 @@ struct HierarchyPanel::Impl
         cards->setMaximumWidth(std::max(shown, 1) * card + 2 * cards->frameWidth() + 4);
     }
 
-    /// Duplicate needs one chosen object; Delete takes any number.
     void UpdateStripActions()
     {
         if (!stripDuplicate) return;
         const bool any = !cards->selectedItems().isEmpty();
-        stripDuplicate->setEnabled(any && cards->selectedItems().size() == 1);
+        stripDuplicate->setEnabled(any);
         stripDelete->setEnabled(any);
     }
 
@@ -880,6 +891,31 @@ struct HierarchyPanel::Impl
 
     void DuplicateSelected()
     {
+        if (selection && selection->Count() > 1)
+        {
+            std::vector<std::string> ids;
+            for (const auto selected : selection->GetAll())
+            {
+                const auto found = objectRows.find(selected);
+                if (found == objectRows.end() || found->second.card->isHidden())
+                {
+                    ShowNotice("Some selected objects are hidden or missing. Check the selection before duplicating.");
+                    return;
+                }
+                ids.push_back(found->second.card->data(Qt::UserRole + 1).toString().toStdString());
+            }
+            std::vector<std::string> copies;
+            if (!Edit([&](SceneDocumentTransaction& edit)
+                {
+                    copies = edit.DuplicateEntities(ids);
+                    return !copies.empty();
+                }, "Select objects at the same level, or duplicate their parent.")) return;
+            std::vector<SelectableId> next;
+            for (const auto& copy : copies)
+                next.push_back(SceneSelectionId(workspace->ActiveScene()->SceneId(), copy));
+            selection->SetSelection(std::move(next));
+            return;
+        }
         const auto id = SelectedId();
         if (id.empty()) return;
         std::optional<std::string> copy;

@@ -833,6 +833,18 @@ internal static class ProjectWorker
                             entityCapabilities.Add("Gameplay.World.LoadScene");
                             continue;
                         }
+                        // Players can be dynamic. Zone links come from scene settings,
+                        // not fixed ids embedded in the script. Keep ordinary Find strict.
+                        if (target.Name is "TryAwardNearestPlayer" or "IsZoneOccupied" or "AreZonesOccupied" or
+                            "TryUsePlayerKey" or "NearestCharacter" or "TryShieldNearestPlayer" or
+                            "UpdatePlayerCheckpoint" or "RespawnPlayersInZone" &&
+                            target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.SagaScript")
+                        {
+                            entityCapabilities.Add("Gameplay.World.FindEntity");
+                            entityCapabilities.Add("Gameplay.Entity.Active");
+                            entityCapabilities.Add("World.Transform.ReadWrite");
+                            continue;
+                        }
                         // The player is put where the object named by the entry stands.
                         if (target.Name == "ArriveAtEntry" &&
                             target.ContainingType.ToDisplayString() is

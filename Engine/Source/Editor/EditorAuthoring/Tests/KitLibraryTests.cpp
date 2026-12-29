@@ -294,6 +294,11 @@ TEST(KitLibraryTests, SuggestionsOfferWhatWorksWithTheLastPartAndWhatTheSceneLac
     const auto contains = [](const std::vector<std::string>& list, const char* key)
     { return std::find(list.begin(), list.end(), key) != list.end(); };
 
+    EXPECT_TRUE(contains(keys(SagaEditor::ToolboxSuggestions(entries, {"saga/coop-door"}, "saga/coop-door")),
+                         "saga/coop-plate"));
+    EXPECT_TRUE(contains(keys(SagaEditor::ToolboxSuggestions(entries, {"saga/coop-plate"}, "saga/coop-plate")),
+                         "saga/coop-door"));
+
     // A Locked Door just added: its Key first.
     auto found = keys(SagaEditor::ToolboxSuggestions(entries, {"saga/locked-door"}, "saga/locked-door"));
     ASSERT_FALSE(found.empty());

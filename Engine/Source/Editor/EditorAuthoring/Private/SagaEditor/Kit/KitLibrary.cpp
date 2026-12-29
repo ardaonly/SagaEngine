@@ -485,9 +485,10 @@ public sealed class SceneDoor : SagaBehavior
 constexpr const char* kBigStar = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// A big spinning star worth five coins. The player collects it by walking
-/// into it, and the shared "coins" count goes up by its worth.
+/// The nearest player takes the star. Its worth counts towards both the
+/// player's points and the shared "coins" total.
 /// </summary>
+[Server]
 public sealed class BigStar : SagaBehavior
 {
     /// <summary>How many coins it counts for.</summary>
@@ -498,6 +499,8 @@ public sealed class BigStar : SagaBehavior
     [SagaSetting("m", Min = 0, Max = 5)]
     public float PickupDistance = 1.2f;
 
+    private bool taken;
+
     public override void OnStart()
     {
         Self.Color = Color.Yellow;
@@ -505,11 +508,11 @@ public sealed class BigStar : SagaBehavior
 
     public override void OnUpdate(float deltaTime)
     {
+        if (taken) return;
         Self.Rotate(0, 120 * deltaTime, 0);
-        if (IsNear("player", PickupDistance))
+        if (TryAwardNearestPlayer("coins", Worth, PickupDistance))
         {
-            Shared.Change("coins", Worth);
-            Log.Info("Star! Coins: " + Shared.Get("coins"));
+            taken = true;
             Self.Destroy();
         }
     }
@@ -519,9 +522,9 @@ public sealed class BigStar : SagaBehavior
 constexpr const char* kExtraLife = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// A heart that gives the player one more life: the shared "lives" count
-/// goes up by one, so with Lives in the scene the player can fall once more.
+/// A heart gives the player who takes it one more try.
 /// </summary>
+[Server]
 public sealed class ExtraLife : SagaBehavior
 {
     /// <summary>How close the player comes to pick it up.</summary>
@@ -529,6 +532,7 @@ public sealed class ExtraLife : SagaBehavior
     public float PickupDistance = 1;
 
     private float time;
+    private bool taken;
 
     public override void OnStart()
     {
@@ -537,16 +541,14 @@ public sealed class ExtraLife : SagaBehavior
 
     public override void OnUpdate(float deltaTime)
     {
+        if (taken) return;
         time += deltaTime;
         Self.Rotate(0, 90 * deltaTime, 0);
         var beat = 1 + 0.1f * System.MathF.Sin(time * 6);
         Self.Scale = new Vector3(beat, beat, beat);
-        if (IsNear("player", PickupDistance))
-        {
-            Shared.Change("lives", 1);
-            Log.Info("Extra life! Lives: " + Shared.Get("lives"));
-            Self.Destroy();
-        }
+        if (!TryAwardNearestPlayer("lives", 1, PickupDistance)) return;
+        taken = true;
+        Self.Destroy();
     }
 }
 )cs";
@@ -554,14 +556,16 @@ public sealed class ExtraLife : SagaBehavior
 constexpr const char* kKeyPickup = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// A key the player picks up by walking into it. It adds one to the shared
-/// "keys" count; a Locked Door or a Treasure Chest uses one up to open.
+/// The nearest player gets this key. Only they can spend it at a door or chest.
 /// </summary>
+[Server]
 public sealed class KeyPickup : SagaBehavior
 {
     /// <summary>How close the player comes to pick it up.</summary>
     [SagaSetting("m", Min = 0, Max = 5)]
     public float PickupDistance = 1;
+
+    private bool taken;
 
     public override void OnStart()
     {
@@ -570,13 +574,11 @@ public sealed class KeyPickup : SagaBehavior
 
     public override void OnUpdate(float deltaTime)
     {
+        if (taken) return;
         Self.Rotate(0, 90 * deltaTime, 0);
-        if (IsNear("player", PickupDistance))
-        {
-            Shared.Change("keys", 1);
-            Log.Info("Got a key! Keys: " + Shared.Get("keys"));
-            Self.Destroy();
-        }
+        if (!TryAwardNearestPlayer("keys", 1, PickupDistance)) return;
+        taken = true;
+        Self.Destroy();
     }
 }
 )cs";
@@ -646,10 +648,9 @@ public sealed class SpeedBoost : SagaBehavior
 constexpr const char* kShieldPickup = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// A shield that protects the player for a few seconds: lava, spikes,
-/// enemies and other dangers can't send it back while the shared "shield"
-/// value is on.
+/// Protects the player who picked it up from lava, spikes and enemies.
 /// </summary>
+[Server]
 public sealed class ShieldPickup : SagaBehavior
 {
     /// <summary>How long the shield lasts.</summary>
@@ -661,6 +662,7 @@ public sealed class ShieldPickup : SagaBehavior
     public float PickupDistance = 1;
 
     private float left;
+    private bool spent;
 
     public override void OnStart()
     {
@@ -669,14 +671,14 @@ public sealed class ShieldPickup : SagaBehavior
 
     public override void OnUpdate(float deltaTime)
     {
+        if (spent) return;
         if (left <= 0)
         {
             Self.Rotate(0, 90 * deltaTime, 0);
-            if (Self.Visible && IsNear("player", PickupDistance))
+            if (Self.Visible && Seconds > 0 && TryShieldNearestPlayer(PickupDistance))
             {
                 left = Seconds;
                 Self.Visible = false;
-                Shared.Set("shield", 1);
                 Log.Info("Shield on for " + Seconds + " seconds!");
             }
             return;
@@ -684,7 +686,8 @@ public sealed class ShieldPickup : SagaBehavior
         left -= deltaTime;
         if (left <= 0)
         {
-            Shared.Set("shield", 0);
+            spent = true;
+            ReleaseShield();
             Log.Info("Shield off.");
             Self.Destroy();
         }
@@ -727,6 +730,7 @@ constexpr const char* kMysteryGift = R"cs(using SagaEngine.Scripting;
 /// A gift box with a surprise: opening it gives a few coins, a big pile of
 /// coins or an extra life, picked at random.
 /// </summary>
+[Server]
 public sealed class MysteryGift : SagaBehavior
 {
     /// <summary>How close the player comes to open it.</summary>
@@ -734,6 +738,7 @@ public sealed class MysteryGift : SagaBehavior
     public float OpenDistance = 1.2f;
 
     private float time;
+    private bool taken;
     private float baseY;
 
     public override void OnStart()
@@ -743,24 +748,15 @@ public sealed class MysteryGift : SagaBehavior
 
     public override void OnUpdate(float deltaTime)
     {
+        if (taken) return;
         time += deltaTime;
         var here = Self.Position;
         Self.Position = new Vector3(here.X, baseY + 0.15f * System.MathF.Abs(System.MathF.Sin(time * 3)), here.Z);
-        if (!IsNear("player", OpenDistance))
-        {
-            return;
-        }
-        if (Random.Chance(0.2f))
-        {
-            Shared.Change("lives", 1);
-            Log.Info("Surprise: an extra life!");
-        }
-        else
-        {
-            var coins = Random.Chance(0.25f) ? 20 : Random.Range(2, 8);
-            Shared.Change("coins", coins);
-            Log.Info("Surprise: " + coins + " coins!");
-        }
+        if (NearestCharacter(OpenDistance) is null) return;
+        var heart = Random.Chance(0.2f);
+        var amount = heart ? 1 : Random.Chance(0.25f) ? 20 : Random.Range(2, 8);
+        if (!TryAwardNearestPlayer(heart ? "lives" : "coins", amount, OpenDistance)) return;
+        taken = true;
         Self.Destroy();
     }
 }
@@ -769,9 +765,10 @@ public sealed class MysteryGift : SagaBehavior
 constexpr const char* kRespawningCoin = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// A coin that comes back: after the player collects it, it hides and
-/// reappears a few seconds later in the same place.
+/// The nearest player earns one coin. After the cooldown, anyone can
+/// collect it again in the same place.
 /// </summary>
+[Server]
 public sealed class RespawningCoin : SagaBehavior
 {
     /// <summary>How long it stays away.</summary>
@@ -801,10 +798,8 @@ public sealed class RespawningCoin : SagaBehavior
             return;
         }
         Self.Rotate(0, 180 * deltaTime, 0);
-        if (IsNear("player", PickupDistance))
+        if (TryAwardNearestPlayer("coins", 1, PickupDistance))
         {
-            Shared.Change("coins", 1);
-            Log.Info("Coins: " + Shared.Get("coins"));
             Self.Visible = false;
             away = ComeBackAfter;
         }
@@ -818,6 +813,7 @@ constexpr const char* kTreasureChest = R"cs(using SagaEngine.Scripting;
 /// A chest that opens with a key: when the player comes near holding one,
 /// it uses the key up, gives a pile of coins and sends "treasure".
 /// </summary>
+[Server]
 public sealed class TreasureChest : SagaBehavior
 {
     /// <summary>How many coins are inside.</summary>
@@ -833,22 +829,14 @@ public sealed class TreasureChest : SagaBehavior
 
     public override void OnUpdate(float deltaTime)
     {
-        if (open || !IsNear("player", OpenDistance))
+        if (open) return;
+        if (!TryUsePlayerKey(OpenDistance, out var nearby, Coins))
         {
-            return;
-        }
-        if (Shared.Get("keys") < 1)
-        {
-            if (!told)
-            {
-                told = true;
-                Log.Info("The chest is locked. Find a key!");
-            }
+            if (nearby && !told) Log.Info("The chest is locked. Bring a key!");
+            told = nearby;
             return;
         }
         open = true;
-        Shared.Change("keys", -1);
-        Shared.Change("coins", Coins);
         Self.Rotate(-30, 0, 0);
         Broadcast("treasure");
         Log.Info("Treasure! Coins: " + Shared.Get("coins"));
@@ -862,6 +850,7 @@ constexpr const char* kLockedDoor = R"cs(using SagaEngine.Scripting;
 /// A door that needs a key: when the player comes near holding one, it
 /// uses the key up and slides open for good.
 /// </summary>
+[Server]
 public sealed class LockedDoor : SagaBehavior
 {
     /// <summary>How close the player comes to unlock it.</summary>
@@ -886,28 +875,22 @@ public sealed class LockedDoor : SagaBehavior
     {
         if (unlocked)
         {
-            if (Self.Position.Y < closedY + Self.Scale.Y)
-            {
-                Self.Move(0, OpenSpeed * deltaTime, 0);
-            }
+            var here = Self.Position;
+            var target = closedY + Self.Scale.Y;
+            if (here.Y < target) Self.MoveTowards(here.X, target, here.Z, OpenSpeed * deltaTime);
             return;
         }
-        if (!IsNear("player", UnlockDistance))
-        {
-            told = false;
-            return;
-        }
-        if (Shared.Get("keys") >= 1)
+        if (TryUsePlayerKey(UnlockDistance, out var nearby))
         {
             unlocked = true;
-            Shared.Change("keys", -1);
             Self.Color = Color.Green;
             Log.Info("Unlocked!");
         }
+        else if (!nearby) told = false;
         else if (!told)
         {
             told = true;
-            Log.Info("Locked. Find a key!");
+            Log.Info("Locked. Bring a key!");
         }
     }
 }
@@ -981,6 +964,80 @@ public sealed class PressurePlate : SagaBehavior
         var here = Self.Position;
         Self.Position = new Vector3(here.X, pressed ? restY - 0.04f : restY, here.Z);
         Self.Color = pressed ? Color.Green : Color.Gray;
+    }
+}
+)cs";
+
+constexpr const char* kCoopPlate = R"cs(using SagaEngine.Scripting;
+
+/// <summary>Turns green while a player stands on it. Link it from a Co-op Door.</summary>
+[Server]
+public sealed class CoopPlate : SagaBehavior, IPlayerZone
+{
+    /// <summary>How far from the middle a player can stand.</summary>
+    [SagaSetting("m", Min = 0.1, Max = 5)]
+    public float Radius = 0.9f;
+
+    // The Racer's position is the middle of its two-meter capsule.
+    public bool ContainsPlayer(Vector3 offset)
+    {
+        return offset.Y >= -0.2f && offset.Y <= 1.2f &&
+            offset.X * offset.X + offset.Z * offset.Z <= Radius * Radius;
+    }
+
+    private bool? pressed;
+
+    public override void OnUpdate(float deltaTime)
+    {
+        var occupied = IsZoneOccupied();
+        if (pressed == occupied) return;
+        pressed = occupied;
+        Self.Color = occupied ? Color.Green : Color.Blue;
+    }
+}
+)cs";
+
+constexpr const char* kCoopDoor = R"cs(using SagaEngine.Scripting;
+
+/// <summary>Link two Co-op Plates in Settings. Once open, both players can walk through.</summary>
+[Server]
+public sealed class CoopDoor : SagaBehavior
+{
+    /// <summary>The first Co-op Plate in this scene.</summary>
+    [SagaSetting]
+    public string FirstPlate = "";
+
+    /// <summary>A different Co-op Plate. Optional when either plate is enough.</summary>
+    [SagaSetting]
+    public string SecondPlate = "";
+
+    /// <summary>Two different players on both plates, or one player on either plate.</summary>
+    [SagaSetting(Min = 1, Max = 2)]
+    public int PlayersRequired = 2;
+
+    /// <summary>How fast the door slides up.</summary>
+    [SagaSetting("m/s", Min = 0.5, Max = 10)]
+    public float Speed = 3;
+
+    private bool open;
+    private float raisedY;
+
+    public override void OnStart()
+    {
+        raisedY = Self.Position.Y + Self.Scale.Y;
+        Self.Color = Color.Blue;
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        if (!open)
+        {
+            if (!AreZonesOccupied(FirstPlate, SecondPlate, PlayersRequired != 1)) return;
+            open = true;
+            Self.Color = Color.Green;
+        }
+        var here = Self.Position;
+        if (here.Y < raisedY) Self.MoveTowards(here.X, raisedY, here.Z, Speed * deltaTime);
     }
 }
 )cs";
@@ -1196,7 +1253,8 @@ using SagaEngine.Scripting;
 /// Spikes that pop up and sink back again and again. Standing on them
 /// while they are up sends the player back to the last checkpoint.
 /// </summary>
-public sealed class SpikeTrap : SagaBehavior
+[Server]
+public sealed class SpikeTrap : SagaBehavior, IPlayerHazard
 {
     /// <summary>How long they stay up, and then down.</summary>
     [SagaSetting("s", Min = 0.2, Max = 10)]
@@ -1209,7 +1267,6 @@ public sealed class SpikeTrap : SagaBehavior
     {
         downY = Self.Position.Y;
         Self.Color = Color.Gray;
-        RememberStart();
     }
 
     public override void OnUpdate(float deltaTime)
@@ -1221,55 +1278,15 @@ public sealed class SpikeTrap : SagaBehavior
             Self.Position = new Vector3(here.X, up ? downY + Self.Scale.Y : downY, here.Z);
             Self.Color = up ? Color.Red : Color.Gray;
         }
-        var player = World.Find("player");
-        if (!up || !player.IsValid)
-        {
-            return;
-        }
-        var size = Self.Scale;
-        var feet = player.Position;
-        var here2 = Self.Position;
-        if (MathF.Abs(feet.X - here2.X) < size.X / 2 + 0.3f && MathF.Abs(feet.Z - here2.Z) < size.Z / 2 + 0.3f &&
-            feet.Y < here2.Y + size.Y / 2 + 1)
-        {
-            if (SendPlayerBack(player))
-            {
-                Log.Info("Ouch, spikes!");
-            }
-        }
+        if (RespawnPlayersInZone() > 0) Log.Info("Ouch, spikes!");
     }
 
-    // Where Play started, for when no checkpoint was reached yet.
-    private void RememberStart()
+    public bool HitsPlayer(Vector3 offset)
     {
-        var player = World.Find("player");
-        if (player.IsValid && Shared.Get("start.set") == 0)
-        {
-            Shared.Set("start.x", player.Position.X);
-            Shared.Set("start.y", player.Position.Y);
-            Shared.Set("start.z", player.Position.Z);
-            Shared.Set("start.set", 1);
-        }
-    }
-
-    // Sends the player to the last checkpoint, or to the start, unless a
-    // Shield protects it. Adds one to the shared "falls" count.
-    private bool SendPlayerBack(GameObject player)
-    {
-        if (Shared.Get("shield") > 0)
-        {
-            return false;
-        }
-        if (Shared.Get("checkpoint.set") > 0)
-        {
-            player.Position = new Vector3(Shared.Get("checkpoint.x"), Shared.Get("checkpoint.y"), Shared.Get("checkpoint.z"));
-        }
-        else
-        {
-            player.Position = new Vector3(Shared.Get("start.x"), Shared.Get("start.y"), Shared.Get("start.z"));
-        }
-        Shared.Change("falls", 1);
-        return true;
+        if (!up) return false;
+        var half = Self.Scale * 0.5f;
+        return MathF.Abs(offset.X) < half.X + 0.3f && MathF.Abs(offset.Z) < half.Z + 0.3f &&
+            offset.Y >= -half.Y - 1 && offset.Y < half.Y + 1;
     }
 }
 )cs";
@@ -1281,7 +1298,8 @@ using SagaEngine.Scripting;
 /// A long bar that sweeps around its middle. Getting hit sends the player
 /// back to the last checkpoint: jump over it or keep out of its way.
 /// </summary>
-public sealed class SpinningBar : SagaBehavior
+[Server]
+public sealed class SpinningBar : SagaBehavior, IPlayerHazard
 {
     /// <summary>How fast it turns.</summary>
     [SagaSetting("deg/s", Min = 0, Max = 720)]
@@ -1290,66 +1308,22 @@ public sealed class SpinningBar : SagaBehavior
     public override void OnStart()
     {
         Self.Color = Color.Red;
-        RememberStart();
     }
 
     public override void OnUpdate(float deltaTime)
     {
         Self.Rotate(0, TurnSpeed * deltaTime, 0);
-        var player = World.Find("player");
-        if (!player.IsValid)
-        {
-            return;
-        }
-        // The bar runs along its own forward direction, as long as it is deep.
+        if (RespawnPlayersInZone() > 0) Log.Info("Swept away!");
+    }
+
+    public bool HitsPlayer(Vector3 offset)
+    {
         var half = Self.Scale.Z / 2;
         var along = Self.Forward;
-        var center = Self.WorldPosition;
-        var offset = player.WorldPosition - center;
         var t = Math.Clamp(Vector3.Dot(offset, along), -half, half);
-        var closest = center + along * t;
-        var apart = player.WorldPosition - closest;
+        var apart = offset - along * t;
         var flat = MathF.Sqrt(apart.X * apart.X + apart.Z * apart.Z);
-        if (flat < Self.Scale.X / 2 + 0.4f && MathF.Abs(apart.Y) < Self.Scale.Y / 2 + 0.8f)
-        {
-            if (SendPlayerBack(player))
-            {
-                Log.Info("Swept away!");
-            }
-        }
-    }
-
-    // Where Play started, for when no checkpoint was reached yet.
-    private void RememberStart()
-    {
-        var player = World.Find("player");
-        if (player.IsValid && Shared.Get("start.set") == 0)
-        {
-            Shared.Set("start.x", player.Position.X);
-            Shared.Set("start.y", player.Position.Y);
-            Shared.Set("start.z", player.Position.Z);
-            Shared.Set("start.set", 1);
-        }
-    }
-
-    // Sends the player to the last checkpoint, or to the start, unless a
-    // Shield protects it. Adds one to the shared "falls" count.
-    private bool SendPlayerBack(GameObject player)
-    {
-        if (Shared.Get("shield") > 0)
-        {
-            return false;
-        }
-        if (Shared.Get("checkpoint.set") > 0)
-        {
-            player.Position = new Vector3(Shared.Get("checkpoint.x"), Shared.Get("checkpoint.y"), Shared.Get("checkpoint.z"));
-        }
-        else
-        {
-            player.Position = new Vector3(Shared.Get("start.x"), Shared.Get("start.y"), Shared.Get("start.z"));
-        }
-        Shared.Change("falls", 1);
-        return true;
+        return flat < Self.Scale.X / 2 + 0.4f && MathF.Abs(apart.Y) < Self.Scale.Y / 2 + 0.8f;
     }
 }
 )cs";
@@ -1360,7 +1334,8 @@ constexpr const char* kPatrollingEnemy = R"cs(using SagaEngine.Scripting;
 /// An enemy that walks back and forth along the way it faces. Touching it
 /// sends the player back to the last checkpoint.
 /// </summary>
-public sealed class PatrollingEnemy : SagaBehavior
+[Server]
+public sealed class PatrollingEnemy : SagaBehavior, IPlayerHazard
 {
     /// <summary>How far it walks each way.</summary>
     [SagaSetting("m", Min = 0, Max = 50)]
@@ -1379,7 +1354,6 @@ public sealed class PatrollingEnemy : SagaBehavior
     {
         home = Self.Position;
         along = Self.Forward;
-        RememberStart();
     }
 
     public override void OnUpdate(float deltaTime)
@@ -1392,47 +1366,12 @@ public sealed class PatrollingEnemy : SagaBehavior
             Self.Rotate(0, 180, 0);
         }
         Self.Position = home + along * walked;
-        var player = World.Find("player");
-        if (player.IsValid && IsNear("player", 1))
-        {
-            if (SendPlayerBack(player))
-            {
-                Log.Info("Caught!");
-            }
-        }
+        if (RespawnPlayersInZone() > 0) Log.Info("Caught!");
     }
 
-    // Where Play started, for when no checkpoint was reached yet.
-    private void RememberStart()
+    public bool HitsPlayer(Vector3 offset)
     {
-        var player = World.Find("player");
-        if (player.IsValid && Shared.Get("start.set") == 0)
-        {
-            Shared.Set("start.x", player.Position.X);
-            Shared.Set("start.y", player.Position.Y);
-            Shared.Set("start.z", player.Position.Z);
-            Shared.Set("start.set", 1);
-        }
-    }
-
-    // Sends the player to the last checkpoint, or to the start, unless a
-    // Shield protects it. Adds one to the shared "falls" count.
-    private bool SendPlayerBack(GameObject player)
-    {
-        if (Shared.Get("shield") > 0)
-        {
-            return false;
-        }
-        if (Shared.Get("checkpoint.set") > 0)
-        {
-            player.Position = new Vector3(Shared.Get("checkpoint.x"), Shared.Get("checkpoint.y"), Shared.Get("checkpoint.z"));
-        }
-        else
-        {
-            player.Position = new Vector3(Shared.Get("start.x"), Shared.Get("start.y"), Shared.Get("start.z"));
-        }
-        Shared.Change("falls", 1);
-        return true;
+        return offset.Length <= 1;
     }
 }
 )cs";
@@ -1444,7 +1383,8 @@ using SagaEngine.Scripting;
 /// A laser that switches on and off. Crossing it while it is on sends the
 /// player back to the last checkpoint: wait for it to go dark.
 /// </summary>
-public sealed class LaserGate : SagaBehavior
+[Server]
+public sealed class LaserGate : SagaBehavior, IPlayerHazard
 {
     /// <summary>How long it stays on.</summary>
     [SagaSetting("s", Min = 0.2, Max = 10)]
@@ -1460,7 +1400,6 @@ public sealed class LaserGate : SagaBehavior
     public override void OnStart()
     {
         left = OnSeconds;
-        RememberStart();
     }
 
     public override void OnUpdate(float deltaTime)
@@ -1472,55 +1411,15 @@ public sealed class LaserGate : SagaBehavior
             left = on ? OnSeconds : OffSeconds;
             Self.Visible = on;
         }
-        var player = World.Find("player");
-        if (!on || !player.IsValid)
-        {
-            return;
-        }
-        var size = Self.Scale;
-        var at = player.Position;
-        var here = Self.Position;
-        if (MathF.Abs(at.X - here.X) < size.X / 2 + 0.3f && MathF.Abs(at.Z - here.Z) < size.Z / 2 + 0.3f &&
-            MathF.Abs(at.Y - here.Y) < size.Y / 2 + 0.8f)
-        {
-            if (SendPlayerBack(player))
-            {
-                Log.Info("Zapped!");
-            }
-        }
+        if (RespawnPlayersInZone() > 0) Log.Info("Zapped!");
     }
 
-    // Where Play started, for when no checkpoint was reached yet.
-    private void RememberStart()
+    public bool HitsPlayer(Vector3 offset)
     {
-        var player = World.Find("player");
-        if (player.IsValid && Shared.Get("start.set") == 0)
-        {
-            Shared.Set("start.x", player.Position.X);
-            Shared.Set("start.y", player.Position.Y);
-            Shared.Set("start.z", player.Position.Z);
-            Shared.Set("start.set", 1);
-        }
-    }
-
-    // Sends the player to the last checkpoint, or to the start, unless a
-    // Shield protects it. Adds one to the shared "falls" count.
-    private bool SendPlayerBack(GameObject player)
-    {
-        if (Shared.Get("shield") > 0)
-        {
-            return false;
-        }
-        if (Shared.Get("checkpoint.set") > 0)
-        {
-            player.Position = new Vector3(Shared.Get("checkpoint.x"), Shared.Get("checkpoint.y"), Shared.Get("checkpoint.z"));
-        }
-        else
-        {
-            player.Position = new Vector3(Shared.Get("start.x"), Shared.Get("start.y"), Shared.Get("start.z"));
-        }
-        Shared.Change("falls", 1);
-        return true;
+        if (!on) return false;
+        var half = Self.Scale * 0.5f;
+        return MathF.Abs(offset.X) < half.X + 0.3f && MathF.Abs(offset.Z) < half.Z + 0.3f &&
+            MathF.Abs(offset.Y) < half.Y + 0.8f;
     }
 }
 )cs";
@@ -1531,57 +1430,21 @@ constexpr const char* kFallZone = R"cs(using SagaEngine.Scripting;
 /// An invisible floor under the course: a player that falls below it goes
 /// back to the last checkpoint. It shows in the editor and hides in Play.
 /// </summary>
-public sealed class FallZone : SagaBehavior
+[Server]
+public sealed class FallZone : SagaBehavior, IPlayerHazard
 {
     public override void OnStart()
     {
         Self.Visible = false;
-        RememberStart();
     }
 
     public override void OnUpdate(float deltaTime)
     {
-        var player = World.Find("player");
-        if (player.IsValid && player.WorldPosition.Y < Self.WorldPosition.Y)
-        {
-            Shared.Set("shield", 0);
-            SendPlayerBack(player);
+        if (RespawnPlayersInZone(ignoreShield: true) > 0)
             Log.Info("Fell off! Falls: " + Shared.Get("falls"));
-        }
     }
 
-    // Where Play started, for when no checkpoint was reached yet.
-    private void RememberStart()
-    {
-        var player = World.Find("player");
-        if (player.IsValid && Shared.Get("start.set") == 0)
-        {
-            Shared.Set("start.x", player.Position.X);
-            Shared.Set("start.y", player.Position.Y);
-            Shared.Set("start.z", player.Position.Z);
-            Shared.Set("start.set", 1);
-        }
-    }
-
-    // Sends the player to the last checkpoint, or to the start, unless a
-    // Shield protects it. Adds one to the shared "falls" count.
-    private bool SendPlayerBack(GameObject player)
-    {
-        if (Shared.Get("shield") > 0)
-        {
-            return false;
-        }
-        if (Shared.Get("checkpoint.set") > 0)
-        {
-            player.Position = new Vector3(Shared.Get("checkpoint.x"), Shared.Get("checkpoint.y"), Shared.Get("checkpoint.z"));
-        }
-        else
-        {
-            player.Position = new Vector3(Shared.Get("start.x"), Shared.Get("start.y"), Shared.Get("start.z"));
-        }
-        Shared.Change("falls", 1);
-        return true;
-    }
+    public bool HitsPlayer(Vector3 offset) => offset.Y < 0;
 }
 )cs";
 
@@ -1592,7 +1455,8 @@ using SagaEngine.Scripting;
 /// A heavy block that rises slowly and slams down. Being under it when it
 /// lands sends the player back to the last checkpoint.
 /// </summary>
-public sealed class Crusher : SagaBehavior
+[Server]
+public sealed class Crusher : SagaBehavior, IPlayerHazard
 {
     /// <summary>How high it rises.</summary>
     [SagaSetting("m", Min = 1, Max = 20)]
@@ -1605,15 +1469,22 @@ public sealed class Crusher : SagaBehavior
     private float groundY;
     private float wait;
     private bool rising = true;
+    private bool landed;
 
     public override void OnStart()
     {
         groundY = Self.Position.Y;
         Self.Color = Color.Gray;
-        RememberStart();
     }
 
     public override void OnUpdate(float deltaTime)
+    {
+        landed = false;
+        MoveCrusher(deltaTime);
+        if (RespawnPlayersInZone() > 0) Log.Info("Crushed!");
+    }
+
+    private void MoveCrusher(float deltaTime)
     {
         if (wait > 0)
         {
@@ -1638,54 +1509,15 @@ public sealed class Crusher : SagaBehavior
         }
         rising = true;
         wait = Wait;
-        var player = World.Find("player");
-        if (!player.IsValid)
-        {
-            return;
-        }
-        var size = Self.Scale;
-        var at = player.Position;
-        if (MathF.Abs(at.X - here.X) < size.X / 2 + 0.3f && MathF.Abs(at.Z - here.Z) < size.Z / 2 + 0.3f &&
-            at.Y < groundY + size.Y / 2 + 1.5f)
-        {
-            if (SendPlayerBack(player))
-            {
-                Log.Info("Crushed!");
-            }
-        }
+        landed = true;
     }
 
-    // Where Play started, for when no checkpoint was reached yet.
-    private void RememberStart()
+    public bool HitsPlayer(Vector3 offset)
     {
-        var player = World.Find("player");
-        if (player.IsValid && Shared.Get("start.set") == 0)
-        {
-            Shared.Set("start.x", player.Position.X);
-            Shared.Set("start.y", player.Position.Y);
-            Shared.Set("start.z", player.Position.Z);
-            Shared.Set("start.set", 1);
-        }
-    }
-
-    // Sends the player to the last checkpoint, or to the start, unless a
-    // Shield protects it. Adds one to the shared "falls" count.
-    private bool SendPlayerBack(GameObject player)
-    {
-        if (Shared.Get("shield") > 0)
-        {
-            return false;
-        }
-        if (Shared.Get("checkpoint.set") > 0)
-        {
-            player.Position = new Vector3(Shared.Get("checkpoint.x"), Shared.Get("checkpoint.y"), Shared.Get("checkpoint.z"));
-        }
-        else
-        {
-            player.Position = new Vector3(Shared.Get("start.x"), Shared.Get("start.y"), Shared.Get("start.z"));
-        }
-        Shared.Change("falls", 1);
-        return true;
+        if (!landed) return false;
+        var half = Self.Scale * 0.5f;
+        return MathF.Abs(offset.X) < half.X + 0.3f && MathF.Abs(offset.Z) < half.Z + 0.3f &&
+            offset.Y >= -half.Y - 1 && offset.Y < half.Y + 1.5f;
     }
 }
 )cs";
@@ -2046,10 +1878,10 @@ public sealed class CoinGoal : SagaBehavior
 constexpr const char* kLives = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// Gives the player a number of lives. Each time a danger sends the player
-/// back (the shared "falls" count goes up) one is lost; with none left it
-/// sends "game-over" and starts the scene again. It hides in Play.
+/// A danger costs one life. In multiplayer the last life sends just that
+/// player back to their start with fresh lives. Solo play restarts the scene.
 /// </summary>
+[Server]
 public sealed class Lives : SagaBehavior
 {
     /// <summary>How many lives the player starts with.</summary>
@@ -2058,17 +1890,21 @@ public sealed class Lives : SagaBehavior
 
     private float seenFalls;
     private bool over;
+    private bool individual;
     private float wait;
 
     public override void OnStart()
     {
         Self.Visible = false;
+        individual = StartPlayerLives(StartLives);
+        if (individual) return;
         Shared.Set("lives", StartLives);
         seenFalls = Shared.Get("falls");
     }
 
     public override void OnUpdate(float deltaTime)
     {
+        if (individual) return;
         if (over)
         {
             wait -= deltaTime;
@@ -2119,8 +1955,9 @@ constexpr const char* kRacer = R"cs(using SagaEngine.Scripting;
 /// A racer for a game with several players: each player gets a copy of it
 /// at a player start, and moves their own with W A S D and Space. The main
 /// camera follows it on its player's screen. Falling off the track sends it
-/// back to where it started.
+/// back to its own checkpoint or starting position.
 /// </summary>
+[PlayerCharacter]
 public sealed class Racer : SagaBehavior
 {
     /// <summary>How fast the racer runs.</summary>
@@ -2165,7 +2002,7 @@ public sealed class Racer : SagaBehavior
         WalkWithInput(MoveSpeed, JumpHeight);
         if (Self.Position.Y < FallHeight)
         {
-            Self.Position = start;
+            Self.Position = LastCheckpointOrStart(start);
         }
         if (view is { IsValid: true })
         {
@@ -2310,6 +2147,8 @@ constexpr NamedScript kScripts[] = {
     {"LockedDoor", kLockedDoor},
     {"SteppingSwitch", kSteppingSwitch},
     {"PressurePlate", kPressurePlate},
+    {"CoopPlate", kCoopPlate},
+    {"CoopDoor", kCoopDoor},
     {"SwitchDoor", kSwitchDoor},
     {"CoinGate", kCoinGate},
     {"Teleporter", kTeleporter},
@@ -2525,7 +2364,7 @@ std::vector<KitItem> BuildParts()
 
     // ─── Pickups ────────────────────────────────────────────────────────
     add(Wearing(Part({"big-star", "Big Star", "pickups", "Worth five coins",
-        "A big spinning star the player collects; it adds five to the coins.",
+        "The nearest player earns five coins for themselves and the shared total.",
         "star collectible pickup score bonus coins"},
         Components({Place(0, 1, 0, 0.8, 0.8, 0.2), Cube()}), "BigStar"), "saga.star"));
     add(Wearing(Part({"extra-life", "Extra Life", "pickups", "One more life",
@@ -2533,7 +2372,7 @@ std::vector<KitItem> BuildParts()
         "heart life health 1up pickup"},
         Components({Place(0, 1, 0, 0.6, 0.6, 0.3), Cube()}), "ExtraLife"), "saga.heart"));
     add(Wearing(Part({"key", "Key", "pickups", "Opens a locked door",
-        "A key to pick up; a Locked Door or a Treasure Chest uses it up to open.",
+        "Only the player who picks it up can spend it on a Locked Door or a Treasure Chest.",
         "key unlock door chest pickup"},
         Components({Place(0, 1, 0, 0.3, 0.7, 0.1), Cube()}), "KeyPickup"), "saga.key"));
     add(Wearing(Part({"speed-boost", "Speed Boost", "pickups", "Faster for a while",
@@ -2541,7 +2380,7 @@ std::vector<KitItem> BuildParts()
         "speed boost fast run power up lightning bolt"},
         Components({Place(0, 1, 0, 0.4, 0.8, 0.15), Cube()}), "SpeedBoost"), "mix.bolt"));
     add(Wearing(Part({"shield", "Shield", "pickups", "Safe for a while",
-        "Protects the player from lava, spikes and enemies for eight seconds.",
+        "Protects only the player who picks it up from lava, spikes and enemies.",
         "shield protect invincible power up safe"},
         Components({Place(0, 1, 0, 0.7, 0.8, 0.15), Cube()}), "ShieldPickup"), "mix.shield"));
     add(Wearing(Part({"extra-time", "Extra Time", "pickups", "More seconds",
@@ -2553,17 +2392,17 @@ std::vector<KitItem> BuildParts()
         "gift present box random surprise loot reward"},
         Components({Place(0, 0.5, 0, 0.8, 0.8, 0.8), Cube()}), "MysteryGift"), "mix.gift"));
     add(Wearing(Part({"respawning-coin", "Respawning Coin", "pickups", "Comes back",
-        "A coin that reappears a few seconds after the player collects it.",
+        "The nearest player takes the coin. It reappears after a few seconds.",
         "coin money collectible respawn regrow farm"},
         Components({Place(0, 1, 0, 0.6, 0.6, 0.15), Cube()}), "RespawningCoin"), "saga.coin"));
     add(Wearing(Part({"treasure-chest", "Treasure Chest", "pickups", "Opens with a key",
-        "A chest that opens with a key and gives a pile of coins.",
+        "The player who spends a key gets the coins.",
         "treasure chest loot reward key coins"},
         Components({Place(0, 0.4, 0, 1.2, 0.8, 0.8), Cube(), Solid()}), "TreasureChest"), "saga.chest"));
 
     // ─── Doors and switches ─────────────────────────────────────────────
     add(Tinted(Part({"locked-door", "Locked Door", "doors", "Opens with a key",
-        "A door that opens for good once the player brings a key.",
+        "Bring your own key to open the door for everyone.",
         "door locked key gate unlock"},
         Components({Place(0, 1.5, 0, 2, 3, 0.3), Cube(), Solid()}), "LockedDoor"), 0.62f, 0.35f, 0.9f));
     add(Wearing(Part({"switch", "Switch", "doors", "Step on to flip",
@@ -2574,6 +2413,18 @@ std::vector<KitItem> BuildParts()
         "On only while the player stands on it; Switch Doors on its channel stay open meanwhile.",
         "pressure plate button floor switch channel puzzle"},
         Components({Place(0, 0.05, 0, 1.2, 0.1, 1.2), Cube()}), "PressurePlate"), "mix.plate"));
+    auto coopPlate = Wearing(Part({"coop-plate", "Co-op Plate", "doors", "Stand here together",
+        "Turns green when a player stands on it. Choose it in the Co-op Door settings.",
+        "co-op coop multiplayer pressure plate button team puzzle"},
+        Components({Place(0, 0.05, 0, 1.6, 0.1, 1.6), Cube()}), "CoopPlate"), "mix.plate");
+    coopPlate.fits2D = false;
+    add(std::move(coopPlate));
+    auto coopDoor = Tinted(Part({"coop-door", "Co-op Door", "doors", "Two players open it",
+        "Choose two Co-op Plates in Settings. Different players stand on them to open the door for good.",
+        "co-op coop multiplayer door gate two players pressure plates team puzzle"},
+        Components({Place(0, 1.5, 0, 3, 3, 0.3), Cube(), Solid()}), "CoopDoor"), 0.3f, 0.5f, 0.95f);
+    coopDoor.fits2D = false;
+    add(std::move(coopDoor));
     add(Tinted(Part({"switch-door", "Switch Door", "doors", "Opened from afar",
         "Slides open while a Switch or Pressure Plate on its channel is on.",
         "door gate switch channel remote puzzle"},
@@ -2675,7 +2526,7 @@ std::vector<KitItem> BuildParts()
         "win goal coins target collect score"},
         Components({Place(0, 0.5, 0, 0.6, 0.6, 0.6), Cube()}), "CoinGoal"), "mix.trophy"));
     add(Wearing(Part({"lives", "Lives", "rules", "Three tries",
-        "Gives the player three lives; with none left the scene starts again.",
+        "Three lives each. Losing the last one restarts only that player in multiplayer.",
         "lives health game over tries hearts"},
         Components({Place(0, 0.5, 0, 0.6, 0.6, 0.6), Cube()}), "Lives"), "mix.medal"));
     add(Wearing(Reading(Part({"restart-key", "Restart Key", "rules", "R to retry",

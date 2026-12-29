@@ -19,9 +19,8 @@ namespace SagaEditor
 namespace
 {
 // The scripts use only the engine's high-level C# and need no package:
-// they move objects themselves, so they work without physics. Coins and
-// doors look for the object whose id is "player", which is what the Player
-// piece gets when it is the scene's first player.
+// they move objects themselves, so they work without physics. The first
+// Player piece keeps the "player" id that solo scenes use.
 
 constexpr const char* kSpinning = R"cs(using SagaEngine.Scripting;
 
@@ -92,14 +91,17 @@ public sealed class MovingPlatform : SagaBehavior
 constexpr const char* kCoin = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// A gold coin that spins. When the player comes within a meter, it adds
-/// one to the shared "coins" count and disappears.
+/// The nearest player takes the coin once. Both their own "coins" score
+/// and the shared total go up by one.
 /// </summary>
+[Server]
 public sealed class CollectibleCoin : SagaBehavior
 {
     /// <summary>How close the player comes to pick it up.</summary>
     [SagaSetting("m", Min = 0, Max = 5)]
     public float PickupDistance = 1;
+
+    private bool taken;
 
     public override void OnStart()
     {
@@ -108,11 +110,11 @@ public sealed class CollectibleCoin : SagaBehavior
 
     public override void OnUpdate(float deltaTime)
     {
+        if (taken) return;
         Self.Rotate(0, 180 * deltaTime, 0);
-        if (IsNear("player", PickupDistance))
+        if (TryAwardNearestPlayer("coins", 1, PickupDistance))
         {
-            Shared.Change("coins", 1);
-            Log.Info("Coins: " + Shared.Get("coins"));
+            taken = true;
             Self.Destroy();
         }
     }
@@ -167,7 +169,7 @@ constexpr const char* kPlayer = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
 /// The player: W A S D or the arrow keys move it, and the main camera
-/// follows. Coins and doors react to the object called "player".
+/// follows. The first Player also works with the Kit's solo pickups.
 /// </summary>
 public sealed class PlayerControls : SagaBehavior
 {
@@ -207,18 +209,16 @@ public sealed class PlayerControls : SagaBehavior
 constexpr const char* kCheckpoint = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// A post that turns green when the player reaches it. From then on, lava
-/// and chasers send the player back here instead of to the start. Only the
-/// checkpoint reached last stays green.
+/// Each player keeps their own return point. A green post is still in use.
 /// </summary>
+[Server]
 public sealed class Checkpoint : SagaBehavior
 {
     /// <summary>How close the player comes to reach it.</summary>
     [SagaSetting("m", Min = 0, Max = 5)]
     public float ReachDistance = 1.5f;
 
-    private bool reached;
-    private Vector3 saved;
+    private bool active;
 
     public override void OnStart()
     {
@@ -227,24 +227,10 @@ public sealed class Checkpoint : SagaBehavior
 
     public override void OnUpdate(float deltaTime)
     {
-        var player = World.Find("player");
-        if (!reached && player.IsValid && IsNear("player", ReachDistance))
-        {
-            reached = true;
-            saved = player.Position;
-            Shared.Set("checkpoint.x", saved.X);
-            Shared.Set("checkpoint.y", saved.Y);
-            Shared.Set("checkpoint.z", saved.Z);
-            Shared.Set("checkpoint.set", 1);
-            Self.Color = Color.Green;
-            Log.Info("Checkpoint!");
-        }
-        // Another checkpoint was reached after this one.
-        if (reached && (Shared.Get("checkpoint.x") != saved.X || Shared.Get("checkpoint.z") != saved.Z))
-        {
-            reached = false;
-            Self.Color = Color.Gray;
-        }
+        var inUse = UpdatePlayerCheckpoint(ReachDistance);
+        if (inUse == active) return;
+        active = inUse;
+        Self.Color = active ? Color.Green : Color.Gray;
     }
 }
 )cs";
@@ -257,21 +243,21 @@ using SagaEngine.Scripting;
 /// player back to the last checkpoint, or to where it started, and adds
 /// one to the shared "falls" count. Scale it to cover more ground.
 /// </summary>
-public sealed class LavaFloor : SagaBehavior
+[Server]
+public sealed class LavaFloor : SagaBehavior, IPlayerHazard
 {
     private bool glow;
 
     public override void OnStart()
     {
         Self.Color = Color.Orange;
-        var player = World.Find("player");
-        if (player.IsValid && Shared.Get("start.set") == 0)
-        {
-            Shared.Set("start.x", player.Position.X);
-            Shared.Set("start.y", player.Position.Y);
-            Shared.Set("start.z", player.Position.Z);
-            Shared.Set("start.set", 1);
-        }
+    }
+
+    public bool HitsPlayer(Vector3 offset)
+    {
+        var half = Self.Scale * 0.5f;
+        return MathF.Abs(offset.X) < half.X + 0.3f && MathF.Abs(offset.Z) < half.Z + 0.3f &&
+            offset.Y >= -half.Y - 1 && offset.Y < half.Y + 1;
     }
 
     public override void OnUpdate(float deltaTime)
@@ -281,29 +267,7 @@ public sealed class LavaFloor : SagaBehavior
             glow = !glow;
             Self.Color = glow ? Color.Red : Color.Orange;
         }
-        var player = World.Find("player");
-        if (!player.IsValid)
-        {
-            return;
-        }
-        var size = Self.Scale;
-        var here = Self.Position;
-        var feet = player.Position;
-        var over = MathF.Abs(feet.X - here.X) < size.X / 2 + 0.3f &&
-                   MathF.Abs(feet.Z - here.Z) < size.Z / 2 + 0.3f;
-        if (over && feet.Y < here.Y + size.Y / 2 + 1)
-        {
-            if (Shared.Get("checkpoint.set") > 0)
-            {
-                player.Position = new Vector3(Shared.Get("checkpoint.x"), Shared.Get("checkpoint.y"), Shared.Get("checkpoint.z"));
-            }
-            else
-            {
-                player.Position = new Vector3(Shared.Get("start.x"), Shared.Get("start.y"), Shared.Get("start.z"));
-            }
-            Shared.Change("falls", 1);
-            Log.Info("Ouch! Falls: " + Shared.Get("falls"));
-        }
+        if (RespawnPlayersInZone() > 0) Log.Info("Ouch! Falls: " + Shared.Get("falls"));
     }
 }
 )cs";
@@ -315,7 +279,8 @@ constexpr const char* kChaser = R"cs(using SagaEngine.Scripting;
 /// when the player gets away. Catching the player sends it back to the
 /// last checkpoint, or to where it started.
 /// </summary>
-public sealed class ChasingEnemy : SagaBehavior
+[Server]
+public sealed class ChasingEnemy : SagaBehavior, IPlayerHazard
 {
     /// <summary>How close the player comes before the chase starts.</summary>
     [SagaSetting("m", Min = 0, Max = 30)]
@@ -331,42 +296,23 @@ public sealed class ChasingEnemy : SagaBehavior
     {
         Self.Color = Color.Red;
         home = Self.Position;
-        var player = World.Find("player");
-        if (player.IsValid && Shared.Get("start.set") == 0)
-        {
-            Shared.Set("start.x", player.Position.X);
-            Shared.Set("start.y", player.Position.Y);
-            Shared.Set("start.z", player.Position.Z);
-            Shared.Set("start.set", 1);
-        }
     }
+
+    public bool HitsPlayer(Vector3 offset) => offset.Length <= 1;
 
     public override void OnUpdate(float deltaTime)
     {
-        var player = World.Find("player");
-        if (!player.IsValid)
+        var target = NearestCharacter(ChaseDistance);
+        if (target is not null)
         {
-            return;
+            var to = Self.Position + (target.WorldPosition - Self.WorldPosition);
+            Self.LookAt(to);
+            Self.MoveTowards(to.X, to.Y, to.Z, Speed * deltaTime);
         }
-        if (IsNear("player", ChaseDistance))
+        else Self.MoveTowards(home.X, home.Y, home.Z, Speed * deltaTime);
+
+        if (RespawnPlayersInZone() > 0)
         {
-            Face("player");
-            Chase("player", Speed);
-        }
-        else
-        {
-            Self.MoveTowards(home.X, home.Y, home.Z, Speed * deltaTime);
-        }
-        if (IsNear("player", 1))
-        {
-            if (Shared.Get("checkpoint.set") > 0)
-            {
-                player.Position = new Vector3(Shared.Get("checkpoint.x"), Shared.Get("checkpoint.y"), Shared.Get("checkpoint.z"));
-            }
-            else
-            {
-                player.Position = new Vector3(Shared.Get("start.x"), Shared.Get("start.y"), Shared.Get("start.z"));
-            }
             Self.Position = home;
             Log.Info("Caught!");
         }
@@ -527,11 +473,11 @@ const std::vector<GameplayPiece>& BuiltinGameplayPieces()
     static const std::vector<GameplayPiece> pieces{
         Piece("player", "Player", "Moves with W A S D or the arrow keys, and the camera follows it.",
               Shape(0.8, 0.8, 1.6, 0.8), "PlayerControls", kPlayer, true),
-        Piece("coin", "Coin", "Spins, and the player collects it by walking into it.",
+        Piece("coin", "Coin", "The nearest player takes it, earning one coin for themselves and the shared total.",
               Shape(1, 0.6, 0.6, 0.15), "CollectibleCoin", kCoin),
         Piece("door", "Door", "Slides open when the player comes near, and closes again.",
               Shape(1.5, 2, 3, 0.3), "OpeningDoor", kDoor),
-        Piece("checkpoint", "Checkpoint", "Turns green when the player reaches it; lava and chasers send the player back here.",
+        Piece("checkpoint", "Checkpoint", "Each player returns to their last checkpoint. Green means someone still uses it.",
               Shape(1, 0.2, 2, 0.2), "Checkpoint", kCheckpoint),
         Piece("goal", "Goal Flag", "The finish: turns green and sends \"goal\" when the player reaches it.",
               Shape(1.5, 0.15, 3, 0.15), "GoalFlag", kGoal),

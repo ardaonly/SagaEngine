@@ -151,6 +151,8 @@ public:
     /// Copies the entity and its children next to it under the same parent.
     /// Returns the copy's id.
     [[nodiscard]] std::optional<std::string> DuplicateEntity(std::string_view entityId);
+    /// Copy sibling subtrees together. Result ids follow the selection order.
+    [[nodiscard]] std::vector<std::string> DuplicateEntities(const std::vector<std::string>& entityIds);
     /// Moves the entity under another one, or to the top level. Its local
     /// transform values are kept.
     [[nodiscard]] bool SetParent(std::string_view entityId,

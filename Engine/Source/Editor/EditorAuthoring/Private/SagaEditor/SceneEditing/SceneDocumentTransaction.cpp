@@ -232,6 +232,17 @@ std::optional<std::string> SceneDocumentTransaction::DuplicateEntity(std::string
     return copy;
 }
 
+std::vector<std::string> SceneDocumentTransaction::DuplicateEntities(const std::vector<std::string>& entityIds)
+{
+    std::vector<std::string> copies;
+    if (!PushMutation(journal_, document_, "Duplicate Objects", [&]
+        {
+            copies = document_.DuplicateEntities(entityIds);
+            return !copies.empty();
+        })) return {};
+    return copies;
+}
+
 bool SceneDocumentTransaction::SetParent(std::string entityId,
                                          std::optional<std::string> parentEntityId)
 {

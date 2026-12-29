@@ -15,7 +15,8 @@ namespace SagaScript;
 
 internal static partial class BehaviorBlocks
 {
-    private static readonly string[] GameNumberCalls = ["Shared.Get", "Shared.Set", "Shared.Change", "Shared.AtLeast"];
+    private static readonly string[] GameNumberCalls =
+        ["Shared.Get", "Shared.Set", "Shared.Change", "Shared.AtLeast", "TryAwardNearestPlayer"];
 
     /// <summary>The game numbers a behavior reads or changes, by name, in the order they first appear.</summary>
     private static JsonArray ProjectGameNumbers(ClassDeclarationSyntax type)

@@ -12,10 +12,22 @@ using System.Runtime.CompilerServices;
 
 namespace SagaEngine.Scripting;
 
+/// <summary>
+/// Marks a character behavior on a Player Template. A pickup can then find
+/// the player's own copy without confusing it with other objects they own.
+/// A character assigned through Player.Character takes precedence.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = true)]
+public sealed class PlayerCharacterAttribute : Attribute
+{
+}
+
 /// <summary>Someone playing the game.</summary>
 public sealed class Player
 {
     private GameObject? character;
+    internal GameObject? AssignedCharacter => character;
+    internal PlayerRun? Run { get; set; }
 
     internal Player(uint id, string name, bool isLocal)
     {

@@ -589,7 +589,7 @@ struct KitPanel::Impl
         save = new QToolButton(widget);
         save->setObjectName("SagaKitSave");
         save->setText("Save selected to My Kit");
-        save->setToolTip("Keep the selected object, its children and their C# files as a part "
+        save->setToolTip("Keep selected objects at the same level, their children and their C# files as a part "
                          "you can add to any project.");
         save->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         BindThemedIcon(save, [this](const QIcon& icon) { save->setIcon(icon); }, EditorIcon::Save,
@@ -3156,15 +3156,26 @@ struct KitPanel::Impl
     {
         const auto entityId = SelectedEntity();
         if (entityId.empty() || !workspace || !workspace->ActiveScene()) return;
-        const auto* entity = workspace->ActiveScene()->FindEntity(entityId);
+        const auto& scene = *workspace->ActiveScene();
+        std::vector<std::string> ids;
+        for (const auto& entity : scene.Entities())
+            if (selection->IsSelected(SceneSelectionId(scene.SceneId(), entity.entityId)))
+                ids.push_back(entity.entityId);
+        if (ids.size() != selection->Count())
+        {
+            ShowNotice("Some selected objects are missing. Select the objects again.");
+            return;
+        }
+        const auto* entity = scene.FindEntity(entityId);
         std::string base = entity && !entity->name.empty() ? entity->name : std::string("Part");
+        if (ids.size() > 1) base += " Group";
         std::set<std::string> taken;
         for (const auto& part : backpack) taken.insert(part.displayName);
         std::string name = base;
         for (int number = 2; taken.contains(name); ++number) name = base + " " + std::to_string(number);
         std::filesystem::path folder;
-        const auto failure = SaveToBackpack(*workspace, entityId, KitSaveOptions{name, {}, {}}, backpackFolder,
-                                            false, &folder);
+        const auto failure = SaveSelectionToBackpack(*workspace, ids, KitSaveOptions{name, {}, {}},
+                                                     backpackFolder, false, &folder);
         if (!failure.empty())
         {
             ShowNotice(failure);

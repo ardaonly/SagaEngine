@@ -26,6 +26,9 @@ internal sealed class NetHub
     private readonly Dictionary<(long Entity, string Type), SagaScript> byEntityType = new();
     private readonly Dictionary<int, List<(SagaScript Script, Action<NetReader> Handler)>> listeners = new();
     private readonly List<Player> players = new();
+    private readonly List<SagaScript> characters = new();
+    private readonly Dictionary<long, IPlayerZone> zones = new();
+    internal IPlayerZone? Zone(long entity) => zones.GetValueOrDefault(entity);
     private readonly Dictionary<SagaScript, SyncState> syncStates = new(ReferenceEqualityComparer.Instance);
     // Server only: the last [Sync] values each player sent, for players who join later.
     private readonly Dictionary<(long Entity, string Type), byte[]> relayedSync = new();
@@ -59,12 +62,19 @@ internal sealed class NetHub
     {
         host ??= script.Context.Host;
         scripts.Add(script);
+        if (script is IPlayerZone zone) zones[script.Context.Self.EntityHandle] = zone;
+        if (script.GetType().IsDefined(typeof(PlayerCharacterAttribute), inherit: true))
+            characters.Add(script);
         byEntityType[(script.Context.Self.EntityHandle, TypeKey(script.GetType()))] = script;
     }
 
     public void Unregister(SagaScript script)
     {
+        script.ReleaseShield();
         scripts.Remove(script);
+        characters.Remove(script);
+        if (script is IPlayerZone && ReferenceEquals(Zone(script.Context.Self.EntityHandle), script))
+            zones.Remove(script.Context.Self.EntityHandle);
         var key = (script.Context.Self.EntityHandle, TypeKey(script.GetType()));
         if (byEntityType.TryGetValue(key, out var known) && ReferenceEquals(known, script))
             byEntityType.Remove(key);
@@ -86,6 +96,8 @@ internal sealed class NetHub
         byEntityType.Clear();
         listeners.Clear();
         players.Clear();
+        characters.Clear();
+        zones.Clear();
         syncStates.Clear();
         relayedSync.Clear();
         host = null;
@@ -188,6 +200,20 @@ internal sealed class NetHub
     {
         foreach (var player in players)
             if (player.Id == id) return player;
+        return null;
+    }
+
+    // Unlike FindCharacter's historical fallback to the first owned script,
+    // pickups and zones need actual characters. Check ownership again after a handoff.
+    internal GameObject? ActiveCharacterCandidate(Player player)
+    {
+        if (player.AssignedCharacter is { } assigned)
+            return Role == NetRole.Offline || OwnerOf(assigned.EntityHandle) == player.Id ? assigned : null;
+        foreach (var script in characters)
+        {
+            var target = script.Context.Self;
+            if (Role == NetRole.Offline || OwnerOf(target.EntityHandle) == player.Id) return target;
+        }
         return null;
     }
 
@@ -295,7 +321,12 @@ internal sealed class NetHub
         if (Role == NetRole.Server)
         {
             SendSyncTo(id);
-            if (scripts.Count > 0) SendValuesTo(id, scripts[0].Session.Values.All());
+            if (scripts.Count > 0)
+            {
+                var session = scripts[0].Session;
+                if (session.LivesPerRun > 0) session.Values.TryAward("lives", id, session.LivesPerRun);
+                SendValuesTo(id, session.Values.All());
+            }
         }
         Announce(player, joined: true);
     }
@@ -305,6 +336,9 @@ internal sealed class NetHub
         var player = FindPlayer(id);
         if (player is null) return;
         players.Remove(player);
+        player.Run = null;
+        if (Role == NetRole.Server && scripts.Count > 0)
+            scripts[0].Session.Values.ForgetPlayerRun(id);
         if (Role == NetRole.Server)
             foreach (var key in relayedSync.Keys.Where(key => OwnerOf(key.Entity) == 0).ToArray())
                 relayedSync.Remove(key);

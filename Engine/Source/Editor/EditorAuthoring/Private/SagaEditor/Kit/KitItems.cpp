@@ -12,6 +12,7 @@
 #include "SagaEditor/SceneEditing/GameplayPieces.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
+#include "SagaEditor/SceneEditing/CoopLinks.h"
 #include "SagaEditor/Scripting/NewBehavior.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
@@ -136,8 +137,9 @@ bool MatchesModel(const std::string& id, const std::string& bytes)
     return MatchesModelFields(id, Json::parse(bytes, nullptr, false));
 }
 
-std::string CheckPartModels(const Json& item, const auto& checkSource)
+std::string CheckPartContents(Json& item, const auto& checkSource)
 {
+    if (!CoopLinks::Resolve(item.at("objects"))) return "A Co-op Door needs a plate from this part.";
     std::set<std::string> ids;
     if (item.contains("models"))
     {
@@ -217,7 +219,7 @@ std::optional<KitItem> ReadSavedItem(const fs::path& folder, std::string& proble
             }
             item.scripts.push_back({fileName, *source});
         }
-    const auto failure = CheckPartModels(json, [&](const std::string& id)
+    const auto failure = CheckPartContents(json, [&](const std::string& id)
     {
         auto model = ReadText(folder / kModelFolder / (id + ".asset.json"));
         if (!model || !MatchesModel(id, *model)) return false;
@@ -1003,6 +1005,12 @@ KitPlacement GiveKitItemTo(EditorDocumentWorkspace& workspace, UndoRedoStack& jo
     catch (const Json::exception&) { result.failure = item.displayName + " is damaged."; return result; }
     if (!components.is_array()) { result.failure = item.displayName + " is damaged."; return result; }
 
+    for (auto& component : components)
+        if (auto* own = CoopLinks::DoorSettings(component))
+            for (const auto* field : CoopLinks::Fields)
+                if (own->contains(field) && own->at(field).is_object())
+                    return {{}, {}, "Place the whole part to keep its plates connected."};
+
     std::vector<Json> behaviors;
     const Json* shape = nullptr;
     for (const auto& component : components)
@@ -1241,25 +1249,60 @@ std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::
                            const KitSaveOptions& options, const fs::path& backpack, bool keepVersion,
                            fs::path* saved)
 {
+    return SaveSelectionToBackpack(workspace, {entityId}, options, backpack, keepVersion, saved);
+}
+
+std::string SaveSelectionToBackpack(const EditorDocumentWorkspace& workspace,
+    const std::vector<std::string>& entityIds, const KitSaveOptions& options,
+    const fs::path& backpack, bool keepVersion, fs::path* saved)
+{
     const auto* scene = workspace.ActiveScene();
-    if (!scene || !scene->FindEntity(entityId)) return "Select an object in the scene first.";
+    if (!scene || entityIds.empty()) return "Select an object in the scene first.";
     const auto folderName = FolderName(options.name);
     if (folderName.empty()) return "The name needs at least one letter.";
     const auto group = CleanFolder(options.folder);
     if (!options.folder.empty() && group.empty()) return "The folder name needs at least one letter.";
 
-    // The object first, then its children, each after its parent.
-    std::vector<const SceneEntityReadModel*> order{scene->FindEntity(entityId)};
-    std::map<std::string, std::size_t> place{{entityId, 0}};
+    // A selection gets one movable root. Its children share a coordinate
+    // system, so translation preserves their spacing and local transforms.
+    const bool grouped = entityIds.size() > 1;
+    const std::size_t offset = grouped ? 1 : 0;
+    std::vector<const SceneEntityReadModel*> order;
+    std::map<std::string, std::size_t> place;
+    std::array<double, 3> anchor{};
+    for (const auto& id : entityIds)
+    {
+        const auto* entity = scene->FindEntity(id);
+        if (!entity || !place.emplace(id, order.size() + offset).second)
+            return "The selection changed. Select the objects again.";
+        if (grouped)
+        {
+            if (!entity->transform || entity->place != "World" ||
+                (!order.empty() && entity->parentEntityId != order.front()->parentEntityId))
+                return "Select objects at the same level in the World, or save their parent.";
+            const auto& t = *entity->transform;
+            anchor[0] += t.position[0] / static_cast<double>(entityIds.size());
+            anchor[2] += t.position[2] / static_cast<double>(entityIds.size());
+            const auto bottom = t.position[1] - std::abs(t.scale[1]) * 0.5;
+            if (order.empty() || bottom < anchor[1]) anchor[1] = bottom;
+        }
+        order.push_back(entity);
+    }
     for (std::size_t next = 0; next < order.size(); ++next)
         for (const auto& entity : scene->Entities())
             if (entity.parentEntityId == order[next]->entityId && !place.contains(entity.entityId))
             {
-                place.emplace(entity.entityId, order.size());
+                place.emplace(entity.entityId, order.size() + offset);
                 order.push_back(&entity);
             }
 
     Json objects = Json::array();
+    if (grouped)
+    {
+        const Json transform = {{"type", "Transform"}, {"position", {0, 0, 0}},
+                                {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}};
+        objects.push_back({{"name", options.name}, {"components", Json::array({transform})}});
+    }
     std::map<std::string, const CSharpSourceDocument*> scripts;
     std::set<std::string> modelIds;
     for (std::size_t index = 0; index < order.size(); ++index)
@@ -1273,6 +1316,25 @@ std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::
             catch (const Json::exception&) { return entity.name + " has a component Saga can't read."; }
             if (component.type == "BehaviorAttachment")
             {
+                if (auto* own = CoopLinks::DoorSettings(value))
+                {
+                    for (const auto* key : CoopLinks::Fields)
+                    {
+                        auto field = own->find(key);
+                        if (field == own->end() || *field == "") continue;
+                        if (!field->is_string()) return entity.name + " has an invalid plate link.";
+                        const auto id = field->get<std::string>();
+                        const auto found = place.find(id);
+                        if (found == place.end())
+                        {
+                            const auto* target = scene->FindEntity(id);
+                            if (!target) return entity.name + " is missing plate " + id + ". Reconnect it in Inspector.";
+                            return "Select " + target->name + " (" + id + ") with " + entity.name +
+                                   " to keep the plate connected in My Kit.";
+                        }
+                        *field = Json{{"kitObject", found->second}};
+                    }
+                }
                 // The behavior's name is kept; the object part becomes a
                 // placeholder, so every copy gets its own attachment.
                 auto attachment = value.value("attachmentId", std::string{});
@@ -1290,12 +1352,22 @@ std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::
                 const auto material = value.value("materialAssetId", std::string{});
                 if (material.ends_with(".material")) modelIds.insert(material.substr(0, material.size() - 9));
             }
+            else if (grouped && index < entityIds.size() && component.type == "Transform")
+            {
+                auto position = entity.transform->position;
+                for (std::size_t axis = 0; axis < position.size(); ++axis) position[axis] -= anchor[axis];
+                value["position"] = position;
+            }
             components.push_back(std::move(value));
         }
         Json object = {{"name", entity.name}, {"components", std::move(components)}};
-        if (index > 0) object["parent"] = place.at(*entity.parentEntityId);
+        if (index >= entityIds.size()) object["parent"] = place.at(*entity.parentEntityId);
+        else if (grouped) object["parent"] = 0;
         objects.push_back(std::move(object));
     }
+
+    if (!CoopLinks::Resolve(objects))
+        return "Reconnect the Co-op Door to a Co-op Plate before saving.";
 
     // The project's own models it wears go with it, textures included.
     std::map<std::string, std::string> models;
@@ -1509,13 +1581,13 @@ std::string ExportSavedPart(const KitItem& part, const fs::path& file)
 {
     const auto text = ReadText(part.folder / kItemFile);
     if (part.folder.empty() || !text) return part.displayName + " is not in My Kit.";
-    const auto item = Json::parse(*text, nullptr, false);
+    auto item = Json::parse(*text, nullptr, false);
     if (!item.is_object()) return part.displayName + " can't be read.";
     Json bundle = {{"format", kPartFileFormat}, {"schemaVersion", 1}, {"item", item},
                    {"scripts", Json::object()}, {"models", Json::object()}};
     for (const auto& script : part.scripts) bundle["scripts"][script.fileName] = script.source;
     if (!item.contains("objects") || !item["objects"].is_array()) return "The part has no objects.";
-    const auto failure = CheckPartModels(item, [&](const std::string& id)
+    const auto failure = CheckPartContents(item, [&](const std::string& id)
     {
         auto model = ReadText(part.folder / kModelFolder / (id + ".asset.json"));
         if (!model || !MatchesModel(id, *model)) return false;
@@ -1539,7 +1611,7 @@ std::string StorePartBundle(const Json& bundle, const fs::path& file, const fs::
     // Validate the complete inventory before creating even the destination folder.
     const auto models = bundle.find("models");
     if (models != bundle.end() && !models->is_object()) return "Expected a set of model sources.";
-    const auto failure = CheckPartModels(item, [&](const std::string& id)
+    const auto failure = CheckPartContents(item, [&](const std::string& id)
     {
         return models != bundle.end() && models->contains(id) && models->at(id).is_string() &&
                MatchesModel(id, models->at(id).get_ref<const std::string&>());

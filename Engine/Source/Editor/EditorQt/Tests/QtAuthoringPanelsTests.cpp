@@ -1158,6 +1158,198 @@ TEST(QtAuthoringPanelsTests, InspectorNamesTheScriptAndShowsOnlyWords)
     inspector.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, CoopDoorLinksTwoDistinctScenePlatesAndUndoesOneLink)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    const auto items = SagaEditor::SagaKitItems();
+    const auto plate = std::find_if(items.begin(), items.end(),
+        [](const auto& item) { return item.key == "saga/coop-plate"; });
+    const auto door = std::find_if(items.begin(), items.end(),
+        [](const auto& item) { return item.key == "saga/coop-door"; });
+    ASSERT_NE(plate, items.end());
+    ASSERT_NE(door, items.end());
+    const auto a = SagaEditor::PlaceKitItem(fixture.workspace, journal, *plate, std::nullopt);
+    const auto b = SagaEditor::PlaceKitItem(fixture.workspace, journal, *plate, std::nullopt);
+    const auto gate = SagaEditor::PlaceKitItem(fixture.workspace, journal, *door, std::nullopt);
+    ASSERT_TRUE(a.entityId) << a.failure;
+    ASSERT_TRUE(b.entityId) << b.failure;
+    ASSERT_TRUE(gate.entityId) << gate.failure;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", *gate.entityId));
+    inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
+    QApplication::processEvents();
+    auto* widget = inspector.Widget();
+    auto* rule = widget->findChild<QComboBox*>("SagaInspectorSetting.PlayersRequired");
+    auto* first = widget->findChild<QComboBox*>("SagaInspectorSetting.FirstPlate");
+    auto* second = widget->findChild<QComboBox*>("SagaInspectorSetting.SecondPlate");
+    auto* hint = widget->findChild<QLabel*>("SagaInspectorCoopHint");
+    ASSERT_TRUE(rule && first && second && hint);
+    const auto idA = QString::fromStdString(*a.entityId);
+    const auto idB = QString::fromStdString(*b.entityId);
+    EXPECT_EQ(rule->currentData().toInt(), 2);
+    EXPECT_EQ(first->count(), 3); // Two plates and the empty choice.
+    ASSERT_GT(first->findData(idA), 0);
+    first->setCurrentIndex(first->findData(idA));
+    QApplication::processEvents();
+    EXPECT_EQ(second->findData(idA), -1);
+    ASSERT_GT(second->findData(idB), 0);
+    second->setCurrentIndex(second->findData(idB));
+    QApplication::processEvents();
+    EXPECT_TRUE(hint->text().contains("One player on each plate"));
+    ASSERT_TRUE(fixture.workspace.SaveAll());
+    const auto& components = fixture.workspace.ActiveScene()->FindEntity(*gate.entityId)->components;
+    const auto behavior = std::find_if(components.begin(), components.end(),
+        [](const auto& item) { return item.type == "BehaviorAttachment"; });
+    ASSERT_NE(behavior, components.end());
+    EXPECT_NE(behavior->canonicalProperties.find("\"FirstPlate\":\"" + *a.entityId + "\""), std::string::npos);
+    EXPECT_NE(behavior->canonicalProperties.find("\"SecondPlate\":\"" + *b.entityId + "\""), std::string::npos);
+    journal.Undo();
+    QApplication::processEvents();
+    EXPECT_EQ(first->currentData().toString(), idA);
+    EXPECT_TRUE(second->currentData().toString().isEmpty());
+    rule->setCurrentIndex(rule->findData(1));
+    QApplication::processEvents();
+    EXPECT_TRUE(hint->text().contains("One player on either plate"));
+    inspector.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, CoopLinksFollowCopiesAndTravelWithThePart)
+{
+    (void)Application();
+    using namespace SagaEditor;
+    Fixture fixture;
+    UndoRedoStack journal;
+    auto* scene = fixture.workspace.ActiveScene();
+    const auto items = SagaKitItems();
+    const auto plate = std::find_if(items.begin(), items.end(),
+        [](const auto& item) { return item.key == "saga/coop-plate"; });
+    const auto door = std::find_if(items.begin(), items.end(),
+        [](const auto& item) { return item.key == "saga/coop-door"; });
+    ASSERT_NE(plate, items.end());
+    ASSERT_NE(door, items.end());
+    // Forward references and repeated names are intentional.
+    const auto d = PlaceKitItem(fixture.workspace, journal, *door, std::nullopt, KitPlacementAt{{3, 0, 6}});
+    const auto a = PlaceKitItem(fixture.workspace, journal, *plate, std::nullopt, KitPlacementAt{{1, 0, 0}});
+    const auto b = PlaceKitItem(fixture.workspace, journal, *plate, std::nullopt, KitPlacementAt{{5, 0, 0}});
+    ASSERT_TRUE(d.entityId && a.entityId && b.entityId);
+    const std::vector<std::string> original{*d.entityId, *a.entityId, *b.entityId};
+    ASSERT_TRUE(scene->SetComponentProperty(*d.entityId, "BehaviorAttachment", "instanceConfiguration",
+        "{\"FirstPlate\":\"" + *a.entityId + "\",\"SecondPlate\":\"" + *b.entityId +
+        "\",\"Note\":\"" + *a.entityId + "\"}"));
+    const auto check = [&](const SceneDocument& doc, const std::vector<std::string>& ids)
+    {
+        ASSERT_EQ(ids.size(), 3u);
+        const auto* gate = doc.FindEntity(ids[0]);
+        ASSERT_NE(gate, nullptr);
+        const auto part = std::find_if(gate->components.begin(), gate->components.end(),
+            [](const auto& component) { return component.type == "BehaviorAttachment"; });
+        ASSERT_NE(part, gate->components.end());
+        const auto& json = part->canonicalProperties;
+        EXPECT_NE(json.find("\"FirstPlate\":\"" + ids[1] + "\""), std::string::npos) << json;
+        EXPECT_NE(json.find("\"SecondPlate\":\"" + ids[2] + "\""), std::string::npos) << json;
+        EXPECT_NE(json.find("\"Note\":\"" + *a.entityId + "\""), std::string::npos);
+        EXPECT_EQ(json.find("kitObject"), std::string::npos);
+    };
+    SelectionManager selection;
+    const std::vector<SelectableId> selected{SceneSelectionId("main", *d.entityId),
+        SceneSelectionId("main", *a.entityId), SceneSelectionId("main", *b.entityId)};
+    HierarchyPanel hierarchy;
+    hierarchy.SetDocumentWorkspace(&fixture.workspace);
+    hierarchy.SetSelectionManager(&selection);
+    hierarchy.SetUndoRedoStack(&journal);
+    hierarchy.OnInit();
+    selection.SetSelection(selected);
+    auto* duplicate = hierarchy.Widget()->findChild<QAction*>("saga.hierarchy.duplicate");
+    ASSERT_NE(duplicate, nullptr);
+    duplicate->trigger();
+    QApplication::processEvents();
+    std::vector<std::string> copies;
+    for (const auto id : selection.GetAll())
+        for (const auto& entity : scene->Entities())
+            if (SceneSelectionId("main", entity.entityId) == id) copies.push_back(entity.entityId);
+    hierarchy.OnShutdown();
+    ASSERT_EQ(copies.size(), 3u);
+    EXPECT_NE(copies.front(), original.front());
+    check(*scene, copies);
+    check(*scene, original);
+    journal.Undo();
+    for (const auto& id : copies) EXPECT_EQ(scene->FindEntity(id), nullptr);
+    journal.Redo();
+    check(*scene, copies);
+    SceneDocumentTransaction edit(*scene, journal);
+    const auto partial = edit.DuplicateEntities({*d.entityId, *b.entityId});
+    ASSERT_EQ(partial.size(), 2u);
+    check(*scene, {partial[0], *a.entityId, partial[1]});
+
+    const auto bag = fixture.root / "MyKit";
+    EXPECT_NE(SaveToBackpack(fixture.workspace, *d.entityId, "Alone", bag).find(*a.entityId), std::string::npos);
+    EXPECT_FALSE(fs::exists(bag));
+    KitPanel kit;
+    kit.SetDocumentWorkspace(&fixture.workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.SetBackpackFolder(bag);
+    kit.SetSagaAssetsFolder(fixture.root / "Assets");
+    kit.OnInit();
+    selection.SetSelection(selected);
+    auto* save = kit.Widget()->findChild<QToolButton*>("SagaKitSave");
+    ASSERT_NE(save, nullptr);
+    save->click();
+    kit.OnShutdown();
+    const auto parts = LoadBackpack(bag);
+    ASSERT_EQ(parts.size(), 1u);
+    const auto shared = fixture.root / "Room.sagapart";
+    ASSERT_EQ(ExportSavedPart(parts.front(), shared), "");
+
+    Fixture other;
+    UndoRedoStack history;
+    auto* destination = other.workspace.ActiveScene();
+    // Create a collision with the source id before importing into a second project.
+    ASSERT_TRUE(PlaceKitItem(other.workspace, history, *plate, std::nullopt).entityId);
+    const auto imported = other.root / "MyKit";
+    std::ifstream stream(shared, std::ios::binary);
+    std::string broken{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    const auto target = broken.find("\"kitObject\"");
+    ASSERT_NE(target, std::string::npos);
+    broken.replace(target, 11, "\"notALink\"");
+    Write(other.root / "Bad.sagapart", broken);
+    EXPECT_FALSE(ImportPartFile(other.root / "Bad.sagapart", imported).empty());
+    EXPECT_FALSE(fs::exists(imported));
+    ASSERT_EQ(ImportPartFile(shared, imported), "");
+    const auto rooms = LoadBackpack(imported);
+    ASSERT_EQ(rooms.size(), 1u);
+    const auto placed = PlaceKitItem(other.workspace, history, rooms.front(), std::nullopt, KitPlacementAt{{10, 0, 0}});
+    ASSERT_TRUE(placed.entityId) << placed.failure;
+    const auto children = [&](const std::string& id)
+    {
+        std::vector<std::string> ids;
+        for (const auto& entity : destination->Entities())
+            if (entity.parentEntityId == id) ids.push_back(entity.entityId);
+        return ids;
+    };
+    const auto first = children(*placed.entityId);
+    ASSERT_EQ(first.size(), 3u);
+    EXPECT_NE(first[1], *a.entityId);
+    check(*destination, first);
+    EXPECT_DOUBLE_EQ(destination->FindEntity(first[2])->transform->position[0] -
+                     destination->FindEntity(first[1])->transform->position[0], 4.0);
+    SceneDocumentTransaction second(*destination, history);
+    const auto copy = second.DuplicateEntity(*placed.entityId);
+    ASSERT_TRUE(copy);
+    const auto next = children(*copy);
+    ASSERT_TRUE(other.workspace.SaveAll());
+    ASSERT_TRUE(destination->Reload());
+    check(*destination, first);
+    check(*destination, next);
+}
+
 TEST(QtAuthoringPanelsTests, InspectorShowsABehaviorsSettingsForThisObject)
 {
     (void)Application();

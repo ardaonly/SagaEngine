@@ -14,12 +14,14 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -207,6 +209,153 @@ void CheckDoorForBothPlayers(const fs::path& root)
 
 TEST_F(MultiplayerPlayTests, ServerOpensTheDoorForBothPlayers)
 {
+    CheckDoorForBothPlayers(root);
+}
+
+// Use the sample door as a replicated indicator of the Kit result. Runner A
+// stands at x=8 and runner B at x=0. Each belongs to exactly one player.
+void AssignRunnersAndWatch(const fs::path& root, const std::string& condition,
+                           const std::string& beforeCheck = {})
+{
+    const auto scenePath = root / "Scenes/StarterArena.sagascene";
+    auto scene = Json::parse(ReadBytes(scenePath));
+    for (const auto* id : {"runner-a", "runner-b"})
+    {
+        const int x = std::string_view(id) == "runner-a" ? 8 : 0;
+        const Json transform = {{"type", "Transform"}, {"position", {x, 1, 0}},
+                                {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}};
+        const Json collider = {{"type", "Collider"}, {"shape", "Capsule"}, {"size", {0.8, 2.0, 0.8}},
+                               {"center", {0, 0, 0}}, {"isTrigger", false}, {"layer", 0},
+                               {"friction", 0.6}, {"restitution", 0.0}};
+        scene["entities"].push_back({{"entityId", id}, {"name", id}, {"kind", "Character"},
+            {"place", "World"}, {"components", Json::array({transform, collider})}});
+    }
+    std::ofstream(scenePath, std::ios::binary) << scene.dump(2) << '\n';
+
+    const auto controller = root / "Scripts/DoorController.cs";
+    auto script = ReadBytes(controller);
+    const std::string openOnJoin = "if (Game.IsServer && Game.Players.Count == 2) OnInteract();";
+    const auto join = script.find(openOnJoin);
+    ASSERT_NE(join, std::string::npos);
+    script.replace(join, openOnJoin.size(), R"cs(if (Game.IsServer)
+            player.Character = Game.Players.Count == 1 ? World.Find("runner-a") : World.Find("runner-b");)cs");
+    const auto update = script.find("        var current = Self.Position;");
+    ASSERT_NE(update, std::string::npos);
+    script.insert(update, beforeCheck + "        if (Game.IsServer && Game.Players.Count == 2 && "
+        "_targetHeight == ClosedHeight && (" + condition + ")) OnInteract();\n");
+    std::ofstream(controller, std::ios::binary) << script;
+}
+
+TEST_F(MultiplayerPlayTests, OnlyTheSecondPlayerCanReachTheKitCoin)
+{
+    using namespace SagaEditor;
+    ASSERT_NO_FATAL_FAILURE(AssignRunnersAndWatch(root, R"cs(Shared.Get("coins") == 1 &&
+            Shared.GetForPlayer("coins", Game.Players[0].Id) == 0 &&
+            Shared.GetForPlayer("coins", Game.Players[1].Id) == 1)cs"));
+    {
+        EditorDocumentWorkspace workspace;
+        ASSERT_TRUE(workspace.OpenProject(root / "StarterArena.sagaproj"));
+        const auto items = SagaKitItems();
+        const auto coin = std::find_if(items.begin(), items.end(),
+            [](const auto& item) { return item.key == "saga/coin"; });
+        ASSERT_NE(coin, items.end());
+        UndoRedoStack edits;
+        const auto placed = PlaceKitItem(workspace, edits, *coin, std::nullopt);
+        ASSERT_TRUE(placed.entityId) << placed.failure;
+        ASSERT_TRUE(workspace.SaveAll());
+    }
+    ASSERT_NO_FATAL_FAILURE(ResolveProject());
+    CheckDoorForBothPlayers(root);
+}
+
+TEST_F(MultiplayerPlayTests, OnlyTheKeyHolderCanBuyTreasureAndReturnsToTheirOwnCheckpoint)
+{
+    using namespace SagaEditor;
+    // A is at a locked door. B has the only key and a chest. Once B gets
+    // the reward, move just B into the lava between their two checkpoints.
+    ASSERT_NO_FATAL_FAILURE(AssignRunnersAndWatch(root,
+        R"cs(Shared.GetForPlayer("coins", Game.Players[1].Id) == 25 &&
+            Shared.GetForPlayer("coins", Game.Players[0].Id) == 0 && Shared.Get("keys") == 0 &&
+            Shared.GetForPlayer("falls", Game.Players[1].Id) == 1 &&
+            Shared.GetForPlayer("falls", Game.Players[0].Id) == 0 &&
+            Shared.GetForPlayer("lives", Game.Players[0].Id) == 4 &&
+            Shared.GetForPlayer("lives", Game.Players[1].Id) == 2 &&
+            World.Find("runner-a").Position.X == 8 && World.Find("runner-b").Position.X == 0)cs",
+        R"cs(        if (Game.IsServer && Game.Players.Count == 2 && Shared.Get("coins") == 25 &&
+            Shared.GetForPlayer("checkpoint.set", Game.Players[0].Id) == 1 &&
+            Shared.GetForPlayer("checkpoint.set", Game.Players[1].Id) == 1 && Shared.Get("falls") == 0)
+            World.Find("runner-b").Position = new Vector3(4, 1, 0);
+)cs"));
+    {
+        EditorDocumentWorkspace workspace;
+        ASSERT_TRUE(workspace.OpenProject(root / "StarterArena.sagaproj"));
+        const auto items = SagaKitItems();
+        UndoRedoStack edits;
+        const auto place = [&](const char* key, float x, float z)
+        {
+            const auto found = std::find_if(items.begin(), items.end(),
+                [&](const auto& item) { return item.key == key; });
+            ASSERT_NE(found, items.end()) << key;
+            const auto placed = PlaceKitItem(workspace, edits, *found, std::nullopt, KitPlacementAt{{x, 0, z}});
+            ASSERT_TRUE(placed.entityId) << placed.failure;
+        };
+        place("saga/lives", 10, 5);
+        place("saga/extra-life", 8, 0);
+        place("saga/key", 0, 0);
+        place("saga/locked-door", 8, 2);
+        place("saga/treasure-chest", 0, 1);
+        place("saga/checkpoint", 8, 0);
+        place("saga/checkpoint", 0, 0);
+        place("saga/lava", 4, 0);
+        ASSERT_FALSE(HasFatalFailure());
+        ASSERT_TRUE(workspace.SaveAll());
+    }
+    ASSERT_NO_FATAL_FAILURE(ResolveProject());
+    CheckDoorForBothPlayers(root);
+}
+
+TEST_F(MultiplayerPlayTests, TwoRunnersOpenTheLinkedDoorButOneCannotPressBothPlatesAlone)
+{
+    using namespace SagaEditor;
+    std::string gate, overlap;
+    {
+        EditorDocumentWorkspace workspace;
+        ASSERT_TRUE(workspace.OpenProject(root / "StarterArena.sagaproj"));
+        const auto items = SagaKitItems();
+        const auto plate = std::find_if(items.begin(), items.end(),
+            [](const auto& item) { return item.key == "saga/coop-plate"; });
+        const auto door = std::find_if(items.begin(), items.end(),
+            [](const auto& item) { return item.key == "saga/coop-door"; });
+        ASSERT_NE(plate, items.end());
+        ASSERT_NE(door, items.end());
+        UndoRedoStack edits;
+        const auto place = [&](const KitItem& item, float x, float z)
+        {
+            return PlaceKitItem(workspace, edits, item, std::nullopt, KitPlacementAt{{x, 0, z}});
+        };
+        const auto a = place(*plate, 8, 0);
+        const auto b = place(*plate, 0, 0);
+        const auto nearB = place(*plate, 0.4f, 0);
+        const auto team = place(*door, 8, 5);
+        const auto solo = place(*door, 0, 5);
+        ASSERT_TRUE(a.entityId && b.entityId && nearB.entityId && team.entityId && solo.entityId);
+        gate = *team.entityId;
+        overlap = *solo.entityId;
+        const auto link = [&](const std::string& id, const std::string& first, const std::string& second)
+        {
+            const Json own = {{"FirstPlate", first}, {"SecondPlate", second}};
+            return workspace.ActiveScene()->SetComponentProperty(
+                id, "BehaviorAttachment", "instanceConfiguration", own.dump());
+        };
+        ASSERT_TRUE(link(gate, *a.entityId, *b.entityId));
+        ASSERT_TRUE(link(overlap, *b.entityId, *nearB.entityId));
+        ASSERT_TRUE(workspace.SaveAll());
+    }
+    // Both doors start at 1.5. Give both time to move before checking.
+    ASSERT_NO_FATAL_FAILURE(AssignRunnersAndWatch(root,
+        "World.Find(" + Json(gate).dump() + ").Position.Y > 2.0f && World.Find(" +
+        Json(overlap).dump() + ").Position.Y == 1.5f"));
+    ASSERT_NO_FATAL_FAILURE(ResolveProject());
     CheckDoorForBothPlayers(root);
 }
 

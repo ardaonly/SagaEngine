@@ -3,6 +3,7 @@
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/SceneEditing/SceneObjectKinds.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
+#include "SagaEditor/SceneEditing/CoopLinks.h"
 #include "SagaEditor/SceneEditing/Tilemap.h"
 
 #include "SagaEngine/Math/MathConstants.h"
@@ -1264,6 +1265,8 @@ std::optional<std::string> SceneDocument::CreateEntityTree(
         ids.push_back(id);
     }
 
+    if (!CoopLinks::Resolve(tree, &ids)) return std::nullopt;
+
     // Resolve the entire tree before touching the scene. ReplaceText owns validation,
     // history and recovery. Notify observers only after the new IDs are indexed.
     const auto prefix = impl_->entities.size();
@@ -1297,9 +1300,25 @@ bool SceneDocument::DeleteEntities(const std::vector<std::string>& entityIds)
 
 std::optional<std::string> SceneDocument::DuplicateEntity(std::string_view entityId)
 {
-    if (!FindEntity(entityId) || impl_->root.is_null()) return std::nullopt;
+    auto copies = DuplicateEntities({std::string(entityId)});
+    if (copies.empty()) return std::nullopt;
+    return copies.front();
+}
+
+std::vector<std::string> SceneDocument::DuplicateEntities(const std::vector<std::string>& entityIds)
+{
+    if (entityIds.empty() || impl_->root.is_null()) return {};
+    const auto* first = FindEntity(entityIds.front());
+    if (!first) return {};
+    std::set<std::string> roots;
+    for (const auto& id : entityIds)
+    {
+        const auto* entity = FindEntity(id);
+        if (!entity || entity->place != first->place || entity->parentEntityId != first->parentEntityId ||
+            !roots.insert(id).second) return {};
+    }
     auto next = impl_->root;
-    const auto copied = Subtree(next, {std::string(entityId)});
+    const auto copied = Subtree(next, roots);
     auto takenIds = EntityIds(next);
     std::set<std::string> takenNames;
     std::set<std::string> takenAttachments;
@@ -1346,7 +1365,7 @@ std::optional<std::string> SceneDocument::DuplicateEntity(std::string_view entit
         auto copy = entity;
         remap(copy, "entityId", entityMap);
         remap(copy, "parentEntityId", entityMap);
-        if (copy["entityId"] == entityMap.at(std::string(entityId)))
+        if (roots.contains(entity.at("entityId").get<std::string>()))
         {
             copy["name"] = NextCopyName(copy.value("name", std::string{}), takenNames);
             takenNames.insert(copy["name"].get<std::string>());
@@ -1357,6 +1376,8 @@ std::optional<std::string> SceneDocument::DuplicateEntity(std::string_view entit
             remap(component, "targetAttachmentId", attachmentMap);
             remap(component, "sourceEntityId", entityMap);
             remap(component, "targetEntityId", entityMap);
+            if (auto* settings = CoopLinks::DoorSettings(component))
+                for (const auto* key : CoopLinks::Fields) remap(*settings, key, entityMap);
         }
         copies.push_back(std::move(copy));
     }
@@ -1364,8 +1385,10 @@ std::optional<std::string> SceneDocument::DuplicateEntity(std::string_view entit
     entities.insert(entities.begin() + static_cast<std::ptrdiff_t>(lastIndex) + 1,
                     copies.begin(), copies.end());
     if (!impl_->text.ReplaceText(next.dump(2) + "\n") || !RefreshReadModel())
-        return std::nullopt;
-    return entityMap.at(std::string(entityId));
+        return {};
+    std::vector<std::string> result;
+    for (const auto& id : entityIds) result.push_back(entityMap.at(id));
+    return result;
 }
 
 bool SceneDocument::SetParent(std::string_view entityId,

@@ -229,6 +229,12 @@ struct KitSaveOptions
                                          const KitSaveOptions& options, const std::filesystem::path& backpack,
                                          bool keepVersion = false, std::filesystem::path* saved = nullptr);
 
+/// Keep sibling objects together as one movable part. Scene links may not
+/// point outside the selection and its children.
+[[nodiscard]] std::string SaveSelectionToBackpack(const EditorDocumentWorkspace& workspace,
+    const std::vector<std::string>& entityIds, const KitSaveOptions& options,
+    const std::filesystem::path& backpack, bool keepVersion = false, std::filesystem::path* saved = nullptr);
+
 /// My Kit's folders, by name.
 [[nodiscard]] std::vector<std::string> BackpackFolders(const std::filesystem::path& backpack);
 
