@@ -220,6 +220,81 @@ void ParseOtherScenes(const Json& root, CanonicalRuntimeLaunchManifest& manifest
     }
 }
 
+constexpr std::pair<GameScreenScaling, std::string_view> kScalingNames[] = {
+    {GameScreenScaling::Fill, "fill"}, {GameScreenScaling::KeepAspect, "keepAspect"}};
+constexpr std::pair<GameWindowMode, std::string_view> kWindowNames[] = {
+    {GameWindowMode::Windowed, "windowed"}, {GameWindowMode::Fullscreen, "fullscreen"}};
+
+Json ScreenJson(const GameScreenSettings& screen)
+{
+    return {{"height", screen.height}, {"resizable", screen.resizable},
+            {"scaling", std::string(GameScreenScalingName(screen.scaling))},
+            {"width", screen.width}, {"window", std::string(GameWindowModeName(screen.window))}};
+}
+
+std::optional<GameScreenSettings> ScreenFromJson(const Json& value, std::string& problem)
+{
+    if (!ExactFields(value, {"height", "resizable", "scaling", "width", "window"}))
+    {
+        problem = value.is_object()
+            ? "The screen settings have a field Saga doesn't know."
+            : "The screen settings must be an object.";
+        return std::nullopt;
+    }
+    GameScreenSettings screen;
+    const std::pair<const char*, std::uint32_t*> sizes[] = {
+        {"width", &screen.width}, {"height", &screen.height}};
+    for (const auto& [name, size] : sizes)
+    {
+        const auto found = value.find(name);
+        if (found == value.end()) continue;
+        if (!found->is_number_integer() ||
+            found->get<std::int64_t>() < GameScreenSettings::kMinimumSize ||
+            found->get<std::int64_t>() > GameScreenSettings::kMaximumSize)
+        {
+            problem = "The game's " + std::string(name) + " must be a whole number of pixels from " +
+                std::to_string(GameScreenSettings::kMinimumSize) + " to " +
+                std::to_string(GameScreenSettings::kMaximumSize) + ".";
+            return std::nullopt;
+        }
+        *size = static_cast<std::uint32_t>(found->get<std::int64_t>());
+    }
+    if (const auto found = value.find("scaling"); found != value.end())
+    {
+        const auto* name = found->is_string() ? &found->get_ref<const std::string&>() : nullptr;
+        const auto match = std::find_if(std::begin(kScalingNames), std::end(kScalingNames),
+            [name](const auto& entry) { return name && entry.second == *name; });
+        if (match == std::end(kScalingNames))
+        {
+            problem = "The screen's scaling must be \"fill\" or \"keepAspect\".";
+            return std::nullopt;
+        }
+        screen.scaling = match->first;
+    }
+    if (const auto found = value.find("window"); found != value.end())
+    {
+        const auto* name = found->is_string() ? &found->get_ref<const std::string&>() : nullptr;
+        const auto match = std::find_if(std::begin(kWindowNames), std::end(kWindowNames),
+            [name](const auto& entry) { return name && entry.second == *name; });
+        if (match == std::end(kWindowNames))
+        {
+            problem = "The screen's window must be \"windowed\" or \"fullscreen\".";
+            return std::nullopt;
+        }
+        screen.window = match->first;
+    }
+    if (const auto found = value.find("resizable"); found != value.end())
+    {
+        if (!found->is_boolean())
+        {
+            problem = "The screen's resizable setting must be true or false.";
+            return std::nullopt;
+        }
+        screen.resizable = found->get<bool>();
+    }
+    return screen;
+}
+
 template <typename T>
 ArtifactLoadResult<T> ArtifactFailure(std::string code, std::string message,
                                       const std::filesystem::path& path)
@@ -276,6 +351,37 @@ std::string Sha256Bytes(std::string_view bytes)
     return output.str();
 }
 
+std::string_view GameScreenScalingName(const GameScreenScaling scaling) noexcept
+{
+    for (const auto& [value, name] : kScalingNames)
+        if (value == scaling) return name;
+    return "fill";
+}
+
+std::string_view GameWindowModeName(const GameWindowMode mode) noexcept
+{
+    for (const auto& [value, name] : kWindowNames)
+        if (value == mode) return name;
+    return "windowed";
+}
+
+std::optional<GameScreenSettings> ParseGameScreenSettings(std::string_view json, std::string& problem)
+{
+    problem.clear();
+    const auto value = Json::parse(json, nullptr, false);
+    if (value.is_discarded())
+    {
+        problem = "The screen settings are not valid JSON.";
+        return std::nullopt;
+    }
+    return ScreenFromJson(value, problem);
+}
+
+std::string GameScreenSettingsJson(const GameScreenSettings& settings)
+{
+    return ScreenJson(settings).dump();
+}
+
 std::string SerializeCanonical(const CanonicalRuntimeLaunchManifest& manifest)
 {
     Json root = {
@@ -328,6 +434,7 @@ std::string SerializeCanonical(const CanonicalRuntimeLaunchManifest& manifest)
     }
     if (manifest.schemaVersion == 4) root["artifacts"]["apiOperations"] = ArtifactJson(manifest.apiOperations);
     if (!manifest.sceneName.empty()) root["sceneName"] = manifest.sceneName;
+    if (manifest.screen) root["screen"] = ScreenJson(*manifest.screen);
     if (!manifest.otherScenes.empty())
     {
         auto scenes = manifest.otherScenes;
@@ -363,7 +470,8 @@ CanonicalManifestResult ParseCanonicalManifest(std::string_view bytes,
     if (!ExactFields(root, {"artifacts", "otherScenes", "packageGraphHash", "playSessionId", "projectHash",
                             "projectId", "sceneName",
                             "requiredRuntimeCapabilities", "runtimeBridge", "runtimeProfile",
-                            "schemaVersion", "scriptSourceRevision", "scriptSourceSetHash", "toolVersions"}) ||
+                            "schemaVersion", "screen", "scriptSourceRevision", "scriptSourceSetHash",
+                            "toolVersions"}) ||
         (schemaVersion != 1 && schemaVersion != 2 && schemaVersion != 3 && schemaVersion != 4) ||
         !NonEmptyString(root, "projectId") || !NonEmptyString(root, "playSessionId") ||
         !IsSha256(root.value("projectHash", std::string{})) ||
@@ -424,6 +532,13 @@ CanonicalManifestResult ParseCanonicalManifest(std::string_view bytes,
     manifest.packageGeneration = ParseArtifact(artifacts, "packageGeneration", result.diagnostics);
     manifest.scene = ParseArtifact(artifacts, "scene", result.diagnostics);
     ParseOtherScenes(root, manifest, result.diagnostics);
+    if (const auto screen = root.find("screen"); screen != root.end())
+    {
+        std::string problem;
+        manifest.screen = ScreenFromJson(*screen, problem);
+        if (!manifest.screen)
+            result.diagnostics.push_back(Error("Runtime.Launch.ScreenInvalid", problem, "screen"));
+    }
     manifest.scriptAssembly = ParseArtifact(artifacts, "scriptAssembly", result.diagnostics);
     manifest.scriptAssemblyManifest = ParseArtifact(
         artifacts, "scriptAssemblyManifest", result.diagnostics);

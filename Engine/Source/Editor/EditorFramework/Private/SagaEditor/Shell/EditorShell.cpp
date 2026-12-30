@@ -387,6 +387,10 @@ bool EditorShell::Init(EditorHost&                    host,
         }});
     host.GetCommandRegistry().Register({"saga.command.file.export_game", "Export Game", "File",
         [this] { StartGameExport(); }});
+    // The Qt composition root replaces this with the Project Settings window.
+    host.GetCommandRegistry().Register({"saga.command.file.project_settings",
+        "Project Settings…", "File", [this]
+        { m_window->SetStatusMessage("Project Settings is not available here."); }});
     host.GetCommandRegistry().Register({"saga.command.world.check", "Check Game", "World",
         [this] { StartGameCheck(); }});
     host.GetCommandRegistry().Register({"saga.command.file.open_project", "Open Project", "File",
@@ -1286,6 +1290,7 @@ void EditorShell::SyncWorkflowCommandState()
     };
     setEnabled("saga.command.file.save", dirty);
     setEnabled("saga.command.file.export_game", projectOpen && !m_gameExport.valid());
+    setEnabled("saga.command.file.project_settings", projectOpen);
     setEnabled("saga.command.edit.undo", m_host->GetUndoRedoStack().CanUndo());
     setEnabled("saga.command.edit.redo", m_host->GetUndoRedoStack().CanRedo());
     // Play is also the Stop button while the game runs.
@@ -2214,6 +2219,7 @@ void EditorShell::BuildDefaultLayout()
         { "New 2D Scene…",   "saga.command.file.new_scene_2d",  "",             false },
         { "New 3D Scene…",   "saga.command.file.new_scene_3d",  "",             false },
         { "",                "",                                "",             true  },
+        { "Project Settings…", "saga.command.file.project_settings", "",        false },
         { "Export Game…",    "saga.command.file.export_game",   "",             false },
     };
     if (m_canReturnHome)

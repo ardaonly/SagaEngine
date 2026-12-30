@@ -41,6 +41,10 @@ public:
     /// `settingsFile` (none: nothing is saved), changed by `options`. Without
     /// this call the window and the renderer keep their defaults.
     void UseGraphicsSettings(std::filesystem::path settingsFile, const RuntimeGraphicsOptions& options);
+    /// Before Initialize: the project's screen, for the window's size and
+    /// shape, whether it starts filling the screen and how the picture fits.
+    /// Without this call the window opens as Saga games always did.
+    void UseScreen(const SagaRuntime::Play::GameScreenSettings& screen);
     [[nodiscard]] bool Initialize();
     /// The settings in use since Initialize, when UseGraphicsSettings was called.
     [[nodiscard]] const std::optional<RuntimeGraphicsChoice>& Graphics() const noexcept;

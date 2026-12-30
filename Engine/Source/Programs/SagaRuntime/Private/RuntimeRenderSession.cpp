@@ -6,6 +6,7 @@
 #include "RuntimeLaunchSession.h"
 #include "RuntimePlayWarnings.h"
 #include "RuntimeCamera2D.h"
+#include "RuntimeScreenFit.h"
 #include "RuntimeScriptSession.h"
 #include "RuntimeSpriteAnimator.h"
 #include "RuntimeUiSession.h"
@@ -116,6 +117,8 @@ struct RuntimeRenderSession::Impl
     std::filesystem::path graphicsFile;
     RuntimeGraphicsOptions graphicsOptions;
     std::optional<RuntimeGraphicsChoice> graphics;
+    /// The project's screen, set by UseScreen.
+    std::optional<SagaRuntime::Play::GameScreenSettings> screen;
     /// When the previous frame was drawn, for auto exposure's easing.
     std::optional<std::chrono::steady_clock::time_point> lastFrame;
     /// Each entity's place in its sprite flipbook, by entity index.
@@ -349,6 +352,11 @@ void RuntimeRenderSession::UseGraphicsSettings(std::filesystem::path settingsFil
     impl_->graphicsOptions = options;
 }
 
+void RuntimeRenderSession::UseScreen(const SagaRuntime::Play::GameScreenSettings& screen)
+{
+    impl_->screen = screen;
+}
+
 const std::optional<RuntimeGraphicsChoice>& RuntimeRenderSession::Graphics() const noexcept
 {
     return impl_->graphics;
@@ -363,19 +371,26 @@ bool RuntimeRenderSession::Initialize()
     impl_->window = impl_->platform ? impl_->platform->CreateWindow() : nullptr;
     // Fullscreen and vsync are needed before the renderer exists; the level
     // it recommends is known only after it starts.
+    // The project says whether the game starts filling the screen; a
+    // player's own choice wins over it.
+    const auto& screen = impl_->screen;
+    const bool projectFullscreen =
+        screen && screen->window == SagaRuntime::Play::GameWindowMode::Fullscreen;
     const auto saved = impl_->useGraphicsSettings
         ? LoadRuntimeGraphicsSettings(impl_->graphicsFile) : std::nullopt;
     auto graphics = impl_->useGraphicsSettings
-        ? ChooseRuntimeGraphicsSettings(saved, impl_->graphicsOptions, RuntimeQualityPreset::High)
+        ? ChooseRuntimeGraphicsSettings(saved, impl_->graphicsOptions, RuntimeQualityPreset::High,
+                                        projectFullscreen)
         : RuntimeGraphicsChoice{};
+    if (!impl_->useGraphicsSettings) graphics.settings.fullscreen = projectFullscreen;
     Saga::WindowDesc windowDesc;
     windowDesc.title = "SagaRuntime Play";
     ApplyGameIdentity(windowDesc);
-    windowDesc.width = 1280;
-    windowDesc.height = 720;
+    windowDesc.width = screen ? screen->width : 1280;
+    windowDesc.height = screen ? screen->height : 720;
     windowDesc.vsync = graphics.settings.vsync;
     windowDesc.fullscreen = graphics.settings.fullscreen;
-    windowDesc.resizable = true;
+    windowDesc.resizable = !screen || screen->resizable;
     windowDesc.highDPI = true;
     if (!impl_->window || !impl_->window->Init(windowDesc))
         return impl_->Fail("Runtime.Render.WindowInitFailed");
@@ -397,7 +412,7 @@ bool RuntimeRenderSession::Initialize()
     {
         const auto report = impl_->backend->QualityReport();
         graphics = ChooseRuntimeGraphicsSettings(saved, impl_->graphicsOptions,
-            report.supported ? report.recommended : RuntimeQualityPreset::High);
+            report.supported ? report.recommended : RuntimeQualityPreset::High, projectFullscreen);
         if (report.supported) impl_->backend->SetQualitySettings(ToRenderQuality(graphics.settings));
         std::printf("[graphics] %s\n", DescribeRuntimeGraphics(graphics).c_str());
         if (graphics.save && !impl_->graphicsFile.empty())
@@ -760,7 +775,11 @@ bool RuntimeRenderSession::RenderFrame(
     const auto& transform = standIn ? standInView : transforms[cameraIndex];
     SagaEngine::Render::Scene::Camera camera;
     camera.position = transform.position;
-    const float aspect = Height() ? static_cast<float>(Width()) / Height() : 1.0f;
+    // A game that keeps its shape frames it in the middle of the window, with
+    // the camera seeing at least what it sees in a window of that shape; the
+    // rest is covered by black bars below.
+    const auto fit = FitGameScreen(Width(), Height(), impl_->screen ? &*impl_->screen : nullptr);
+    const float aspect = fit.aspect;
     // A 2D camera follows what it is told to, eases, stays in its bounds and
     // keeps pixel art sharp; its height may change for that.
     double halfHeight2D = cameraEntity->orthographicSize;
@@ -776,8 +795,8 @@ bool RuntimeRenderSession::RenderFrame(
                     break;
                 }
         const auto looked = SagaRuntime::Play::AdvanceCamera2D(settings, impl_->cameras2D[cameraIndex], target,
-            transform.position.x, transform.position.y, cameraEntity->orthographicSize, aspect,
-            static_cast<int>(Height()), view.frameSeconds);
+            transform.position.x, transform.position.y, cameraEntity->orthographicSize, fit.gameAspect,
+            static_cast<int>(fit.gameHeight), view.frameSeconds);
         camera.position.x = static_cast<float>(looked.x);
         camera.position.y = static_cast<float>(looked.y);
         halfHeight2D = looked.halfHeight;
@@ -793,17 +812,20 @@ bool RuntimeRenderSession::RenderFrame(
     const auto up = transform.rotation.Rotate({0.0f, 1.0f, 0.0f});
     camera.view = SagaEngine::Math::Mat4::LookAtRH(camera.position, camera.position + forward, up);
     constexpr float pi = 3.14159265358979323846f;
+    // How far up the view reaches at one meter, or in meters for a 2D camera.
+    const float tanHalfFov = fit.grow *
+        std::tan(static_cast<float>(cameraEntity->verticalFovDegrees) * pi / 360.0f);
     if (cameraEntity->orthographicSize > 0.0)
     {
         // A 2D camera shows a fixed height; the width follows the window.
-        const auto halfHeight = static_cast<float>(halfHeight2D);
+        const auto halfHeight = static_cast<float>(halfHeight2D) * fit.grow;
         camera.projection = SagaEngine::Math::Mat4::OrthoRH_ZO(
             -halfHeight * aspect, halfHeight * aspect, -halfHeight, halfHeight,
             static_cast<float>(cameraEntity->nearClip), static_cast<float>(cameraEntity->farClip));
     }
     else
         camera.projection = SagaEngine::Math::Mat4::PerspectiveRH_ZO(
-            static_cast<float>(cameraEntity->verticalFovDegrees) * pi / 180.0f, aspect,
+            2.0f * std::atan(tanHalfFov), aspect,
             static_cast<float>(cameraEntity->nearClip), static_cast<float>(cameraEntity->farClip));
     camera.RecomputeViewProj();
     camera.RecomputeFrustum();
@@ -815,8 +837,7 @@ bool RuntimeRenderSession::RenderFrame(
         const float nearClip = static_cast<float>(cameraEntity->nearClip);
         const float distance = std::max(nearClip * 2.0f, nearClip + 0.01f);
         const float halfHeight = 1.2f * (cameraEntity->orthographicSize > 0.0
-            ? static_cast<float>(halfHeight2D)
-            : distance * std::tan(static_cast<float>(cameraEntity->verticalFovDegrees) * pi / 360.0f));
+            ? static_cast<float>(halfHeight2D) * fit.grow : distance * tanHalfFov);
         SagaEngine::Math::Transform cover;
         cover.position = camera.position + forward * distance;
         cover.rotation = transform.rotation;
@@ -831,6 +852,47 @@ bool RuntimeRenderSession::RenderFrame(
         item.sortLayer = std::numeric_limits<std::int32_t>::max();
         view.drawItems.push_back(item);
     }
+    // Black bars where the window is wider or taller than the game: squares
+    // just past the near plane, over every other draw, the fade's included.
+    if (fit.HasBars())
+    {
+        if (!impl_->MakeFadeSquare()) return impl_->Fail("Runtime.Render.FadeUploadFailed");
+        const float nearClip = static_cast<float>(cameraEntity->nearClip);
+        const float distance = std::max(nearClip * 2.0f, nearClip + 0.01f);
+        const float halfHeight = cameraEntity->orthographicSize > 0.0
+            ? static_cast<float>(halfHeight2D) * fit.grow : distance * tanHalfFov;
+        const float halfWidth = halfHeight * aspect;
+        const auto right = SagaEngine::Math::Vec3{forward.y * up.z - forward.z * up.y,
+            forward.z * up.x - forward.x * up.z, forward.x * up.y - forward.y * up.x};
+        const auto addBar = [&](const float x, const float y, const float width, const float height)
+        {
+            SagaEngine::Math::Transform bar;
+            bar.position = camera.position + forward * distance + right * x + up * y;
+            bar.rotation = transform.rotation;
+            // A little larger than its share, so no line of the scene shows at the edge.
+            bar.scale = {width * 1.01f, height * 1.01f, 1.0f};
+            SagaEngine::Render::Scene::DrawItem item;
+            item.entity = static_cast<SagaEngine::Render::World::RenderEntityId>(nextEntity++);
+            item.mesh = *impl_->fadeMesh;
+            item.material = *impl_->fadeMaterial;
+            item.model = SagaEngine::Math::Mat4::FromAffine(bar);
+            for (std::size_t channel = 0; channel < 3; ++channel) item.tint[channel] = 0.0f;
+            item.sortLayer = std::numeric_limits<std::int32_t>::max();
+            view.drawItems.push_back(item);
+        };
+        if (fit.sideBars > 0.0f)
+        {
+            const float barHalf = halfWidth * fit.sideBars;
+            addBar(-(halfWidth - barHalf), 0.0f, barHalf, halfHeight);
+            addBar(halfWidth - barHalf, 0.0f, barHalf, halfHeight);
+        }
+        else
+        {
+            const float barHalf = halfHeight * fit.topBars;
+            addBar(0.0f, halfHeight - barHalf, halfWidth, barHalf);
+            addBar(0.0f, -(halfHeight - barHalf), halfWidth, barHalf);
+        }
+    }
     {
         Impl::ClickCamera aim;
         aim.position = {camera.position.x, camera.position.y, camera.position.z};
@@ -843,9 +905,9 @@ bool RuntimeRenderSession::RenderFrame(
         aim.nearClip = static_cast<float>(cameraEntity->nearClip);
         aim.farClip = static_cast<float>(cameraEntity->farClip);
         if (cameraEntity->orthographicSize > 0.0)
-            aim.orthoHalfHeight = static_cast<float>(halfHeight2D);
+            aim.orthoHalfHeight = static_cast<float>(halfHeight2D) * fit.grow;
         else
-            aim.tanHalfFov = std::tan(static_cast<float>(cameraEntity->verticalFovDegrees) * pi / 360.0f);
+            aim.tanHalfFov = tanHalfFov;
         impl_->clickCamera = aim;
     }
     if (directional)

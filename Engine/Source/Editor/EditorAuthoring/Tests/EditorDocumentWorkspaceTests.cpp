@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEditor/Play/PlaySourceSnapshot.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Kit/DrawingAppearance.h"
@@ -1878,6 +1879,74 @@ TEST(EditorDocumentWorkspaceTests, AnySceneCanBecomeTheStartSceneAndStaysOpen)
     EXPECT_EQ(workspace.StartScene(), level);
     EXPECT_EQ(workspace.SetStartScene("level-2.scene"), "");
     EXPECT_FALSE(workspace.SetStartScene("missing").empty());
+    workspace.Close();
+    fs::remove_all(root);
+}
+
+TEST(EditorDocumentWorkspaceTests, TheProjectScreenIsReadAndSavedInTheProjectFile)
+{
+    const auto root = FixtureRoot();
+    const std::string before =
+        R"({"scenes":[{"id":"main","kind":"scene","path":"Scenes/Main.sagascene"}]})";
+    Write(root / "Project.sagaproj", before);
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    ASSERT_TRUE(workspace.OpenProject(root / "Project.sagaproj"));
+
+    // A project from before screen settings has the old window.
+    std::string problem;
+    auto screen = workspace.ScreenSettings(&problem);
+    ASSERT_TRUE(screen) << problem;
+    EXPECT_EQ(*screen, SagaRuntime::Play::GameScreenSettings{});
+    // Keeping the defaults leaves such a project file untouched.
+    EXPECT_EQ(workspace.SetScreenSettings(*screen), "");
+    EXPECT_EQ(Read(root / "Project.sagaproj"), before);
+
+    screen->width = 1080;
+    screen->height = 1920;
+    screen->scaling = SagaRuntime::Play::GameScreenScaling::KeepAspect;
+    screen->window = SagaRuntime::Play::GameWindowMode::Fullscreen;
+    EXPECT_EQ(workspace.SetScreenSettings(*screen), "");
+    EXPECT_FALSE(workspace.ProjectSource()->Snapshot().dirty);
+    const auto manifest = Read(root / "Project.sagaproj");
+    EXPECT_NE(manifest.find("\"screen\""), std::string::npos) << manifest;
+    EXPECT_NE(manifest.find("\"keepAspect\""), std::string::npos) << manifest;
+    EXPECT_NE(manifest.find("\"main\""), std::string::npos) << "the rest of the file stays";
+    const auto read = workspace.ScreenSettings();
+    ASSERT_TRUE(read);
+    EXPECT_EQ(*read, *screen);
+
+    // A value no game can use is refused and nothing is written.
+    auto wrong = *screen;
+    wrong.width = 20;
+    EXPECT_FALSE(workspace.SetScreenSettings(wrong).empty());
+    EXPECT_EQ(Read(root / "Project.sagaproj"), manifest);
+
+    // Play and export take the screen from the saved project file.
+    Write(root / "SagaPackage.lock", "{}\n");
+    auto captured = SagaEditor::CapturePlaySourceSnapshot(workspace, "screen");
+    ASSERT_TRUE(captured.Succeeded());
+    EXPECT_EQ(captured.snapshot->screen, *screen);
+    EXPECT_TRUE(captured.snapshot->screenProblem.empty());
+
+    // A screen broken by hand says why; Play stops on it, nothing else does.
+    EXPECT_FALSE(SagaEditor::EditorDocumentWorkspace::ReadScreenSettings(
+        R"({"screen":{"width":"wide"}})", &problem));
+    EXPECT_NE(problem.find("width"), std::string::npos) << problem;
+    auto broken = Read(root / "Project.sagaproj");
+    const auto at = broken.find("\"keepAspect\"");
+    ASSERT_NE(at, std::string::npos);
+    broken.replace(at, 12, "\"stretch\"");
+    Write(root / "Project.sagaproj", broken);
+    ASSERT_TRUE(workspace.ProjectSource()->Reload());
+    EXPECT_FALSE(workspace.ScreenSettings(&problem));
+    captured = SagaEditor::CapturePlaySourceSnapshot(workspace, "screen-broken");
+    ASSERT_TRUE(captured.Succeeded());
+    EXPECT_NE(captured.snapshot->screenProblem.find("keepAspect"), std::string::npos);
+    // Saving from Project Settings puts a usable screen back.
+    EXPECT_EQ(workspace.SetScreenSettings(*screen), "");
+    EXPECT_TRUE(workspace.ScreenSettings());
     workspace.Close();
     fs::remove_all(root);
 }

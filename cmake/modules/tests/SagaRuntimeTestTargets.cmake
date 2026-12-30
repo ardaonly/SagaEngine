@@ -10,6 +10,7 @@
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimePlayWarningsTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeSpriteAnimatorTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeCamera2DTests.cpp
+        ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeScreenFitTests.cpp
     )
     target_link_libraries(SagaRuntimeVisibleSliceTests PRIVATE
         SagaEngine

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "SagaEditor/Documents/Document.h"
+#include "SagaRuntime/Play/RuntimePlayContracts.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -46,6 +47,11 @@ struct PlaySourceSnapshot
     /// Scene id to the file name a script may use instead, as in
     /// World.LoadScene("Level2").
     std::map<std::string, std::string> sceneNames;
+    /// The project's screen, from the same project file bytes as projectHash.
+    SagaRuntime::Play::GameScreenSettings screen;
+    /// Why the project file's screen settings can't be used; Play and export
+    /// stop on it, everything else reads the project as usual.
+    std::string screenProblem;
     std::uint64_t workspaceGeneration = 0;
     std::shared_ptr<const std::atomic_uint64_t> workspaceFence;
 };

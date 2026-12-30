@@ -125,7 +125,11 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
     // Evidence runs draw at the defaults on every computer, so their pictures
     // compare; a played game uses and keeps the player's own settings.
     if (opening && !smokeInteractions)
+    {
         render.UseGraphicsSettings(RuntimeGraphicsSettingsPath(artifacts.launch.projectId), graphics);
+        // The window opens the size and shape the project's game is made for.
+        if (artifacts.launch.screen) render.UseScreen(*artifacts.launch.screen);
+    }
     if (opening ? !render.Initialize() : !render.SetWorld(&world))
     {
         if (diagnostics.empty())

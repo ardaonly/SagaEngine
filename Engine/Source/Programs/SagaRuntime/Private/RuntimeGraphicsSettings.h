@@ -6,7 +6,9 @@
 /// The first run of a game on a computer picks the level the render backend
 /// recommends for its graphics card and saves it. Later runs use the saved
 /// settings. Command line options change them and are saved too, so a player
-/// or a launcher can change a setting once and keep it.
+/// or a launcher can change a setting once and keep it. Whether the game
+/// fills the screen follows the project's screen settings until the player
+/// chooses it themselves.
 
 #pragma once
 
@@ -28,6 +30,8 @@ struct RuntimeGraphicsSettings
     std::uint32_t renderScale = 100;
     bool vsync = true;
     bool fullscreen = false;
+    /// The player chose `fullscreen`; otherwise it follows the project.
+    bool fullscreenChosen = false;
 
     friend bool operator==(const RuntimeGraphicsSettings&,
                            const RuntimeGraphicsSettings&) = default;
@@ -65,6 +69,8 @@ struct RuntimeGraphicsChoice
 [[nodiscard]] std::filesystem::path RuntimeGraphicsSettingsPath(std::string_view projectId);
 
 /// Reads a settings file. Nullopt when it is missing or not a valid one.
+/// Version 1 files always held `fullscreen`, so only an "on" there counts as
+/// the player's choice; version 2 holds it only when the player chose it.
 [[nodiscard]] std::optional<RuntimeGraphicsSettings> LoadRuntimeGraphicsSettings(
     const std::filesystem::path& file);
 
@@ -73,11 +79,12 @@ struct RuntimeGraphicsChoice
                                                const RuntimeGraphicsSettings& settings);
 
 /// The command line wins over the saved settings, and the saved settings win
-/// over the defaults; the quality level falls back to `recommended`.
+/// over the defaults; the quality level falls back to `recommended`, and
+/// fullscreen to what the project asks for, `projectFullscreen`.
 [[nodiscard]] RuntimeGraphicsChoice ChooseRuntimeGraphicsSettings(
     const std::optional<RuntimeGraphicsSettings>& saved,
     const RuntimeGraphicsOptions& options,
-    RuntimeQualityPreset recommended);
+    RuntimeQualityPreset recommended, bool projectFullscreen = false);
 
 /// The backend settings for a choice: the level's preset with its render scale.
 [[nodiscard]] SagaEngine::Render::Quality::RenderQualitySettings ToRenderQuality(

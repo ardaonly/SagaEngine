@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 
@@ -155,6 +156,7 @@ TEST_F(RuntimeGraphicsSettingsFileTests, SavedSettingsReadBackTheSame)
     settings.renderScale = 90;
     settings.vsync = false;
     settings.fullscreen = true;
+    settings.fullscreenChosen = true;
     const auto file = folder / "deeper" / "settings.json";
     ASSERT_TRUE(SagaRuntimeApp::SaveRuntimeGraphicsSettings(file, settings));
     EXPECT_EQ(SagaRuntimeApp::LoadRuntimeGraphicsSettings(file), settings);
@@ -180,7 +182,7 @@ TEST_F(RuntimeGraphicsSettingsFileTests, MissingOrBrokenFilesAreIgnored)
          {std::string("not json"),
           std::string(""),
           std::string(
-              R"({"version":2,"quality":"low","renderScale":75,"vsync":true,"fullscreen":false})"),
+              R"({"version":3,"quality":"low","renderScale":75,"vsync":true,"fullscreen":false})"),
           std::string(
               R"({"version":1,"quality":"epic","renderScale":75,"vsync":true,"fullscreen":false})"),
           std::string(
@@ -192,6 +194,54 @@ TEST_F(RuntimeGraphicsSettingsFileTests, MissingOrBrokenFilesAreIgnored)
           std::string(5000, ' ') + good})
         EXPECT_FALSE(SagaRuntimeApp::LoadRuntimeGraphicsSettings(Write(text)).has_value())
             << text.substr(0, 80);
+}
+
+TEST(RuntimeGraphicsSettingsTests, FullscreenFollowsTheProjectUntilThePlayerChooses)
+{
+    // First run of a game made to fill the screen.
+    auto choice = ChooseRuntimeGraphicsSettings(std::nullopt, {}, Preset::High, true);
+    EXPECT_TRUE(choice.settings.fullscreen);
+    EXPECT_FALSE(choice.settings.fullscreenChosen);
+
+    // The creator changes the project back to a window: the next run follows.
+    choice = ChooseRuntimeGraphicsSettings(choice.settings, {}, Preset::High, false);
+    EXPECT_FALSE(choice.settings.fullscreen);
+    EXPECT_FALSE(choice.save) << "nothing the player chose changed";
+
+    // A player's own choice stays, whatever the project asks for.
+    RuntimeGraphicsOptions windowed;
+    windowed.fullscreen = false;
+    choice = ChooseRuntimeGraphicsSettings(choice.settings, windowed, Preset::High, true);
+    EXPECT_FALSE(choice.settings.fullscreen);
+    EXPECT_TRUE(choice.settings.fullscreenChosen);
+    EXPECT_TRUE(choice.save);
+    EXPECT_FALSE(ChooseRuntimeGraphicsSettings(choice.settings, {}, Preset::High, true).settings.fullscreen);
+}
+
+TEST_F(RuntimeGraphicsSettingsFileTests, OnlyAChosenFullscreenIsKept)
+{
+    // Version 1 wrote "off" for everyone, so it isn't a choice; "on" was one.
+    const auto oldOff = SagaRuntimeApp::LoadRuntimeGraphicsSettings(Write(
+        R"({"version":1,"quality":"low","renderScale":75,"vsync":true,"fullscreen":false})"));
+    ASSERT_TRUE(oldOff);
+    EXPECT_FALSE(oldOff->fullscreenChosen);
+    EXPECT_TRUE(ChooseRuntimeGraphicsSettings(oldOff, {}, Preset::Low, true).settings.fullscreen);
+    const auto oldOn = SagaRuntimeApp::LoadRuntimeGraphicsSettings(Write(
+        R"({"version":1,"quality":"low","renderScale":75,"vsync":true,"fullscreen":true})"));
+    ASSERT_TRUE(oldOn);
+    EXPECT_TRUE(oldOn->fullscreenChosen);
+
+    RuntimeGraphicsSettings settings;
+    settings.fullscreen = true; // from the project, not chosen
+    const auto file = folder / "kept.json";
+    ASSERT_TRUE(SagaRuntimeApp::SaveRuntimeGraphicsSettings(file, settings));
+    std::ifstream input(file);
+    const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(text.find("fullscreen"), std::string::npos) << text;
+    EXPECT_NE(text.find("\"version\": 2"), std::string::npos) << text;
+    const auto loaded = SagaRuntimeApp::LoadRuntimeGraphicsSettings(file);
+    ASSERT_TRUE(loaded);
+    EXPECT_FALSE(loaded->fullscreenChosen);
 }
 
 TEST_F(RuntimeGraphicsSettingsFileTests, EachProjectHasItsOwnFileInTheUserFolder)

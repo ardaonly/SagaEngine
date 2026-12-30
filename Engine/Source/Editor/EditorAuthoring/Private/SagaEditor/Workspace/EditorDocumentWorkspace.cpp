@@ -321,6 +321,61 @@ std::string EditorDocumentWorkspace::SetStartScene(std::string_view sceneId)
     return {};
 }
 
+std::optional<SagaRuntime::Play::GameScreenSettings> EditorDocumentWorkspace::ReadScreenSettings(
+    const std::string_view projectText, std::string* problem)
+{
+    std::string why;
+    std::optional<SagaRuntime::Play::GameScreenSettings> screen;
+    const Json manifest = Json::parse(projectText, nullptr, false);
+    if (!manifest.is_object()) why = "The project file could not be read.";
+    else if (const auto found = manifest.find("screen"); found == manifest.end())
+        screen = SagaRuntime::Play::GameScreenSettings{};
+    else
+    {
+        screen = SagaRuntime::Play::ParseGameScreenSettings(found->dump(), why);
+        if (!screen) why = "The project's screen settings can't be used. " + why;
+    }
+    if (problem) *problem = screen ? std::string{} : why;
+    return screen;
+}
+
+std::optional<SagaRuntime::Play::GameScreenSettings> EditorDocumentWorkspace::ScreenSettings(
+    std::string* problem) const
+{
+    if (!IsOpen() || !projectSource_)
+    {
+        if (problem) *problem = "Open a project first.";
+        return std::nullopt;
+    }
+    return ReadScreenSettings(projectSource_->Text(), problem);
+}
+
+std::string EditorDocumentWorkspace::SetScreenSettings(
+    const SagaRuntime::Play::GameScreenSettings& screen)
+{
+    if (!IsOpen() || !projectSource_) return "Open a project first.";
+    if (projectSource_->Snapshot().dirty) return "Save the project before changing its screen.";
+    std::string problem;
+    if (!SagaRuntime::Play::ParseGameScreenSettings(
+            SagaRuntime::Play::GameScreenSettingsJson(screen), problem))
+        return problem;
+    Json manifest = Json::parse(projectSource_->Text(), nullptr, false);
+    if (!manifest.is_object()) return "The project file could not be read.";
+    if (!manifest.contains("screen") && screen == SagaRuntime::Play::GameScreenSettings{})
+        return {};
+    manifest["screen"] = Json::parse(SagaRuntime::Play::GameScreenSettingsJson(screen));
+    const auto text = manifest.dump(2) + "\n";
+    if (text == projectSource_->Text()) return {};
+    if (!projectSource_->ReplaceText(text) ||
+        projectSource_->Save() != DocumentSaveStatus::Saved)
+    {
+        if (projectSource_->Snapshot().dirty) (void)projectSource_->Reload();
+        return "Couldn't save the project file.";
+    }
+    MarkChanged();
+    return {};
+}
+
 EditorDocumentWorkspace::SceneCreation EditorDocumentWorkspace::CreateScene(
     const std::string& name, SceneDimension dimension)
 {

@@ -26,6 +26,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #endif
+#include <algorithm>
 #include <climits>
 #include <cstring>
 
@@ -134,12 +135,28 @@ bool SDLWindow::Init(const WindowDesc& desc)
     int windowX = SDL_WINDOWPOS_CENTERED_DISPLAY(desc.displayIndex);
     int windowY = SDL_WINDOWPOS_CENTERED_DISPLAY(desc.displayIndex);
 
+    // A window larger than the screen's free area opens smaller, in the same
+    // shape, so its title bar and edges stay on the screen.
+    int width = static_cast<int>(desc.width);
+    int height = static_cast<int>(desc.height);
+    SDL_Rect usable{};
+    if (!m_Fullscreen && width > 0 && height > 0 &&
+        SDL_GetDisplayUsableBounds(desc.displayIndex, &usable) == 0 && usable.w > 0 && usable.h > 0)
+    {
+        const double room = (std::min)(0.9 * usable.w / width, 0.9 * usable.h / height);
+        if (room < 1.0)
+        {
+            width = (std::max)(1, static_cast<int>(width * room));
+            height = (std::max)(1, static_cast<int>(height * room));
+        }
+    }
+
     m_Window = SDL_CreateWindow(
         desc.title.c_str(),
         windowX,
         windowY,
-        static_cast<int>(desc.width),
-        static_cast<int>(desc.height),
+        width,
+        height,
         flags
     );
 
@@ -152,8 +169,8 @@ bool SDLWindow::Init(const WindowDesc& desc)
             desc.title.c_str(),
             windowX,
             windowY,
-            static_cast<int>(desc.width),
-            static_cast<int>(desc.height),
+            width,
+            height,
             flags
         );
     }
@@ -167,8 +184,8 @@ bool SDLWindow::Init(const WindowDesc& desc)
         return false;
     }
 
-    m_Width  = desc.width;
-    m_Height = desc.height;
+    m_Width  = static_cast<uint32_t>(width);
+    m_Height = static_cast<uint32_t>(height);
 
 #ifdef _WIN32
     if (!desc.iconExecutable.empty())

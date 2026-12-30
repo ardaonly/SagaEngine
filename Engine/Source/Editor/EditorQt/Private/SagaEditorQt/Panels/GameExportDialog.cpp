@@ -2,6 +2,7 @@
 
 #include "GameExportDialog.h"
 #include "GameExportResultPanel.h"
+#include "GameIcon.h"
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 #include "SagaEngine/Core/Platform/ProcessPaths.h"
 
@@ -43,45 +44,6 @@ QString DisplayPath(const std::filesystem::path& path)
     return QDir::toNativeSeparators(QString::fromStdString(SagaEngine::Core::PathToUtf8(path)));
 }
 
-#ifdef _WIN32
-QByteArray ImportIcon(const QString& path)
-{
-    QImageReader reader(path);
-    const auto format = reader.format().toLower();
-    if (format != "ico" && format != "png") return {};
-    if (format == "ico")
-    {
-        int best = 0;
-        int width = 0;
-        const int count = reader.imageCount();
-        if (count > 256) return {};
-        for (int frame = 0; frame < count; ++frame)
-        {
-            if (!reader.jumpToImage(frame)) break;
-            if (reader.size().width() > width)
-            {
-                width = reader.size().width();
-                best = frame;
-            }
-        }
-        reader.jumpToImage(best);
-    }
-    const auto size = reader.size();
-    if (size.width() < 16 || size.width() > 4096 || size.width() != size.height()) return {};
-    const auto original = reader.read();
-    if (original.isNull() || original.size() != size) return {};
-    // Draw onto a new surface to drop source metadata and guarantee an alpha channel.
-    QImage image(256, 256, QImage::Format_RGBA8888);
-    image.fill(Qt::transparent);
-    QPainter painter(&image);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    painter.drawImage(image.rect(), original);
-    painter.end();
-    QBuffer buffer;
-    if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG")) return {};
-    return buffer.data().toBase64();
-}
-#endif
 }
 
 GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::ExportCallback start,
@@ -239,7 +201,7 @@ GameExportDialog::GameExportDialog(GameExportSettings settings, IUIMainWindow::E
         const auto path = QFileDialog::getOpenFileName(this, tr("Choose game icon"), {},
             tr("Game icons (*.png *.ico)"));
         if (path.isEmpty()) return;
-        const auto icon = ImportIcon(path);
+        const auto icon = ImportGameIcon(path);
         if (icon.isEmpty())
         {
             QMessageBox::warning(this, tr("Cannot use this icon"),
@@ -499,19 +461,10 @@ void GameExportDialog::RefreshIcon()
     const auto& encoded = settings_.options.identity.iconPng;
     removeIcon_->setEnabled(!encoded.empty());
     iconValid_ = encoded.empty();
-    if (!encoded.empty() && encoded.size() <= 512 * 1024)
+    if (const auto image = DecodeGameIcon(encoded); !image.isNull())
     {
-        QBuffer source;
-        source.setData(QByteArray::fromBase64(QByteArray::fromStdString(encoded)));
-        source.open(QIODevice::ReadOnly);
-        QImageReader reader(&source, "png");
-        reader.setAutoDetectImageFormat(false);
-        if (reader.size() == QSize(256, 256))
-        {
-            const auto image = reader.read();
-            iconValid_ = !image.isNull();
-            if (iconValid_) icon = QIcon(QPixmap::fromImage(image));
-        }
+        iconValid_ = true;
+        icon = QIcon(QPixmap::fromImage(image));
     }
 #endif
     appIcon_->setPixmap(icon.pixmap(48, 48));

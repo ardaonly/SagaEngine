@@ -98,6 +98,7 @@ bool IsProjectCommand(const std::string& commandId)
     return commandId == "saga.command.file.new_project" ||
            commandId == "saga.command.file.open_project" ||
            commandId == "saga.command.file.close_project" ||
+           commandId == "saga.command.file.project_settings" ||
            commandId == "saga.command.file.export_game";
 }
 

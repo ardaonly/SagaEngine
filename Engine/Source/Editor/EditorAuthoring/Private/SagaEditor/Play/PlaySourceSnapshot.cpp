@@ -61,13 +61,17 @@ PlaySourceSnapshotResult CapturePlaySourceSnapshot(
     if (const auto* active = workspace.ActiveScene()) snapshot.startSceneId = active->SceneId();
     snapshot.workspaceFence = workspace.RevisionFence();
     std::error_code error;
-    snapshot.projectHash = HashFile(snapshot.projectPath, error);
+    const auto projectBytes = ReadDocumentBytes(snapshot.projectPath, error);
+    snapshot.projectHash = error ? std::string{} : HashDocumentBytes(projectBytes);
     if (error)
     {
         result.diagnostics.push_back(Diagnostic("Play.Snapshot.RequiredFileMissing",
             "Canonical project manifest must be readable.", snapshot.projectPath));
         return result;
     }
+    if (const auto screen = EditorDocumentWorkspace::ReadScreenSettings(
+            projectBytes, &snapshot.screenProblem))
+        snapshot.screen = *screen;
     snapshot.trackedLockHash = HashFile(snapshot.trackedLockPath, error);
     if (error)
     {

@@ -6,6 +6,7 @@
 #include "SagaEditor/Project/ProjectManager.h"
 #include "SagaEditor/Project/ProjectMutation.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
+#include "SagaRuntime/Play/RuntimePlayContracts.hpp"
 
 #include <memory>
 #include <atomic>
@@ -107,6 +108,18 @@ public:
     /// Moves this scene to the top of the project's scene list and saves the
     /// project file. Empty when done, otherwise why not.
     [[nodiscard]] std::string SetStartScene(std::string_view sceneId);
+    /// The screen the project's game is made for, from the "screen" object of
+    /// its project file: the defaults when it has none. Nullopt with
+    /// `problem` set when the object is there but can't be used.
+    [[nodiscard]] static std::optional<SagaRuntime::Play::GameScreenSettings> ReadScreenSettings(
+        std::string_view projectText, std::string* problem = nullptr);
+    /// The open project's screen, read from the project file as it stands.
+    [[nodiscard]] std::optional<SagaRuntime::Play::GameScreenSettings> ScreenSettings(
+        std::string* problem = nullptr) const;
+    /// Writes the screen into the project file and saves it. A project that
+    /// had no screen and keeps the defaults is left as it is. Empty when
+    /// done, otherwise why not.
+    [[nodiscard]] std::string SetScreenSettings(const SagaRuntime::Play::GameScreenSettings& screen);
     [[nodiscard]] const std::vector<std::unique_ptr<CSharpSourceDocument>>& Scripts() const noexcept;
     [[nodiscard]] const std::vector<std::unique_ptr<InputMapDocument>>& InputMaps() const noexcept;
     /// The project's controls file, made when the project has none: an empty

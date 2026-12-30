@@ -52,6 +52,58 @@ struct RuntimeBridgeIdentity
     std::string trust;
 };
 
+/// How the game's picture meets a window of another shape.
+enum class GameScreenScaling
+{
+    /// The picture fills the window: a wider window shows more to the sides.
+    Fill,
+    /// The picture keeps the game's shape, with black bars beside or above it.
+    KeepAspect,
+};
+
+/// How the game's window opens the first time a player starts it.
+enum class GameWindowMode
+{
+    Windowed,
+    Fullscreen,
+};
+
+/// The screen a project's game is made for, from the "screen" object of its
+/// project file. A project without one plays as Saga games always did: 1280
+/// by 720 pixels, in a window the player can resize, the picture filling it.
+struct GameScreenSettings
+{
+    static constexpr std::uint32_t kMinimumSize = 160;
+    static constexpr std::uint32_t kMaximumSize = 7680;
+
+    /// The size the game is made for, in pixels; the window opens at it,
+    /// smaller when the screen has less room.
+    std::uint32_t width = 1280;
+    std::uint32_t height = 720;
+    GameScreenScaling scaling = GameScreenScaling::Fill;
+    GameWindowMode window = GameWindowMode::Windowed;
+    /// Whether the player may change the window's size.
+    bool resizable = true;
+
+    /// Width over height.
+    [[nodiscard]] double Aspect() const noexcept
+    { return height ? static_cast<double>(width) / static_cast<double>(height) : 16.0 / 9.0; }
+
+    friend bool operator==(const GameScreenSettings&, const GameScreenSettings&) = default;
+};
+
+[[nodiscard]] std::string_view GameScreenScalingName(GameScreenScaling scaling) noexcept;
+[[nodiscard]] std::string_view GameWindowModeName(GameWindowMode mode) noexcept;
+
+/// Reads a "screen" object, given as JSON text. A field left out keeps its
+/// default; an unknown field or a value out of range gives nullopt and says
+/// why in `problem`, in words for the creator.
+[[nodiscard]] std::optional<GameScreenSettings> ParseGameScreenSettings(
+    std::string_view json, std::string& problem);
+
+/// The "screen" object as JSON text, with every field.
+[[nodiscard]] std::string GameScreenSettingsJson(const GameScreenSettings& settings);
+
 struct CanonicalRuntimeLaunchManifest
 {
     std::uint32_t schemaVersion = 1;
@@ -87,6 +139,9 @@ struct CanonicalRuntimeLaunchManifest
     RuntimeBridgeIdentity runtimeBridge;
     std::vector<std::string> requiredRuntimeCapabilities;
     std::map<std::string, std::string> toolVersions;
+    /// The project's screen. Optional in every schema version; a launch
+    /// without it uses the defaults.
+    std::optional<GameScreenSettings> screen;
 };
 
 struct CanonicalManifestResult

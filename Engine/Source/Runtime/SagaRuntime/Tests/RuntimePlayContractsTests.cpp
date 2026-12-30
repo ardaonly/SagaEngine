@@ -462,6 +462,79 @@ TEST(RuntimeLaunchManifestDeterminismTests, RejectsBrokenSceneLists)
     EXPECT_FALSE(ParseCanonicalManifest(SerializeCanonical(launch)).Succeeded());
 }
 
+TEST(GameScreenSettingsTests, AProjectWithoutScreenSettingsPlaysAsBefore)
+{
+    std::string problem;
+    const auto screen = ParseGameScreenSettings("{}", problem);
+    ASSERT_TRUE(screen) << problem;
+    EXPECT_EQ(*screen, GameScreenSettings{});
+    EXPECT_EQ(screen->width, 1280U);
+    EXPECT_EQ(screen->height, 720U);
+    EXPECT_EQ(screen->scaling, GameScreenScaling::Fill);
+    EXPECT_EQ(screen->window, GameWindowMode::Windowed);
+    EXPECT_TRUE(screen->resizable);
+    EXPECT_FALSE(Json::parse(SerializeCanonical(Launch())).contains("screen"));
+}
+
+TEST(GameScreenSettingsTests, ReadsEveryFieldAndWritesThemBack)
+{
+    std::string problem;
+    const auto screen = ParseGameScreenSettings(
+        R"({"height":1920,"resizable":false,"scaling":"keepAspect","width":1080,"window":"fullscreen"})",
+        problem);
+    ASSERT_TRUE(screen) << problem;
+    EXPECT_EQ(screen->width, 1080U);
+    EXPECT_EQ(screen->height, 1920U);
+    EXPECT_EQ(screen->scaling, GameScreenScaling::KeepAspect);
+    EXPECT_EQ(screen->window, GameWindowMode::Fullscreen);
+    EXPECT_FALSE(screen->resizable);
+    EXPECT_DOUBLE_EQ(screen->Aspect(), 1080.0 / 1920.0);
+    const auto again = ParseGameScreenSettings(GameScreenSettingsJson(*screen), problem);
+    ASSERT_TRUE(again);
+    EXPECT_EQ(*again, *screen);
+}
+
+TEST(GameScreenSettingsTests, SaysWhatIsWrongWithBadSettings)
+{
+    std::string problem;
+    EXPECT_FALSE(ParseGameScreenSettings(R"({"width":100})", problem));
+    EXPECT_NE(problem.find("160"), std::string::npos) << problem;
+    EXPECT_FALSE(ParseGameScreenSettings(R"({"height":1.5})", problem));
+    EXPECT_FALSE(ParseGameScreenSettings(R"({"scaling":"stretch"})", problem));
+    EXPECT_NE(problem.find("keepAspect"), std::string::npos);
+    EXPECT_FALSE(ParseGameScreenSettings(R"({"window":true})", problem));
+    EXPECT_FALSE(ParseGameScreenSettings(R"({"resizable":"yes"})", problem));
+    EXPECT_FALSE(ParseGameScreenSettings(R"({"aspect":"16:9"})", problem));
+    EXPECT_FALSE(ParseGameScreenSettings("[]", problem));
+    EXPECT_FALSE(ParseGameScreenSettings("{", problem));
+}
+
+TEST(RuntimeLaunchManifestDeterminismTests, TheScreenTravelsWithTheLaunch)
+{
+    auto launch = Launch();
+    GameScreenSettings screen;
+    screen.width = 1920;
+    screen.height = 1080;
+    screen.scaling = GameScreenScaling::KeepAspect;
+    launch.screen = screen;
+    const auto bytes = SerializeCanonical(launch);
+    const auto parsed = ParseCanonicalManifest(bytes, Sha256Bytes(bytes));
+    ASSERT_TRUE(parsed.Succeeded()) << parsed.diagnostics.front().message;
+    ASSERT_TRUE(parsed.manifest->screen);
+    EXPECT_EQ(*parsed.manifest->screen, screen);
+
+    // Only the full object the editor writes is canonical.
+    auto json = Json::parse(bytes);
+    json["screen"].erase("resizable");
+    EXPECT_FALSE(ParseCanonicalManifest(json.dump(2) + "\n").Succeeded());
+    json["screen"]["resizable"] = true;
+    json["screen"]["width"] = 99999;
+    const auto wrong = ParseCanonicalManifest(json.dump(2) + "\n");
+    ASSERT_FALSE(wrong.Succeeded());
+    EXPECT_TRUE(std::any_of(wrong.diagnostics.begin(), wrong.diagnostics.end(),
+        [](const RuntimeDiagnostic& diagnostic) { return diagnostic.code == "Runtime.Launch.ScreenInvalid"; }));
+}
+
 TEST(RuntimeResultV1Tests, AcceptsSuccessfulSessionBoundResult)
 {
     const auto hash = "sha256:" + std::string(64, 'a');

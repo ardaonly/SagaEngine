@@ -20,6 +20,13 @@ using Json = nlohmann::json;
 constexpr std::uintmax_t kMaxFileBytes = 4096;
 constexpr std::uint32_t kMinRenderScale = 50;
 constexpr std::uint32_t kMaxRenderScale = 100;
+
+/// What a file keeps: fullscreen only when the player chose it.
+RuntimeGraphicsSettings Kept(RuntimeGraphicsSettings settings)
+{
+    if (!settings.fullscreenChosen) settings.fullscreen = false;
+    return settings;
+}
 } // namespace
 
 fs::path RuntimeGraphicsSettingsPath(const std::string_view projectId)
@@ -77,8 +84,9 @@ std::optional<RuntimeGraphicsSettings> LoadRuntimeGraphicsSettings(const fs::pat
     try
     {
         const auto doc = Json::parse(bytes);
-        if (!doc.is_object() || doc.at("version") != 1)
+        if (!doc.is_object() || (doc.at("version") != 1 && doc.at("version") != 2))
             return std::nullopt;
+        const bool first = doc.at("version") == 1;
         RuntimeGraphicsSettings settings;
         const auto quality = ParseRuntimeQuality(doc.at("quality").get<std::string>());
         const auto scale = doc.at("renderScale").get<std::int64_t>();
@@ -87,7 +95,12 @@ std::optional<RuntimeGraphicsSettings> LoadRuntimeGraphicsSettings(const fs::pat
         settings.quality = *quality;
         settings.renderScale = static_cast<std::uint32_t>(scale);
         settings.vsync = doc.at("vsync").get<bool>();
-        settings.fullscreen = doc.at("fullscreen").get<bool>();
+        if (first || doc.contains("fullscreen"))
+        {
+            settings.fullscreen = doc.at("fullscreen").get<bool>();
+            // A version 1 file wrote "off" for every player who never chose.
+            settings.fullscreenChosen = !first || settings.fullscreen;
+        }
         return settings;
     }
     catch (const Json::exception&)
@@ -100,11 +113,11 @@ bool SaveRuntimeGraphicsSettings(const fs::path& file, const RuntimeGraphicsSett
 {
     if (file.empty())
         return false;
-    const Json doc = {{"version", 1},
-                      {"quality", std::string(RuntimeQualityName(settings.quality))},
-                      {"renderScale", settings.renderScale},
-                      {"vsync", settings.vsync},
-                      {"fullscreen", settings.fullscreen}};
+    Json doc = {{"version", 2},
+                {"quality", std::string(RuntimeQualityName(settings.quality))},
+                {"renderScale", settings.renderScale},
+                {"vsync", settings.vsync}};
+    if (settings.fullscreenChosen) doc["fullscreen"] = settings.fullscreen;
     const std::string bytes = doc.dump(2) + "\n";
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
@@ -128,16 +141,18 @@ bool SaveRuntimeGraphicsSettings(const fs::path& file, const RuntimeGraphicsSett
     fs::rename(temp, file, ec);
     if (ec)
         fs::remove(temp, ec);
-    return fs::is_regular_file(file, ec) && LoadRuntimeGraphicsSettings(file) == settings;
+    const auto written = LoadRuntimeGraphicsSettings(file);
+    return fs::is_regular_file(file, ec) && written && *written == Kept(settings);
 }
 
 RuntimeGraphicsChoice ChooseRuntimeGraphicsSettings(
     const std::optional<RuntimeGraphicsSettings>& saved,
     const RuntimeGraphicsOptions& options,
-    const RuntimeQualityPreset recommended)
+    const RuntimeQualityPreset recommended, const bool projectFullscreen)
 {
     RuntimeGraphicsChoice choice;
     choice.settings = saved.value_or(RuntimeGraphicsSettings{});
+    if (!choice.settings.fullscreenChosen) choice.settings.fullscreen = projectFullscreen;
     choice.source = RuntimeQualitySource::Saved;
     if (!saved)
     {
@@ -161,8 +176,11 @@ RuntimeGraphicsChoice ChooseRuntimeGraphicsSettings(
     if (options.vsync)
         choice.settings.vsync = *options.vsync;
     if (options.fullscreen)
+    {
         choice.settings.fullscreen = *options.fullscreen;
-    choice.save = !saved || *saved != choice.settings;
+        choice.settings.fullscreenChosen = true;
+    }
+    choice.save = !saved || Kept(*saved) != Kept(choice.settings);
     return choice;
 }
 

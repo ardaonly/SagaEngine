@@ -117,6 +117,13 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
             "Open project, play-session identity, and SagaRuntime executable are required."));
         return result;
     }
+    if (!snapshot.screenProblem.empty())
+    {
+        result.diagnostics.push_back(Diagnostic("Play.Prepare.ScreenSettingsInvalid",
+            snapshot.screenProblem + " Open Project Settings to choose the screen again.",
+            snapshot.projectPath));
+        return result;
+    }
     std::error_code error;
     const auto projectRoot = snapshot.projectRoot;
     result.buildRoot = projectRoot / "Build/Editor/Play" / request.playSessionId;
@@ -495,6 +502,8 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
         bridgeReference.value("trust", std::string{})};
     for (const auto& capability : capabilities["capabilities"])
         if (capability.is_string()) launch.requiredRuntimeCapabilities.push_back(capability.get<std::string>());
+    // A project that keeps the default screen launches as it always did.
+    if (snapshot.screen != RuntimePlay::GameScreenSettings{}) launch.screen = snapshot.screen;
     launch.toolVersions = {{"sagapack", contentCurrent.value("toolVersion", std::string{})},
                            {"sagascript", scriptCurrent.value("toolVersion", std::string{})},
                            {"compiler", scriptCurrent.value("compilerVersion", std::string{})}};

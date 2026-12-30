@@ -22,6 +22,7 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
 #include "SagaEditorQt/CustomizeEditorDialog.h"
+#include "SagaEditorQt/ProjectSettingsDialog.h"
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
 #include "SagaEditorQt/QtSettingsStore.h"
@@ -724,6 +725,19 @@ bool SagaMainWindow::OpenProject(const std::filesystem::path& project)
                 if (!editor_ || editor_->GetHost() != host)
                     return;
                 SagaEditor::CustomizeEditorDialog dialog(*host, this);
+                dialog.exec();
+            });
+        }});
+
+    candidate->GetHost()->GetCommandRegistry().Register({
+        "saga.command.file.project_settings", "Project Settings…", "File",
+        [this, host = candidate->GetHost()]
+        {
+            QTimer::singleShot(0, this, [this, host]
+            {
+                if (!editor_ || editor_->GetHost() != host)
+                    return;
+                SagaEditor::ProjectSettingsDialog dialog(*host, this);
                 dialog.exec();
             });
         }});

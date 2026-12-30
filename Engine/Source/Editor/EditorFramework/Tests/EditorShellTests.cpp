@@ -902,6 +902,15 @@ TEST(EditorCommandStateShellTest, NoProjectAndUndoRedoPresentationStayTruthful)
                 (menu.title == "File" && item.commandId == "saga.command.file.export_game");
     EXPECT_TRUE(exportInFileMenu);
     EXPECT_FALSE(host.GetCommandDispatcher().Dispatch("saga.command.file.export_game"));
+    // So does Project Settings, just above it.
+    EXPECT_FALSE(windowRaw->commandEnabled["saga.command.file.project_settings"]);
+    bool settingsInFileMenu = false;
+    for (const MenuDescriptor& menu : shell.GetShellLayout().menus)
+        for (const MenuItemDescriptor& item : menu.items)
+            settingsInFileMenu = settingsInFileMenu ||
+                (menu.title == "File" && item.commandId == "saga.command.file.project_settings");
+    EXPECT_TRUE(settingsInFileMenu);
+    EXPECT_FALSE(host.GetCommandDispatcher().Dispatch("saga.command.file.project_settings"));
 
     auto action = std::make_unique<RecordingAction>();
     RecordingAction* actionRaw = action.get();

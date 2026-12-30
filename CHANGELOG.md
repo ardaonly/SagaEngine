@@ -12,6 +12,12 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- Project Settings, in the File menu and the project button, keeps what
+  belongs to the whole game in one place: its name, window title, version,
+  studio and icon; the screen it is made for, with its shape and size, black
+  bars or a picture that fills the window, and whether it starts in a window
+  or fullscreen; and the scene an exported game starts in. Play and exported
+  games open their window the way the project says.
 - Start a guided first game from an empty project list. Learn also creates a
   local two-player Coin Rush Arena. Both examples include an in-editor guide.
 - Preview builds show a one-time backup reminder and links to known issues
