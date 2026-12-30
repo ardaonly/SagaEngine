@@ -11,8 +11,11 @@ saga_add_runtime_module(Resources
         Private/SagaEngine/Resources/AssetTypes/MeshStreamer.cpp
         Private/SagaEngine/Resources/AssetTypes/TextureStreamer.cpp
         Private/SagaEngine/Resources/FileAssetSource.cpp
+        Private/SagaEngine/Resources/Formats/Base64.h
+        Private/SagaEngine/Resources/Formats/GltfCharacter.cpp
         Private/SagaEngine/Resources/Formats/GltfMeshImporter.cpp
         Private/SagaEngine/Resources/Formats/GltfMeshImporter.h
+        Private/SagaEngine/Resources/Formats/GltfReader.h
         Private/SagaEngine/Resources/Formats/LittleEndian.h
         Private/SagaEngine/Resources/Formats/ObjMeshImporter.cpp
         Private/SagaEngine/Resources/Formats/StaticModelBuffers.cpp
@@ -31,6 +34,7 @@ saga_add_runtime_module(Resources
         Public/SagaEngine/Resources/AssetTypes/MeshStreamer.h
         Public/SagaEngine/Resources/AssetTypes/TextureStreamer.h
         Public/SagaEngine/Resources/FileAssetSource.h
+        Public/SagaEngine/Resources/Formats/GltfCharacter.h
         Public/SagaEngine/Resources/Formats/StaticModel.h
         Public/SagaEngine/Resources/Formats/TextureImporter.h
         Public/SagaEngine/Resources/IAssetSource.h
@@ -46,6 +50,7 @@ saga_add_runtime_module(Resources
 saga_register_module_tests(Resources
     MODULE_DIR Engine/Source/Runtime/Resources
     LINK_TARGET SagaEngine
+    PRIVATE_DEPS nlohmann_json::nlohmann_json
     LABELS "unit;runtime;resources"
     SOURCES
         Tests/AssetIdResolverTests.cpp
@@ -53,6 +58,7 @@ saga_register_module_tests(Resources
         Tests/AssetManifestRegistryAdapterTests.cpp
         Tests/AssetRegistryTests.cpp
         Tests/FileAssetSourceTests.cpp
+        Tests/GltfCharacterTests.cpp
         Tests/RuntimeAssetRegistryBootstrapperTests.cpp
         Tests/VirtualFileAssetSourceTests.cpp
         Tests/VirtualFileSystemTests.cpp

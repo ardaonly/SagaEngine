@@ -3,6 +3,7 @@
 /// @brief glTF/GLB mesh importer producing `MeshAsset`.
 
 #include "SagaEngine/Resources/Formats/GltfMeshImporter.h"
+#include "GltfReader.h"
 
 #include "SagaEngine/Math/PolarDecomposition.h"
 #include "SagaEngine/Resources/Formats/StaticModel.h"
@@ -15,12 +16,11 @@
 #include <map>
 #include <stdexcept>
 #include <utility>
-#include <nlohmann/json.hpp>
 #include <cstdio>
 
 namespace SagaEngine::Resources {
 
-namespace {
+namespace Gltf {
 
 // ─── GLB constants ─────────────────────────────────────────────────────────
 
@@ -29,9 +29,6 @@ inline constexpr std::uint32_t kGlbJsonChunkType = 0x4E4F534Au; // "JSON"
 inline constexpr std::uint32_t kGlbBinChunkType  = 0x004E4942u; // "BIN\0"
 
 // ─── glTF JSON helpers ─────────────────────────────────────────────────────
-
-/// Minimal JSON value type we care about.
-using Json = nlohmann::json;
 
 std::uint32_t Unsigned(const Json& v)
 {
@@ -45,56 +42,49 @@ std::uint32_t Field(const Json& obj, const char* key, std::uint32_t fallback = 0
     return obj.contains(key) ? Unsigned(obj.at(key)) : fallback;
 }
 
-struct Accessor
+float Accessor::Value(std::uint32_t element, unsigned axis) const
 {
-    const std::uint8_t* data;
-    std::uint32_t count;
-    std::size_t stride;
-    std::size_t width;
-    bool signedInteger;
-    bool normalized;
-
-    float Value(std::uint32_t vertex, unsigned axis) const
+    const auto* p = data + element * stride + axis * width;
+    if (width == 4)
     {
-        const auto* p = data + vertex * stride + axis * width;
-        if (width == 4)
-        {
-            const auto value = ReadLeFloat(p);
-            if (!std::isfinite(value)) throw std::runtime_error("non-finite vertex");
-            return value;
-        }
-        int value = width == 1 ? p[0] : p[0] | (int{p[1]} << 8);
-        const int range = width == 1 ? 256 : 65536;
-        if (signedInteger && value >= range / 2) value -= range;
-        if (!normalized) return static_cast<float>(value);
-        const int maximum = signedInteger ? range / 2 - 1 : range - 1;
-        return std::max(-1.f, static_cast<float>(value) / static_cast<float>(maximum));
+        const auto value = ReadLeFloat(p);
+        if (!std::isfinite(value)) throw std::runtime_error("non-finite accessor value");
+        return value;
     }
-};
-
-enum class Quantization { None, PositionOrUv, Direction };
+    int value = width == 1 ? p[0] : p[0] | (int{p[1]} << 8);
+    const int range = width == 1 ? 256 : 65536;
+    if (signedInteger && value >= range / 2) value -= range;
+    if (!normalized) return static_cast<float>(value);
+    const int maximum = signedInteger ? range / 2 - 1 : range - 1;
+    return std::max(-1.f, static_cast<float>(value) / static_cast<float>(maximum));
+}
 
 Accessor ResolveAccessor(const Json& root, const std::vector<std::uint8_t>& bytes,
                          const Json& id, const char* type, std::size_t components,
-                         std::size_t limit, Quantization quantization = Quantization::None)
+                         std::size_t limit, Encoding encoding)
 {
     const auto& a = root.at("accessors").at(Unsigned(id));
     const auto& view = root.at("bufferViews").at(Unsigned(a.at("bufferView")));
     const auto& buffer = root.at("buffers").at(0);
     const auto count = Unsigned(a.at("count"));
     const auto component = Unsigned(a.at("componentType"));
-    const bool indices = components == 1;
+    const bool indices = encoding == Encoding::Index;
     const bool normalized = a.value("normalized", false);
     const bool signedInteger = component == 5120 || component == 5122;
     const bool unsignedInteger = component == 5121 || component == 5123;
     const bool packedUv = components == 2 && normalized && unsignedInteger;
     const bool packed = packedUv ||
-        (quantization == Quantization::PositionOrUv && (signedInteger || unsignedInteger)) ||
-        (quantization == Quantization::Direction && signedInteger && normalized);
+        (encoding == Encoding::PositionOrUv && (signedInteger || unsignedInteger)) ||
+        (encoding == Encoding::Direction && signedInteger && normalized) ||
+        (encoding == Encoding::Joints && unsignedInteger && !normalized) ||
+        (encoding == Encoding::Weights && unsignedInteger && normalized) ||
+        (encoding == Encoding::Rotation && (signedInteger || unsignedInteger) && normalized);
     if (!count || count > limit || a.at("type") != type || a.contains("sparse") ||
         (normalized && !packed) || Unsigned(view.at("buffer")) != 0 || buffer.contains("uri"))
         throw std::runtime_error("unsupported accessor layout");
-    if (indices ? (!unsignedInteger && component != 5125) : (component != 5126 && !packed))
+    const bool validComponent = indices ? unsignedInteger || component == 5125
+        : packed || (component == 5126 && encoding != Encoding::Joints);
+    if (!validComponent)
         throw std::runtime_error("unsupported component type");
 
     const std::size_t width = component <= 5121 ? 1 : component <= 5123 ? 2 : 4;
@@ -140,8 +130,8 @@ void CheckSingleModel(const Json& root)
     }
 }
 
-// Only the editor scene reader expands topology. The asset catalog still
-// requires baked triangle geometry and one single-sided material.
+// Scene readers can expand topology. The asset catalog still requires
+// baked triangle geometry and one single-sided material.
 struct SceneSurface
 {
     std::vector<std::string>* omissions = nullptr;
@@ -336,15 +326,15 @@ Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
     const bool quantized = scene && scene->quantized;
     const auto positions = ResolveAccessor(root, binData, attributes.at("POSITION"),
                                            "VEC3", 3, Render::kMaxMeshVerticesPerLod,
-                                           quantized ? Quantization::PositionOrUv : Quantization::None);
+                                           quantized ? Encoding::PositionOrUv : Encoding::Float);
     const auto vertexCount = positions.count;
     if (model && vertexCount > StaticModel::kMaxVertices)
         throw std::runtime_error("a placed model supports up to 262144 vertices");
     auto attribute = [&](const char* name, const char* format, unsigned components) {
         if (!attributes.contains(name)) return Accessor{};
-        const auto kind = components == 2 ? Quantization::PositionOrUv : Quantization::Direction;
+        const auto kind = components == 2 ? Encoding::PositionOrUv : Encoding::Direction;
         auto a = ResolveAccessor(root, binData, attributes.at(name), format, components,
-                                 Render::kMaxMeshVerticesPerLod, quantized ? kind : Quantization::None);
+                                 Render::kMaxMeshVerticesPerLod, quantized ? kind : Encoding::Float);
         if (a.count != vertexCount) throw std::runtime_error("attribute counts differ");
         return a;
     };
@@ -406,7 +396,7 @@ Render::MeshAsset ReadPrimitive(const Json& root, const Json& primitive,
 
     const auto indices = primitive.contains("indices")
         ? ResolveAccessor(root, binData, primitive.at("indices"), "SCALAR", 1,
-                          Render::kMaxMeshIndicesPerLod) : Accessor{};
+                          Render::kMaxMeshIndicesPerLod, Encoding::Index) : Accessor{};
     const auto inputCount = indices.data ? indices.count : vertexCount;
     if (inputCount < 3 || (mode == 4 && inputCount % 3)) throw std::runtime_error("incomplete triangle");
     if (model && (mode == 4 ? inputCount : (inputCount - 2) * 3ULL) > StaticModel::kMaxIndices)
@@ -486,7 +476,7 @@ GltfImportResult ParseGltfJson(const std::string& jsonText, const std::vector<st
     }
 }
 
-Json ReadStaticGlb(const std::vector<std::uint8_t>& glb, std::vector<std::uint8_t>& bin)
+Json ReadGlb(const std::vector<std::uint8_t>& glb, std::vector<std::uint8_t>& bin)
 {
     std::vector<std::uint8_t> json;
     if (glb.size() > 32U * 1024U * 1024U || !ExtractGlbChunks(glb, json, bin) || bin.empty())
@@ -584,6 +574,13 @@ std::array<float, N> Components(const Json& values)
     return result;
 }
 
+Math::Quat UnitRotation(Math::Quat rotation, float tolerance)
+{
+    if (std::abs(rotation.NormSq() - 1.0f) > tolerance)
+        throw std::runtime_error("expected a unit quaternion");
+    return rotation.Normalized();
+}
+
 Math::Transform LocalTransform(const Json& node)
 {
     if (node.contains("matrix"))
@@ -619,10 +616,7 @@ Math::Transform LocalTransform(const Json& node)
     if (node.contains("rotation"))
     {
         const auto q = Components<4>(node.at("rotation"));
-        const Math::Quat rotation{q[0], q[1], q[2], q[3]};
-        if (std::abs(rotation.NormSq() - 1.0f) > 0.002f)
-            throw std::runtime_error("expected a unit quaternion");
-        local.rotation = rotation.Normalized();
+        local.rotation = UnitRotation({q[0], q[1], q[2], q[3]});
     }
     if (node.contains("scale"))
     {
@@ -647,10 +641,16 @@ const Json& ArrayField(const Json& parent, const char* key)
     return list;
 }
 
-StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin, std::vector<std::string>* omissions)
+Render::MeshAsset ReadGeometry(const Json& root, const Json& primitive, const Bytes& bin,
+                               bool quantized)
 {
-    if (root.at("asset").at("version") != "2.0" || ArrayField(root, "buffers").size() != 1)
-        throw std::runtime_error("export a self-contained GLB 2.0 with one embedded buffer");
+    SceneSurface options;
+    options.quantized = quantized;
+    return ReadPrimitive(root, primitive, bin, {}, 0, nullptr, &options);
+}
+
+bool CheckExtensions(const Json& root, std::vector<std::string>* omissions)
+{
     bool quantized = false;
     if (root.contains("extensionsRequired"))
         for (const auto& extension : ArrayField(root, "extensionsRequired"))
@@ -666,12 +666,57 @@ StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin, st
             else throw std::runtime_error("unsupported required GLB extension: " +
                 extension.get<std::string>().substr(0, 80));
         }
+    return quantized;
+}
+
+void VisitNodes(const Json& root, unsigned maxDepth, const NodeVisitor& visitNode)
+{
+    const auto& nodes = ArrayField(root, "nodes");
+    std::vector<bool> visited(nodes.size());
+    std::size_t nextSlot = 0;
+    const auto visit = [&](auto&& self, std::uint32_t index, std::optional<std::size_t> parent,
+                           unsigned depth) -> void
+    {
+        if (depth > maxDepth) throw std::runtime_error("GLB nodes are nested more than " +
+                                                       std::to_string(maxDepth) + " levels deep");
+        const auto& source = nodes.at(index);
+        if (visited[index]) throw std::runtime_error("cyclic or repeated node in the selected scene");
+        visited[index] = true;
+        const auto slot = nextSlot++;
+        visitNode(index, parent);
+        if (source.contains("children"))
+            for (const auto& child : ArrayField(source, "children"))
+                self(self, Unsigned(child), slot, depth + 1);
+    };
+    if (root.contains("scenes") || root.contains("scene"))
+    {
+        const auto& selected = ArrayField(root, "scenes").at(Field(root, "scene"));
+        for (const auto& index : ArrayField(selected, "nodes"))
+            visit(visit, Unsigned(index), std::nullopt, 1);
+    }
+    else
+    {
+        // Scene-less exports use all parentless nodes, in file order.
+        std::vector<bool> child(nodes.size());
+        for (const auto& node : nodes)
+            if (node.contains("children"))
+                for (const auto& id : ArrayField(node, "children")) child.at(Unsigned(id)) = true;
+        for (std::uint32_t i = 0; i < nodes.size(); ++i)
+            if (!child[i]) visit(visit, i, std::nullopt, 1);
+        if (nextSlot != nodes.size()) throw std::runtime_error("cycle in GLB nodes");
+    }
+}
+
+StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin, std::vector<std::string>* omissions)
+{
+    if (root.at("asset").at("version") != "2.0" || ArrayField(root, "buffers").size() != 1)
+        throw std::runtime_error("export a self-contained GLB 2.0 with one embedded buffer");
+    const bool quantized = CheckExtensions(root, omissions);
     if (root.contains("animations") && !ArrayField(root, "animations").empty())
         Omit(omissions, "Animation clips are omitted. Objects use their default transforms.");
     const auto& nodes = ArrayField(root, "nodes");
     const auto& meshes = ArrayField(root, "meshes");
     StaticScene scene;
-    std::vector<bool> visited(nodes.size());
     std::map<std::uint32_t, std::vector<std::size_t>> bindings;
     std::size_t vertices = 0, indices = 0, imageBytes = 0, objects = 1;
 
@@ -723,13 +768,8 @@ StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin, st
         if (surfaces.size() > 1) objects += surfaces.size();
     };
 
-    const auto visit = [&](auto&& self, std::uint32_t index, std::optional<std::size_t> parent,
-                           unsigned depth) -> void
-    {
-        if (depth > 64) throw std::runtime_error("GLB nodes are nested more than 64 levels deep");
+    VisitNodes(root, 64, [&](std::uint32_t index, std::optional<std::size_t> parent) {
         const auto& source = nodes.at(index);
-        if (visited[index]) throw std::runtime_error("cyclic or repeated node in the selected scene");
-        visited[index] = true;
         if (!source.is_object() || source.contains("extensions"))
             throw std::runtime_error("expected a static node without extensions");
         if (source.contains("weights")) Omit(omissions, "Morph targets are omitted. The base shape is used.");
@@ -747,34 +787,15 @@ StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin, st
         else node.name = "Node " + std::to_string(index + 1);
         node.name = Label(source, node.name);
         if (++objects > 512) throw std::runtime_error("a GLB supports up to 512 placed objects");
-        const auto slot = scene.nodes.size();
         scene.nodes.push_back(std::move(node));
-        if (source.contains("children"))
-            for (const auto& child : ArrayField(source, "children"))
-                self(self, Unsigned(child), slot, depth + 1);
-    };
-    if (root.contains("scenes") || root.contains("scene"))
-    {
-        const auto& selected = ArrayField(root, "scenes").at(Field(root, "scene"));
-        for (const auto& index : ArrayField(selected, "nodes"))
-            visit(visit, Unsigned(index), std::nullopt, 1);
-    }
-    else
-    {
-        // Scene-less exports use all parentless nodes, in file order.
-        std::vector<bool> child(nodes.size());
-        for (const auto& node : nodes)
-            if (node.contains("children"))
-                for (const auto& id : ArrayField(node, "children")) child.at(Unsigned(id)) = true;
-        for (std::uint32_t i = 0; i < nodes.size(); ++i)
-            if (!child[i]) visit(visit, i, std::nullopt, 1);
-        if (scene.nodes.size() != nodes.size()) throw std::runtime_error("cycle in GLB nodes");
-    }
+    });
     if (scene.surfaces.empty()) throw std::runtime_error("the selected scene has no mesh");
     return scene;
 }
 
-} // namespace
+} // namespace Gltf
+
+using namespace Gltf;
 
 // ─── ImportFromBytes ───────────────────────────────────────────────────────
 
@@ -843,7 +864,7 @@ std::optional<StaticModel> ImportStaticModel(const std::vector<std::uint8_t>& gl
     try
     {
         std::vector<std::uint8_t> bin;
-        const auto root = ReadStaticGlb(glb, bin);
+        const auto root = ReadGlb(glb, bin);
         const auto& primitive = root.at("meshes").at(0).at("primitives").at(0);
         CheckSingleModel(root);
         return ReadModel(root, primitive, bin);
@@ -863,7 +884,7 @@ std::optional<StaticScene> ImportStaticScene(const std::vector<std::uint8_t>& gl
     try
     {
         std::vector<std::uint8_t> bin;
-        const auto root = ReadStaticGlb(glb, bin);
+        const auto root = ReadGlb(glb, bin);
         return ReadScene(root, bin, omissions);
     }
     catch (const std::exception& error)

@@ -27,6 +27,7 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/World/RenderWorld.cpp
         Public/SagaEngine/Render/Assets/RenderAssetManifest.h
         Public/SagaEngine/Render/Assets/CookedRenderAssetLoader.h
+        Public/SagaEngine/Render/Assets/SkinnedModel.h
         Public/SagaEngine/Render/Backend/IRenderBackend.h
         Public/SagaEngine/Render/Backend/DebugFont.h
         Public/SagaEngine/Render/Backend/RenderBackendFactory.h

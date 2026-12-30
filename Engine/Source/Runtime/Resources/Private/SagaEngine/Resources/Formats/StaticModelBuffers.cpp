@@ -2,14 +2,13 @@
 
 #include "SagaEngine/Resources/Formats/StaticModel.h"
 #include "SagaEngine/Resources/Formats/LittleEndian.h"
+#include "Base64.h"
 
 #include <cmath>
 #include <openssl/evp.h>
 #include <utility>
 
 namespace SagaEngine::Resources
-{
-namespace
 {
 // Decode the same bounded, tightly packed buffers the packager validates.
 // Native struct padding and host byte order are never part of the file format.
@@ -37,7 +36,6 @@ bool DecodeBuffer(std::string_view text, std::size_t limit, std::vector<std::uin
     bytes.resize(size - padding);
     return true;
 }
-} // namespace
 
 StaticGeometryResult DecodeStaticModelGeometry(
     std::string_view verticesF32, std::string_view indicesU32, StaticModel& destination)
