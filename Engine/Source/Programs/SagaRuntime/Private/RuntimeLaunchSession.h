@@ -29,6 +29,8 @@ public:
     /// keeps its own result, startup record and log beside the server's.
     [[nodiscard]] static RuntimeLaunchReadResult ReadEnvelope(
         const std::filesystem::path& path, const std::string& outputTag = {});
+    [[nodiscard]] static bool ConfigureExportRun(
+        SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope, const std::string& exportRunId);
     [[nodiscard]] static std::optional<RuntimePlayError> PublishReady(
         const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope);
     [[nodiscard]] static std::string ReadFile(const std::filesystem::path& path);

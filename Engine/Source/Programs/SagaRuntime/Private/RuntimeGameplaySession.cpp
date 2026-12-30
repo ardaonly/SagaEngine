@@ -53,7 +53,7 @@ bool RuntimeGameplaySession::Advance(
 {
     if (!std::isfinite(deltaSeconds) || deltaSeconds < 0) return false;
     SubmitInput(std::move(pressed), std::move(held), std::move(released));
-    return RunTicks(deltaSeconds);
+    return AdvanceElapsed(deltaSeconds);
 }
 
 void RuntimeGameplaySession::SubmitInput(std::set<std::string> pressed,
@@ -66,14 +66,17 @@ void RuntimeGameplaySession::SubmitInput(std::set<std::string> pressed,
     pendingInput_ = true;
 }
 
-bool RuntimeGameplaySession::RunTicks(const double deltaSeconds)
+bool RuntimeGameplaySession::AdvanceElapsed(const double deltaSeconds,
+    const std::function<bool()>& stopAfterTick)
 {
+    if (!std::isfinite(deltaSeconds) || deltaSeconds < 0) return false;
     accumulator_ += std::min(deltaSeconds, MaximumCatchUp);
     while (accumulator_ + 1e-12 >= FixedDelta)
     {
         if (!pendingInput_) input_.ClearEdges();
         pendingInput_ = false;
         if (!schedule_.Execute(FixedDelta)) return false;
+        input_.ConsumePointerInput();
         accumulator_ -= FixedDelta;
         ++tickCount_;
         if (tickObserver_) tickObserver_();
@@ -83,6 +86,13 @@ bool RuntimeGameplaySession::RunTicks(const double deltaSeconds)
             if (!zone_->Step(hz)) return false;
         }
         else input_.StepNetworkInput(hz);
+        // Finish the tick that requested a scene change or exit, never run
+        // additional catch-up ticks in the world that is being left.
+        if (stopAfterTick && stopAfterTick())
+        {
+            accumulator_ = 0;
+            break;
+        }
     }
     return true;
 }
@@ -105,7 +115,7 @@ RuntimeGameplaySession::LiveOwnershipCounters() const
 
 bool RuntimeGameplaySession::AdvanceFrame()
 {
-    return RunTicks(FixedDelta);
+    return AdvanceElapsed(FixedDelta);
 }
 
 } // namespace SagaRuntimeApp

@@ -55,6 +55,10 @@ public:
     // Publish before action callbacks. The next fixed update sees the same edges.
     void SubmitInput(std::set<std::string> pressed, std::set<std::string> held,
                      std::set<std::string> released);
+    // Advance the already submitted input by wall time, without sampling it again.
+    [[nodiscard]] bool AdvanceElapsed(double deltaSeconds,
+        const std::function<bool()>& stopAfterTick = {});
+    // Headless runs and scripted evidence advance exactly one tick at a time.
     [[nodiscard]] bool AdvanceFrame();
     void Reset() noexcept;
     /// Called once after all systems have completed a fixed tick.
@@ -72,7 +76,6 @@ private:
     RuntimeTriggerSession& triggers_;
     SagaEngine::ECS::ParallelSystemExecutor schedule_;
     LiveOwnershipQuery liveOwnershipQuery_;
-    [[nodiscard]] bool RunTicks(double deltaSeconds);
     bool pendingInput_ = false;
     double accumulator_ = 0;
     std::uint64_t tickCount_ = 0;

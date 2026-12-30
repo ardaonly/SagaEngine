@@ -391,7 +391,7 @@ TEST(Physics2DWorldTests, AHingeKeepsToItsLimitsAndItsMotorTurnsIt)
     Simulate(world, 2.0f);
     EXPECT_NEAR(world.JointState(hinge)->angle, -0.5f, 0.03f);
 
-    Physics2DWorld still({{0.0f, 0.0f}});
+    Physics2DWorld still(Physics2DConfig{{0.0f, 0.0f}});
     const auto wheel = Crate(still, {0.0f, 0.0f}, 0.5f);
     auto turning = Pinned(Joint2DType::Hinge, wheel, {0.0f, 0.0f});
     turning.motor = true;

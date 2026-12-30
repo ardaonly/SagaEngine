@@ -364,6 +364,8 @@ bool InputActionSet::BindAxis(std::string action, ActionValueType type, AxisBind
     if (!target->second.map->BindExclusive(id, binding.chord, consumeInput)) return false;
     auto& state = axes_.try_emplace(action, AxisState{type}).first->second;
     sources_.push_back({std::move(action), &state, binding.direction});
+    if (std::holds_alternative<MouseAxisChord>(binding.chord))
+        pointerDeltas_.push_back({sources_.size() - 1});
     return true;
 }
 
@@ -420,6 +422,11 @@ void InputActionSet::Publish()
         }
     }
     events_.clear();
+    ResolveAxes();
+}
+
+void InputActionSet::ResolveAxes() noexcept
+{
     if (axes_.empty()) return;
     for (auto& [_, axis] : axes_) axis.directions = 0;
     // Opposite directions cancel. Multiple keys for one direction count once.
@@ -447,8 +454,37 @@ void InputActionSet::Publish()
             source.axis->value = source.sample;
 }
 
+void InputActionSet::AccumulatePointerDeltas()
+{
+    bool changed = false;
+    for (auto& [index, delta] : pointerDeltas_)
+    {
+        auto& sample = sources_[index].sample;
+        if (delta.x != 0.f || delta.y != 0.f) changed = true;
+        delta.x += sample.x;
+        delta.y += sample.y;
+        sample = delta;
+    }
+    // Resolve again only when an earlier poll contributed to this tick.
+    if (changed) ResolveAxes();
+}
+
+void InputActionSet::ClearPointerDeltas() noexcept
+{
+    bool changed = false;
+    for (auto& [index, delta] : pointerDeltas_)
+    {
+        auto& sample = sources_[index].sample;
+        if (sample.x != 0.f || sample.y != 0.f) changed = true;
+        delta = {};
+        sample = {};
+    }
+    if (changed) ResolveAxes();
+}
+
 void InputActionSet::Cancel()
 {
+    ClearPointerDeltas();
     keyPresses_.clear();
     keysReleased_.clear();
     presses_.clear();

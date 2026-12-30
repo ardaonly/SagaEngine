@@ -539,9 +539,10 @@ TEST(RuntimePhysicsSessionTests, TwoDimensionalJointsHangSwingAndBreak)
     scene.entities = {lamp, beam, sign};
     RuntimeWorld world(scene);
     RuntimePhysicsSession physics(world);
-    physics.Tick(kStep);
-    EXPECT_EQ(physics.JointCount(), 2u);
+    // Accessing the body builds the joints without stepping. The first
+    // gravity step can already break the 50 N hook under the 100 kg sign.
     ASSERT_TRUE(physics.SetVelocity("lamp", {2.0F, 0.0F, 0.0F}));
+    EXPECT_EQ(physics.JointCount(), 2u);
     Simulate(physics, 1.0);
     const auto at = world.Script().GetPosition(world.Handle("lamp"));
     ASSERT_TRUE(at.Succeeded());
@@ -553,6 +554,8 @@ TEST(RuntimePhysicsSessionTests, TwoDimensionalJointsHangSwingAndBreak)
     physics.Reset();
     RuntimeWorld again(scene);
     RuntimePhysicsSession restarted(again);
-    restarted.Tick(kStep);
+    ASSERT_TRUE(restarted.GetVelocity("sign").has_value());
     EXPECT_EQ(restarted.JointCount(), 2u);
+    Simulate(restarted, 1.0);
+    EXPECT_EQ(restarted.JointCount(), 1u);
 }

@@ -463,6 +463,7 @@ const SagaEngine::Input::InputActionSet& RuntimeScriptInputPort::Poll(
     if (network_) network_->timestampUs = raw.frameTimestampUs;
     if (cancel)
     {
+        clicked_ = {};
         if (capture_) Profile(ProfileOp::CancelCapture);
         if (network_) network_->stream.CancelInput();
         actions_.Cancel();
@@ -470,6 +471,7 @@ const SagaEngine::Input::InputActionSet& RuntimeScriptInputPort::Poll(
     }
     if (capture_)
     {
+        ConsumePointerInput();
         actions_.Advance(raw, true);
         const auto& source = physical ? *physical : raw;
         if (const auto key = SagaEngine::Input::CaptureDigitalControl(source, std::get<1>(*capture_)))
@@ -485,6 +487,7 @@ const SagaEngine::Input::InputActionSet& RuntimeScriptInputPort::Poll(
     for (const auto& button : buttons) actions_.TriggerButton(button);
     if (network_) network_->stream.Sample(actions_);
     if (const auto it = primary_.find(injection); it != primary_.end()) actions_.Tap(it->second);
+    actions_.AccumulatePointerDeltas();
     return actions_;
 }
 
@@ -554,6 +557,12 @@ void RuntimeScriptInputPort::Clear()
     keysPending_ = false;
     ClearEdges();
     held_.clear();
+    ConsumePointerInput();
+}
+
+void RuntimeScriptInputPort::ConsumePointerInput() noexcept
+{
+    actions_.ClearPointerDeltas();
     clicked_ = {};
 }
 

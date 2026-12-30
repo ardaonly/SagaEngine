@@ -26,11 +26,22 @@ public:
     void SetUp() override
     {
         const auto toolchain = SagaEditor::DiscoverScriptAnalysisToolchain();
-        for (const char* sample : {"StarterArena", "ArenaRush", "CoinRushArena"})
+        for (const auto& directory : std::filesystem::directory_iterator(TestSourceRoot() / "Samples"))
         {
-            const auto root = TestSourceRoot() / "Samples" / sample;
+            const auto& root = directory.path();
+            if (!directory.is_directory() || !std::filesystem::is_regular_file(root / "SagaPackage.lock"))
+                continue;
+            const auto sample = root.filename().string();
+            std::filesystem::path manifest;
+            for (const auto& entry : std::filesystem::directory_iterator(root))
+            {
+                if (!entry.is_regular_file() || entry.path().extension() != ".sagaproj") continue;
+                ASSERT_TRUE(manifest.empty()) << "Ambiguous sample project in " << root;
+                manifest = entry.path();
+            }
+            ASSERT_FALSE(manifest.empty()) << "Missing sample project in " << root;
             const auto report = std::filesystem::path(SAGA_BUILD_ROOT) /
-                "reports/sample-generations" / (std::string(sample) + ".json");
+                "reports/sample-generations" / (sample + ".json");
             std::error_code error;
             std::filesystem::create_directories(report.parent_path(), error);
             SagaEditor::ToolProcessRequest request;
@@ -39,7 +50,7 @@ public:
                 SagaEditor::ManagedToolRuntime(toolchain.managedRuntime).Run(
                     SagaEditor::ManagedToolId::Packager,
                     {"generation-refresh", "--project",
-                     (root / (std::string(sample) + ".sagaproj")).string(),
+                     manifest.string(),
                      "--engine-root", toolchain.engineRoot.string(),
                      "--lock", (root / "SagaPackage.lock").string(),
                      "--generated-out", (root / "Build/Packages").string(),

@@ -774,12 +774,21 @@ TEST(SagaHomeUiTest, ReplacedShellActionsStopDispatchingBeforeDeferredDeletion)
     play->trigger();
     ASSERT_EQ(calls, 2);
 
-    editorWindow.ApplyShellLayout(SagaEditor::ShellLayout{});
+    editorWindow.ApplyShellLayout(layout);
     if (save)
         save->trigger();
     if (play)
         play->trigger();
     EXPECT_EQ(calls, 2);
+
+    auto* current = FindCommand(&owner, "saga.test.save");
+    ASSERT_NE(current, nullptr);
+    EXPECT_NE(current, save.data());
+    current->trigger();
+    EXPECT_EQ(calls, 3);
+    editorWindow.ApplyShellLayout(SagaEditor::ShellLayout{});
+    EXPECT_EQ(FindCommand(&owner, "saga.test.save"), nullptr);
+    EXPECT_EQ(FindCommand(&owner, "saga.command.world.play"), nullptr);
 }
 
 TEST(SagaHomeUiTest, QueuedMenuCommandCannotReachNextEditor)

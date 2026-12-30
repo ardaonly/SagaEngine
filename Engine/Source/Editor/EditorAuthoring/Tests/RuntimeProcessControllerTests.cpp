@@ -967,6 +967,22 @@ TEST(RuntimeProcessControllerTests, EverySampleGamePlaysAndStopsWithNothingLeftO
     }
 }
 
+// Match EditorShell after changes to the project manifest. Play stays verify-only.
+void RefreshProjectPackages(SagaEditor::EditorDocumentWorkspace& workspace)
+{
+    SagaEditor::ProjectReadinessSession readiness;
+    SagaEditor::PackageStateCatalog catalog;
+    SagaEditor::PackageModuleWorkflow workflow(readiness, catalog);
+    SagaEditor::ScriptAnalysisCoordinator analysis;
+    SagaEditor::ScriptProjectionSession projection;
+    SagaEditor::EditorDiagnosticsService diagnostics;
+    SagaEditor::PackageWorkflowController packages(workspace, readiness, catalog,
+        workflow, analysis, projection, diagnostics);
+    const auto refreshed = packages.OpenOrRefresh();
+    ASSERT_EQ(refreshed.status, SagaEditor::PackageWorkflowStatus::Applied)
+        << refreshed.code << ": " << refreshed.message;
+}
+
 TEST(RuntimeProcessControllerTests, AKitPlayerInANewEmptyProjectPlaysWithItsControls)
 {
     // A new Empty project has no controls file. The Kit's player brings the
@@ -987,6 +1003,7 @@ TEST(RuntimeProcessControllerTests, AKitPlayerInANewEmptyProjectPlaysWithItsCont
     ASSERT_TRUE(placed.entityId.has_value()) << placed.failure;
     ASSERT_TRUE(workspace.SaveAll());
 
+    ASSERT_NO_FATAL_FAILURE(RefreshProjectPackages(workspace));
     const auto snapshot = PlayForAMoment(workspace, "kit-player-play");
     EXPECT_EQ(snapshot.state, SagaEditor::RuntimePlayState::Completed)
         << snapshot.diagnosticCode << ": " << snapshot.message;
@@ -1071,19 +1088,7 @@ public sealed class Arrival : SagaBehavior
     // EditorShell refreshes the packages when a new scene changes the project
     // manifest. Play itself only verifies the selected generation.
     const auto lockPath = parent / "TwoScenes" / "SagaPackage.lock";
-    {
-        SagaEditor::ProjectReadinessSession readiness;
-        SagaEditor::PackageStateCatalog catalog;
-        SagaEditor::PackageModuleWorkflow workflow(readiness, catalog);
-        SagaEditor::ScriptAnalysisCoordinator analysis;
-        SagaEditor::ScriptProjectionSession projection;
-        SagaEditor::EditorDiagnosticsService diagnostics;
-        SagaEditor::PackageWorkflowController packages(workspace, readiness, catalog,
-            workflow, analysis, projection, diagnostics);
-        const auto refreshed = packages.OpenOrRefresh();
-        ASSERT_EQ(refreshed.status, SagaEditor::PackageWorkflowStatus::Applied)
-            << refreshed.code << ": " << refreshed.message;
-    }
+    ASSERT_NO_FATAL_FAILURE(RefreshProjectPackages(workspace));
     const auto selectedLock = ReadText(lockPath);
     ASSERT_FALSE(selectedLock.empty());
 

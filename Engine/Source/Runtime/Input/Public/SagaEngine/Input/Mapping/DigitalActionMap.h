@@ -80,6 +80,9 @@ public:
     bool CompatibleControls(const InputActionSet& candidate) const;
     bool ReplaceControls(InputActionSet&& candidate);
     void Advance(const RawInputFrame& raw, bool muted = false);
+    // Optional fixed-step sampling after ordinary per-frame consumers have read Axis().
+    void AccumulatePointerDeltas();
+    void ClearPointerDeltas() noexcept;
     void Cancel();
     // Append a synthetic tap without releasing a physical source already held.
     void Tap(DigitalControl control);
@@ -98,6 +101,7 @@ public:
 
 private:
     void Publish();
+    void ResolveAxes() noexcept;
 
     struct Context
     {
@@ -123,6 +127,12 @@ private:
         bool derived = false;
         bool observer = false;
     };
+    struct PointerDelta
+    {
+        std::size_t source;
+        AxisValue pending{};
+    };
+    std::vector<PointerDelta> pointerDeltas_;
     std::map<std::string, AxisState, std::less<>> axes_;
     std::vector<Source> sources_;
     std::vector<InputActionEvent> events_;

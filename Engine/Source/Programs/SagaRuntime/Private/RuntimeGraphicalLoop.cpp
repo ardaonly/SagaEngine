@@ -177,7 +177,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
             "Named graphical evidence requires a verified display label.",
             "RendererFailure"};
     }
-    auto lastSoundUpdate = std::chrono::steady_clock::now();
+    auto lastFrame = std::chrono::steady_clock::now();
     while (!render.ShouldClose())
     {
         if (std::filesystem::exists(envelope.stopPath)) { proof.gracefulStop = true; break; }
@@ -193,14 +193,12 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         const auto& actions = input.Presses();
         // What a click landed on, for OnClick: the nearest collider along the
         // ray from the camera, triggers included, so a pickup can be clicked too.
-        SagaEngine::Scripting::ScriptEntityHandle clicked{};
         if (const auto ray = render.TakeClick())
             if (const auto hit = physics.Raycast(
                     {ray->origin[0], ray->origin[1], ray->origin[2]},
                     {ray->direction[0], ray->direction[1], ray->direction[2]},
                     ray->length, {}, true))
-                clicked = world.Handle(hit->entityId);
-        inputPort.SetClicked(clicked);
+                inputPort.SetClicked(world.Handle(hit->entityId));
         if (render.ConsumeFocusLost())
         {
             inputPort.Clear();
@@ -228,7 +226,13 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
             if (action == "Restart") { gameplay.Reset(); physics.Reset(); }
         }
         if (auto error = PositionParticipant()) return error;
-        if (!gameplay.AdvanceFrame())
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsed = std::chrono::duration<double>(now - lastFrame).count();
+        lastFrame = now;
+        // Evidence is indexed by frame. Ordinary play must not depend on the display refresh rate.
+        const bool updated = smokeInteractions ? gameplay.AdvanceFrame() :
+            gameplay.AdvanceElapsed(elapsed, [this] { return controlPort.Requested() || SceneChangeWaiting(); });
+        if (!updated)
         {
             return RuntimePlayError{"Runtime.Script.UpdateFailed",
                 "Script OnUpdate failed.", "ScriptLifecycleFailure"};
@@ -236,9 +240,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         if (audio)
         {
             // Sounds follow the objects and the camera where this frame left them.
-            const auto now = std::chrono::steady_clock::now();
-            audio->Update(std::chrono::duration<float>(now - lastSoundUpdate).count());
-            lastSoundUpdate = now;
+            audio->Update(static_cast<float>(elapsed));
         }
         if (!controlPort.Requested() && SceneChangeWaiting())
         {
@@ -264,7 +266,6 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
                         "Runtime renderer failed a frame.", "RendererFailure"};
                 if (progress >= 1.0f) break;
             }
-            inputPort.Clear();
             break;
         }
         std::optional<RuntimeEvidenceCaptureRequest> captureRequest;

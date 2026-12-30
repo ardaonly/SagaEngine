@@ -2,6 +2,7 @@
 
 #include "RuntimeLaunchSession.h"
 
+#include <SagaRuntime/Play/ExportRunPaths.hpp>
 #include <nlohmann/json.hpp>
 
 #include <fstream>
@@ -59,6 +60,19 @@ bool RuntimeLaunchSession::WriteJson(const std::filesystem::path& path, const Js
     }
     std::filesystem::rename(temporary, path, error);
     return !error;
+}
+
+bool RuntimeLaunchSession::ConfigureExportRun(
+    Play::ResolvedLocalLaunchEnvelope& envelope, const std::string& exportRunId)
+{
+    if (exportRunId.empty()) return true;
+    const auto paths = Play::ExportRunPaths::ForId(exportRunId);
+    if (!paths || !paths->CanStart()) return false;
+    envelope.resultPath = paths->result;
+    envelope.startupReadyPath = paths->ready;
+    envelope.logPath = paths->log;
+    envelope.stopPath = paths->stop;
+    return true;
 }
 
 RuntimeLaunchReadResult RuntimeLaunchSession::ReadEnvelope(

@@ -549,13 +549,20 @@ TEST(SceneDocumentTransactionTests, ComponentsAreAddedEditedAndRemovedAsUndoable
     const auto componentCount = [&] { return document.FindEntity(*id)->components.size(); };
     const auto before = componentCount();
 
+    auto expected = before;
     for (const auto& preset : SagaEditor::BuiltinComponentPresets())
     {
+        if (preset.type == "Joint2D")
+        {
+            EXPECT_FALSE(transaction.AddComponent(*id, preset.componentJson));
+            continue;
+        }
         ASSERT_TRUE(transaction.AddComponent(*id, preset.componentJson)) << preset.type;
+        ++expected;
         // One component of each type.
         EXPECT_FALSE(transaction.AddComponent(*id, preset.componentJson)) << preset.type;
     }
-    EXPECT_EQ(componentCount(), before + SagaEditor::BuiltinComponentPresets().size());
+    EXPECT_EQ(componentCount(), expected);
 
     ASSERT_TRUE(transaction.SetComponentProperty(*id, "DirectionalLight", "intensity", "2.5"));
     const auto* entity = document.FindEntity(*id);
@@ -571,15 +578,42 @@ TEST(SceneDocumentTransactionTests, ComponentsAreAddedEditedAndRemovedAsUndoable
 
     ASSERT_TRUE(transaction.RemoveComponent(*id, "Camera"));
     EXPECT_FALSE(transaction.RemoveComponent(*id, "Transform"));
-    EXPECT_EQ(componentCount(), before + SagaEditor::BuiltinComponentPresets().size() - 1);
+    EXPECT_EQ(componentCount(), expected - 1);
 
     journal.Undo(); // remove
-    EXPECT_EQ(componentCount(), before + SagaEditor::BuiltinComponentPresets().size());
+    EXPECT_EQ(componentCount(), expected);
     journal.Undo(); // property
     entity = document.FindEntity(*id);
     const auto restored = std::find_if(entity->components.begin(), entity->components.end(),
         [](const auto& component) { return component.type == "DirectionalLight"; });
     EXPECT_EQ(restored->canonicalProperties.find("2.5"), std::string::npos);
+    std::filesystem::remove(path);
+}
+
+TEST(SceneDocumentTransactionTests, AFlatObjectCanHaveSeveralUndoableJoints)
+{
+    using namespace SagaEditor;
+    const auto path = WriteScene("flat-joints",
+        R"({"schemaVersion":3,"sceneId":"flat","dimension":"2D","entities":[]})");
+    SceneDocument scene(path);
+    ASSERT_TRUE(scene.Load());
+    UndoRedoStack journal;
+    SceneDocumentTransaction edit(scene, journal);
+    const auto id = edit.CreateEntity("Lamp", std::nullopt, "[]");
+    ASSERT_TRUE(id.has_value());
+    const auto& presets = BuiltinComponentPresets();
+    const auto joint = std::find_if(presets.begin(), presets.end(),
+        [](const auto& preset) { return preset.type == "Joint2D"; });
+    ASSERT_NE(joint, presets.end());
+    const auto count = [&] { return scene.FindEntity(*id)->components.size(); };
+    const auto before = count();
+    ASSERT_TRUE(edit.AddComponent(*id, joint->componentJson));
+    ASSERT_TRUE(edit.AddComponent(*id, joint->componentJson));
+    EXPECT_EQ(count(), before + 2);
+    journal.Undo();
+    EXPECT_EQ(count(), before + 1);
+    journal.Redo();
+    EXPECT_EQ(count(), before + 2);
     std::filesystem::remove(path);
 }
 

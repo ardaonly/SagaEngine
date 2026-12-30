@@ -3261,8 +3261,11 @@ TEST(QtAuthoringPanelsTests, CanvasEditsOnlyTheVisibleChildAndKeepsTheParentSele
             else
             {
                 EXPECT_FALSE(save->isEnabled());
-                window->findChild<QPushButton*>("FaceInset")->click();
-                window->findChild<QPushButton*>("FaceApply")->click();
+                auto* inset = window->findChild<QPushButton*>("FaceInset");
+                auto* apply = window->findChild<QPushButton*>("FaceApply");
+                if (!inset || !apply) { window->done(0); FAIL() << "Expected face editing controls"; }
+                inset->click();
+                apply->click();
             }
             save->click();
             if (window->isVisible())
@@ -3285,7 +3288,7 @@ TEST(QtAuthoringPanelsTests, CanvasEditsOnlyTheVisibleChildAndKeepsTheParentSele
     QApplication::processEvents();
     auto* edit = inspector.Widget()->findChild<QToolButton*>("SagaInspectorEditAppearance");
     ASSERT_TRUE(edit && edit->isEnabled() && !edit->isHidden());
-    respond(true, false);
+    respond(true, true);
     edit->click();
     EXPECT_FALSE(fixture.workspace.OpenDrawing("drawing.box-copy"));
     EXPECT_FALSE(journal.CanUndo());

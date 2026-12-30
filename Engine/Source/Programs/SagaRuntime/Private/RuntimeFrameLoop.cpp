@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "RuntimeFrameLoop.h"
-#include <SagaRuntime/Play/ExportRunPaths.hpp>
 #include "RuntimeZoneInput.h"
 
 #include "RuntimeArtifactSession.h"
@@ -149,16 +148,8 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
             "SagaRuntime requires --play-envelope for canonical project Play."};
 
     auto [envelope, diagnostics] = RuntimeLaunchSession::ReadEnvelope(playEnvelope, netOptions.outputTag);
-    if (!exportRunId.empty())
-    {
-        const auto paths = SagaRuntime::Play::ExportRunPaths::ForId(exportRunId);
-        if (!paths || !paths->CanStart())
-            return {false, 1, "Runtime.ExportRun.Invalid", "The editor run folder is missing or already in use."};
-        envelope.resultPath = paths->result;
-        envelope.startupReadyPath = paths->ready;
-        envelope.logPath = paths->log;
-        envelope.stopPath = paths->stop;
-    }
+    if (!RuntimeLaunchSession::ConfigureExportRun(envelope, exportRunId))
+        return {false, 1, "Runtime.ExportRun.Invalid", "The editor run folder is missing or already in use."};
     RuntimeGameplayResultContext result{};
     result.resultPath = envelope.resultPath;
     result.logPath = envelope.logPath;
@@ -423,6 +414,8 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         if (auto error = scripts.Stop()) return fail(*error);
         // What OnDestroy asked for came too late: the next scene is chosen.
         controlPort.ClearScene();
+        // A click before a zero-tick transition belongs to the old world.
+        inputPort.Clear();
         if (render) (void)render->SetWorld(nullptr);
         audio.SetWorld(nullptr);
         animations.SetWorld(nullptr);

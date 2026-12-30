@@ -1905,6 +1905,56 @@
       "components": [
         {
           "position": [
+            0.0,
+            1.5,
+            13.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            38.0,
+            3.0,
+            2.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "retro-raid.rose-wall.material",
+          "meshAssetId": "retro-raid.rose-wall.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            1,
+            1,
+            1
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-38",
+      "kind": "Part",
+      "name": "Wall",
+      "place": "World"
+    },
+    {
+      "components": [
+        {
+          "position": [
             -12.0,
             0.9,
             -9.0

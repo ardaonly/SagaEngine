@@ -549,6 +549,96 @@ TEST(RuntimeGameplaySessionTests, InputEdgesSurviveZeroTicksAndExpireDuringCatch
     EXPECT_EQ(sends, 3u);
 }
 
+TEST(RuntimeGameplaySessionTests, WallTimeAdvancesTheSameNumberOfTicksAtDifferentRenderRates)
+{
+    for (const int fps : {30, 60, 120, 144})
+    {
+        SCOPED_TRACE(fps);
+        RuntimeWorld world({});
+        RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
+        AcceptingNamedActionTarget target;
+        Play::ScriptEventBindingDispatcher dispatcher(target);
+        RuntimeTriggerSession triggers(world, dispatcher);
+        double simulated = 0;
+        RuntimeGameplaySession session(world, input, triggers, [&](double dt)
+        {
+            simulated += dt;
+            return true;
+        }, [] { return RuntimeGameplayOwnershipCounters{}; });
+        EXPECT_FALSE(session.AdvanceElapsed(-1.0));
+        for (int frame = 0; frame < fps * 10; ++frame)
+        {
+            session.SubmitInput({}, {}, {});
+            ASSERT_TRUE(session.AdvanceElapsed(1.0 / fps));
+        }
+        EXPECT_EQ(session.TickCount(), 600u);
+        EXPECT_NEAR(simulated, 10.0, 1e-9);
+        ASSERT_TRUE(session.AdvanceElapsed(5.0));
+        EXPECT_EQ(session.TickCount(), 615u) << "A stalled frame catches up at most a quarter second";
+        ASSERT_TRUE(session.AdvanceElapsed(0.2, [] { return true; }));
+        EXPECT_EQ(session.TickCount(), 616u) << "Stop after the tick that requested another scene";
+        ASSERT_TRUE(session.AdvanceElapsed(0));
+        EXPECT_EQ(session.TickCount(), 616u);
+    }
+}
+
+TEST(RuntimeGameplaySessionTests, MouseDeltasAndClicksWaitForOneTickWhileHeldAxesPersist)
+{
+    Play::RuntimeSceneArtifact scene;
+    scene.entities.push_back({.entityId = "door", .name = "Door"});
+    RuntimeWorld world(scene);
+    RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{{"demo", {"Look", "Wheel"}}});
+    Play::RuntimeInputMapArtifact map;
+    map.actions.push_back({"Look", "Look", "Gameplay",
+        {{"Mouse", "Motion", "Mouse", "Mouse Motion"},
+         {"Keyboard", "W", "W", "Keyboard W", "PositiveY"}}, "", true, "Axis2D"});
+    map.actions.push_back({"Wheel", "Wheel", "Gameplay",
+        {{"Mouse", "Wheel", "Wheel", "Mouse Wheel"}}, "", true, "Axis1D"});
+    ASSERT_TRUE(input.Configure(map));
+    AcceptingNamedActionTarget target;
+    Play::ScriptEventBindingDispatcher dispatcher(target);
+    RuntimeTriggerSession triggers(world, dispatcher);
+    SagaEngine::Scripting::ScriptStateContext context{};
+    context.behaviorId = "demo";
+    std::vector<double> x, y, wheel;
+    std::vector<bool> clicked;
+    RuntimeGameplaySession session(world, input, triggers, [&](double)
+    {
+        const auto look = input.GetVector(context, "Look");
+        x.push_back(look.x);
+        y.push_back(look.y);
+        wheel.push_back(input.GetValue(context, "Wheel").value);
+        clicked.push_back(input.Clicked().IsValid());
+        return true;
+    }, [] { return RuntimeGameplayOwnershipCounters{}; });
+
+    SagaEngine::Input::RawInputFrame raw;
+    raw.keys = {{SagaEngine::Input::KeyCode::W, true}};
+    raw.mouseMoves = {{0, 0, 4, -3, 1}};
+    raw.mouseScrolls = {{0, 1, false, 2}};
+    input.Poll(raw, false, "");
+    input.SetClicked(world.Handle("door"));
+    session.SubmitInput({}, {}, {});
+    ASSERT_TRUE(session.AdvanceElapsed(1.0 / 120));
+    EXPECT_TRUE(x.empty());
+    raw.keys.clear();
+    raw.mouseMoves = {{0, 0, -1, 1, 3}};
+    input.Poll(raw, false, "");
+    session.SubmitInput({}, {}, {});
+    ASSERT_TRUE(session.AdvanceElapsed(3.0 / 120));
+    EXPECT_EQ(x, (std::vector<double>{3, 0}));
+    EXPECT_EQ(y, (std::vector<double>{2, 1}));
+    EXPECT_EQ(wheel, (std::vector<double>{2, 0}));
+    EXPECT_EQ(clicked, (std::vector<bool>{true, false}));
+    input.Poll(raw, false, "");
+    input.SetClicked(world.Handle("door"));
+    session.Reset();
+    ASSERT_TRUE(session.AdvanceFrame());
+    EXPECT_EQ(x.back(), 0);
+    EXPECT_EQ(wheel.back(), 0);
+    EXPECT_FALSE(clicked.back());
+}
+
 TEST(RuntimeGameplaySessionTests, LiveOwnershipQueryIsNotAConstructorSnapshot)
 {
     RuntimeWorld world({});

@@ -32,6 +32,7 @@
 #include <QToolBar>
 #include <QTimer>
 #include <QKeySequence>
+#include <QVariant>
 #include <QPainter>
 #include <QPalette>
 #include <QStyle>
@@ -502,6 +503,14 @@ struct QtUIMainWindow::Impl
     {
         commandActions[commandId].push_back(action);
         action->setData(QString::fromStdString(commandId));
+        // A replaced toolbar can live until the next event loop turn. Retire
+        // its command identity and shortcut as soon as dispatch is disconnected.
+        QObject::connect(commandContext, &QObject::destroyed, action, [action]
+        {
+            action->setEnabled(false);
+            action->setShortcut(QKeySequence{});
+            action->setData(QVariant{});
+        });
         QObject::connect(action, &QAction::triggered, commandContext, [this, action]
         {
             if (onCommand)
