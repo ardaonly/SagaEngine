@@ -81,11 +81,13 @@ saga_register_module_tests(Simulation
     LINK_TARGET SagaEngine
     LABELS "unit;runtime;simulation"
     SOURCES
+        Tests/AnimationPlaybackTests.cpp
         Tests/FixedMotionTests.cpp
         Tests/TerrainMotionTests.cpp
         Tests/PhysicsWorldTests.cpp
         Tests/Physics2DWorldTests.cpp
         Tests/SimulationTests.cpp
         Tests/WorldPartitionTests.cpp
+        Tests/CharacterAnimationTests.cpp
         Tests/TwoBoneIKTests.cpp
 )

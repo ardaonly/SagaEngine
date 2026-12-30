@@ -23,12 +23,22 @@ namespace SagaEngine::Animation
 /// Animation playback state for one skeleton instance.
 struct AnimationState
 {
-    const AnimationClip* clip     = nullptr;
+    const AnimationClip* clip     = nullptr; ///< Borrowed. Keep its address stable until replaced or stopped.
     float                time     = 0.0f;   ///< Current playback position (seconds).
-    float                speed    = 1.0f;   ///< Playback speed multiplier.
+    float                speed    = 1.0f;   ///< Per-instance multiplier. Negative plays backwards.
     bool                 playing  = false;
 
-    /// Advance playback by dt seconds.  Handles looping.
+    /// Start at zero, or at the end for a reversed one-shot. Selecting the same
+    /// pointer preserves time and playing unless restart is true. Zero duration
+    /// holds the first pose. Null clips and negative or non-finite durations
+    /// return false without changing the selection.
+    [[nodiscard]] bool SelectClip(const AnimationClip* next, bool restart = false) noexcept;
+
+    /// Clear the clip and reset the clock and speed. EvaluatePose uses the rest pose.
+    void Stop() noexcept;
+
+    /// Advance by elapsed seconds. Ignore nonpositive or invalid steps.
+    /// Loops wrap into [0, duration). One-shots hold their final pose.
     void Tick(float dt) noexcept;
 };
 

@@ -4,6 +4,7 @@
 
 #include "SagaEngine/Animation/PoseEvaluator.h"
 
+#include "SagaEngine/Math/MathScalar.h"
 #include "SagaEngine/Math/Motion.h"
 #include <algorithm>
 #include <cmath>
@@ -13,29 +14,39 @@ namespace SagaEngine::Animation
 
 // ─── AnimationState ──────────────────────────────────────────────────────────
 
+bool AnimationState::SelectClip(const AnimationClip* next, bool restart) noexcept
+{
+    if (!next || !std::isfinite(next->duration) || next->duration < 0.0f) return false;
+    if (clip == next && !restart) return true;
+
+    clip = next;
+    time = speed < 0.0f && !clip->looping ? clip->duration : 0.0f;
+    playing = clip->duration > 0.0f;
+    return true;
+}
+
+void AnimationState::Stop() noexcept
+{
+    *this = {};
+}
+
 void AnimationState::Tick(float dt) noexcept
 {
-    if (!playing || !clip || clip->duration <= 0.0f) return;
+    if (!playing || !clip || dt <= 0.0f || speed == 0.0f) return;
+    const float duration = clip->duration;
+    if (duration <= 0.0f || !std::isfinite(duration)) return;
 
-    time += dt * speed;
+    const float next = time + dt * speed;
+    if (!std::isfinite(next)) return;
 
     if (clip->looping)
     {
-        time = std::fmod(time, clip->duration);
-        if (time < 0.0f) time += clip->duration;
+        time = Math::Repeat(next, duration);
     }
     else
     {
-        if (time >= clip->duration)
-        {
-            time    = clip->duration;
-            playing = false;
-        }
-        else if (time < 0.0f)
-        {
-            time    = 0.0f;
-            playing = false;
-        }
+        time = std::clamp(next, 0.0f, duration);
+        playing = speed > 0.0f ? time < duration : time > 0.0f;
     }
 }
 
@@ -119,7 +130,7 @@ bool Evaluate(const Skeleton& skeleton, const AnimationState& state,
     }
 
     // 2. Sample animation channels and overwrite affected joints.
-    if (state.clip)
+    if (state.clip && std::isfinite(state.time))
     {
         const float t = state.time;
 
