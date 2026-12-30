@@ -296,6 +296,13 @@ private:
     QWidget* events_ = nullptr;
     QLayout* eventsLayout_ = nullptr;
     std::map<std::string, QPoint> positions_;
+    /// What the canvas shows now (see Present), so the same blocks are not built twice.
+    std::optional<std::string> shownPrint_;
+    std::string libraryPrint_; ///< The palette and value blocks every stack is drawn with.
+    std::string chipsKey_;     ///< What the category chips were last built for.
+    std::string paletteKey_;   ///< What the palette was last built for.
+    std::vector<std::string> touched_; ///< Blocks and stacks edited since the stacks were last built.
+    int frozen_ = 0;           ///< Builds whose view is not back in place yet; nothing paints meanwhile.
     bool looseBuilding_ = false; ///< The blocks being built belong to a loose stack.
     double zoom_ = 1.0;
     QWidget* zoomBar_ = nullptr;
@@ -303,6 +310,24 @@ private:
     /// After a zoom: the canvas point (at the old size) that was under the
     /// pointer, and where the pointer was in the view.
     std::optional<std::pair<QPointF, QPoint>> zoomAnchor_;
+    /// Ctrl and the wheel: the view grows or shrinks at once as a picture
+    /// of the blocks, and the blocks are built at the new size once the
+    /// wheel rests.
+    void ZoomPreview(double zoom, QPoint at);
+    void SettleZoom();
+    QWidget* zoomPicture_ = nullptr;
+    class QTimer* zoomRest_ = nullptr;
+    double pictureZoom_ = 1.0; ///< The zoom the picture was taken at.
+    int wheelTurn_ = 0;        ///< Wheel turned short of a whole step, as from a touchpad.
+    /// While a block or a stack is dragged near an edge of the view, the
+    /// view scrolls that way; `follow` gets how far, for a stack that moves
+    /// with the pointer.
+    void ScrollNearEdges(std::function<void(QPoint)> follow);
+    void StopScrollingNearEdges();
+    class QTimer* edgeScroll_ = nullptr;
+    std::function<void(QPoint)> edgeFollow_;
+    /// An event's hat let go on the empty canvas: the event starts there.
+    void DropEvent(const std::string& typeName, const std::string& event, QPoint at);
     std::function<void(const std::map<std::string, QPoint>&)> positionsChanged_;
     QWidget* footer_ = nullptr;
     QSplitter* split_ = nullptr;

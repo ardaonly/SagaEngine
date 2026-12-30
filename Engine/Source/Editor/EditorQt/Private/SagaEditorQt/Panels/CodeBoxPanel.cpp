@@ -473,6 +473,15 @@ struct CodeBoxPanel::Impl
     bool blocksRefreshPending = false;
     bool waitingForBlockPackages = false;
     std::string blocksRequestIdentity;
+    /// The script, its revision and the project snapshot the blocks shown
+    /// were made from; empty when they show why there are none.
+    std::string blocksShownFor;
+    std::string BlocksSource() const
+    {
+        if (!document || !languageSession) return {};
+        return document->Snapshot().documentId + '@' + std::to_string(document->Snapshot().inMemoryRevision) + '@' +
+            languageSession->Snapshot().projectSnapshotIdentity;
+    }
     EditorDocumentWorkspace* workspace = nullptr;
     UndoRedoStack* journal = nullptr;
     CommandDispatcher* dispatcher = nullptr;
@@ -1204,6 +1213,7 @@ struct CodeBoxPanel::Impl
                     QString::fromStdString(document->Text()));
                 ShareGameNumbers();
                 ShareWatched();
+                blocksShownFor = result.Succeeded() ? BlocksSource() : std::string{};
                 blockCanvas->Present(std::move(result));
                 if (pendingBlockLine != 0)
                     blockCanvas->SelectAtLine(static_cast<int>(std::exchange(pendingBlockLine, 0)));
@@ -1886,6 +1896,7 @@ struct CodeBoxPanel::Impl
         {
             waitingForBlockPackages = true;
             blocksRefreshPending = false;
+            blocksShownFor.clear();
             blockCanvas->Present({.diagnostic = "Updating blocks. If this fails, retry in Packages."});
             return;
         }
@@ -1900,6 +1911,7 @@ struct CodeBoxPanel::Impl
             active.packageGeneration != snapshot.identity.packageGenerationHash;
         if (waitingForBlockPackages)
         {
+            blocksShownFor.clear();
             blockCanvas->Present({.diagnostic = "Refresh packages to load the current blocks."});
             return;
         }
@@ -1945,6 +1957,7 @@ struct CodeBoxPanel::Impl
             ScriptProjectionSnapshot snapshot;
             snapshot.state = ScriptProjectionState::NoDocument;
             blocks->PresentSnapshot(snapshot);
+            blocksShownFor.clear();
             blockCanvas->Present({.diagnostic = "Open a C# behavior to see its blocks."});
             if (projectionSession) projectionSession->NoDocument();
         }
@@ -1975,7 +1988,9 @@ struct CodeBoxPanel::Impl
             }
             if (languageSession) languageSession->Refresh();
             if (projectionSession) projectionSession->Dirty(revision, sourceHash);
-            StartBlocksProjection();
+            // A change elsewhere, such as an object moved in the scene, leaves
+            // this script as it was: its blocks are already shown.
+            if (BlocksSource().empty() || BlocksSource() != blocksShownFor) StartBlocksProjection();
             if (controlledController)
             {
                 projectionRefreshPending = true;

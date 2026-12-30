@@ -22,6 +22,9 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QDropEvent>
+#include <QElapsedTimer>
+#include <QPointer>
+#include <QWheelEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSplitter>
@@ -1558,4 +1561,162 @@ TEST(BehaviorBlocksCanvasTests, AnEyeBesideANumberShowsItWhilePlaying)
     ASSERT_EQ(asked.size(), 2u);
     EXPECT_TRUE(asked.back().gameNumber);
     EXPECT_FALSE(asked.back().show) << "an open eye takes it off";
+}
+
+TEST(BehaviorBlocksCanvasTests, TheSameBlocksAgainLeaveTheCanvasAsItIsAndOnlyAChangedStackIsBuiltAgain)
+{
+    (void)Application();
+    std::string projection = kProjection;
+    const std::string events = R"("events": [)";
+    projection.insert(projection.find(events) + events.size(),
+        R"({"id": "Door/OnStart", "event": "OnStart", "label": "When the game starts", "kind": "event",)"
+        R"( "startLine": 20, "blocks": []},)");
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<std::uint32_t> shown;
+    canvas.SetLineActivated([&shown](std::uint32_t line) { shown.push_back(line); });
+    canvas.resize(900, 600);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(projection));
+    canvas.show();
+    QCoreApplication::processEvents();
+    const auto stack = [&canvas](const char* id)
+    { return Find<QWidget>(canvas, QStringLiteral("saga.blocks.event.%1").arg(QString::fromLatin1(id))); };
+    auto* start = stack("Door/OnStart");
+    auto* update = stack("Door/OnUpdate");
+    ASSERT_NE(start, nullptr);
+    ASSERT_NE(update, nullptr);
+    auto* palette = Find<QWidget>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate"));
+
+    // The scene or the language service changed, the C# did not.
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(projection));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(stack("Door/OnStart"), start) << "nothing is built again";
+    EXPECT_EQ(stack("Door/OnUpdate"), update);
+    if (palette) EXPECT_EQ(Find<QWidget>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate")), palette)
+        << "nor is the palette";
+
+    // Lines moved down the file: the stacks stay, and still show their own lines.
+    auto moved = projection;
+    const std::string line = R"("kind": "event", "startLine": 5,)";
+    ASSERT_NE(moved.find(line), std::string::npos);
+    moved.replace(moved.find(line), line.size(), R"("kind": "event", "startLine": 6,)");
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(moved));
+    QCoreApplication::processEvents();
+    ASSERT_EQ(stack("Door/OnUpdate"), update);
+    auto* hat = update->findChild<QFrame*>(QStringLiteral("SagaBlockHat"));
+    ASSERT_NE(hat, nullptr);
+    QMouseEvent twice(QEvent::MouseButtonDblClick, QPointF(8, 8), hat->mapToGlobal(QPointF(8, 8)), Qt::LeftButton,
+        Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(hat, &twice);
+    ASSERT_EQ(shown.size(), 1u);
+    EXPECT_EQ(shown.back(), 6u) << "the line is the one the C# has now";
+
+    // One value changed: only its stack is built again.
+    auto changed = moved;
+    const std::string value = R"("name": "x", "kind": "Number", "value": "0")";
+    changed.replace(changed.find(value), value.size(), R"("name": "x", "kind": "Number", "value": "3")");
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(changed));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(stack("Door/OnStart"), start) << "the stack that did not change stays";
+    EXPECT_NE(stack("Door/OnUpdate"), update) << "the stack that changed is built again";
+    auto* box = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/0.0"));
+    ASSERT_NE(box, nullptr);
+    EXPECT_EQ(box->text(), QStringLiteral("3"));
+}
+
+TEST(BehaviorBlocksCanvasTests, ABlockLandsWhereItsPictureIsLetGoAndAnEventsHatStartsItsStackThere)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.resize(1000, 600);
+    canvas.show();
+    QCoreApplication::processEvents();
+    auto* events = Find<QWidget>(canvas, QStringLiteral("SagaBlocksEvents"));
+    ASSERT_NE(events, nullptr);
+    const auto drop = [events](const char* type, const QByteArray& data, QPoint at, QPoint hold)
+    {
+        QMimeData mime;
+        mime.setData(QString::fromLatin1(type), data);
+        mime.setData(QStringLiteral("application/x-saga-block-hold"),
+            QByteArray::number(hold.x()) + ',' + QByteArray::number(hold.y()));
+        mime.setData(QStringLiteral("application/x-saga-block-picture"), "140,30");
+        QDragEnterEvent enter(at, Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(events, &enter);
+        QDragMoveEvent move(at, Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(events, &move);
+        QDropEvent let(QPointF(at), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(events, &let);
+        QCoreApplication::processEvents();
+        return let.isAccepted();
+    };
+    const QPoint empty(events->width() - 200, events->height() - 120);
+    EXPECT_TRUE(drop("application/x-saga-block-template", "motion.rotate", empty, QPoint(30, 8)));
+    ASSERT_FALSE(applied.empty());
+    EXPECT_EQ(applied.back().parentId, "Door/@loose/+");
+    ASSERT_TRUE(canvas.StackPositions().contains("Door/@loose/1"));
+    EXPECT_EQ(canvas.StackPositions().at("Door/@loose/1"), empty - QPoint(30, 8))
+        << "held 30 to the right of its corner, the block's corner lands 30 to the left of the pointer";
+
+    EXPECT_TRUE(drop("application/x-saga-block-event", "Door\nOnStart", empty - QPoint(300, 0), QPoint(10, 10)))
+        << "an event's hat from the palette can be let go on the empty canvas";
+    EXPECT_EQ(applied.back().kind, "addEvent");
+    EXPECT_EQ(applied.back().typeName, "Door");
+    EXPECT_EQ(applied.back().event, "OnStart");
+    ASSERT_TRUE(canvas.StackPositions().contains("Door/OnStart"));
+    EXPECT_EQ(canvas.StackPositions().at("Door/OnStart"), empty - QPoint(310, 10)) << "its stack starts there";
+
+    auto* hat = Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.event.Door.OnStart"));
+    ASSERT_NE(hat, nullptr);
+    EXPECT_TRUE(hat->toolTip().contains(QStringLiteral("drag it onto the canvas")));
+}
+
+TEST(BehaviorBlocksCanvasTests, TheWheelZoomsAPictureAtOnceAndBuildsTheBlocksOnceItRests)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetTheme(SagaEditor::BlockTheme::CodeLine);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.resize(900, 420);
+    canvas.show();
+    QCoreApplication::processEvents();
+    const auto blockFont = [&canvas]
+    {
+        for (auto* label : Find<QWidget>(canvas, QStringLiteral("SagaBlocksEvents"))->findChildren<QLabel*>())
+            if (label->text() == QStringLiteral("Turn by")) return label->font().pixelSize();
+        return 0;
+    };
+    const int ownSize = blockFont();
+    ASSERT_GT(ownSize, 0);
+    auto* scroll = Find<QAbstractScrollArea>(canvas, QStringLiteral("SagaBlocksEventsScroll"));
+    ASSERT_NE(scroll, nullptr);
+    const auto wheel = [scroll](int turn)
+    {
+        const QPointF at(200, 120);
+        QWheelEvent event(at, scroll->viewport()->mapToGlobal(at), QPoint(), QPoint(0, turn), Qt::NoButton,
+            Qt::ControlModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(scroll->viewport(), &event);
+    };
+    wheel(120);
+    wheel(120);
+    EXPECT_DOUBLE_EQ(canvas.Zoom(), 1.2) << "each notch is a step, at once";
+    QPointer<QWidget> picture = Find<QWidget>(canvas, QStringLiteral("SagaBlocksZoomPicture"));
+    ASSERT_FALSE(picture.isNull()) << "a picture of the view grows meanwhile";
+    EXPECT_TRUE(picture->isVisible());
+    EXPECT_EQ(blockFont(), ownSize) << "the blocks wait until the wheel rests";
+
+    QElapsedTimer rest;
+    rest.start();
+    while (rest.elapsed() < 400) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    EXPECT_TRUE(picture.isNull() || !picture->isVisible()) << "the picture gives way to the blocks";
+    EXPECT_GT(blockFont(), ownSize) << "built at their new size";
+
+    // A touchpad's small turns add up to a step.
+    for (int turn = 0; turn < 3; ++turn) wheel(-30);
+    EXPECT_DOUBLE_EQ(canvas.Zoom(), 1.2);
+    wheel(-30);
+    EXPECT_DOUBLE_EQ(canvas.Zoom(), 1.1);
 }
