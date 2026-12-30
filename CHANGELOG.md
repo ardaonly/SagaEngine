@@ -10,6 +10,38 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-30
+
+**Pre-Alpha 1** is an early build for trying the editor and sharing feedback.
+Work on a copy of your project. Project formats and scripting APIs may change.
+
+### Try it
+
+- On Windows x64, run `SagaSetup-0.1.0.exe` or extract
+  `Saga-0.1.0-windows-x64.zip` and open `bin/Saga.exe` inside the folder.
+- On Linux x64, extract `SAGA-linux-x64-v0.1.0.tar.gz`, enter the extracted
+  folder and run `./bin/Saga`.
+- Open **Learn** and try **Coin Rush Arena** with a second local player.
+  Use **Feedback** in the editor to [report a problem](https://github.com/ardaonly/SagaEngine/issues).
+
+### Highlights
+
+- Drag parts from the Kit into a scene. Link switches to a door, track each
+  player's progress or start with one of six game templates.
+- Edit a behavior in Visual Blocks or C# and follow the changes in the same file.
+- Set the startup scene, window size and game identity in Project Settings.
+- Connect 2D bodies with hinges, springs, ropes, sliders, wheels and welds.
+
+### Known issues
+
+An [earlier Linux test run](https://github.com/ardaonly/SagaEngine/actions/runs/52532323201)
+reported an editor crash and failures in save and reopen checks, 2D joints,
+and sample preparation for RetroRaid and the Kit. Some fixes have landed
+since then. We have yet to confirm every case on this build.
+
+<details>
+<summary>Full list of changes since 0.0.11</summary>
+
 ### Added
 
 - Project Settings, in the File menu and the project button, keeps what
@@ -333,6 +365,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - The Empty template's light is softer, so the ground no longer looks white.
 - C# script tests start on Windows: the .NET runtime is found as
   `dotnet.exe` and its paths use Windows separators.
+
+</details>
 
 ## [0.0.11] - 2026-12-05
 
