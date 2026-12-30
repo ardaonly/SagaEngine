@@ -86,8 +86,8 @@ TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules
     ASSERT_NE(rescan, nullptr);
     ASSERT_NE(warnings, nullptr);
     EXPECT_FALSE(rescan->isEnabled()); // No controller attached.
-    ASSERT_EQ(browser->count(), 2);
-    EXPECT_EQ(count->text(), "2 packages");
+    ASSERT_EQ(browser->count(), 1) << "high and low level are one package";
+    EXPECT_EQ(count->text(), "1 package");
     ASSERT_EQ(kinds->count(), 2) << "packages are C# libraries; blocks are one way to use them";
     kinds->setCurrentRow(1); // Local data
     EXPECT_EQ(browser->count(), 0);
@@ -100,17 +100,22 @@ TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules
     ASSERT_EQ(blocks.size(), 1);
     EXPECT_EQ(blocks.front()->text(), "Jump") << "a block reads as words";
     EXPECT_EQ(access->text(), "Pushes objects and reads what they touch.");
-    EXPECT_TRUE(Details(preview).contains("1 NEW METHOD"));
-    EXPECT_TRUE(Details(preview).contains("C# you can call from a script"));
+    EXPECT_TRUE(Details(preview).contains("1 BLOCK"));
+    EXPECT_TRUE(Details(preview).contains("in the Code Box under Physics"));
     EXPECT_TRUE(Details(preview).contains("World.Physics.ReadWrite"));
-    EXPECT_TRUE(Details(preview).contains("No network or file access requested."));
+    EXPECT_FALSE(Details(preview).contains("No network or file access requested."))
+        << "a creator hears about access only when it reaches outside the game";
+    EXPECT_TRUE(widget->findChild<QLabel*>("PackageInfo")->isHidden()) << "ids wait for technical details";
+    EXPECT_TRUE(widget->findChild<QLabel*>("PackageVersion")->isHidden());
     EXPECT_EQ(change->text(), "Add to project");
     EXPECT_FALSE(change->isEnabled()); // No transaction controller attached.
     const auto* item = browser->currentItem();
     ASSERT_NE(item, nullptr);
     panel.Refresh();
     EXPECT_EQ(browser->currentItem(), item);
-    tabs->setCurrentIndex(1); // In project
+    tabs->setCurrentIndex(1); // In project: its low level is.
+    ASSERT_EQ(browser->count(), 1);
+    search->setText("no such block");
     EXPECT_EQ(browser->count(), 0);
     EXPECT_TRUE(description->text().isEmpty());
     EXPECT_TRUE(preview->findChildren<QLabel*>("PackageBlock").isEmpty());
@@ -118,7 +123,10 @@ TEST(PackageBrowserTests, SearchesDisabledBlockApisWithoutEnablingSiblingModules
     search->clear();
     ASSERT_EQ(browser->count(), 1);
     EXPECT_TRUE(Details(preview).contains("physics.lowlevel"));
-    EXPECT_EQ(change->text(), "Review removal");
+    EXPECT_EQ(change->text(), "Add to project") << "the high level is not in the project yet";
+    const auto lowButtons = preview->findChildren<QPushButton*>("PackageDeeperChange");
+    ASSERT_EQ(lowButtons.size(), 1) << "low level that is on shows open";
+    EXPECT_EQ(lowButtons.front()->text(), "Turn off low level");
     tabs->setCurrentIndex(0);
     search->setText("highlevel");
     ASSERT_EQ(browser->count(), 1);
@@ -323,10 +331,10 @@ TEST(PackageBrowserTests, TechnicalDetailsGroupPackagesAndSplitOneIntoPages)
     // What ships with Saga comes first, under its own title.
     QStringList rows;
     for (int i = 0; i < browser->count(); ++i) rows << browser->item(i)->text();
-    EXPECT_EQ(rows, (QStringList{"Built in", "Physics", "Physics", "Project", "Tween"}));
+    EXPECT_EQ(rows, (QStringList{"Built in", "Physics", "Project", "Tween"}));
     EXPECT_EQ(browser->item(0)->flags(), Qt::NoItemFlags) << "a group title can't be picked";
     EXPECT_EQ(browser->currentRow(), 1);
-    EXPECT_EQ(count->text(), "3 packages");
+    EXPECT_EQ(count->text(), "2 packages");
 
     const auto pick = [&](const char* package)
     {
@@ -346,7 +354,13 @@ TEST(PackageBrowserTests, TechnicalDetailsGroupPackagesAndSplitOneIntoPages)
     ASSERT_EQ(modules->topLevelItemCount(), 1);
     EXPECT_EQ(modules->topLevelItem(0)->text(0), "tween.highlevel");
     pick("Physics");
-    EXPECT_EQ(modules->topLevelItemCount(), 2) << "each module of the package";
+    ASSERT_EQ(modules->topLevelItemCount(), 2) << "each module of the package";
+    // Picking the low level on Modules opens it on the overview.
+    auto* low = modules->topLevelItem(1);
+    ASSERT_EQ(low->text(0), "physics.lowlevel");
+    emit modules->itemClicked(low, 0);
+    EXPECT_EQ(pages->currentIndex(), 0);
+    EXPECT_FALSE(widget->findChild<QWidget*>("PackageDeeperBody")->isHidden());
 
     pick("Tween");
     pages->setCurrentIndex(2);
@@ -386,12 +400,116 @@ TEST(PackageBrowserTests, TechnicalDetailsGroupPackagesAndSplitOneIntoPages)
     EXPECT_EQ(historyNote->text(), "No changes to Tween since the project opened.");
 
     panel.SetTechnicalDetails(false);
-    EXPECT_EQ(browser->count(), 3) << "Saga Studio keeps one list";
+    EXPECT_EQ(browser->count(), 2) << "Saga Studio keeps one list";
     EXPECT_TRUE(pages->isHidden());
     EXPECT_TRUE(identity->isHidden());
     EXPECT_FALSE(overview->isHidden());
     EXPECT_FALSE(removal->isHidden());
     EXPECT_FALSE(removalTable->isHidden());
+    panel.OnShutdown();
+}
+}
+
+namespace
+{
+TEST(PackageBrowserTests, OnePackageShowsItsHighLevelFirstAndOpensItsLowLevelOnRequest)
+{
+    int argc = 1;
+    char name[] = "PackageBrowserTests";
+    char* argv[] = {name, nullptr};
+    std::unique_ptr<QApplication> app;
+    if (!QApplication::instance())
+    {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        app = std::make_unique<QApplication>(argc, argv);
+    }
+    SagaEditor::PackageStateCatalog catalog;
+    std::string diagnostic;
+    ASSERT_TRUE(catalog.LoadInspection(R"({
+      "schemaVersion":1,"status":"Passed","offline":true,
+      "graphHash":"sha256:graph","generationId":"test",
+      "modules":[
+        {"packageId":"com.saga.net","version":"1","module":"net.highlevel",
+         "enabled":true,"runtimeReadiness":"RuntimeBacked","artifactKinds":["apiSurface"],
+         "apiSurfaces":["net"],"blocksSurfaces":[],"previewBlockApiIds":["ScriptGame.Players"],
+         "capabilities":["Net.Session"],"license":"MPL-2.0",
+         "trust":"TrustedEngineDistribution","origin":"built-in","offline":true},
+        {"packageId":"com.saga.net","version":"1","module":"net.lowlevel",
+         "enabled":false,"runtimeReadiness":"RuntimeBacked","artifactKinds":["apiSurface"],
+         "apiSurfaces":["net.low"],"blocksSurfaces":[],
+         "previewBlockApiIds":["ScriptNet.Send","ScriptNet.Listen"],
+         "capabilities":["Net.Session"],"license":"MPL-2.0",
+         "trust":"TrustedEngineDistribution","origin":"built-in","offline":true},
+        {"packageId":"example.tween","version":"1.0.0","module":"tween.highlevel",
+         "enabled":false,"runtimeReadiness":"RuntimeBacked","artifactKinds":["apiSurface"],
+         "apiSurfaces":["tween"],"blocksSurfaces":[],"previewBlockApiIds":["Tween.MoveTo"],
+         "capabilities":[],"license":"MIT","trust":"ProjectDependency","origin":"example","offline":true}
+      ]})", diagnostic)) << diagnostic;
+    SagaEditor::ProjectReadinessSession readiness;
+    std::unique_ptr<QWidget> widget;
+    SagaEditor::PackagesPanel panel;
+    widget.reset(panel.Widget());
+    panel.SetCatalog(&catalog);
+    panel.SetReadiness(&readiness);
+    panel.OnInit();
+    auto* browser = widget->findChild<QListWidget*>("PackageBrowser");
+    auto* search = widget->findChild<QLineEdit*>("PackageSearch");
+    auto* preview = widget->findChild<QWidget*>("PackagePreview");
+    auto* deeper = widget->findChild<QWidget*>("PackageDeeper");
+    auto* body = widget->findChild<QWidget*>("PackageDeeperBody");
+    auto* toggle = widget->findChild<QToolButton*>("PackageDeeperToggle");
+    auto* state = widget->findChild<QLabel*>("PackageDeeperState");
+    auto* kicker = widget->findChild<QLabel*>("PackageBlocksKicker");
+    ASSERT_TRUE(browser && search && preview && deeper && body && toggle && state && kicker);
+
+    QStringList cards;
+    for (int i = 0; i < browser->count(); ++i) cards << browser->item(i)->text();
+    EXPECT_EQ(cards, (QStringList{"Multiplayer", "Tween"})) << "no card for a package's low level";
+    EXPECT_EQ(browser->currentItem()->text(), "Multiplayer");
+    EXPECT_EQ(browser->currentItem()->data(Qt::UserRole + 6).toInt(), 1) << "the card says low level is there";
+
+    // High level first, as blocks; low level shut, one line about it.
+    EXPECT_TRUE(kicker->text().startsWith("HIGH LEVEL"));
+    const auto blocks = preview->findChildren<QLabel*>("PackageBlock");
+    ASSERT_EQ(blocks.size(), 1);
+    EXPECT_EQ(blocks.front()->text(), "Players");
+    EXPECT_FALSE(deeper->isHidden());
+    EXPECT_TRUE(body->isHidden());
+    EXPECT_TRUE(state->isHidden()) << "off needs no word";
+    EXPECT_EQ(toggle->text(), "Show low level");
+    EXPECT_TRUE(preview->findChildren<QLabel*>("PackageDeeperMethod").isEmpty());
+
+    // A search that only the low level answers opens it.
+    search->setText("Listen");
+    ASSERT_EQ(browser->count(), 1);
+    EXPECT_FALSE(body->isHidden());
+    search->clear();
+    EXPECT_TRUE(body->isHidden());
+
+    // Opened, low level reads as C#, with its own button.
+    toggle->click();
+    EXPECT_FALSE(body->isHidden());
+    EXPECT_EQ(toggle->text(), "Hide low level");
+    QStringList calls;
+    for (auto* call : preview->findChildren<QLabel*>("PackageDeeperMethod")) calls << call->text();
+    EXPECT_EQ(calls, (QStringList{"ScriptNet.Listen", "ScriptNet.Send"}));
+    const auto buttons = preview->findChildren<QPushButton*>("PackageDeeperChange");
+    ASSERT_EQ(buttons.size(), 1);
+    EXPECT_EQ(buttons.front()->text(), "Turn on low level");
+    EXPECT_FALSE(buttons.front()->isEnabled()) << "no transaction controller attached";
+
+    // The choice stays with the package while another is browsed.
+    browser->setCurrentRow(1);
+    EXPECT_TRUE(deeper->isHidden()) << "Tween has no low level";
+    browser->setCurrentRow(0);
+    EXPECT_FALSE(body->isHidden());
+    toggle->click();
+    EXPECT_TRUE(body->isHidden());
+
+    search->setText("Listen");
+    ASSERT_EQ(browser->count(), 1);
+    EXPECT_TRUE(body->isHidden()) << "once closed, it stays closed";
+    search->clear();
     panel.OnShutdown();
 }
 }

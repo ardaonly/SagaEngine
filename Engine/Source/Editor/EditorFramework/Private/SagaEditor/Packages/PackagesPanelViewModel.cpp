@@ -5,6 +5,7 @@
 #include "SagaEditor/Packages/PackageAuthoring.h"
 
 #include <algorithm>
+#include <string_view>
 #include <tuple>
 
 namespace SagaEditor
@@ -53,6 +54,51 @@ bool PackagesPanelViewModel::Refresh(const PackageStateCatalog& catalog,
     if (busy == busyOrUnavailable_ && next == rows_) return false;
     busyOrUnavailable_ = busy;
     rows_.swap(next);
+    Group();
     return true;
+}
+
+bool PackagesPanelViewModel::IsLowLevel(const std::string& module)
+{
+    constexpr std::string_view suffix = ".lowlevel";
+    return module == "lowlevel" ||
+        (module.size() > suffix.size() && module.compare(module.size() - suffix.size(), suffix.size(), suffix) == 0);
+}
+
+void PackagesPanelViewModel::Group()
+{
+    entries_.clear();
+    constexpr std::string_view high = ".highlevel";
+    const auto isHigh = [&](const std::string& module)
+    {
+        return module.size() > high.size() &&
+            module.compare(module.size() - high.size(), high.size(), high) == 0;
+    };
+    for (std::size_t first = 0; first < rows_.size();)
+    {
+        std::size_t end = first + 1;
+        while (end < rows_.size() && rows_[end].packageId == rows_[first].packageId) ++end;
+        if (rows_[first].trust == "ProjectLocalData")
+        {
+            for (auto i = first; i < end; ++i) entries_.push_back({rows_[i].packageId, i, {}});
+            first = end;
+            continue;
+        }
+        // The easy way in: the high level module, else the first one that
+        // is not low level, else whatever the package has.
+        std::size_t face = end;
+        for (auto i = first; i < end && face == end; ++i)
+            if (isHigh(rows_[i].module)) face = i;
+        for (auto i = first; i < end && face == end; ++i)
+            if (!IsLowLevel(rows_[i].module)) face = i;
+        if (face == end) face = first;
+        PackagesPanelEntry entry{rows_[first].packageId, face, {}};
+        for (auto i = first; i < end; ++i)
+            if (i != face && IsLowLevel(rows_[i].module)) entry.deeper.push_back(i);
+        for (auto i = first; i < end; ++i)
+            if (i != face && !IsLowLevel(rows_[i].module)) entry.deeper.push_back(i);
+        entries_.push_back(std::move(entry));
+        first = end;
+    }
 }
 }

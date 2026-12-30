@@ -15,6 +15,7 @@
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMouseEvent>
@@ -36,6 +37,8 @@
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -56,17 +59,18 @@ PackageLook LookOf(const std::string& packageId)
 {
     if (packageId == "com.saga.physics")
         return {QStringLiteral("Physics"),
-            QStringLiteral("Move objects and interact with rigid bodies."),
+            QStringLiteral("Make things jump, fall, get pushed and explode."),
             EditorIcon::PackagePhysics, QStringLiteral("Physics")};
     if (packageId == "com.saga.net")
         return {QStringLiteral("Multiplayer"),
-            QStringLiteral("Players, owners and messages between the server "
-                           "and everyone playing."),
+            QStringLiteral("Play with friends: players join, own things and "
+                           "send each other messages."),
             EditorIcon::Client, QStringLiteral("Multiplayer")};
     if (packageId == "com.saga.gameplay.foundation")
         return {QStringLiteral("Game basics"),
-            QStringLiteral("The blocks every game starts with."),
-            EditorIcon::Package, QStringLiteral("Gameplay")};
+            QStringLiteral("Move, show, score and wait: the blocks every game "
+                           "starts with."),
+            EditorIcon::BlockBehavior, QStringLiteral("Gameplay")};
     // com.example.tools → "Tools".
     const auto dot = packageId.find_last_of('.');
     auto name = QString::fromStdString(
@@ -81,6 +85,13 @@ QString KindOf(const PackagesPanelRow& row, const PackageLook& look)
     if (!look.kind.isEmpty()) return look.kind;
     if (row.trust == "ProjectLocalData") return QStringLiteral("Data");
     return QStringLiteral("Package");
+}
+
+/// The picture a package has: its own icon, a folder for project data.
+EditorIcon IconOf(const PackagesPanelRow& row, const PackageLook& look)
+{
+    if (look.icon == EditorIcon::Package && row.trust == "ProjectLocalData") return EditorIcon::Folder;
+    return look.icon;
 }
 
 /// "ScriptPhysics.Jump" reads "Jump"; "Motion.MoveTo" reads "Move to".
@@ -140,7 +151,80 @@ constexpr int kKindRole = Qt::UserRole + 2;
 constexpr int kGroupRole = Qt::UserRole + 3; ///< A group's title row, as "Built in".
 constexpr int kTintRole = Qt::UserRole + 4;   ///< The colour behind a card's picture.
 constexpr int kActionRole = Qt::UserRole + 5; ///< 0 nothing, 1 can be added, 2 in the project.
-constexpr int kFlavourRole = Qt::UserRole + 6; ///< "Advanced" under a lower-level module.
+constexpr int kDeeperRole = Qt::UserRole + 6; ///< 0 no low level, 1 low level is there, 2 it is on.
+constexpr int kEntryRole = Qt::UserRole + 8;  ///< Index into the model's entries.
+
+/// What a card or row says about the package's low level, if it has one.
+QString DeeperTag(int deeper)
+{
+    if (deeper == 2) return QStringLiteral("Low level on");
+    return deeper == 1 ? QStringLiteral("+ Low level") : QString();
+}
+
+/// Lays its items out left to right and wraps them, as blocks in a palette.
+class FlowRows final : public QLayout
+{
+public:
+    FlowRows(QWidget* parent, int gap) : QLayout(parent), gap_(gap) { setContentsMargins(0, 0, 0, 0); }
+    ~FlowRows() override
+    {
+        while (auto* item = FlowRows::takeAt(0)) delete item;
+    }
+    void addItem(QLayoutItem* item) override { items_.push_back(item); }
+    [[nodiscard]] int count() const override { return static_cast<int>(items_.size()); }
+    [[nodiscard]] QLayoutItem* itemAt(int index) const override
+    {
+        return index >= 0 && index < count() ? items_[static_cast<std::size_t>(index)] : nullptr;
+    }
+    QLayoutItem* takeAt(int index) override
+    {
+        if (index < 0 || index >= count()) return nullptr;
+        auto* item = items_[static_cast<std::size_t>(index)];
+        items_.erase(items_.begin() + index);
+        return item;
+    }
+    [[nodiscard]] Qt::Orientations expandingDirections() const override { return {}; }
+    [[nodiscard]] bool hasHeightForWidth() const override { return true; }
+    [[nodiscard]] int heightForWidth(int width) const override { return Arrange(QRect(0, 0, width, 0), false); }
+    void setGeometry(const QRect& rect) override
+    {
+        QLayout::setGeometry(rect);
+        (void)Arrange(rect, true);
+    }
+    [[nodiscard]] QSize sizeHint() const override { return minimumSize(); }
+    [[nodiscard]] QSize minimumSize() const override
+    {
+        QSize size;
+        for (auto* item : items_) size = size.expandedTo(item->minimumSize());
+        return size;
+    }
+
+private:
+    int Arrange(const QRect& rect, bool apply) const
+    {
+        int x = rect.x();
+        int y = rect.y();
+        int line = 0;
+        for (auto* item : items_)
+        {
+            if (item->isEmpty()) continue;
+            const QSize size = item->sizeHint();
+            if (x > rect.x() && x + size.width() > rect.right() + 1)
+            {
+                x = rect.x();
+                y += line + gap_;
+                line = 0;
+            }
+            if (apply) item->setGeometry(QRect(QPoint(x, y), size));
+            x += size.width() + gap_;
+            line = std::max(line, size.height());
+        }
+        return y + line - rect.y();
+    }
+
+    std::vector<QLayoutItem*> items_;
+    int gap_ = 6;
+};
 
 /// Where a package comes from, as technical details name its group.
 bool BuiltIn(const PackagesPanelRow& row) { return row.trust == "TrustedEngineDistribution"; }
@@ -156,6 +240,102 @@ QColor Mix(const QColor& a, const QColor& b, qreal t)
     return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t, a.greenF() + (b.greenF() - a.greenF()) * t,
                             a.blueF() + (b.blueF() - a.blueF()) * t);
 }
+
+/// A block's category colours, the way the Code Box paints them: the
+/// light theme's label colour and the dark theme's code colour. The
+/// method's class names its category when it is one ("Motion.MoveTo");
+/// otherwise the package's kind does.
+std::pair<QColor, QColor> BlockColours(const std::string& apiId, const QString& kind)
+{
+    struct Category
+    {
+        const char* name;
+        const char* label;
+        const char* code;
+    };
+    static constexpr Category kCategories[] = {
+        {"Events", "#D9930D", "#E2BE7A"},   {"Control", "#9333C4", "#C58AE5"}, {"Motion", "#1F63D6", "#67AEF5"},
+        {"Looks", "#C23A4B", "#E07F88"},    {"Sensing", "#0B7FA6", "#56B7DB"}, {"Detect", "#0B7FA6", "#56B7DB"},
+        {"Operators", "#4F46C8", "#9A94F0"}, {"Math", "#4F46C8", "#9A94F0"},  {"Game", "#3E8A2E", "#9BC57E"},
+        {"Variables", "#B45B0A", "#D9A066"}, {"Lists", "#8A5A2B", "#C9A27A"},  {"Physics", "#0E8C8C", "#5FC7C2"}};
+    const auto dot = apiId.find('.');
+    const auto owner = apiId.substr(0, dot);
+    for (const auto& category : kCategories)
+        if (owner == category.name) return {QColor(category.label), QColor(category.code)};
+    const auto byName = [&](const char* name)
+    {
+        for (const auto& category : kCategories)
+            if (std::string_view(category.name) == name)
+                return std::pair{QColor(category.label), QColor(category.code)};
+        return std::pair{QColor("#77776F"), QColor("#8A91A0")};
+    };
+    if (kind == QLatin1String("Physics")) return byName("Physics");
+    if (kind == QLatin1String("Multiplayer") || kind == QLatin1String("Gameplay")) return byName("Game");
+    return {QColor("#77776F"), QColor("#8A91A0")};
+}
+
+/// A block as the Code Box draws it. In the light theme a white label
+/// with a thin line, square corners and its category's small square; in
+/// the dark theme a code line with its marker in the code colour.
+class PackageBlockChip final : public QLabel
+{
+public:
+    PackageBlockChip(const QString& text, std::pair<QColor, QColor> colours, QWidget* parent)
+        : QLabel(text, parent), colours_(std::move(colours))
+    {
+        setObjectName(QStringLiteral("PackageBlock"));
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    }
+
+    [[nodiscard]] QSize sizeHint() const override
+    {
+        const QFontMetrics metrics(LabelFont());
+        return {metrics.horizontalAdvance(text()) + 42, std::max(34, metrics.height() + 18)};
+    }
+    [[nodiscard]] QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        const bool dark = palette().color(QPalette::WindowText).lightness() > 128;
+        const QRectF body = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        const QColor fill = dark ? QColor("#22252A") : QColor("#FFFFFF");
+        const QColor border = dark ? QColor("#30343B") : QColor("#CFCFCA");
+        const QColor ink = dark ? QColor("#C8CCD3") : QColor("#111111");
+        if (dark)
+        {
+            painter.setRenderHint(QPainter::Antialiasing);
+            QPainterPath shape;
+            shape.addRoundedRect(body, 4, 4);
+            painter.fillPath(shape, fill);
+            painter.setPen(QPen(border, 1.0));
+            painter.drawPath(shape);
+        }
+        else
+        {
+            painter.fillRect(body, fill);
+            painter.setPen(QPen(border, 1.0));
+            painter.drawRect(body);
+        }
+        const int marker = 8;
+        painter.fillRect(QRect(12, (height() - marker) / 2, marker, marker), dark ? colours_.second : colours_.first);
+        painter.setFont(LabelFont());
+        painter.setPen(ink);
+        painter.drawText(QRectF(28, 0, width() - 36, height()), Qt::AlignLeft | Qt::AlignVCenter, text());
+    }
+
+private:
+    [[nodiscard]] QFont LabelFont() const
+    {
+        QFont label = font();
+        const bool dark = palette().color(QPalette::WindowText).lightness() > 128;
+        label.setWeight(dark ? QFont::Normal : QFont::DemiBold);
+        return label;
+    }
+
+    std::pair<QColor, QColor> colours_;
+};
 
 /// A package row as in the editor design: its icon, its name over one line
 /// of what it does, and its kind on the right.
@@ -195,6 +375,7 @@ public:
             return;
         }
         const bool selected = option.state & QStyle::State_Selected;
+        const QString deeper = DeeperTag(index.data(kDeeperRole).toInt());
         painter->fillRect(row, selected ? Mix(accent, surface, 0.88) : surface);
         if (selected) painter->fillRect(QRect(row.left(), row.top(), 3, row.height()), accent);
         painter->fillRect(QRect(row.left(), row.bottom(), row.width(), 1), Mix(text, surface, 0.88));
@@ -210,9 +391,19 @@ public:
         const int width = row.right() - left - kindWidth;
         painter->setFont(bold);
         painter->setPen(text);
+        const QString name = boldMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, width);
         painter->drawText(QRect(left, row.top() + 10, width, boldMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
-                          boldMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, width));
+                          name);
         painter->setFont(option.font);
+        if (!deeper.isEmpty())
+        {
+            // The low level stays one word beside the name, as on the card.
+            const int nameWidth = boldMetrics.horizontalAdvance(name) + 8;
+            painter->setPen(index.data(kDeeperRole).toInt() == 2 ? accent : muted);
+            painter->drawText(QRect(left + nameWidth, row.top() + 10, std::max(0, width - nameWidth),
+                                    boldMetrics.height()),
+                              Qt::AlignLeft | Qt::AlignVCenter, deeper);
+        }
         painter->setPen(muted);
         painter->drawText(QRect(left, row.top() + 12 + boldMetrics.height(), width, option.fontMetrics.height()),
                           Qt::AlignLeft | Qt::AlignVCenter,
@@ -224,13 +415,33 @@ public:
     }
 };
 
-/// One package as a card in the library: a picture, its name, what it does
-/// and a button to add it. Pressing the button runs `add` with the row.
+/// The colour a card's picture sits on, by what the package is about. A
+/// package Saga doesn't know gets one of a few colours from its id, so two
+/// such packages don't look the same.
+QColor TintOf(const QString& kind, const std::string& packageId = {})
+{
+    if (kind == QLatin1String("Physics")) return QColor(0x3B, 0x82, 0xF6);
+    if (kind == QLatin1String("Multiplayer")) return QColor(0x10, 0xB9, 0x81);
+    if (kind == QLatin1String("Gameplay")) return QColor(0xF5, 0x9E, 0x0B);
+    if (kind == QLatin1String("Data")) return QColor(0x14, 0xB8, 0xA6);
+    static const QColor kOthers[] = {QColor(0x8B, 0x5C, 0xF6), QColor(0xEC, 0x48, 0x99), QColor(0xF9, 0x73, 0x16),
+                                     QColor(0x06, 0xB6, 0xD4), QColor(0x84, 0xCC, 0x16), QColor(0x63, 0x66, 0xF1)};
+    std::size_t hash = 0;
+    for (const char c : packageId) hash = hash * 31 + static_cast<unsigned char>(c);
+    return kOthers[hash % std::size(kOthers)];
+}
+
+/// One package as a card in the library, as a creator meets it: a
+/// picture, its name, what it does and one button that adds it the easy
+/// way. A package with a low level says so in a corner of the picture;
+/// the low level itself opens beside the card. Pressing the button runs
+/// `add` with the face row.
 class PackageCardDelegate final : public QStyledItemDelegate
 {
 public:
-    static constexpr int kWidth = 212;
-    static constexpr int kHeight = 214;
+    static constexpr int kWidth = 236;
+    static constexpr int kHeight = 286;
+    static constexpr int kPicture = 126;
 
     PackageCardDelegate(QObject* parent, std::function<void(int)> add)
         : QStyledItemDelegate(parent), add_(std::move(add)) {}
@@ -251,55 +462,112 @@ public:
         const QColor muted = Mix(text, surface, 0.45);
         const bool selected = option.state & QStyle::State_Selected;
         const bool hovered = option.state & QStyle::State_MouseOver;
-        const QRectF card = QRectF(option.rect).adjusted(6.5, 6.5, -6.5, -6.5);
+        const QRectF card = QRectF(option.rect).adjusted(8.5, 8.5, -8.5, -8.5);
+        const QColor tint = index.data(kTintRole).value<QColor>();
 
         QPainterPath shape;
-        shape.addRoundedRect(card, 10, 10);
-        painter->fillPath(shape, hovered ? Mix(text, surface, 0.96) : surface);
+        shape.addRoundedRect(card, 12, 12);
+        if (hovered || selected)
+        {
+            // The card lifts a little under the pointer.
+            QPainterPath shadow;
+            shadow.addRoundedRect(card.translated(0, 3), 12, 12);
+            painter->fillPath(shadow, Mix(text, surface, 0.9));
+        }
+        painter->fillPath(shape, surface);
 
-        // The picture: the package's icon, large, on its own colour.
-        const QRectF picture(card.left(), card.top(), card.width(), 86);
+        // The picture: the package's icon in a round badge on its own
+        // colour, with a few blocks stacked behind it.
+        const QRectF picture(card.left(), card.top(), card.width(), kPicture);
         painter->save();
         painter->setClipPath(shape);
-        painter->fillRect(picture, Mix(index.data(kTintRole).value<QColor>(), surface, 0.72));
+        QLinearGradient wash(picture.topLeft(), picture.bottomRight());
+        wash.setColorAt(0, Mix(tint, surface, 0.5));
+        wash.setColorAt(1, Mix(tint, surface, 0.72));
+        painter->fillRect(picture, wash);
+        // Two short stacks of the package's blocks, drawn as the Code Box
+        // draws them: a label with a thin line and its category's square.
+        const QColor blockLine = Mix(tint, Qt::black, 0.15);
+        const QColor blockMark = Mix(tint, Qt::black, 0.3);
+        const auto block = [&](qreal x, qreal y, qreal width)
+        {
+            const QRectF label(x + 0.5, y + 0.5, width, 20);
+            painter->fillRect(label, surface);
+            painter->setPen(QPen(blockLine, 1.0));
+            painter->drawRect(label);
+            painter->fillRect(QRectF(x + 8, y + 7.5, 6, 6), blockMark);
+            painter->fillRect(QRectF(x + 20, y + 9, width * 0.45, 3), Mix(text, surface, 0.75));
+        };
+        painter->setOpacity(hovered ? 0.85 : 0.7);
+        block(picture.left() + 14, picture.bottom() - 56, 62);
+        block(picture.left() + 14, picture.bottom() - 33, 86);
+        block(picture.right() - 90, picture.top() + 38, 74);
+        block(picture.right() - 90, picture.top() + 61, 54);
+        painter->setOpacity(1.0);
         painter->restore();
+        const QPointF centre = picture.center() + QPointF(0, 4);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(Mix(tint, Qt::black, 0.25));
+        painter->setOpacity(0.18);
+        painter->drawEllipse(centre + QPointF(0, 3), 35, 35);
+        painter->setOpacity(1.0);
+        painter->setBrush(surface);
+        painter->drawEllipse(centre, 34, 34);
+        painter->setPen(QPen(Mix(tint, surface, 0.35), 2.0));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawEllipse(centre, 34, 34);
         const auto icon = index.data(Qt::DecorationRole).value<QIcon>();
-        icon.paint(painter, QRect(int(picture.center().x()) - 24, int(picture.center().y()) - 24, 48, 48),
-                   Qt::AlignCenter);
+        icon.paint(painter, QRect(int(centre.x()) - 20, int(centre.y()) - 20, 40, 40), Qt::AlignCenter);
+
+        // The low level, if the package has one, as a tag in the corner.
+        const int deeper = index.data(kDeeperRole).toInt();
+        QFont small = option.font;
+        small.setPixelSize(11);
+        small.setWeight(QFont::DemiBold);
+        if (deeper != 0)
+        {
+            const QString tag = DeeperTag(deeper);
+            const QFontMetrics metrics(small);
+            const QRectF pill(picture.right() - 12 - metrics.horizontalAdvance(tag) - 16, picture.top() + 12,
+                              metrics.horizontalAdvance(tag) + 16, metrics.height() + 6);
+            QPainterPath round;
+            round.addRoundedRect(pill, pill.height() / 2, pill.height() / 2);
+            painter->fillPath(round, deeper == 2 ? Mix(tint, Qt::black, 0.15) : surface);
+            painter->setFont(small);
+            painter->setPen(deeper == 2 ? QColor(Qt::white) : muted);
+            painter->drawText(pill, Qt::AlignCenter, tag);
+        }
 
         painter->setPen(QPen(selected ? accent : Mix(text, surface, 0.86), selected ? 2.0 : 1.0));
+        painter->setBrush(Qt::NoBrush);
         painter->drawPath(shape);
 
-        const int left = int(card.left()) + 12;
-        const int width = int(card.width()) - 24;
-        int y = int(picture.bottom()) + 10;
-        QFont bold = option.font;
-        bold.setWeight(QFont::DemiBold);
-        const QFontMetrics boldMetrics(bold);
-        painter->setFont(bold);
+        const int left = int(card.left()) + 14;
+        const int width = int(card.width()) - 28;
+        int y = int(picture.bottom()) + 12;
+        QFont title = option.font;
+        title.setWeight(QFont::DemiBold);
+        title.setPixelSize(std::max(15, option.font.pixelSize() + 2));
+        const QFontMetrics titleMetrics(title);
+        painter->setFont(title);
         painter->setPen(text);
-        painter->drawText(QRect(left, y, width, boldMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
-                          boldMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, width));
-        const QString flavour = index.data(kFlavourRole).toString();
-        if (!flavour.isEmpty())
-        {
-            const int nameWidth = std::min(width, boldMetrics.horizontalAdvance(
-                index.data(Qt::DisplayRole).toString()));
-            painter->setFont(option.font);
-            painter->setPen(muted);
-            painter->drawText(QRect(left + nameWidth + 6, y, width - nameWidth - 6, boldMetrics.height()),
-                              Qt::AlignLeft | Qt::AlignVCenter, flavour);
-        }
-        y += boldMetrics.height() + 4;
+        painter->drawText(QRect(left, y, width, titleMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                          titleMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, width));
+        y += titleMetrics.height() + 4;
         painter->setFont(option.font);
         painter->setPen(muted);
         const int lineHeight = option.fontMetrics.height();
-        painter->drawText(QRect(left, y, width, 2 * lineHeight), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
+        painter->save();
+        painter->setClipRect(QRect(left, y, width, 3 * lineHeight + 2));
+        painter->drawText(QRect(left, y, width, 3 * lineHeight + 2), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
                           index.data(kDescriptionRole).toString());
+        painter->restore();
 
         const int action = index.data(kActionRole).toInt();
         if (action != 0)
         {
+            QFont bold = option.font;
+            bold.setWeight(QFont::DemiBold);
             const QRectF pill = Pill(option, action);
             QPainterPath round;
             round.addRoundedRect(pill, pill.height() / 2, pill.height() / 2);
@@ -346,24 +614,14 @@ private:
         QFont bold = option.font;
         bold.setWeight(QFont::DemiBold);
         const QFontMetrics metrics(bold);
-        const QRectF card = QRectF(option.rect).adjusted(6.5, 6.5, -6.5, -6.5);
-        const qreal height = metrics.height() + 10;
-        const qreal width = metrics.horizontalAdvance(PillText(action)) + 28;
-        return {card.left() + 12, card.bottom() - 12 - height, width, height};
+        const QRectF card = QRectF(option.rect).adjusted(8.5, 8.5, -8.5, -8.5);
+        const qreal height = metrics.height() + 12;
+        const qreal width = metrics.horizontalAdvance(PillText(action)) + 32;
+        return {card.left() + 14, card.bottom() - 14 - height, width, height};
     }
 
     std::function<void(int)> add_;
 };
-
-/// The colour a card's picture sits on, by what the package is about.
-QColor TintOf(const QString& kind)
-{
-    if (kind == QLatin1String("Physics")) return QColor(0x3B, 0x82, 0xF6);
-    if (kind == QLatin1String("Multiplayer")) return QColor(0x10, 0xB9, 0x81);
-    if (kind == QLatin1String("Gameplay")) return QColor(0xF5, 0x9E, 0x0B);
-    if (kind == QLatin1String("Data")) return QColor(0x14, 0xB8, 0xA6);
-    return QColor(0x8B, 0x5C, 0xF6);
-}
 
 QString OperationName(PackageModuleOperation operation)
 {
@@ -560,7 +818,19 @@ struct PackagesPanel::Impl
     QLabel* accessNote = nullptr;
     QWidget* afterBox = nullptr;
     QLabel* afterPath = nullptr;
+    // The package's low level: shut until a creator opens it.
+    QFrame* deeper = nullptr;
+    QLabel* deeperState = nullptr;
+    QLabel* deeperNote = nullptr;
+    QToolButton* deeperToggle = nullptr;
+    QWidget* deeperBody = nullptr;
+    /// Each module's own button in the low level, with the row it changes.
+    std::vector<std::pair<QPushButton*, std::size_t>> deeperButtons;
+    /// The packages whose low level a creator opened, or a search reached.
+    std::vector<std::string> deeperOpen;
+    std::vector<std::string> deeperShut;
     QLabel* info = nullptr;
+    QFrame* infoRule = nullptr; ///< The line above the technical facts.
     // A blocked removal, shown beside the package it is about.
     QFrame* removal = nullptr;
     QLabel* removalTitle = nullptr;
@@ -785,9 +1055,7 @@ struct PackagesPanel::Impl
         overview->addWidget(blocksKicker);
         blocks = new QWidget(preview);
         blocks->setObjectName(QStringLiteral("PackageBlocks"));
-        auto* blockRows = new QVBoxLayout(blocks);
-        blockRows->setContentsMargins(0, 0, 0, 0);
-        blockRows->setSpacing(6);
+        (void)new FlowRows(blocks, 6);
         overview->addWidget(blocks);
         blocksNote = new QLabel(QStringLiteral("Each one is C# you can call from a script, "
                                                "and a block in the Code Box."), preview);
@@ -833,7 +1101,9 @@ struct PackagesPanel::Impl
         afterPath->setObjectName(QStringLiteral("PackageAfterAdding"));
         afterRow->addWidget(afterPath, 1);
         overview->addWidget(afterBox);
+        BuildDeeper(overview);
         rule(overview);
+        infoRule = qobject_cast<QFrame*>(overview->itemAt(overview->count() - 1)->widget());
         info = new QLabel(preview);
         info->setObjectName(QStringLiteral("PackageInfo"));
         SetStyleRole(info, "muted");
@@ -919,12 +1189,11 @@ struct PackagesPanel::Impl
                     const auto& row = model.Rows()[static_cast<std::size_t>(index)];
                     controller->Select({row.packageId, row.module});
                     const QSignalBlocker updating(browser);
-                    for (int i = 0; i < browser->count(); ++i)
+                    const int item = ItemHolding(static_cast<std::size_t>(index));
+                    if (item >= 0)
                     {
-                        if (browser->item(i)->data(Qt::UserRole).toInt() != index) continue;
-                        browser->setCurrentRow(i);
+                        browser->setCurrentRow(item);
                         UpdatePreview();
-                        break;
                     }
                 }
                 SyncActions();
@@ -961,6 +1230,201 @@ struct PackagesPanel::Impl
     {
         if (!controller || watcher->isRunning()) return;
         watcher->setFuture(QtConcurrent::run(std::move(operation)));
+        SyncActions();
+    }
+
+    /// The low level as a panel of its own under the easy way: a title,
+    /// one sentence, and Show. Opened, it lists each deeper module's C#
+    /// calls as code with its own button.
+    void BuildDeeper(QVBoxLayout* into)
+    {
+        deeper = new QFrame(preview);
+        deeper->setObjectName(QStringLiteral("PackageDeeper"));
+        deeper->setAccessibleName(QStringLiteral("More control: the package's low level"));
+        auto* lines = new QVBoxLayout(deeper);
+        lines->setContentsMargins(16, 12, 16, 14);
+        lines->setSpacing(8);
+        auto* titleRow = new QHBoxLayout();
+        titleRow->setSpacing(8);
+        auto* code = new QLabel(deeper);
+        BindThemedIcon(code, [code](const QIcon& icon) { code->setPixmap(icon.pixmap(18, 18)); },
+                       EditorIcon::ScriptCSharp, EditorIconSurface::Theme, EditorIconColor::Category);
+        titleRow->addWidget(code);
+        auto* title = new QLabel(QStringLiteral("More control"), deeper);
+        title->setObjectName(QStringLiteral("PackageDeeperTitle"));
+        titleRow->addWidget(title);
+        auto* tag = new QLabel(QStringLiteral("LOW LEVEL"), deeper);
+        tag->setObjectName(QStringLiteral("PackageDeeperTag"));
+        titleRow->addWidget(tag, 0, Qt::AlignVCenter);
+        titleRow->addStretch(1);
+        deeperState = new QLabel(deeper);
+        deeperState->setObjectName(QStringLiteral("PackageDeeperState"));
+        SetStyleRole(deeperState, "muted");
+        titleRow->addWidget(deeperState);
+        deeperToggle = new QToolButton(deeper);
+        deeperToggle->setObjectName(QStringLiteral("PackageDeeperToggle"));
+        deeperToggle->setCheckable(true);
+        deeperToggle->setText(QStringLiteral("Show low level"));
+        deeperToggle->setAccessibleName(QStringLiteral("Show the low level"));
+        titleRow->addWidget(deeperToggle);
+        lines->addLayout(titleRow);
+        deeperNote = new QLabel(deeper);
+        deeperNote->setObjectName(QStringLiteral("PackageDeeperNote"));
+        SetStyleRole(deeperNote, "muted");
+        deeperNote->setWordWrap(true);
+        deeperNote->setTextFormat(Qt::PlainText);
+        lines->addWidget(deeperNote);
+        deeperBody = new QWidget(deeper);
+        deeperBody->setObjectName(QStringLiteral("PackageDeeperBody"));
+        auto* body = new QVBoxLayout(deeperBody);
+        body->setContentsMargins(0, 4, 0, 0);
+        body->setSpacing(8);
+        lines->addWidget(deeperBody);
+        deeperBody->hide();
+        into->addWidget(deeper);
+        deeper->hide();
+        QObject::connect(deeperToggle, &QToolButton::toggled, deeper, [this](bool open)
+        {
+            const auto& id = browsing.packageId;
+            std::erase(deeperOpen, id);
+            std::erase(deeperShut, id);
+            (open ? deeperOpen : deeperShut).push_back(id);
+            UpdatePreview();
+        });
+    }
+
+    /// The entry the browser shows at its current item, if any.
+    [[nodiscard]] const PackagesPanelEntry* BrowsedEntry() const
+    {
+        const auto* item = browser->currentItem();
+        if (!item) return nullptr;
+        const int index = item->data(kEntryRole).toInt();
+        if (index < 0 || static_cast<std::size_t>(index) >= model.Entries().size()) return nullptr;
+        return &model.Entries()[static_cast<std::size_t>(index)];
+    }
+
+    /// The browser item whose package holds the row, or -1.
+    [[nodiscard]] int ItemHolding(std::size_t row) const
+    {
+        for (int i = 0; i < browser->count(); ++i)
+        {
+            const int index = browser->item(i)->data(kEntryRole).toInt();
+            if (index < 0 || static_cast<std::size_t>(index) >= model.Entries().size()) continue;
+            const auto& entry = model.Entries()[static_cast<std::size_t>(index)];
+            if (entry.face == row || std::find(entry.deeper.begin(), entry.deeper.end(), row) != entry.deeper.end())
+                return i;
+        }
+        return -1;
+    }
+
+    /// Low level opens when the creator opened it, when it is already on,
+    /// or when only it matches the search; it stays shut once closed.
+    [[nodiscard]] bool DeeperOpen(const PackagesPanelEntry& entry) const
+    {
+        if (std::find(deeperShut.begin(), deeperShut.end(), entry.packageId) != deeperShut.end()) return false;
+        if (std::find(deeperOpen.begin(), deeperOpen.end(), entry.packageId) != deeperOpen.end()) return true;
+        for (const auto row : entry.deeper)
+            if (model.Rows()[row].enabled) return true;
+        const auto query = search->text().trimmed();
+        return !query.isEmpty() && !Matches(model.Rows()[entry.face], query) &&
+            std::any_of(entry.deeper.begin(), entry.deeper.end(),
+                        [&](std::size_t row) { return Matches(model.Rows()[row], query); });
+    }
+
+    /// What one deeper module is called in its panel.
+    static QString DeeperName(const std::string& module)
+    {
+        if (PackagesPanelViewModel::IsLowLevel(module)) return QStringLiteral("Low level");
+        auto name = BlockName(module);
+        const auto dot = module.find_last_of('.');
+        if (dot != std::string::npos) name = BlockName(module.substr(dot + 1));
+        return name;
+    }
+
+    void ShowDeeper(const PackagesPanelEntry* entry)
+    {
+        auto* body = static_cast<QVBoxLayout*>(deeperBody->layout());
+        while (auto* old = body->takeAt(0))
+        {
+            delete old->widget();
+            delete old;
+        }
+        deeperButtons.clear();
+        if (!entry || entry->deeper.empty())
+        {
+            deeper->hide();
+            return;
+        }
+        deeper->show();
+        const auto& data = model.Rows();
+        const auto name = LookOf(entry->packageId).name;
+        const bool on = std::any_of(entry->deeper.begin(), entry->deeper.end(),
+                                    [&](std::size_t row) { return data[row].enabled; });
+        deeperState->setText(on ? QStringLiteral("On") : QString());
+        deeperState->setVisible(on);
+        deeperNote->setText(QStringLiteral("Write %1 yourself in C#, with more control and speed.").arg(name));
+        const bool open = DeeperOpen(*entry);
+        {
+            const QSignalBlocker quiet(deeperToggle);
+            deeperToggle->setChecked(open);
+        }
+        deeperToggle->setText(open ? QStringLiteral("Hide low level") : QStringLiteral("Show low level"));
+        deeperToggle->setAccessibleName(open ? QStringLiteral("Hide the low level")
+                                             : QStringLiteral("Show the low level"));
+        deeperBody->setVisible(open);
+        if (!open) return;
+        for (const auto index : entry->deeper)
+        {
+            const auto& row = data[index];
+            const auto part = DeeperName(row.module);
+            // Each deeper module is one section, so the panel rebuilds whole.
+            auto* section = new QWidget(deeperBody);
+            section->setObjectName(QStringLiteral("PackageDeeperModule"));
+            auto* lines = new QVBoxLayout(section);
+            lines->setContentsMargins(0, 0, 0, 0);
+            lines->setSpacing(8);
+            body->addWidget(section);
+            auto* kicker = MakeKickerLabel(row.previewBlockApiIds.empty()
+                ? part : part + QStringLiteral("  /  ") +
+                    (row.previewBlockApiIds.size() == 1 ? QStringLiteral("1 C# call")
+                                                        : QStringLiteral("%1 C# calls")
+                                                              .arg(row.previewBlockApiIds.size())),
+                section);
+            kicker->setObjectName(QStringLiteral("PackageDeeperKicker"));
+            lines->addWidget(kicker);
+            if (!row.previewBlockApiIds.empty())
+            {
+                auto* calls = new QWidget(section);
+                calls->setObjectName(QStringLiteral("PackageDeeperCalls"));
+                auto* flow = new FlowRows(calls, 6);
+                for (const auto& apiId : row.previewBlockApiIds)
+                {
+                    auto* call = new QLabel(QString::fromStdString(apiId), calls);
+                    call->setObjectName(QStringLiteral("PackageDeeperMethod"));
+                    call->setTextFormat(Qt::PlainText);
+                    call->setToolTip(QStringLiteral("C#: ") + QString::fromStdString(apiId));
+                    flow->addWidget(call);
+                }
+                lines->addWidget(calls);
+            }
+            auto* actions = new QHBoxLayout();
+            actions->setSpacing(10);
+            auto* turn = new QPushButton(section);
+            turn->setObjectName(QStringLiteral("PackageDeeperChange"));
+            const auto what = part == QLatin1String("Low level") ? QStringLiteral("low level") : part;
+            turn->setText(row.enabled ? QStringLiteral("Turn off ") + what : QStringLiteral("Turn on ") + what);
+            turn->setToolTip(QString::fromStdString(row.packageId + " / " + row.module));
+            actions->addWidget(turn);
+            auto* state = new QLabel(row.enabled ? QStringLiteral("On in this project")
+                                                 : QStringLiteral("Your blocks keep working."),
+                                     section);
+            SetStyleRole(state, "muted");
+            state->setWordWrap(true);
+            actions->addWidget(state, 1);
+            lines->addLayout(actions);
+            deeperButtons.emplace_back(turn, index);
+            QObject::connect(turn, &QPushButton::clicked, section, [this, index] { ReviewRow(index); });
+        }
         SyncActions();
     }
 
@@ -1162,8 +1626,14 @@ struct PackagesPanel::Impl
         QObject::connect(moduleList, &QTreeWidget::itemClicked, modulesPage, [this](QTreeWidgetItem* item)
         {
             const int index = item->data(0, Qt::UserRole).toInt();
-            for (int i = 0; i < browser->count(); ++i)
-                if (browser->item(i)->data(Qt::UserRole).toInt() == index) browser->setCurrentRow(i);
+            const auto* entry = BrowsedEntry();
+            if (!entry || index < 0 || static_cast<std::size_t>(index) == entry->face) return;
+            // A deeper module lives in the low level, on the overview.
+            std::erase(deeperShut, entry->packageId);
+            if (std::find(deeperOpen.begin(), deeperOpen.end(), entry->packageId) == deeperOpen.end())
+                deeperOpen.push_back(entry->packageId);
+            detailTabs->setCurrentIndex(0);
+            UpdatePreview();
         });
 
         usagePage = MakePage(preview, "PackageUsagePage", QStringLiteral("Direct references"), rows);
@@ -1201,7 +1671,8 @@ struct PackagesPanel::Impl
         modulesPage->setVisible(page == 1);
         usagePage->setVisible(page == 2);
         historyPage->setVisible(page == 3);
-        const bool blocked = row && !removalFor.packageId.empty() && browsing == removalFor;
+        // Removing the low level is blocked on the same package's page.
+        const bool blocked = row && !removalFor.packageId.empty() && browsing.packageId == removalFor.packageId;
         // With technical details, a blocked removal's scripts are on Usage, above it.
         removal->setVisible(blocked && (!technicalDetails || page == 2));
         usageTable->setVisible(!technicalDetails);
@@ -1366,6 +1837,11 @@ struct PackagesPanel::Impl
         const auto* row = BrowsedRow();
         change->setEnabled(controller && idle && row &&
             (row->canEnable || row->canDisable));
+        for (const auto& [button, deeperIndex] : deeperButtons)
+        {
+            const auto* deeperRow = deeperIndex < model.Rows().size() ? &model.Rows()[deeperIndex] : nullptr;
+            button->setEnabled(controller && idle && deeperRow && (deeperRow->canEnable || deeperRow->canDisable));
+        }
         if (!snapshot.active && !snapshot.message.empty())
             status->setText(QString::fromStdString(snapshot.message));
         else if (snapshot.active && !snapshot.progress.empty())
@@ -1475,63 +1951,88 @@ struct PackagesPanel::Impl
     [[nodiscard]] bool InProject() const { return tabs->currentIndex() == 1; }
     [[nodiscard]] bool LocalData() const { return kinds->currentRow() == 1; }
 
+    /// True when a search finds the row by its name, id, module, access,
+    /// origin or one of its methods.
+    [[nodiscard]] static bool Matches(const PackagesPanelRow& row, const QString& query)
+    {
+        if (query.isEmpty()) return true;
+        const auto has = [&](const std::string& value)
+        { return QString::fromStdString(value).contains(query, Qt::CaseInsensitive); };
+        return LookOf(row.packageId).name.contains(query, Qt::CaseInsensitive) || has(row.packageId) ||
+            has(row.module) || has(row.capabilities) || has(row.origin) ||
+            std::any_of(row.previewBlockApiIds.begin(), row.previewBlockApiIds.end(), has);
+    }
+
+    /// One item a package: the library shows its easy way, and the low
+    /// level waits inside it.
     void RebuildBrowser()
     {
         const QSignalBlocker updating(browser);
         browser->clear();
         const auto query = search->text().trimmed();
+        const auto& data = model.Rows();
+        const auto& entries = model.Entries();
         std::vector<std::size_t> shown;
-        for (std::size_t i = 0; i < model.Rows().size(); ++i)
+        for (std::size_t e = 0; e < entries.size(); ++e)
         {
-            const auto& row = model.Rows()[i];
-            if (InProject() && !row.enabled) continue;
-            if (LocalData() && row.trust != "ProjectLocalData") continue;
-            const auto look = LookOf(row.packageId);
-            const auto matches = [&](const std::string& value)
-            { return QString::fromStdString(value).contains(query, Qt::CaseInsensitive); };
-            if (!query.isEmpty() && !look.name.contains(query, Qt::CaseInsensitive) &&
-                !matches(row.packageId) && !matches(row.module) &&
-                !matches(row.capabilities) && !matches(row.origin) &&
-                !std::any_of(row.previewBlockApiIds.begin(), row.previewBlockApiIds.end(), matches))
-                continue;
-            shown.push_back(i);
+            const auto& entry = entries[e];
+            const auto& face = data[entry.face];
+            const auto any = [&](auto&& test)
+            {
+                return test(face) || std::any_of(entry.deeper.begin(), entry.deeper.end(),
+                                                 [&](std::size_t row) { return test(data[row]); });
+            };
+            if (InProject() && !any([](const PackagesPanelRow& row) { return row.enabled; })) continue;
+            if (LocalData() && face.trust != "ProjectLocalData") continue;
+            if (!any([&](const PackagesPanelRow& row) { return Matches(row, query); })) continue;
+            shown.push_back(e);
         }
         // Technical details group what ships with Saga apart from the project's own.
         if (technicalDetails)
             std::stable_partition(shown.begin(), shown.end(),
-                                  [this](std::size_t i) { return BuiltIn(model.Rows()[i]); });
+                                  [&](std::size_t e) { return BuiltIn(data[entries[e].face]); });
         int restore = -1;
         int first = -1;
         for (std::size_t n = 0; n < shown.size(); ++n)
         {
-            const auto i = shown[n];
-            const auto& row = model.Rows()[i];
+            const auto& entry = entries[shown[n]];
+            const auto& row = data[entry.face];
             const auto look = LookOf(row.packageId);
-            if (technicalDetails && (n == 0 || BuiltIn(model.Rows()[shown[n - 1]]) != BuiltIn(row)))
+            if (technicalDetails && (n == 0 || BuiltIn(data[entries[shown[n - 1]].face]) != BuiltIn(row)))
             {
                 auto* group = new QListWidgetItem(BuiltIn(row) ? QStringLiteral("Built in")
                                                                : QStringLiteral("Project"), browser);
                 group->setData(kGroupRole, true);
                 group->setData(Qt::UserRole, -1);
+                group->setData(kEntryRole, -1);
                 group->setFlags(Qt::NoItemFlags);
             }
             if (first < 0) first = browser->count();
 
-            auto* item = new QListWidgetItem(MakeEditorIcon(look.icon,
-                EditorIconSurface::Theme, EditorIconColor::Category, 24), look.name, browser);
-            item->setData(Qt::UserRole, static_cast<int>(i));
+            auto* item = new QListWidgetItem(MakeEditorIcon(IconOf(row, look),
+                EditorIconSurface::Theme, EditorIconColor::Category, technicalDetails ? 24 : 48), look.name, browser);
+            item->setData(Qt::UserRole, static_cast<int>(entry.face));
+            item->setData(kEntryRole, static_cast<int>(shown[n]));
+            const bool anyEnabled = row.enabled || std::any_of(entry.deeper.begin(), entry.deeper.end(),
+                [&](std::size_t deeperRow) { return data[deeperRow].enabled; });
             // A card says "In project" on its button instead.
-            item->setData(kDescriptionRole, row.enabled && technicalDetails
+            item->setData(kDescriptionRole, anyEnabled && technicalDetails
                                                 ? QStringLiteral("In project  \u00B7  ") + look.description
                                                 : look.description);
             item->setData(kKindRole, KindOf(row, look));
-            item->setData(kTintRole, TintOf(KindOf(row, look)));
+            item->setData(kTintRole, TintOf(KindOf(row, look), row.packageId));
             item->setData(kActionRole, row.enabled ? 2 : (row.canEnable ? 1 : 0));
-            if (row.module.size() >= 9 &&
-                row.module.compare(row.module.size() - 9, 9, ".lowlevel") == 0)
-                item->setData(kFlavourRole, QStringLiteral("Advanced"));
-            item->setToolTip(QString::fromStdString(row.packageId + " / " + row.module));
-            if (row.packageId == browsing.packageId && row.module == browsing.module)
+            const bool lowLevel = std::any_of(entry.deeper.begin(), entry.deeper.end(),
+                [&](std::size_t deeperRow) { return PackagesPanelViewModel::IsLowLevel(data[deeperRow].module); });
+            const bool lowOn = std::any_of(entry.deeper.begin(), entry.deeper.end(), [&](std::size_t deeperRow)
+            { return PackagesPanelViewModel::IsLowLevel(data[deeperRow].module) && data[deeperRow].enabled; });
+            item->setData(kDeeperRole, lowOn ? 2 : (lowLevel ? 1 : 0));
+            QString tip = QString::fromStdString(row.packageId + " / " + row.module);
+            for (const auto deeperRow : entry.deeper)
+                tip += QStringLiteral(" + ") + QString::fromStdString(data[deeperRow].module);
+            item->setToolTip(tip);
+            if (row.packageId == browsing.packageId &&
+                (row.trust != "ProjectLocalData" || row.module == browsing.module))
                 restore = browser->count() - 1;
         }
         if (first >= 0) browser->setCurrentRow(restore >= 0 ? restore : first);
@@ -1541,9 +2042,10 @@ struct PackagesPanel::Impl
         SyncActions();
     }
 
-    void ShowBlocks(const std::vector<std::string>& apiIds)
+    /// The easy way's methods, drawn as the blocks they become.
+    void ShowBlocks(const std::vector<std::string>& apiIds, const QString& kind = {})
     {
-        auto* rows = static_cast<QVBoxLayout*>(blocks->layout());
+        auto* rows = blocks->layout();
         while (auto* old = rows->takeAt(0))
         {
             delete old->widget();
@@ -1551,10 +2053,8 @@ struct PackagesPanel::Impl
         }
         for (const auto& apiId : apiIds)
         {
-            auto* block = new QLabel(BlockName(apiId), blocks);
-            block->setObjectName(QStringLiteral("PackageBlock"));
+            auto* block = new PackageBlockChip(BlockName(apiId), BlockColours(apiId, kind), blocks);
             block->setToolTip(QString::fromStdString(apiId));
-            block->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
             rows->addWidget(block);
         }
         blocks->setVisible(!apiIds.empty());
@@ -1573,6 +2073,7 @@ struct PackagesPanel::Impl
         ShowBlocks({});
         accessBox->hide();
         afterBox->hide();
+        ShowDeeper(nullptr);
         identity->hide();
         info->clear();
         change->hide();
@@ -1596,10 +2097,12 @@ struct PackagesPanel::Impl
         const auto look = LookOf(row->packageId);
         identity->setVisible(technicalDetails);
         identity->setText(QString::fromStdString(row->packageId) + QStringLiteral("  /  ") + OriginName(*row));
-        detailIcon->setPixmap(MakeEditorIcon(look.icon, EditorIconSurface::Theme, EditorIconColor::Category, 28)
-                                  .pixmap(28, 28));
+        detailIcon->setPixmap(MakeEditorIcon(IconOf(*row, look), EditorIconSurface::Theme,
+                                             EditorIconColor::Category, 32).pixmap(32, 32));
         heading->setText(look.name);
         version->setText(QString::fromStdString(row->version));
+        // A creator sees what it does; the version and ids are for technical details.
+        version->setVisible(technicalDetails);
         change->show();
         const bool localData = row->trust == "ProjectLocalData";
         const bool adds = !(localData && row->localSourceHash.empty()) && !row->enabled;
@@ -1615,17 +2118,21 @@ struct PackagesPanel::Impl
 
         const auto kind = KindOf(*row, look);
         const auto& apiIds = row->previewBlockApiIds;
+        const auto* entry = BrowsedEntry();
         blocksKicker->setVisible(!apiIds.empty());
-        // A package adds C# methods; the Code Box shows them as blocks too.
-        blocksKicker->setText(((apiIds.size() == 1 ? QStringLiteral("1 new method")
-                                                   : QStringLiteral("%1 new methods").arg(apiIds.size())) +
-                               QStringLiteral("  /  ") + kind).toUpper());
+        // High level, the easy way: what adding the package gives, as blocks. A package
+        // adds C# methods; the Code Box shows them as blocks too.
+        blocksKicker->setText(((entry && !entry->deeper.empty() ? QStringLiteral("High level  /  ") : QString()) +
+                               (apiIds.size() == 1 ? QStringLiteral("1 block") : QStringLiteral("%1 blocks")
+                                                                                      .arg(apiIds.size()))).toUpper());
         blocksNote->setVisible(!apiIds.empty());
-        blocksNote->setText(apiIds.size() == 1
-            ? QStringLiteral("It is C# you can call from a script, and a block in the Code Box.")
-            : QStringLiteral("Each one is C# you can call from a script, and a block in the Code Box."));
-        ShowBlocks(apiIds);
-        afterBox->setVisible(!apiIds.empty() && !localData);
+        // Where a creator finds them, in their words: the Code Box, then C#.
+        blocksNote->setText((apiIds.size() == 1 ? QStringLiteral("It shows up in the Code Box under %1. ")
+                                                : QStringLiteral("They show up in the Code Box under %1. "))
+                                .arg(kind) +
+                            QStringLiteral("Scripts can call them in C# too."));
+        ShowBlocks(apiIds, kind);
+        afterBox->setVisible(technicalDetails && !apiIds.empty() && !localData);
         afterPath->setText(QStringLiteral("Blocks  /  ") + kind + QStringLiteral("  /  ") + look.name);
 
         QString infoText = QString::fromStdString(row->module) + QStringLiteral("\n") +
@@ -1636,6 +2143,7 @@ struct PackagesPanel::Impl
         if (localData)
         {
             accessBox->hide();
+            ShowDeeper(nullptr);
             infoText = QStringLiteral("Local data library\n%1/package.json\nLicense: %2\n\n"
                                       "Exports JSON data only. Removing a module keeps its source file.")
                 .arg(QString::fromStdString(row->origin), QString::fromStdString(row->license));
@@ -1643,7 +2151,7 @@ struct PackagesPanel::Impl
                 infoText += QStringLiteral("\n\nUpdate the package tools and refresh to edit this library.");
             else if (technicalDetails)
                 infoText += QStringLiteral("\n\n") + QString::fromStdString(row->localSourceHash);
-            info->setText(infoText);
+            ShowFacts(infoText);
             ShowPage();
             return;
         }
@@ -1667,10 +2175,30 @@ struct PackagesPanel::Impl
                                             : sentences.join('\n'));
         accessNote->setText(reachesOut ? QStringLiteral("Uses the network or files.")
                                        : QStringLiteral("No network or file access requested."));
+        // Only something a creator should know stays: that it reaches outside the game.
+        accessNote->setVisible(technicalDetails || reachesOut);
         accessBox->setToolTip(QString::fromStdString(row->capabilities));
         infoText += QStringLiteral("\nRuntime: ") + QString::fromStdString(row->runtimeReadiness);
-        info->setText(infoText);
+        if (entry)
+            for (const auto deeperRow : entry->deeper)
+            {
+                const auto& other = model.Rows()[deeperRow];
+                infoText += QStringLiteral("\n") + QString::fromStdString(other.module) + QStringLiteral("  \u00B7  ") +
+                    QString::fromStdString(other.state);
+            }
+        ShowFacts(infoText);
+        ShowDeeper(entry);
         ShowPage();
+    }
+
+    /// The module, id, origin, license and trust: shown with technical
+    /// details, and on the package's name as a tooltip otherwise.
+    void ShowFacts(const QString& facts)
+    {
+        info->setText(facts);
+        info->setVisible(technicalDetails);
+        if (infoRule) infoRule->setVisible(technicalDetails);
+        heading->setToolTip(facts);
     }
 
     /// The library shows packages as picture cards; technical details keep
@@ -1721,8 +2249,17 @@ struct PackagesPanel::Impl
 
     void ReviewModule()
     {
-        const auto* row = BrowsedRow();
-        if (!row || !controller || watcher->isRunning() ||
+        const auto* item = browser->currentItem();
+        if (item) ReviewRow(static_cast<std::size_t>(std::max(0, item->data(Qt::UserRole).toInt())));
+    }
+
+    /// Adds or removes one module after its review: the easy way's face,
+    /// or one of its deeper modules.
+    void ReviewRow(std::size_t index)
+    {
+        if (index >= model.Rows().size()) return;
+        const auto* row = &model.Rows()[index];
+        if (!controller || watcher->isRunning() ||
             (!row->canEnable && !row->canDisable)) return;
         const auto operation = row->enabled ? PackageModuleOperation::Disable
                                             : PackageModuleOperation::Enable;

@@ -243,8 +243,17 @@ QListWidget#PackageBrowser { background: {surface}; border: 0; }
 QLabel#PackageCount { border-top: 1px solid {line}; }
 QScrollArea#PackageDetails, QWidget#PackagePreview { background: {surface}; }
 QFrame#PackageRule { background: {line}; border: 0; }
-QLabel#PackageBlock { border: 1px solid {lineStrong}; border-left: 3px solid {accent};
-    background: {surface}; padding: 6px 12px; font-weight: 600; }
+QLabel#PackageBlock { font-weight: 600; }
+QFrame#PackageDeeper { border: 1px solid {lineStrong}; border-radius: 8px; background: {background}; }
+QLabel#PackageDeeperTitle { font-size: 15px; font-weight: 600; }
+QLabel#PackageDeeperTag { font-family: "JetBrains Mono"; font-size: 11px; color: {muted};
+    border: 1px solid {lineStrong}; border-radius: 4px; padding: 1px 6px; }
+QLabel#PackageDeeperMethod { font-family: "JetBrains Mono"; font-size: 12px; color: {text};
+    background: {surface}; border: 1px solid {line}; border-radius: 4px; padding: 3px 8px; }
+QToolButton#PackageDeeperToggle { padding: 4px 12px; color: {text}; background: {surface};
+    border: 1px solid {lineStrong}; border-radius: 6px; }
+QToolButton#PackageDeeperToggle:hover { border-color: {accent}; }
+QToolButton#PackageDeeperToggle:checked { background: {accentSoft}; border-color: {accent}; }
 QLabel#PackageSectionTitle { font-weight: 600; }
 QFrame#PackageRemovalReview { border: 1px solid {lineStrong}; background: {background}; }
 QLabel#PackageRemovalTitle { font-size: 15px; font-weight: 600; }

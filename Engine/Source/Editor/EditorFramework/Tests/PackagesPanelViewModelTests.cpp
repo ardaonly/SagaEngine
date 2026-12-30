@@ -111,3 +111,56 @@ TEST(PackagesPanelViewModelTests, RequiresVerifiedLocalDataAndIdleReadiness)
     EXPECT_FALSE(catalog.LoadInspection(report, diagnostic));
     EXPECT_TRUE(catalog.Modules().empty());
 }
+
+TEST(PackagesPanelViewModelTests, GroupsEachPackageUnderItsEasyModuleWithLowLevelBelow)
+{
+    SagaEditor::PackageStateCatalog catalog;
+    std::string diagnostic;
+    const auto module = [](const char* package, const char* name, const char* trust)
+    {
+        return std::string(R"({"packageId":")") + package + R"(","version":"1","module":")" + name +
+            R"(","enabled":false,"runtimeReadiness":")" +
+            (std::string(trust) == "ProjectLocalData" ? "DataOnly" : "Ready") + R"(","artifactKinds":[")" +
+            (std::string(trust) == "ProjectLocalData" ? "localData" : "apiSurface") +
+            R"("],"apiSurfaces":[],"blocksSurfaces":[],"capabilities":[],"license":"MIT","trust":")" + trust +
+            R"(","origin":")" +
+            (std::string(trust) == "ProjectLocalData" ? "local:Packages/" + std::string(package) : "built-in") +
+            R"(","offline":true,"localSourceHash":")" +
+            (std::string(trust) == "ProjectLocalData" ? "sha256:" + std::string(64, 'a') : std::string()) + R"("})";
+    };
+    const std::string bytes = R"({"schemaVersion":1,"status":"Passed","offline":true,"graphHash":"sha256:g",
+        "generationId":"g","modules":[)" +
+        module("com.saga.physics", "physics.lowlevel", "TrustedEngineDistribution") + "," +
+        module("com.saga.physics", "physics.highlevel", "TrustedEngineDistribution") + "," +
+        module("challenge", "collectibles.instrumentation", "TrustedEngineDistribution") + "," +
+        module("challenge", "collectibles.lowlevel", "TrustedEngineDistribution") + "," +
+        module("challenge", "core.highlevel", "TrustedEngineDistribution") + "," +
+        module("solo", "only.lowlevel", "TrustedEngineDistribution") + "," +
+        module("org.example.data", "player", "ProjectLocalData") + "," +
+        module("org.example.data", "vehicle", "ProjectLocalData") + "]}";
+    ASSERT_TRUE(catalog.LoadInspection(bytes, diagnostic)) << diagnostic;
+    SagaEditor::ProjectReadinessSession readiness;
+    SagaEditor::PackagesPanelViewModel model;
+    ASSERT_TRUE(model.Refresh(catalog, readiness));
+    const auto& rows = model.Rows();
+    const auto& entries = model.Entries();
+    ASSERT_EQ(entries.size(), 5U) << "one entry a package; project data keeps each data set";
+    const auto moduleOf = [&](std::size_t row) { return rows[row].module; };
+    EXPECT_EQ(entries[0].packageId, "challenge");
+    EXPECT_EQ(moduleOf(entries[0].face), "core.highlevel");
+    ASSERT_EQ(entries[0].deeper.size(), 2U);
+    EXPECT_EQ(moduleOf(entries[0].deeper[0]), "collectibles.lowlevel") << "low level comes first";
+    EXPECT_EQ(moduleOf(entries[0].deeper[1]), "collectibles.instrumentation");
+    EXPECT_EQ(entries[1].packageId, "com.saga.physics");
+    EXPECT_EQ(moduleOf(entries[1].face), "physics.highlevel");
+    ASSERT_EQ(entries[1].deeper.size(), 1U);
+    EXPECT_EQ(moduleOf(entries[1].deeper[0]), "physics.lowlevel");
+    EXPECT_EQ(moduleOf(entries[2].face), "player");
+    EXPECT_EQ(moduleOf(entries[3].face), "vehicle");
+    EXPECT_TRUE(entries[2].deeper.empty());
+    EXPECT_EQ(moduleOf(entries[4].face), "only.lowlevel") << "a package with only low level still shows";
+    EXPECT_TRUE(entries[4].deeper.empty());
+    EXPECT_TRUE(SagaEditor::PackagesPanelViewModel::IsLowLevel("net.lowlevel"));
+    EXPECT_FALSE(SagaEditor::PackagesPanelViewModel::IsLowLevel("net.highlevel"));
+    EXPECT_FALSE(SagaEditor::PackagesPanelViewModel::IsLowLevel("slowlevel"));
+}
