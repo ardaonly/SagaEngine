@@ -10,7 +10,10 @@
 #pragma once
 
 #include "SagaEditor/Panels/IPanel.h"
+#include "SagaEngine/Animation/AnimationClip.h"
+#include "SagaEngine/Animation/Skeleton.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -29,6 +32,16 @@ class SelectionManager;
 class EditorDocumentWorkspace;
 class UndoRedoStack;
 class CSharpSourceDocument;
+class SceneDocument;
+struct SceneEntityReadModel;
+
+/// One immutable snapshot per model revision. Names need not be unique.
+/// Clips without a rig or keyframes can still be inspected.
+struct ModelAnimationClips
+{
+    std::vector<SagaEngine::Animation::AnimationClip> clips;
+    std::optional<SagaEngine::Animation::Skeleton> skeleton;
+};
 
 /// How much of an entity the inspector shows. Standard speaks of objects:
 /// names, settings and values in words. Complete, with technical details on,
@@ -99,6 +112,16 @@ public:
     /// Called with the selected object and the distance its "Show range in
     /// scene" draws as a ring, or with no value when no ring shows.
     void SetShowRangeHandler(std::function<void(const std::string&, std::optional<float>)> handler);
+    /// Fast, read-only lookup for a single 3D selection, including a model
+    /// root without a renderer. Return nullptr when unavailable, an empty
+    /// snapshot for a model with no clips. Reuse the snapshot across edits.
+    using ModelAnimationSource = std::function<std::shared_ptr<const ModelAnimationClips>(
+        const SceneDocument&, const SceneEntityReadModel&)>;
+    void SetModelAnimationSource(ModelAnimationSource source);
+    /// Call on the UI thread when the asset cache changes independently of the scene.
+    void RefreshModelAnimations();
+    /// Index in the current snapshot. Preview choices never edit a document.
+    [[nodiscard]] std::optional<std::size_t> SelectedModelClip() const;
     /// What the "New Behavior..." menu entry does after asking for a name:
     /// creates or reuses Scripts/<Name>.cs, attaches it to the selected
     /// object and opens it. Empty on success, otherwise why it could not.

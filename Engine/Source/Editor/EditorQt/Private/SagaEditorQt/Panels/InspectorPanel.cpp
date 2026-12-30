@@ -10,6 +10,7 @@
 #include "SagaEditor/InspectorEditing/ComponentEditorRegistry.h"
 #include "SagaEditor/InspectorEditing/InspectorBinder.h"
 #include "SagaEditor/Kit/KitItems.h"
+#include "SagaEditor/Kit/ModelFormat.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneObjectKinds.h"
@@ -23,6 +24,7 @@
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
 #include "EntityIcon.h"
+#include "ModelAnimationInspector.h"
 
 #include <QButtonGroup>
 #include <QAbstractButton>
@@ -230,6 +232,19 @@ QJsonObject ParseComponent(const SceneComponentReadModel& component)
     return QJsonDocument::fromJson(QByteArray::fromStdString(component.canonicalProperties)).object();
 }
 
+bool HasGlbMesh(const SceneEntityReadModel& entity)
+{
+    for (const auto& component : entity.components)
+    {
+        if (component.type != "MeshRenderer") continue;
+        const auto mesh = ParseComponent(component).value(QStringLiteral("meshAssetId")).toString();
+        if (!mesh.endsWith(QStringLiteral(".mesh"))) continue;
+        const auto* format = ModelFormatForId(mesh.chopped(5).toStdString());
+        if (format && format->reader == ModelReader::Glb) return true;
+    }
+    return false;
+}
+
 /// "behavior://project/starter-arena.door-controller" reads "Door Controller":
 /// the last part of the address, in words.
 QString ReadableReference(const QString& id)
@@ -356,6 +371,8 @@ struct InspectorPanel::Impl
     std::optional<CanvasColorEdit> colorTarget;
     std::function<void()> refreshCanvas;
     std::function<void(const std::string&)> editAppearance;
+    ModelAnimationSource animationSource;
+    QPointer<ModelAnimationInspector> animations;
     QToolButton* settingsTab = nullptr;
     QToolButton* blocksTab = nullptr;
     /// Position, rotation and size fold under one line.
@@ -699,8 +716,26 @@ struct InspectorPanel::Impl
         else if (refreshCanvas && workspace == original) refreshCanvas();
     }
 
+    void ShowModelAnimations(const SceneEntityReadModel* entity)
+    {
+        const auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+        const bool single = scene && scene->Dimension() == SceneDimension::ThreeD &&
+                            entity && selectionMgr && selectionMgr->Count() == 1;
+        auto clips = single && animationSource ? animationSource(*scene, *entity) : nullptr;
+        const bool show = clips || (single && HasGlbMesh(*entity));
+        // A transform drag refreshes the inspector. Keep the chosen clip and time.
+        if (show && animations && animations->source == clips) return;
+        delete animations.data();
+        if (show && widget)
+        {
+            animations = new ModelAnimationInspector(std::move(clips), editorHost);
+            editorLayout->insertWidget(1, animations);
+        }
+    }
+
     void ShowObjectHeader(const SceneEntityReadModel& entity)
     {
+        ShowModelAnimations(&entity);
         headerIcon->setPixmap(MakeEditorIcon(IconForEntity(entity), EditorIconSurface::Theme,
                                              EditorIconColor::Category, 32).pixmap(32, 32));
         if (!headerName->hasFocus()) headerName->setText(QString::fromStdString(entity.name));
@@ -781,6 +816,7 @@ struct InspectorPanel::Impl
 
     void ClearSceneForm()
     {
+        delete animations.data();
         while (sceneForm->count() > 0)
         {
             auto* item = sceneForm->takeAt(0);
@@ -2306,6 +2342,7 @@ struct InspectorPanel::Impl
 
     void DetachSelection()
     {
+        delete animations.data();
         if (selectionMgr && selectionSubscription != kInvalidSelectionSubscription)
             selectionMgr->Unsubscribe(selectionSubscription);
         selectionSubscription = kInvalidSelectionSubscription;
@@ -2489,6 +2526,23 @@ void InspectorPanel::SetFindReferencesHandler(std::function<void(CSharpSourceDoc
 void InspectorPanel::SetShowRangeHandler(std::function<void(const std::string&, std::optional<float>)> handler)
 {
     m_impl->showRange = std::move(handler);
+}
+
+void InspectorPanel::SetModelAnimationSource(ModelAnimationSource source)
+{
+    m_impl->animationSource = std::move(source);
+    RefreshModelAnimations();
+}
+
+void InspectorPanel::RefreshModelAnimations()
+{
+    const auto* selection = m_impl->selectionMgr;
+    m_impl->ShowModelAnimations(selection ? m_impl->ResolveEntity(selection->GetPrimary()) : nullptr);
+}
+
+std::optional<std::size_t> InspectorPanel::SelectedModelClip() const
+{
+    return m_impl->animations ? m_impl->animations->SelectedClip() : std::nullopt;
 }
 
 std::string InspectorPanel::AddBehavior(std::string_view typedName)

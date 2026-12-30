@@ -42,6 +42,8 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/SceneToolbar.cpp
         Private/SagaEditorQt/Panels/StarterCharacter.cpp
         Private/SagaEditorQt/Panels/InspectorPanel.cpp
+        Private/SagaEditorQt/Panels/ModelAnimationInspector.h
+        Private/SagaEditorQt/Panels/ModelAnimationInspector.cpp
         Private/SagaEditorQt/Panels/KitPanel.cpp
         Private/SagaEditorQt/Panels/ModelPng.h
         Private/SagaEditorQt/Panels/ModelTexture.cpp
@@ -117,6 +119,7 @@ saga_register_module_tests(EditorQt
         Tests/GameExportDialogTests.cpp
         Tests/GlbDropTests.cpp
         Tests/ModelArchiveTests.cpp
+        Tests/ModelAnimationInspectorTests.cpp
         Tests/EditorIconsTests.cpp
         Tests/EditorProjectInspectionTests.cpp
         Tests/PackageBrowserTests.cpp
