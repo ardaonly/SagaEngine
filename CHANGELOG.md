@@ -10,6 +10,11 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ## [Unreleased]
 
+### Fixed
+
+- The ground of a new 3D project is solid, so a Jumping Player or any other
+  walking character stands on it instead of falling through.
+
 ## [0.1.0] - 2026-12-30
 
 **Pre-Alpha 1** is an early build for trying the editor and sharing feedback.

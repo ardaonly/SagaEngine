@@ -4,7 +4,8 @@
     {
       "components": [
         { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "materialAssetId": "empty-project.ground.material", "meshAssetId": "empty-project.ground.mesh", "type": "MeshRenderer" }
+        { "materialAssetId": "empty-project.ground.material", "meshAssetId": "empty-project.ground.mesh", "type": "MeshRenderer" },
+        { "center": [0, -0.2, 0], "friction": 0.6, "isTrigger": false, "layer": 0, "restitution": 0, "shape": "Box", "size": [32, 0.4, 32], "type": "Collider" }
       ],
       "entityId": "ground",
       "kind": "Part",
