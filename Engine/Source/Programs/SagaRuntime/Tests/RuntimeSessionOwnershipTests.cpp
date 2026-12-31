@@ -832,6 +832,26 @@ TEST(RuntimeControlPortTests, FindsASceneByIdOrFileNameAndRefusesTheRest)
     EXPECT_FALSE(port.Requested());
 }
 
+TEST(RuntimeControlPortTests, FindsASceneByTheNameTheCreatorGaveIt)
+{
+    using namespace SagaRuntimeApp;
+    RuntimeControlPort port;
+    port.SetScenes({{"empty-2d-project.scene", "Main"}, {"level-2.scene", "Level2"}, {"boss.scene", "Boss"}},
+        RuntimeSceneRule::Allowed);
+    // A scene made as "Level 2" is saved as Level2.sagascene.
+    EXPECT_EQ(port.FindScene("Level 2"), std::optional<std::size_t>(1));
+    EXPECT_EQ(port.FindScene("level 2"), std::optional<std::size_t>(1));
+    EXPECT_EQ(port.FindScene("level-2"), std::optional<std::size_t>(1));
+    EXPECT_EQ(port.FindScene("main"), std::optional<std::size_t>(0));
+    EXPECT_EQ(port.FindScene("BOSS"), std::optional<std::size_t>(2));
+    EXPECT_FALSE(port.FindScene("Level 3"));
+    EXPECT_FALSE(port.FindScene(" - "));
+    // A name that fits two scenes picks neither.
+    port.SetScenes({{"level-2.scene", "Level2"}, {"other.scene", "Level_2"}}, RuntimeSceneRule::Allowed);
+    EXPECT_FALSE(port.FindScene("Level 2"));
+    EXPECT_EQ(port.FindScene("Level_2"), std::optional<std::size_t>(1));
+}
+
 TEST(RuntimeControlPortTests, NoNameStartsTheRunningSceneAgain)
 {
     using namespace SagaRuntimeApp;

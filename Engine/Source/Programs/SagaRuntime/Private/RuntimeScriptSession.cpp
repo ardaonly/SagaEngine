@@ -13,6 +13,7 @@
 #include <SagaEngine/ECS/Components/TransformComponent.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <iterator>
@@ -629,13 +630,41 @@ void RuntimeControlPort::SetScenes(std::vector<RuntimeSceneChoice> scenes, const
     rule_ = rule;
 }
 
+namespace
+{
+/// "Level 2", "level-2.scene" and "Level2" all read "level2": a scene's name
+/// as the creator types it, without letter case, spaces or marks.
+std::string LooseSceneName(std::string_view name)
+{
+    constexpr std::string_view ending = ".scene";
+    if (name.size() > ending.size() && name.substr(name.size() - ending.size()) == ending)
+        name.remove_suffix(ending.size());
+    std::string loose;
+    for (const char c : name)
+        if (std::isalnum(static_cast<unsigned char>(c)))
+            loose += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return loose;
+}
+} // namespace
+
 std::optional<std::size_t> RuntimeControlPort::FindScene(const std::string_view scene) const
 {
     if (scene.empty()) return std::nullopt;
     for (const auto field : {&RuntimeSceneChoice::id, &RuntimeSceneChoice::name})
         for (std::size_t index = 0; index < scenes_.size(); ++index)
             if (scenes_[index].*field == scene) return index;
-    return std::nullopt;
+    // The name as the creator wrote it, such as "Level 2" for Level2.sagascene,
+    // when it fits only one scene.
+    const auto wanted = LooseSceneName(scene);
+    if (wanted.empty()) return std::nullopt;
+    std::optional<std::size_t> found;
+    for (std::size_t index = 0; index < scenes_.size(); ++index)
+        if (LooseSceneName(scenes_[index].id) == wanted || LooseSceneName(scenes_[index].name) == wanted)
+        {
+            if (found && *found != index) return std::nullopt;
+            found = index;
+        }
+    return found;
 }
 
 void RuntimeControlPort::Report(

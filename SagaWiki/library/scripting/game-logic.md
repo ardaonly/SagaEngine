@@ -234,8 +234,10 @@ with one block:
 | go to scene "House" and arrive at "Front Door" | `World.LoadScene("House", "Front Door");` | Switches scenes and tells the next one which door the game came in by. |
 | start at the door I came in by | `ArriveAtEntry();` | Moves this object to the object the last scene named, such as the house's front door. |
 
-The name is the scene file's name without its ending, or the scene id
-(`level-2.scene`). The switch happens when the frame's update is done, so the
+The name is the scene file's name without its ending, the scene id
+(`level-2.scene`), or the name you gave the scene when you made it, with any
+letter case and spaces (`Level 2`). A Scene Door from the Kit leads to the
+project's other scene when it is placed. The switch happens when the frame's update is done, so the
 rest of the code still runs in the old scene. Then "When I am removed" runs for
 every behavior, the old scene's objects go away, and the new scene starts from
 the beginning. Naming the scene that is running starts it again, and "start

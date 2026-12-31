@@ -451,7 +451,7 @@ constexpr const char* kSceneDoor = R"cs(using SagaEngine.Scripting;
 /// </summary>
 public sealed class SceneDoor : SagaBehavior
 {
-    /// <summary>The scene the door leads to, by its file name, such as House.</summary>
+    /// <summary>The scene the door leads to, by its name, such as House or Level 2.</summary>
     [SagaSetting]
     public string ToScene = "House";
 

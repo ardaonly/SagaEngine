@@ -338,7 +338,8 @@ public sealed class ScriptWorld
     /// <summary>
     /// Switches the game to another scene of the project once this frame's
     /// update is done. <paramref name="scene"/> is the scene file's name
-    /// without its ending ("Level2") or the scene id. Every object of the old
+    /// without its ending ("Level2"), the scene id, or the name the scene was
+    /// made with, letter case and spaces aside ("Level 2"). Every object of the old
     /// scene goes away; Shared values, such as a score, stay. Naming the
     /// scene that is running starts it again. In multiplayer only the server
     /// can do this, and every player moves along. False, with a line in the

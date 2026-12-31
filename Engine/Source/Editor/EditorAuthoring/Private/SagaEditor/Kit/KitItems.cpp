@@ -564,6 +564,28 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
         if (!object.place.empty() && !object.parent) entry["place"] = object.place;
         tree.push_back(std::move(entry));
     }
+    // A door to another scene leads to one the project has, so it works at once.
+    std::string doorNote;
+    if (item.key == kSceneDoorKey && !tree.empty() && tree[0]["components"].is_array())
+    {
+        std::string leadsTo;
+        for (const auto& other : workspace.Scenes())
+            if (other.get() != scene)
+            {
+                leadsTo = other->Snapshot().canonicalSourcePath.stem().string();
+                break;
+            }
+        for (auto& component : tree[0]["components"])
+            if (component.is_object() && component.value("type", std::string{}) == "BehaviorAttachment")
+            {
+                if (!component.contains("instanceConfiguration") || !component["instanceConfiguration"].is_object())
+                    component["instanceConfiguration"] = Json::object();
+                if (!leadsTo.empty()) component["instanceConfiguration"]["ToScene"] = leadsTo;
+            }
+        doorNote = leadsTo.empty()
+            ? " The project has one scene: add another with New Scene, then set To Scene to its name."
+            : " It leads to " + leadsTo + "; change To Scene to lead elsewhere.";
+    }
     const auto revision = scene->Snapshot().inMemoryRevision;
     placement.failure = BringModels(workspace, item, [&]() -> std::string
     {
@@ -585,6 +607,7 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
     placement.note = item.description.empty() ? item.displayName + " added."
                                               : item.displayName + ": " + item.description;
     placement.note += ControlsNote(workspace, item);
+    placement.note += doorNote;
     if (item.key != kGameScreenKey)
         if (const auto shown = ShowOnGameScreen(workspace, journal, item); !shown.empty())
             placement.note += " " + shown;

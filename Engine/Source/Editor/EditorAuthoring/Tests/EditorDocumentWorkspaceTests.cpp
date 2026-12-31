@@ -1852,6 +1852,40 @@ TEST(EditorDocumentWorkspaceTests, DeletingAScriptMovesItsFileAsideAndKeepsTheDo
     fs::remove_all(root);
 }
 
+TEST(EditorDocumentWorkspaceTests, ASceneDoorLeadsToTheOtherSceneOfTheProject)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    ASSERT_TRUE(workspace.OpenProject(root / "Project.sagaproj"));
+    const auto& parts = SagaEditor::SagaKitItems();
+    const auto door = std::find_if(parts.begin(), parts.end(),
+        [](const auto& part) { return part.key == SagaEditor::kSceneDoorKey; });
+    ASSERT_NE(door, parts.end());
+    SagaEditor::UndoRedoStack journal;
+    // With one scene, the door says how to give it somewhere to go.
+    const auto alone = SagaEditor::PlaceKitItem(workspace, journal, *door, std::nullopt);
+    ASSERT_TRUE(alone.entityId) << alone.failure;
+    EXPECT_NE(alone.note.find("add another with New Scene"), std::string::npos) << alone.note;
+
+    auto* first = workspace.ActiveScene();
+    const auto level = workspace.CreateScene("Level 2", SagaEditor::SceneDimension::TwoD);
+    ASSERT_NE(level.scene, nullptr) << level.problem;
+    ASSERT_TRUE(workspace.SetActiveScene(first->SceneId()));
+    const auto placed = SagaEditor::PlaceKitItem(workspace, journal, *door, std::nullopt);
+    ASSERT_TRUE(placed.entityId) << placed.failure;
+    EXPECT_NE(placed.note.find("It leads to Level2"), std::string::npos) << placed.note;
+    const auto* entity = first->FindEntity(*placed.entityId);
+    ASSERT_NE(entity, nullptr);
+    std::string attachment;
+    for (const auto& component : entity->components)
+        if (component.type == "BehaviorAttachment") attachment = component.canonicalProperties;
+    EXPECT_NE(attachment.find("\"ToScene\":\"Level2\""), std::string::npos) << attachment;
+    workspace.Close();
+    fs::remove_all(root);
+}
+
 TEST(EditorDocumentWorkspaceTests, AddsASceneToTheProjectAndShowsIt)
 {
     const auto root = FixtureRoot();

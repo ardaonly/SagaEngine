@@ -37,6 +37,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Fixed
 
+- A Scene Door finds the scene by the name it was made with, so "Level 2"
+  leads to Level2, and a door placed in a project with another scene leads
+  there from the start.
 - The ground of a new 3D project is solid, so a Jumping Player or any other
   walking character stands on it instead of falling through.
 - A new project's file is named after the project, so "Space Run" is saved as
