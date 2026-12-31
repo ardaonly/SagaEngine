@@ -25,6 +25,10 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   up, is a new try: the coins and other game numbers go back to how the scene
   began, and numbers whose name starts with best stay. Winning or losing ends
   the round, so lava, spikes and enemies leave the player alone until then.
+- When a script names an object, input or value in a way Saga can't check
+  before the game starts, the problem points at the line and says what to
+  write there, such as the object's id in quotes. The same goes for a
+  [SagaSetting] field or a [SagaAction] method that is written the wrong way.
 
 ### Fixed
 

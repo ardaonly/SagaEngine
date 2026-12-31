@@ -185,7 +185,12 @@ public sealed class Teleporter : SagaBehavior
             report = json.loads(result.read_text(encoding="utf-8"))
             if name != "setting":
                 assert worker.returncode != 0, name
-                assert "Script.Worker.EntityIdNotConstant" in [d["code"] for d in report["diagnostics"]], name
+                found = [d for d in report["diagnostics"] if d["code"] == "Script.Worker.EntityIdNotConstant"]
+                assert found, name
+                # The problem points at the call's line and says how to fix it.
+                assert found[0]["path"] == "Scripts/Teleporter.cs", found
+                assert found[0]["line"] == 6 and found[0]["column"] > 0, found
+                assert "in quotes" in found[0]["message"], found
                 continue
             assert worker.returncode == 0, report["diagnostics"]
             _, artifacts = read_current_artifacts(output)

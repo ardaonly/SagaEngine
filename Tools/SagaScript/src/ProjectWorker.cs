@@ -541,8 +541,9 @@ internal static class ProjectWorker
                     if (methodSymbol.DeclaredAccessibility != Accessibility.Public || methodSymbol.IsStatic ||
                         !methodSymbol.ReturnsVoid || methodSymbol.Parameters.Length != 0)
                     {
-                        diagnostics.Add(Error("Script.Worker.ActionNotInvocable", relative,
-                            "SagaAction methods must be public instance void methods with no parameters."));
+                        diagnostics.Add(Error("Script.Worker.ActionNotInvocable", method.Identifier.GetLocation(),
+                            $"{methodSymbol.Name} is marked [SagaAction], so it has to be written as " +
+                            $"public void {methodSymbol.Name}() with nothing between the brackets."));
                         continue;
                     }
                     var actionAttribute = method.AttributeLists.SelectMany(list => list.Attributes)
@@ -639,8 +640,9 @@ internal static class ProjectWorker
                             if (key is not { HasValue: true, Value: string stateKey } ||
                                 string.IsNullOrWhiteSpace(stateKey) || stateKey.Contains('\0'))
                             {
-                                diagnostics.Add(Error("Script.Worker.StateKeyNotConstant", relative,
-                                    "State and screen keys must be non-empty compile-time strings without NUL."));
+                                diagnostics.Add(Error("Script.Worker.StateKeyNotConstant", invocation,
+                                    $"Saga needs to know which value {target.Name} uses before the game starts. " +
+                                    "Write the value's name here in quotes, such as \"coins\"."));
                                 continue;
                             }
                             stateAccesses.Add((access.Item1, access.Item2, stateKey));
@@ -705,8 +707,10 @@ internal static class ProjectWorker
                             if (!constant.HasValue || constant.Value is not string key ||
                                 string.IsNullOrWhiteSpace(key))
                             {
-                                diagnostics.Add(Error("Script.Worker.InputActionNotConstant", relative,
-                                    "Reachable logical input ids must be non-empty compile-time strings."));
+                                diagnostics.Add(Error("Script.Worker.InputActionNotConstant",
+                                    arguments.Count > 0 ? arguments[0] : invocation,
+                                    $"Saga needs to know which input {target.Name} reads before the game starts. " +
+                                    "Write the input's name here in quotes, such as \"jump\"."));
                                 continue;
                             }
                             inputAccesses.Add((access.Item1, access.Item2, key));
@@ -737,8 +741,13 @@ internal static class ProjectWorker
                                 ? model.GetConstantValue(arguments[0].Expression) : default;
                             if (!constant.HasValue || constant.Value is not string key ||
                                 string.IsNullOrWhiteSpace(key))
-                                diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", relative,
-                                    "Stable entity ids must be non-empty compile-time strings."));
+                                diagnostics.Add(Error("Script.Worker.EntityIdNotConstant",
+                                    arguments.Count > 0 ? arguments[0] : invocation,
+                                    $"Saga needs to know which object World.{target.Name} names before the game starts. " +
+                                    "Write the object's id here in quotes, such as \"door\"" +
+                                    (target.Name == "Find"
+                                        ? ", or read it from a public string field marked [SagaSetting]."
+                                        : ".")));
                             else entityIds.Add(key);
                             if (target.Name == "Clone") entityCapabilities.Add("Gameplay.World.CreateEntity");
                             continue;
@@ -757,8 +766,9 @@ internal static class ProjectWorker
                                 entityCapabilities.Add("World.Appearance.ReadWrite");
                                 var ghost = ArgumentConstant(model, invocation, target, "ghost");
                                 if (string.IsNullOrWhiteSpace(ghost))
-                                    diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", relative,
-                                        "Replay.Play requires a constant ghost scene id."));
+                                    diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", invocation,
+                                        "Saga needs to know which object Replay.Play moves before the game starts. " +
+                                        "Write the ghost object's id in quotes, such as \"ghost\"."));
                                 else entityIds.Add(ghost);
                             }
                             continue;
@@ -783,8 +793,9 @@ internal static class ProjectWorker
                                         continue;
                                     var key = ArgumentConstant(model, invocation, target, parameter);
                                     if (string.IsNullOrWhiteSpace(key))
-                                        diagnostics.Add(Error("Script.Worker.InputActionNotConstant", relative,
-                                            "Reachable logical input ids must be non-empty compile-time strings."));
+                                        diagnostics.Add(Error("Script.Worker.InputActionNotConstant", invocation,
+                                            $"Saga needs to know which input {target.Name} reads for {parameter} " +
+                                            "before the game starts. Write the input's name in quotes, such as \"move\"."));
                                     else inputAccesses.Add((kind, type, key));
                                 }
                             }
@@ -805,8 +816,10 @@ internal static class ProjectWorker
                                 ? model.GetConstantValue(arguments[0].Expression) : default;
                             if (!constant.HasValue || constant.Value is not string key ||
                                 string.IsNullOrWhiteSpace(key))
-                                diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", relative,
-                                    "Stable entity ids must be non-empty compile-time strings."));
+                                diagnostics.Add(Error("Script.Worker.EntityIdNotConstant",
+                                    arguments.Count > 0 ? arguments[0] : invocation,
+                                    $"Saga needs to know which object {target.Name} names before the game starts. " +
+                                    "Write the object's id here in quotes, such as \"coin\"."));
                             else entityIds.Add(key);
                             if (target.Name == "IsTouching")
                                 entityCapabilities.Add("World.Physics.ReadWrite");
@@ -921,9 +934,13 @@ internal static class ProjectWorker
                     if (setting == default || field.IsStatic || field.IsReadOnly || field.IsConst ||
                         field.DeclaredAccessibility != Accessibility.Public)
                     {
-                        diagnostics.Add(Error("Script.Worker.SettingInvalid", relative,
-                            $"[SagaSetting] {field.Name} must be a public field that is not static or " +
-                            "readonly, of type float, double, int or string."));
+                        var fieldSyntax = field.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+                        var problem = $"{field.Name} is marked [SagaSetting], so it has to be a public float, " +
+                            "double, int or string field that is not static or readonly, " +
+                            $"such as public float {field.Name} = 1;";
+                        diagnostics.Add(fieldSyntax is null
+                            ? Error("Script.Worker.SettingInvalid", relative, problem)
+                            : Error("Script.Worker.SettingInvalid", fieldSyntax, problem));
                         continue;
                     }
                     configurationAccesses.Add((setting.Item1, setting.Item2, field.Name));
@@ -1380,6 +1397,21 @@ internal static class ProjectWorker
         Path = path.Replace('\\', '/'),
         Message = message,
     };
+
+    // A problem found in a script points at the place in the file, so the editor
+    // can show the line and the creator can go straight to it.
+    private static WorkerDiagnostic Error(string code, SyntaxNode at, string message) =>
+        Error(code, at.GetLocation(), message);
+
+    private static WorkerDiagnostic Error(string code, Location at, string message)
+    {
+        var place = at.GetLineSpan();
+        return Error(code, place.Path, message) with
+        {
+            Line = place.StartLinePosition.Line + 1,
+            Column = place.StartLinePosition.Character + 1,
+        };
+    }
 
     private static WorkerDiagnostic[] Sort(IEnumerable<WorkerDiagnostic> diagnostics) => diagnostics
         .OrderByDescending(item => item.Severity == "Error")
