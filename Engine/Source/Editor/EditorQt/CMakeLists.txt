@@ -11,9 +11,11 @@ saga_add_editor_module(EditorQt
         Qt6::Widgets
     PRIVATE_DEPS
         Qt6::Concurrent
+        Qt6::Network
         ${_saga_image_libraries}
     SOURCES
         Private/SagaEditorQt/Commands/CommandPalette.cpp
+        Private/SagaEditorQt/Panels/AgentLink.cpp
         Private/SagaEditorQt/Host/EditorProjectInspection.cpp
         Private/SagaEditorQt/Panels/AssetBrowserPanel.cpp
         Private/SagaEditorQt/Panels/ConsolePanel.cpp
@@ -95,6 +97,7 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Style/EditorIcons.cpp
         Private/SagaEditorQt/Style/EditorStyle.cpp
         Private/SagaEditorQt/Themes/ThemeRegistry.cpp
+        Public/SagaEditorQt/AgentLink.h
         Public/SagaEditorQt/CustomizeEditorDialog.h
         Public/SagaEditorQt/ProjectSettingsDialog.h
         Public/SagaEditorQt/EditorIcons.h

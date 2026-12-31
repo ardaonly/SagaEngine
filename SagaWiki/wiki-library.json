@@ -159,6 +159,21 @@
       ]
     },
     {
+      "id": "ai-connection",
+      "source": "library/make/ai-connection.md",
+      "title": "AI Connection",
+      "section": "Make games",
+      "summary": "Let Claude Code, Codex or another MCP coding agent add to your open project, with Undo for every change.",
+      "tags": [
+        "ai",
+        "agent",
+        "mcp",
+        "claude code",
+        "codex",
+        "automation"
+      ]
+    },
+    {
       "id": "graphics",
       "source": "library/make/graphics.md",
       "title": "Graphics and quality",
@@ -584,7 +599,8 @@
         "pages": [
           "architecture",
           "saga-studio",
-          "kit"
+          "kit",
+          "ai-connection"
         ]
       },
       {
@@ -619,7 +635,8 @@
         "pages": [
           "architecture",
           "saga-studio",
-          "canvas"
+          "canvas",
+          "ai-connection"
         ]
       },
       {

@@ -82,6 +82,11 @@ since then. We have yet to confirm every case on this build.
 
 ### Added
 
+- AI Connection, in the View menu, lets Claude Code, Codex or another MCP
+  coding agent on your computer work in the open project: read the scenes,
+  add objects, parts, components and C# scripts, and start Play. It is off
+  until you turn it on, answers this computer only, never reaches Saga's own
+  files, and Undo takes back each change.
 - Project Settings, in the File menu and the project button, keeps what
   belongs to the whole game in one place: its name, window title, version,
   studio and icon; the screen it is made for, with its shape and size, black

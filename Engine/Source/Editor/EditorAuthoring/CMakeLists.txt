@@ -6,6 +6,9 @@ saga_add_editor_module(EditorAuthoring
         nlohmann_json::nlohmann_json
         OpenSSL::Crypto
     SOURCES
+        Private/SagaEditor/AgentLink/AgentLinkHttp.cpp
+        Private/SagaEditor/AgentLink/AgentLinkSession.cpp
+        Private/SagaEditor/AgentLink/AgentLinkTools.h
         Private/SagaEditor/Authoring/BehaviorAuthoringCapabilities.cpp
         Private/SagaEditor/Authoring/DiagnosticsPanelView.cpp
         Private/SagaEditor/Authoring/EditorShellCustomizationReport.cpp
@@ -86,6 +89,8 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Viewport/ViewportCamera.cpp
         Private/SagaEditor/Viewport/ViewportRay.cpp
         Private/SagaEditor/Viewport/ViewportContentBuildCoordinator.cpp
+        Public/SagaEditor/AgentLink/AgentLinkHttp.h
+        Public/SagaEditor/AgentLink/AgentLinkSession.h
         Public/SagaEditor/Authoring/DiagnosticsPanelView.h
         Public/SagaEditor/Authoring/BehaviorAuthoringCapabilities.h
         Public/SagaEditor/Authoring/EditorShellCustomizationReport.h
@@ -183,6 +188,8 @@ saga_register_module_tests(EditorAuthoring
     PRIVATE_DEPS nlohmann_json::nlohmann_json
     LABELS "unit;editor;authoring"
     SOURCES
+        Tests/AgentLinkHttpTests.cpp
+        Tests/AgentLinkSessionTests.cpp
         Tests/BehaviorAuthoringCapabilitiesTests.cpp
         Tests/CreatorJourneyTests.cpp
         Tests/ProjectCompatibilityTests.cpp

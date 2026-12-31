@@ -144,6 +144,7 @@ std::vector<MenuItemDescriptor> ViewMenuItems(bool technicalDetails)
         { "Preview Sun",     "saga.command.viewport.preview_sun", "",           false },
         { "", "", "", true },
         { "Customize Editor…", "saga.command.editor.customize", "Ctrl+,",       false },
+        { "AI Connection…",    "saga.command.editor.agent_link", "",            false },
     };
     std::vector<std::string_view> hidden;
     if (!technicalDetails)
@@ -470,6 +471,12 @@ bool EditorShell::Init(EditorHost&                    host,
             }
             m_window->SetPanelVisible("saga.panel.customize_workspace", true);
             m_window->FocusPanel("saga.panel.customize_workspace");
+        }});
+    // The Qt composition root replaces this with the AI Connection window.
+    host.GetCommandRegistry().Register({"saga.command.editor.agent_link",
+        "AI Connection…", "View", [this]
+        {
+            m_window->SetStatusMessage("AI Connection is not available here.");
         }});
     if (cfg.returnHome)
     {

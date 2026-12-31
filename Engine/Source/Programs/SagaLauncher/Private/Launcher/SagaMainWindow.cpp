@@ -21,6 +21,7 @@
 #include "SagaEditor/Themes/ThemeRegistry.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
+#include "SagaEditorQt/AgentLink.h"
 #include "SagaEditorQt/CustomizeEditorDialog.h"
 #include "SagaEditorQt/ProjectSettingsDialog.h"
 #include "SagaEditorQt/EditorIcons.h"
@@ -251,6 +252,8 @@ bool SagaMainWindow::StartInteractiveSession()
 
 SagaMainWindow::~SagaMainWindow()
 {
+    // The connection works on the editor's documents: it goes first.
+    agentLink_.reset();
     if (editor_)
         editor_->Unmount();
 }
@@ -749,7 +752,25 @@ bool SagaMainWindow::OpenProject(const std::filesystem::path& project)
         state_ = SagaMainWindowState::Home;
         return false;
     }
+    agentLink_.reset();
     editor_ = std::move(candidate);
+    agentLink_ = std::make_unique<SagaEditor::AgentLinkController>(*editor_->GetHost(), this,
+        [this](const std::string& line)
+        {
+            if (editor_ && editor_->GetShell())
+                editor_->GetShell()->GetMainWindow().SetStatusMessage(line);
+        });
+    agentLink_->Start();
+    editor_->GetHost()->GetCommandRegistry().Register({
+        "saga.command.editor.agent_link", "AI Connection…", "View",
+        [this]
+        {
+            QTimer::singleShot(0, this, [this]
+            {
+                if (agentLink_)
+                    agentLink_->ShowWindow();
+            });
+        }});
     RefreshEditorProjectPresentation();
     state_ = SagaMainWindowState::Editor;
     const auto preview = SagaEditorRelease::Current().preview;
@@ -826,6 +847,7 @@ void SagaMainWindow::ReturnHome()
     if (!editor_)
         return;
     state_ = SagaMainWindowState::ReturningHome;
+    agentLink_.reset();
     editor_->Unmount();
     editor_.reset();
     delete guide_;

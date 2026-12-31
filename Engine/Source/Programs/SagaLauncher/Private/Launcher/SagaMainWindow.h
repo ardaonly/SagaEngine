@@ -12,6 +12,7 @@
 
 namespace SagaEditor
 {
+class AgentLinkController;
 class EditorWorkspaceSession;
 class QtSettingsStore;
 class ThemeRegistry;
@@ -90,5 +91,7 @@ private:
     std::unique_ptr<SagaEditor::ThemeRegistry> themeRegistry_;
     std::unique_ptr<SagaEditor::QtSettingsStore> settings_;
     std::unique_ptr<SagaEditor::EditorWorkspaceSession> editor_;
+    /// AI Connection for coding agents; lives while the editor is mounted.
+    std::unique_ptr<SagaEditor::AgentLinkController> agentLink_;
 };
 } // namespace SagaProduct
