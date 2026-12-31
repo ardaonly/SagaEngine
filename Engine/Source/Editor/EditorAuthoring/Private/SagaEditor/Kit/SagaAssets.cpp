@@ -830,12 +830,131 @@ KitPlacement PlaceSagaModel(EditorDocumentWorkspace& workspace, UndoRedoStack& j
     return result;
 }
 
+namespace
+{
+/// The catalog item's first 2D look as a one-sprite part, named after the
+/// asset and credited to its source. `metersTall` is the picture's height in
+/// the scene; its origin is `pivotY` up from its bottom edge.
+std::optional<KitItem> CostumeSprite(const SagaAssetCatalog& catalog, const SagaAssetItem& item,
+                                     SagaModelDecoder decodePng, double metersTall, double pivotY,
+                                     std::string& problem)
+{
+    const auto* source = catalog.Source(item.source);
+    if (!SafeId(item.id) || item.costumes.empty() || !source || source->license.empty() ||
+        source->attribution.empty())
+    {
+        problem = item.title + " has no 2D look with its license and credit.";
+        return {};
+    }
+    const auto& costume = item.costumes.front();
+    const auto bytes = SafeRelative(costume.file) ? ReadBytes(catalog.root / costume.file) : std::nullopt;
+    if (!bytes || Sha256Hex(*bytes) != costume.sha256)
+    {
+        problem = "The picture of " + item.title + " does not match its catalog hash.";
+        return {};
+    }
+
+    SpriteImportOptions options;
+    options.pixelsPerUnit = costume.height > 0 ? costume.height / metersTall : 100.0;
+    options.pivotY = pivotY;
+    options.rows = 1;
+    options.columns = 1;
+    const std::vector<std::uint8_t> png(bytes->begin(), bytes->end());
+    auto part = ImportSpritePartBytes(fs::path(costume.file).filename(), png, decodePng, options, problem);
+    if (!part) return {};
+    if (part->models.size() != 1 || part->objects.size() != 1)
+    {
+        problem = "The picture of " + item.title + " could not be made into one sprite.";
+        return {};
+    }
+
+    // The sprite is the catalog's. A picture cut another way is another sprite.
+    const auto picked = part->models.front().id;
+    const auto id = metersTall == 2.0 && pivotY == 0.0 ? item.id + ".sprite"
+                                                        : item.id + ".sprite-" + picked.substr(7, 8);
+    Json asset = Json::parse(part->models.front().assetJson, nullptr, false);
+    if (!asset.is_object())
+    {
+        problem = "The picture of " + item.title + " could not be read.";
+        return {};
+    }
+    asset["assetId"] = id;
+    asset["provenance"] = {{"license", source->license}, {"author", source->attribution},
+                           {"origin", item.source + "/" + costume.file + " sha256:" + costume.sha256}};
+    part->models.front() = {id, asset.dump()};
+    Json components = Json::parse(part->objects.front().componentsJson, nullptr, false);
+    if (!components.is_array())
+    {
+        problem = "The picture of " + item.title + " could not be read.";
+        return {};
+    }
+    for (auto& component : components)
+        if (component.is_object() && component.value("spriteAssetId", std::string{}) == picked)
+            component["spriteAssetId"] = id;
+    part->objects.front().componentsJson = components.dump();
+    part->objects.front().name = item.title;
+    part->displayName = item.title;
+    return part;
+}
+} // namespace
+
+namespace
+{
+/// In a 2D scene a ready-made part wears its look's picture in place of its
+/// block, as big as the block was, so a coin is a coin and not a grey square.
+KitItem KitItemInTwoDimensions(const KitItem& part, const SagaAssetCatalog* catalog, SagaModelDecoder decodePng,
+                               std::string* note)
+{
+    const auto* item = catalog ? catalog->Find(part.look) : nullptr;
+    if (!item || item->costumes.empty()) return part;
+    Json components = Json::parse(part.objects.front().componentsJson, nullptr, false);
+    if (!components.is_array()) return part;
+    const auto renderer = std::find_if(components.begin(), components.end(), [](const Json& component)
+        { return component.is_object() && component.value("type", std::string{}) == "MeshRenderer"; });
+    if (renderer == components.end()) return part;
+    // The block's height on the screen is the picture's.
+    double tall = 1.0;
+    for (const auto& component : components)
+        if (component.is_object() && component.value("type", std::string{}) == "Transform" &&
+            component.contains("scale") && component["scale"].is_array() && component["scale"].size() == 3 &&
+            component["scale"][1].is_number())
+            tall = std::abs(component["scale"][1].get<double>());
+    if (!(tall > 0.01)) tall = 1.0;
+    std::string problem;
+    const auto sprite = CostumeSprite(*catalog, *item, decodePng, 1.0, 0.5, problem);
+    if (!sprite)
+    {
+        if (note) *note = "It keeps its shape: " + problem;
+        return part;
+    }
+    const auto look = Json::parse(sprite->objects.front().componentsJson, nullptr, false);
+    const auto picture = std::find_if(look.begin(), look.end(), [](const Json& component)
+        { return component.is_object() && component.value("type", std::string{}) == "Sprite"; });
+    if (picture == look.end()) return part;
+    auto drawn = *picture;
+    if (renderer->contains("color")) drawn["color"] = (*renderer)["color"];
+    *renderer = std::move(drawn);
+    // A flat picture is one unit tall at this scale; the block's own height stays its size.
+    for (auto& component : components)
+        if (component.is_object() && component.value("type", std::string{}) == "Transform" &&
+            component.contains("scale") && component["scale"].is_array() && component["scale"].size() == 3)
+        {
+            component["scale"][0] = tall;
+            component["scale"][2] = 1;
+        }
+    KitItem dressed = part;
+    dressed.objects.front().componentsJson = components.dump();
+    dressed.models.insert(dressed.models.end(), sprite->models.begin(), sprite->models.end());
+    return dressed;
+}
+} // namespace
+
 KitItem KitItemInScene(EditorDocumentWorkspace& workspace, const KitItem& part, const SagaAssetCatalog* catalog,
                        SagaModelDecoder decodePng, std::string* note)
 {
     const auto* scene = workspace.ActiveScene();
-    if (part.look.empty() || part.objects.empty() || !scene || scene->Dimension() != SceneDimension::ThreeD)
-        return part;
+    if (part.look.empty() || part.objects.empty() || !scene) return part;
+    if (scene->Dimension() == SceneDimension::TwoD) return KitItemInTwoDimensions(part, catalog, decodePng, note);
     const auto* item = catalog ? catalog->Find(part.look) : nullptr;
     if (!item)
     {
@@ -913,6 +1032,7 @@ KitPlacement ReplaceSagaModelAppearance(EditorDocumentWorkspace& workspace, Undo
     return result;
 }
 
+
 KitPlacement PlaceSagaCostume(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                               const SagaAssetCatalog& catalog, const SagaAssetItem& item,
                               SagaModelDecoder decodePng, std::optional<KitPlacementAt> at)
@@ -920,47 +1040,13 @@ KitPlacement PlaceSagaCostume(EditorDocumentWorkspace& workspace, UndoRedoStack&
     const auto* scene = workspace.ActiveScene();
     if (!scene || scene->Dimension() != SceneDimension::TwoD)
         return {{}, {}, "Open a 2D scene to place a picture."};
-    const auto* source = catalog.Source(item.source);
-    if (!SafeId(item.id) || item.costumes.empty() || !source || source->license.empty() ||
-        source->attribution.empty())
-        return {{}, {}, item.title + " has no 2D look with its license and credit."};
-    const auto& costume = item.costumes.front();
-    const auto bytes = SafeRelative(costume.file) ? ReadBytes(catalog.root / costume.file) : std::nullopt;
-    if (!bytes || Sha256Hex(*bytes) != costume.sha256)
-        return {{}, {}, "The picture of " + item.title + " does not match its catalog hash."};
-
-    SpriteImportOptions options;
-    options.pixelsPerUnit = costume.height > 0 ? costume.height / 2.0 : 100.0;
-    options.pivotY = 0.0;
-    options.rows = 1;
-    options.columns = 1;
     std::string problem;
-    const std::vector<std::uint8_t> png(bytes->begin(), bytes->end());
-    auto part = ImportSpritePartBytes(fs::path(costume.file).filename(), png, decodePng, options, problem);
+    auto part = CostumeSprite(catalog, item, decodePng, 2.0, 0.0, problem);
     if (!part) return {{}, {}, std::move(problem)};
-    if (part->models.size() != 1 || part->objects.size() != 1)
-        return {{}, {}, "The picture of " + item.title + " could not be made into one sprite."};
-
-    // The sprite is the catalog's: named after the asset and credited to its source.
-    const auto picked = part->models.front().id;
-    const auto id = item.id + ".sprite";
-    Json asset = Json::parse(part->models.front().assetJson, nullptr, false);
-    if (!asset.is_object()) return {{}, {}, "The picture of " + item.title + " could not be read."};
-    asset["assetId"] = id;
-    asset["provenance"] = {{"license", source->license}, {"author", source->attribution},
-                           {"origin", item.source + "/" + costume.file + " sha256:" + costume.sha256}};
-    part->models.front() = {id, asset.dump()};
-    Json components = Json::parse(part->objects.front().componentsJson, nullptr, false);
-    if (!components.is_array()) return {{}, {}, "The picture of " + item.title + " could not be read."};
-    for (auto& component : components)
-        if (component.is_object() && component.value("spriteAssetId", std::string{}) == picked)
-            component["spriteAssetId"] = id;
-    part->objects.front().componentsJson = components.dump();
-    part->objects.front().name = item.title;
-    part->displayName = item.title;
-
     auto result = PlaceKitItem(workspace, journal, *part, std::nullopt, at);
-    if (result.entityId) result.note = item.title + " added. Credit: " + source->attribution;
+    if (result.entityId)
+        if (const auto* source = catalog.Source(item.source))
+            result.note = item.title + " added. Credit: " + source->attribution;
     return result;
 }
 

@@ -220,6 +220,42 @@ TEST_F(ProjectDrawingTest, KitPartsPutWhatTheyKeepOnTheGameScreen)
     EXPECT_NE(workspace.ProjectSource()->Text().find("Content/UI/runtime.ui.json"), std::string::npos);
 }
 
+TEST_F(ProjectDrawingTest, InATwoDimensionalSceneAKitPartWearsItsPicture)
+{
+    const auto catalog = SagaEditor::LoadSagaAssetCatalog(fs::path(SAGA_SOURCE_ROOT) /
+        "Engine/Content/Editor/SagaAssets");
+    ASSERT_TRUE(catalog);
+    ASSERT_TRUE(workspace.ActiveScene()->SetDimension(SagaEditor::SceneDimension::TwoD));
+    const auto items = SagaEditor::SagaKitItems();
+    const auto coin = std::find_if(items.begin(), items.end(), [](const auto& part) { return part.key == "saga/coin"; });
+    ASSERT_NE(coin, items.end());
+    std::string note;
+    const auto dressed = SagaEditor::KitItemInScene(workspace, *coin, &*catalog, WhitePicture, &note);
+    EXPECT_TRUE(note.empty()) << note;
+    ASSERT_EQ(dressed.models.size(), 1u);
+    EXPECT_EQ(dressed.models.front().id.rfind("saga.coin.sprite-", 0), 0u) << dressed.models.front().id;
+    EXPECT_EQ(dressed.models.front().assetJson.find("LicenseRef-Unspecified"), std::string::npos)
+        << "the picture keeps its license";
+    SagaEditor::UndoRedoStack journal;
+    const auto placed = SagaEditor::PlaceKitItem(workspace, journal, dressed, std::nullopt);
+    ASSERT_TRUE(placed.entityId) << placed.failure;
+    const auto* entity = workspace.ActiveScene()->FindEntity(*placed.entityId);
+    ASSERT_NE(entity, nullptr);
+    EXPECT_NE(Component(*entity, "Sprite").find(dressed.models.front().id), std::string::npos);
+    EXPECT_TRUE(Component(*entity, "MeshRenderer").empty()) << "a picture, not a block";
+    EXPECT_NE(Component(*entity, "BehaviorAttachment").find("collectible-coin"), std::string::npos)
+        << "it keeps its behavior";
+    ASSERT_TRUE(entity->transform);
+    EXPECT_DOUBLE_EQ(entity->transform->scale[0], entity->transform->scale[1]) << "the picture keeps its shape";
+    // A part with no picture of its own keeps its block.
+    const auto spikes = SagaEditor::KitLibraryParts();
+    const auto block = std::find_if(spikes.begin(), spikes.end(), [](const auto& part) { return part.look.empty() &&
+        part.objects.front().componentsJson.find("MeshRenderer") != std::string::npos; });
+    ASSERT_NE(block, spikes.end());
+    EXPECT_EQ(SagaEditor::KitItemInScene(workspace, *block, &*catalog, WhitePicture).objects.front().componentsJson,
+              block->objects.front().componentsJson);
+}
+
 TEST_F(ProjectDrawingTest, ANewThreeDimensionalProjectStartsWithTheSagoxModelSaved)
 {
     const auto catalog = SagaEditor::LoadSagaAssetCatalog(fs::path(SAGA_SOURCE_ROOT) /

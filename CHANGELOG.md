@@ -12,6 +12,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- In a 2D scene, Kit parts such as the Coin, Chaser, Round Timer and Coin Goal
+  wear their own pictures in place of grey blocks.
 - The say block shows its words in the middle of the game screen, and Kit
   parts show the coins, lives, time and keys they keep in its corner, on a
   Screen object Saga adds by itself. The block that only writes to the log is
