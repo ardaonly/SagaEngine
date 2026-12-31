@@ -308,13 +308,38 @@ std::string AddSagaSounds(const fs::path& projectRoot, const fs::path& sagaSound
     if (!manifest) return "The project file could not be read.";
     const std::string bankRelative = std::string(kSagaSoundFolder) + "/" + kSagaBankFile;
     const fs::path folder = projectRoot / kSagaSoundFolder;
-    if (ListsBank(*manifest, bankRelative) && fs::exists(folder / kSagaBankFile, error)) return {};
-
-    const auto source = ReadJson(sagaSounds / kSagaBankFile);
+    auto source = ReadJson(sagaSounds / kSagaBankFile);
     if (!source || !source->contains("events") || !(*source)["events"].is_object())
         return "Saga's sounds were not found next to the editor.";
+    // A project that has Saga's sounds keeps its copy, and gets the sounds a
+    // newer Saga added to it.
+    std::optional<Json> kept;
+    if (ListsBank(*manifest, bankRelative) && fs::exists(folder / kSagaBankFile, error))
+    {
+        kept = ReadJson(folder / kSagaBankFile);
+        if (kept && kept->contains("events") && (*kept)["events"].is_object())
+        {
+            bool missing = false;
+            for (const auto& [name, event] : (*source)["events"].items())
+                if (!(*kept)["events"].contains(name)) missing = true;
+            if (!missing) return {};
+            for (const auto& [name, event] : (*kept)["events"].items()) (*source)["events"][name] = event;
+        }
+        else kept.reset();
+    }
     // Another bank may already use a Saga sound's name; the project keeps its own.
-    const auto taken = SoundNamesIn(projectRoot, *manifest);
+    std::set<std::string> taken;
+    {
+        auto others = *manifest;
+        if (kept && others.contains("audioBanks") && others["audioBanks"].is_array())
+        {
+            auto& banks = others["audioBanks"];
+            banks.erase(std::remove_if(banks.begin(), banks.end(), [&](const Json& bank)
+                { return bank.is_object() && Normal(bank.value("path", std::string{})) == Normal(bankRelative); }),
+                banks.end());
+        }
+        taken = SoundNamesIn(projectRoot, others);
+    }
     std::vector<std::string> clips;
     for (const auto& [name, event] : (*source)["events"].items())
     {
@@ -336,13 +361,19 @@ std::string AddSagaSounds(const fs::path& projectRoot, const fs::path& sagaSound
     {
         const auto from = sagaSounds / clip;
         const auto to = folder / clip;
-        if (fs::path(clip).has_parent_path() || !IsSoundFile(clip) || !fs::is_regular_file(from, error))
+        if (fs::path(clip).has_parent_path() || !IsSoundFile(clip))
+        {
+            undo();
+            return "Saga's sound list names " + clip + ", which is not a sound file beside it.";
+        }
+        // A clip the project has already stays, even one the creator changed.
+        if (fs::exists(to, error)) continue;
+        if (!fs::is_regular_file(from, error))
         {
             undo();
             return "Saga's sound " + clip + " is missing.";
         }
-        if (fs::exists(to, error) && SameBytes(from, to)) continue;
-        fs::copy_file(from, to, fs::copy_options::overwrite_existing, error);
+        fs::copy_file(from, to, error);
         if (error)
         {
             undo();
@@ -373,6 +404,13 @@ std::string AddSagaSounds(const fs::path& projectRoot, const fs::path& sagaSound
 
 bool PlaysSagaSound(const std::string& source)
 {
+    // A setting that names one of Saga's sounds, such as Music = "saga.music",
+    // played with PlaySound(Music) or Sound.Play(Music).
+    static constexpr const char* kNames[] = {"click", "coin", "hurt", "jump", "key", "lose",
+                                             "music", "pop", "step", "whoosh", "win"};
+    if (source.find("PlaySound(") != std::string::npos || source.find("Sound.Play(") != std::string::npos)
+        for (const char* name : kNames)
+            if (source.find(std::string("\"") + kSagaSoundPrefix + name + "\"") != std::string::npos) return true;
     // PlaySound("saga.coin"), or a choice of sounds in the same call.
     for (const std::string call : {"PlaySound(", "Sound.Play("})
         for (auto at = source.find(call); at != std::string::npos; at = source.find(call, at + 1))

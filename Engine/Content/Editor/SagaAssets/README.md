@@ -10,8 +10,9 @@ where they came from, into the game project.
   give a costume index and a frame time in milliseconds.
 - `Saga/` holds Saga-original art, licensed under CC-BY-4.0. Credit:
   "Saga Assets by Arda Koyuncu, licensed under CC BY 4.0".
-- `Saga/Sounds/` holds Saga's own short sounds and `saga.bank.json`, which
-  names them `saga.coin`, `saga.jump` and so on. They are not in
+- `Saga/Sounds/` holds Saga's own short sounds, a tune that loops, and
+  `saga.bank.json`, which names them `saga.coin`, `saga.jump`, `saga.music`
+  and so on. They are not in
   `catalog.json`: the editor copies the whole folder into a project's
   `Content/Audio/Saga` when a Kit part or a block plays one of them.
 - `Kenney/` and `KayKit/` hold selected files from Kenney's New Platformer

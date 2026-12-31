@@ -2153,6 +2153,70 @@ public sealed class RestartKey : SagaBehavior
 }
 )cs";
 
+constexpr const char* kBackgroundMusic = R"cs(using SagaEngine.Scripting;
+
+/// <summary>
+/// Plays music while the game runs, round and round. The music goes on into
+/// the next scene; a scene with other music switches to it there. It hides
+/// in Play.
+/// </summary>
+public sealed class BackgroundMusic : SagaBehavior
+{
+    /// <summary>The sound to play, such as saga.music or a music file dropped into the scene.</summary>
+    [SagaSetting]
+    public string Music = "saga.music";
+
+    private static int playing;
+    private static string playingMusic = "";
+
+    public override void OnStart()
+    {
+        Self.Visible = false;
+        if (playingMusic == Music && Sound.IsPlaying(playing)) return;
+        Sound.Stop(playing);
+        playing = Sound.Play(Music);
+        playingMusic = Music;
+    }
+}
+)cs";
+
+constexpr const char* kTitleScreen = R"cs(using SagaEngine.Scripting;
+
+/// <summary>
+/// The game's first screen: shows its name until the player presses Space,
+/// then goes to the scene where the game begins. Put it in a scene of its
+/// own and make that the start scene. It hides in Play.
+/// </summary>
+public sealed class TitleScreen : SagaBehavior
+{
+    /// <summary>The game's name, shown in the middle of the screen.</summary>
+    [SagaSetting]
+    public string Title = "My Game";
+
+    /// <summary>The scene the game begins in, by its name, such as Level 1.</summary>
+    [SagaSetting]
+    public string ToScene = "Main";
+
+    private bool going;
+
+    public override void OnStart()
+    {
+        Self.Visible = false;
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        if (going) return;
+        if (Every(2)) Say(Title + ". Press Space to play!", 2.2f);
+        if (!Input.IsPressed("Jump") || string.IsNullOrEmpty(ToScene)) return;
+        going = true;
+        PlaySound("saga.click");
+        Say("", 0);
+        World.LoadScene(ToScene);
+    }
+}
+)cs";
+
 constexpr const char* kDayNightCycle = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
@@ -2254,6 +2318,8 @@ constexpr NamedScript kScripts[] = {
     {"Racer", kRacer},
     {"RaceFinish", kRaceFinish},
     {"DayNightCycle", kDayNightCycle},
+    {"BackgroundMusic", kBackgroundMusic},
+    {"TitleScreen", kTitleScreen},
     {"FlickeringLight", kFlickeringLight},
 };
 
@@ -2619,6 +2685,15 @@ std::vector<KitItem> BuildParts()
         "Starts the scene again when the player presses R; hides in Play.",
         "restart reset retry reload key"},
         Components({Place(0, 0.5, 0, 0.6, 0.6, 0.6), Cube()}), "RestartKey"), {"Restart"}, false), "mix.replay"));
+    add(Wearing(Part({"music", "Background Music", "rules", "Plays music",
+        "Plays music round and round while the game runs, on into the next scene; hides in Play.",
+        "music song tune background loop sound audio"},
+        Components({Place(0, 0.5, 0, 0.6, 0.6, 0.6), Cube()}), "BackgroundMusic"), "mix.audio"));
+    add(Wearing(Reading(Part({"title-screen", "Title Screen", "rules", "Press Space to play",
+        "Shows the game's name until the player presses Space, then goes to the scene where the game "
+        "begins; put it in a scene of its own and hides in Play.",
+        "title screen start menu main menu press start intro splash"},
+        Components({Place(0, 0.5, 0, 0.6, 0.6, 0.6), Cube()}), "TitleScreen"), {"Jump"}, false), "mix.play"));
 
     // ─── Lighting ───────────────────────────────────────────────────────
     if (const auto* sun = FindSceneObjectPreset("light"))

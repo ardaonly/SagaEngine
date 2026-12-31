@@ -39,6 +39,13 @@
       ],
       "gain": 0.8
     },
+    "saga.music": {
+      "clips": [
+        "music.wav"
+      ],
+      "gain": 0.45,
+      "loop": true
+    },
     "saga.pop": {
       "clips": [
         "pop.wav"

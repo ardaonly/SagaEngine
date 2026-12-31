@@ -203,6 +203,8 @@ struct CanvasColorEdit
 inline constexpr const char* kGameScreenKey = "saga/game-screen";
 /// The Kit's door to another scene of the game.
 inline constexpr const char* kSceneDoorKey = "saga/scene-door";
+/// The Kit's title screen, which leads into the game.
+inline constexpr const char* kTitleScreenKey = "saga/title-screen";
 
 /// Makes sure the open scene has the Kit's Screen object, which shows what
 /// the game says with Say on the game screen, and shows there the numbers

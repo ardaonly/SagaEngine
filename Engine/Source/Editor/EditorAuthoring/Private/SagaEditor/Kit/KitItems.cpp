@@ -564,9 +564,11 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
         if (!object.place.empty() && !object.parent) entry["place"] = object.place;
         tree.push_back(std::move(entry));
     }
-    // A door to another scene leads to one the project has, so it works at once.
+    // A door to another scene, or the title screen, leads to one the project
+    // has, so it works at once; the title screen shows the project's name.
     std::string doorNote;
-    if (item.key == kSceneDoorKey && !tree.empty() && tree[0]["components"].is_array())
+    const bool titleScreen = item.key == kTitleScreenKey;
+    if ((item.key == kSceneDoorKey || titleScreen) && !tree.empty() && tree[0]["components"].is_array())
     {
         std::string leadsTo;
         for (const auto& other : workspace.Scenes())
@@ -581,10 +583,18 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
                 if (!component.contains("instanceConfiguration") || !component["instanceConfiguration"].is_object())
                     component["instanceConfiguration"] = Json::object();
                 if (!leadsTo.empty()) component["instanceConfiguration"]["ToScene"] = leadsTo;
+                if (titleScreen && workspace.Project() && !workspace.Project()->name.empty())
+                    component["instanceConfiguration"]["Title"] = workspace.Project()->name;
             }
-        doorNote = leadsTo.empty()
-            ? " The project has one scene: add another with New Scene, then set To Scene to its name."
-            : " It leads to " + leadsTo + "; change To Scene to lead elsewhere.";
+        if (titleScreen)
+            doorNote = leadsTo.empty()
+                ? " Put it in a scene of its own: add one with New Scene, move it there and make that "
+                  "the start scene."
+                : " Space goes to " + leadsTo + ". Make this scene the start scene so the game opens on it.";
+        else
+            doorNote = leadsTo.empty()
+                ? " The project has one scene: add another with New Scene, then set To Scene to its name."
+                : " It leads to " + leadsTo + "; change To Scene to lead elsewhere.";
     }
     const auto revision = scene->Snapshot().inMemoryRevision;
     placement.failure = BringModels(workspace, item, [&]() -> std::string

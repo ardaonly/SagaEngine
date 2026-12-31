@@ -343,7 +343,8 @@ action can read.
 
 Saga comes with ten short sounds of its own: `saga.coin`, `saga.jump`,
 `saga.hurt`, `saga.win`, `saga.lose`, `saga.click`, `saga.pop`, `saga.key`,
-`saga.step` and `saga.whoosh`. The Kit's coins, players, hazards, doors and
+`saga.step` and `saga.whoosh`, and a tune that plays round and round,
+`saga.music`, which the Kit's Background Music plays. The Kit's coins, players, hazards, doors and
 goals play them, and the **play the sound** block (`PlaySound("saga.coin");`
 in C#) plays any of them. The first Kit part or block that plays one copies
 them into `Content/Audio/Saga` and lists their bank in the project file.

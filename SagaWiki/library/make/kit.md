@@ -54,14 +54,22 @@ such as <kbd>Space</kbd> to jump or the mouse to look around.
 | Doors and switches | Door, Locked Door, Switch, Pressure Plate, Switch Door, Coin Gate, Teleporter, Teleport Exit, Elevator, Scene Door |
 | Dangers | Lava, Chaser, Spike Trap, Spinning Bar, Patrolling Enemy, Laser Gate, Crusher, Fall Zone |
 | Platforms | Moving Platform, Falling, Blinking and Orbiting platforms, Conveyor Belt, Jump Pad, Speed Pad |
-| Rules | Game, Checkpoint, Goal Flag, Spawn Point, Finish Line, Race Finish, Round Timer, Coin Goal, Lives, Restart Key |
+| Rules | Game, Title Screen, Background Music, Checkpoint, Goal Flag, Spawn Point, Finish Line, Race Finish, Round Timer, Coin Goal, Lives, Restart Key |
 | Scenery | Baseplate, Solid Block, Spinning Cube, Floating Cube, Day and Night, Flickering Lamp |
 
 Parts work together through shared values: a Key opens a Locked Door, a
 Shield keeps every danger off, and a Round Timer counts down what Extra Time
 adds. Lava and the Chaser send the player back to the last checkpoint it
 reached. In a 3D scene the parts wear Saga Assets models (the Coin is a star
-coin, the Player is Ace); in a 2D scene they keep simple shapes.
+coin, the Player is Ace); in a 2D scene they wear the same things' pictures.
+Coins, players, dangers, doors and goals play Saga's own sounds, which come
+into the project with the first part that plays one.
+
+A Scene Door leads to the project's other scene when it is placed. A Title
+Screen goes in a scene of its own: it shows the game's name until the player
+presses <kbd>Space</kbd>, then goes to the scene where the game begins, so
+make its scene the start scene. Background Music plays Saga's music, or a
+sound file you dropped into the scene, and goes on into the next scene.
 
 Most single-player parts look for the object whose scene id is `player`. A
 multiplayer game gives each player their own character instead, so use the

@@ -156,7 +156,7 @@ public abstract partial class SagaScript : IQueryTerm
     protected void Say(string message, float seconds = 3)
     {
         Session.Say(message, seconds);
-        Log.Info(message);
+        if (!string.IsNullOrEmpty(message)) Log.Info(message);
     }
 
     /// <summary>What the game says on screen now, or empty when it says nothing: the Screen object shows it.</summary>
@@ -165,8 +165,8 @@ public abstract partial class SagaScript : IQueryTerm
     /// <summary>
     /// Plays the sound named <paramref name="sound"/> for the player, such as
     /// one of Saga's own: "saga.coin", "saga.jump", "saga.hurt", "saga.win",
-    /// "saga.lose", "saga.click", "saga.pop", "saga.key", "saga.step" or
-    /// "saga.whoosh". A sound file dropped into the scene plays by its file's
+    /// "saga.lose", "saga.click", "saga.pop", "saga.key", "saga.step",
+    /// "saga.whoosh" or the tune "saga.music". A sound file dropped into the scene plays by its file's
     /// name. Saga adds its own sounds to the project when a Kit part or a
     /// block plays one.
     /// </summary>

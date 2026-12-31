@@ -160,3 +160,26 @@ TEST(ProjectSoundsTests, EverySoundAKitPartPlaysIsOneOfSagasOwn)
             }
     EXPECT_GT(sounds, 20) << "the Kit's coins, players, hazards and goals make sounds";
 }
+
+TEST(ProjectSoundsTests, AnOlderCopyOfSagasSoundsGetsTheNewOnesAndKeepsTheCreatorsChanges)
+{
+    Project project;
+    const fs::path saga = fs::path(SAGA_SOURCE_ROOT) / "Engine/Content/Editor/SagaAssets/Saga/Sounds";
+    ASSERT_EQ(SagaEditor::AddSagaSounds(project.root, saga), "");
+    const auto folder = project.root / "Content/Audio/Saga";
+    // A copy from before Saga had music, with the coin sound changed by hand.
+    auto bank = ReadJson(folder / "saga.bank.json");
+    bank["events"].erase("saga.music");
+    bank["events"]["saga.coin"]["gain"] = 0.3;
+    WriteText(folder / "saga.bank.json", bank.dump(2));
+    fs::remove(folder / "music.wav");
+    WriteText(folder / "coin.wav", "my own coin");
+
+    ASSERT_EQ(SagaEditor::AddSagaSounds(project.root, saga), "");
+    const auto updated = ReadJson(folder / "saga.bank.json");
+    EXPECT_TRUE(updated["events"].contains("saga.music"));
+    EXPECT_EQ(updated["events"]["saga.coin"]["gain"], 0.3);
+    EXPECT_EQ(ReadText(folder / "music.wav"), ReadText(saga / "music.wav"));
+    EXPECT_EQ(ReadText(folder / "coin.wav"), "my own coin");
+    EXPECT_EQ(ReadJson(project.root / "MyGame.sagaproj")["audioBanks"].size(), 1u);
+}

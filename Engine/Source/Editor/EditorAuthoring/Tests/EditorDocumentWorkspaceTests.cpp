@@ -1882,6 +1882,18 @@ TEST(EditorDocumentWorkspaceTests, ASceneDoorLeadsToTheOtherSceneOfTheProject)
     for (const auto& component : entity->components)
         if (component.type == "BehaviorAttachment") attachment = component.canonicalProperties;
     EXPECT_NE(attachment.find("\"ToScene\":\"Level2\""), std::string::npos) << attachment;
+
+    // The title screen leads into the game too, and shows the project's name.
+    const auto title = std::find_if(parts.begin(), parts.end(),
+        [](const auto& part) { return part.key == SagaEditor::kTitleScreenKey; });
+    ASSERT_NE(title, parts.end());
+    const auto shown = SagaEditor::PlaceKitItem(workspace, journal, *title, std::nullopt);
+    ASSERT_TRUE(shown.entityId) << shown.failure;
+    EXPECT_NE(shown.note.find("Space goes to Level2"), std::string::npos) << shown.note;
+    attachment.clear();
+    for (const auto& component : first->FindEntity(*shown.entityId)->components)
+        if (component.type == "BehaviorAttachment") attachment = component.canonicalProperties;
+    EXPECT_NE(attachment.find("\"Title\":\"" + workspace.Project()->name + "\""), std::string::npos) << attachment;
     workspace.Close();
     fs::remove_all(root);
 }

@@ -17,6 +17,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   goals play, and a play the sound block plays any of them. Drop a .wav,
   .ogg, .flac or .mp3 file on the scene, or pick one with Import, to add your
   own sound; it plays by its file's name.
+- A Title Screen part shows the game's name until the player presses Space,
+  then goes to the scene where the game begins, and a Background Music part
+  plays Saga's tune, or your own, on from scene to scene.
 - In a 2D scene, Kit parts such as the Coin, Chaser, Round Timer and Coin Goal
   wear their own pictures in place of grey blocks.
 - The say block shows its words in the middle of the game screen, and Kit
