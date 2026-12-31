@@ -40,7 +40,9 @@ def test_template_plan_is_non_mutating_and_create_is_atomic() -> None:
         report = json.loads(report_path.read_text(encoding="utf-8"))
         assert report["status"] == "Passed"
         assert destination.is_dir()
-        manifest = json.loads((destination / "StarterArena.sagaproj").read_text(encoding="utf-8"))
+        manifest = json.loads((destination / "CreatedProject.sagaproj").read_text(encoding="utf-8"))
+        # The project file is named after the new project, not the template it came from.
+        assert not (destination / "StarterArena.sagaproj").exists()
         assert manifest["projectId"] == plan["projectId"]
         assert manifest["displayName"] == "Created Project"
         lock_path = destination / "SagaPackage.lock"
@@ -54,7 +56,7 @@ def test_template_plan_is_non_mutating_and_create_is_atomic() -> None:
             if item["path"] == "StarterArena.sagaproj":
                 continue
             assert (destination / item["path"]).read_bytes() == (REPO_ROOT / "Samples/StarterArena" / item["path"]).read_bytes()
-        verify = subprocess.run([str(SAGAPACK), "lock-verify", "--project", str(destination / "StarterArena.sagaproj"),
+        verify = subprocess.run([str(SAGAPACK), "lock-verify", "--project", str(destination / "CreatedProject.sagaproj"),
                                  "--engine-root", str(REPO_ROOT), "--lock", str(lock_path),
                                  "--generated-out", str(destination / "Build" / "Packages"),
                                  "--runtime-bridge", str(RUNTIME_BRIDGE), "--out", str(root / "verify.json")],
@@ -77,10 +79,9 @@ def test_coin_rush_creates_an_independent_playable_project() -> None:
                          "--engine-root", str(REPO_ROOT), "--runtime-bridge", str(RUNTIME_BRIDGE),
                          "--out", str(report))
         assert result.returncode == 0, result.stderr + result.stdout
-        manifest = "CoinRushArena.sagaproj"
-        game = json.loads((destination / manifest).read_text(encoding="utf-8"))
+        game = json.loads((destination / "MyRace.sagaproj").read_text(encoding="utf-8"))
         assert game["displayName"] == "My race"
-        assert game["projectId"] != json.loads((seed / manifest).read_text(encoding="utf-8"))["projectId"]
+        assert game["projectId"] != json.loads((seed / "CoinRushArena.sagaproj").read_text(encoding="utf-8"))["projectId"]
         lock = json.loads((destination / "SagaPackage.lock").read_text(encoding="utf-8"))
         assert lock["projectId"] == game["projectId"]
         for path in ("Scenes/CoinRushArena.sagascene", "Input/Input.saga.json", "Scripts/CoinRushGame.cs",
@@ -146,7 +147,7 @@ def test_empty_template_identity_and_substitution() -> None:
         )
         assert created.returncode == 0, created.stderr + created.stdout
         manifest = json.loads(
-            (destination / "EmptyProject.sagaproj").read_text(encoding="utf-8")
+            (destination / "MyPlayground.sagaproj").read_text(encoding="utf-8")
         )
         assert manifest["projectId"] == plan["projectId"]
         assert manifest["displayName"] == "My Playground"
@@ -155,6 +156,24 @@ def test_empty_template_identity_and_substitution() -> None:
         assert (destination / "Scripts").is_dir()
         assert not list((destination / "Scripts").glob("*.cs"))
         assert json.loads(report_path.read_text(encoding="utf-8"))["status"] == "Passed"
+
+def test_new_project_file_takes_a_portable_form_of_its_name() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for display_name, expected in (("Uzay Koşusu 2", "UzayKosusu2.sagaproj"),
+                                       ("  !!  ", "Bos.sagaproj")):
+            destination = root / ("Bos" if expected == "Bos.sagaproj" else "Uzay")
+            plan_path, report_path = root / "plan.json", root / "create.json"
+            planned = run_cli("template-plan", "--template-id", "empty",
+                              "--template", str(REPO_ROOT / "Samples/EmptyProject"),
+                              "--destination", str(destination), "--display-name", display_name,
+                              "--out", str(plan_path))
+            assert planned.returncode == 0, planned.stderr + planned.stdout
+            created = run_cli("template-create", "--plan", str(plan_path), "--sagapack", str(SAGAPACK),
+                              "--engine-root", str(REPO_ROOT), "--runtime-bridge", str(RUNTIME_BRIDGE),
+                              "--out", str(report_path))
+            assert created.returncode == 0, created.stderr + created.stdout
+            assert [path.name for path in destination.glob("*.sagaproj")] == [expected]
 
 def test_empty_2d_template_starts_a_2d_scene() -> None:
     with tempfile.TemporaryDirectory() as tmp:
@@ -182,7 +201,7 @@ def test_empty_2d_template_starts_a_2d_scene() -> None:
         )
         assert created.returncode == 0, created.stderr + created.stdout
         manifest = json.loads(
-            (destination / "Empty2DProject.sagaproj").read_text(encoding="utf-8")
+            (destination / "MyFlatland.sagaproj").read_text(encoding="utf-8")
         )
         assert manifest["projectId"] == plan["projectId"]
         assert manifest["displayName"] == "My Flatland"
@@ -381,6 +400,7 @@ TESTS = (
     test_template_create_rejects_tampered_plan_without_destination,
     test_empty_template_identity_and_substitution,
     test_empty_2d_template_starts_a_2d_scene,
+    test_new_project_file_takes_a_portable_form_of_its_name,
     test_arena_rush_source_truth_and_structural_failures,
     test_duplicate_project_scene_identity_is_rejected,
     test_template_packager_failure_leaves_no_destination_or_staging,

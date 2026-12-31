@@ -50,6 +50,66 @@ internal sealed class SagaPackProcessException(string code, string message, int?
 
 internal static class ProjectTemplateService
 {
+    // The project file carries the creator's own name, so a new "Space Run" opens as
+    // SpaceRun.sagaproj and not under the name of the template it came from.
+    internal static string ManifestFileName(string displayName, string destination)
+    {
+        static string Portable(string name)
+        {
+            var builder = new System.Text.StringBuilder();
+            var upper = true;
+            foreach (var character in name)
+            {
+                if (char.IsAsciiLetterOrDigit(character))
+                {
+                    builder.Append(upper ? char.ToUpperInvariant(character) : character);
+                    upper = false;
+                }
+                else if (character is ' ' or '-' or '_' or '.')
+                {
+                    upper = true;
+                }
+                else if (char.IsLetterOrDigit(character))
+                {
+                    var folded = Fold(character);
+                    if (folded.Length > 0)
+                    {
+                        builder.Append(upper ? folded.ToUpperInvariant() : folded);
+                        upper = false;
+                    }
+                }
+            }
+            return builder.Length > 64 ? builder.ToString(0, 64) : builder.ToString();
+        }
+        var name = Portable(displayName);
+        if (name.Length == 0) name = Portable(Path.GetFileName(destination));
+        if (name.Length == 0) name = "Project";
+        return name + ".sagaproj";
+    }
+
+    private static string Fold(char character)
+    {
+        var decomposed = character.ToString().Normalize(System.Text.NormalizationForm.FormD);
+        var kept = new System.Text.StringBuilder();
+        foreach (var part in decomposed)
+        {
+            if (char.IsAsciiLetterOrDigit(part)) kept.Append(part);
+        }
+        if (kept.Length > 0) return kept.ToString();
+        return character switch
+        {
+            '\u0131' => "i",
+            '\u00df' => "ss",
+            '\u00e6' => "ae",
+            '\u00c6' => "AE",
+            '\u00f8' => "o",
+            '\u00d8' => "O",
+            '\u0142' => "l",
+            '\u0141' => "L",
+            _ => "",
+        };
+    }
+
     private static readonly HashSet<string> SupportedTemplateIds =
         ["starter-arena", "empty", "empty-2d", "coin-rush-arena"];
 
@@ -142,6 +202,12 @@ internal static class ProjectTemplateService
             manifest["projectId"] = plan.ProjectId;
             manifest["displayName"] = plan.DisplayName;
             CanonicalJson.Write(manifestPath, manifest);
+            var ownManifestPath = Path.Combine(staging, ManifestFileName(plan.DisplayName, destination));
+            if (!string.Equals(ownManifestPath, manifestPath, StringComparison.Ordinal))
+            {
+                File.Move(manifestPath, ownManifestPath);
+                manifestPath = ownManifestPath;
+            }
 
             var lockPath = Path.Combine(staging, "SagaPackage.lock");
             var packageRoot = Path.Combine(staging, "Build", "Packages");

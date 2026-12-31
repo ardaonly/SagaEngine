@@ -30,6 +30,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 - The ground of a new 3D project is solid, so a Jumping Player or any other
   walking character stands on it instead of falling through.
+- A new project's file is named after the project, so "Space Run" is saved as
+  SpaceRun.sagaproj and not under the name of the template it started from.
 
 ## [0.1.0] - 2026-12-30
 
