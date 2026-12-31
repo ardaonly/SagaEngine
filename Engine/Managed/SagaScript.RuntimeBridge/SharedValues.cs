@@ -132,6 +132,48 @@ public sealed class SharedValues
         }
     }
 
+    // The values as they were when the running scene began: starting it again
+    // brings them back, so a second try does not keep the first try's coins.
+    private Dictionary<string, float> sceneStart = new(StringComparer.Ordinal);
+
+    /// <summary>A new scene begins with the values as they are now.</summary>
+    internal void RememberSceneStart()
+    {
+        lock (sync)
+        {
+            sceneStart = new Dictionary<string, float>(values, StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// Puts every value back to what it was when the running scene began,
+    /// except those whose name starts with "best", such as "best.time".
+    /// </summary>
+    internal void ReturnToSceneStart()
+    {
+        lock (sync)
+        {
+            foreach (var name in values.Keys.ToList())
+            {
+                if (KeptOnRestart(name)) continue;
+                var then = sceneStart.GetValueOrDefault(name);
+                if (values[name] == then) continue;
+                values[name] = then;
+                changed.Add(name);
+            }
+        }
+    }
+
+    private static bool KeptOnRestart(string name)
+    {
+        if (name.StartsWith(ScorePrefix, StringComparison.Ordinal))
+        {
+            var slash = name.IndexOf('/', ScorePrefix.Length);
+            name = slash < 0 ? "" : name[(slash + 1)..];
+        }
+        return name.StartsWith("best", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>The values that changed since the last call, for the server to send.</summary>
     internal List<(string Name, float Value)> TakeChanged()
     {
@@ -249,4 +291,75 @@ internal sealed class GameSession
 
     /// <summary>The frame whose game number changes the network hub already sent.</summary>
     public long ValuesSentBatch { get; set; } = -1;
+
+    /// <summary>The round was won or lost: hazards leave the players alone until the scene starts again.</summary>
+    internal bool RoundOver { get; set; }
+
+    private readonly object sayingSync = new();
+    private string saying = "";
+    private long sayingUntil;
+
+    /// <summary>Shows <paramref name="message"/> on the game screen for <paramref name="seconds"/>.</summary>
+    internal void Say(string message, float seconds)
+    {
+        var milliseconds = float.IsFinite(seconds) ? (long)(Math.Clamp(seconds, 0.5f, 60f) * 1000) : 3000;
+        lock (sayingSync)
+        {
+            saying = message ?? "";
+            sayingUntil = Environment.TickCount64 + milliseconds;
+        }
+    }
+
+    /// <summary>What the game says on screen now, or empty once its time is up.</summary>
+    internal string Saying
+    {
+        get
+        {
+            lock (sayingSync)
+            {
+                return Environment.TickCount64 < sayingUntil ? saying : "";
+            }
+        }
+    }
+
+    /// <summary>Another scene will begin: its numbers start from the ones the game has when it does.</summary>
+    internal void SceneBegins()
+    {
+        RoundOver = false;
+        restarting = false;
+        beginning = true;
+    }
+
+    private bool beginning;
+
+    // Set between a restart being asked for and the new scene's first behavior,
+    // so the old scene's last frame cannot change the numbers after they go back.
+    private bool restarting;
+
+    /// <summary>
+    /// The scene will start again: once it does, its numbers go back to how
+    /// it began, and lives are handed out again.
+    /// </summary>
+    internal void SceneRestarts()
+    {
+        RoundOver = false;
+        if (!beginning) restarting = true;
+    }
+
+    /// <summary>A behavior of the next scene is made: a restart asked for takes effect now, before any of them starts.</summary>
+    internal void BehaviorCreated()
+    {
+        if (beginning)
+        {
+            beginning = false;
+            RoundOver = false;
+            Values.RememberSceneStart();
+            return;
+        }
+        if (!restarting) return;
+        restarting = false;
+        RoundOver = false;
+        LivesPerRun = 0;
+        Values.ReturnToSceneStart();
+    }
 }

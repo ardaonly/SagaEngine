@@ -284,6 +284,9 @@ public sealed class ScriptWorld
         Host = host;
     }
 
+    /// <summary>The game the behavior that asks belongs to, for its numbers when the scene changes.</summary>
+    internal GameSession? Session { get; set; }
+
     public bool TryCreateEntity(string name, out GameObject entity)
     {
         entity = GameObject.Invalid;
@@ -354,7 +357,11 @@ public sealed class ScriptWorld
     {
         var previous = SceneEntries.Current;
         SceneEntries.Current = entry ?? "";
-        if (Host is not null && Host.LoadScene(scene)) return true;
+        if (Host is not null && Host.LoadScene(scene))
+        {
+            Session?.SceneBegins();
+            return true;
+        }
         SceneEntries.Current = previous;
         return false;
     }
@@ -385,12 +392,19 @@ public sealed class ScriptWorld
 
     /// <summary>
     /// Starts the scene that is running again, once this frame's update is
-    /// done: every object is back where the scene puts it, and Shared values,
-    /// such as a best score, stay. A game over or a "try again" button uses
-    /// this. In multiplayer only the server can do it, and every player
-    /// starts again with it.
+    /// done: every object is back where the scene puts it, and the Shared
+    /// values go back to what they were when the scene began, so the coins of
+    /// the last try are gone. Values whose name starts with "best", such as
+    /// "best.time", stay. A game over or a "try again" button uses this. In
+    /// multiplayer only the server can do it, and every player starts again
+    /// with it.
     /// </summary>
-    public bool RestartScene() => Host is not null && Host.LoadScene("");
+    public bool RestartScene()
+    {
+        if (Host is null || !Host.LoadScene("")) return false;
+        Session?.SceneRestarts();
+        return true;
+    }
 
     /// <summary>
     /// Casts a ray from <paramref name="origin"/> along <paramref name="direction"/>

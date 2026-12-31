@@ -2,7 +2,9 @@
 <!--
   The values panel: the variables a creator chose to see while playing, one
   line each, in the top left corner. The editor binds a line to a value with
-  the eye beside a variable; a line nothing is bound to stays empty.
+  the eye beside a variable, or for a Kit part that keeps one, such as coins;
+  a line nothing is bound to stays empty. What the game says, with Say or the
+  say block, shows in the middle.
 -->
 <rml>
 <head>
@@ -18,5 +20,6 @@
   <div id="saga-value-6" class="saga-value"></div>
   <div id="saga-value-7" class="saga-value"></div>
   <div id="saga-value-8" class="saga-value"></div>
+  <div id="saga-say" class="saga-say"></div>
 </body>
 </rml>

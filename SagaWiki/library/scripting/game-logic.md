@@ -48,7 +48,7 @@ public sealed class Ghost : SagaBehavior
         Chase("Player", speed);
         Face("Player");
         if (Received("coin taken")) speed += 0.5f;
-        if (Shared.AtLeast("score", 5)) Log.Info("You win!");
+        if (Shared.AtLeast("score", 5)) Say("You win!");
     }
 }
 ```
@@ -59,6 +59,26 @@ one once: those sent earlier in the same frame, and the rest on its next
 frame. Shared values and messages belong to one running game and are not
 saved. Messages stay on the machine that sent them. The objects these blocks name are found
 by their scene id, written as text in the code.
+
+## Showing things on the game screen
+
+The **say** block, `Say("You win!")` in C#, shows its words in the middle of
+the game screen for three seconds; a second number, `Say("Go!", 1)`, says how
+long. A new message takes the place of the one shown. The words also go to
+the Play log. **write … in the output**, `Log.Info` in C#, only writes to the
+log: it is for you, not for the player.
+
+The Kit's **Screen** object, in Library > Gameplay > Rules, shows them. Saga
+adds it the first time a Kit part or a say block needs it, and Kit parts that
+keep a game number show it in the top left corner as they go into the scene:
+coins (Coin, Big Star, Coin Goal...), lives (Lives), time (Round Timer) and
+keys (Key). Its script, `GameScreen.cs`, has a line for each number; the Kit
+adds them under the line that shows what the game says.
+
+A round ends when it is won or lost: the Kit's Goal Flag, Coin Goal, Lives and
+Round Timer call `EndRound()`, and from then on lava, spikes and enemies leave
+the players alone until the scene starts again. `IsRoundOver` says whether it
+has ended.
 
 ## Game numbers
 
@@ -210,7 +230,7 @@ with one block:
 | Block | C# | What it does |
 | --- | --- | --- |
 | go to scene "Level2" | `World.LoadScene("Level2");` | Switches the game to that scene of the project. |
-| start this scene again | `World.RestartScene();` | Starts the scene that is running from the beginning, as after a game over. |
+| start this scene again | `World.RestartScene();` | Starts the scene that is running from the beginning, as after a game over. Game numbers go back to what they were when the scene began. |
 | go to scene "House" and arrive at "Front Door" | `World.LoadScene("House", "Front Door");` | Switches scenes and tells the next one which door the game came in by. |
 | start at the door I came in by | `ArriveAtEntry();` | Moves this object to the object the last scene named, such as the house's front door. |
 
@@ -237,7 +257,10 @@ fade in as the game arrives. The game holds still while the screen darkens.
 When the next scene has no fade of its own, the last scene's fade in is used.
 A multiplayer game changes scenes at once, as the server tells it to.
 
-Shared values stay, so a score goes along from level to level. Everything
+Shared values stay, so a score goes along from level to level. Starting the
+same scene again is a new try: the game numbers go back to what they were
+when the scene began, so the coins of the last try are gone. Numbers whose
+name starts with `best`, such as `best.time`, stay. Everything
 that belongs to an object, such as its place and its behaviors' fields and
 state, starts over. A screen tied to objects of one scene is shown only in
 the scenes that have those objects.

@@ -10,6 +10,20 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ## [Unreleased]
 
+### Added
+
+- The say block shows its words in the middle of the game screen, and Kit
+  parts show the coins, lives, time and keys they keep in its corner, on a
+  Screen object Saga adds by itself. The block that only writes to the log is
+  now called write … in the output.
+
+### Changed
+
+- Starting the same scene again, with R, after a game over or when time is
+  up, is a new try: the coins and other game numbers go back to how the scene
+  began, and numbers whose name starts with best stay. Winning or losing ends
+  the round, so lava, spikes and enemies leave the player alone until then.
+
 ### Fixed
 
 - The ground of a new 3D project is solid, so a Jumping Player or any other

@@ -624,7 +624,7 @@ public sealed class SpeedBoost : SagaBehavior
                 last = player.Position;
                 Self.Visible = false;
                 Shared.Set("boost", 1);
-                Log.Info("Speed boost!");
+                Say("Speed boost!");
             }
             return;
         }
@@ -679,7 +679,7 @@ public sealed class ShieldPickup : SagaBehavior
             {
                 left = Seconds;
                 Self.Visible = false;
-                Log.Info("Shield on for " + Seconds + " seconds!");
+                Say("Shield on for " + Seconds + " seconds!");
             }
             return;
         }
@@ -688,7 +688,7 @@ public sealed class ShieldPickup : SagaBehavior
         {
             spent = true;
             ReleaseShield();
-            Log.Info("Shield off.");
+            Say("Shield off.");
             Self.Destroy();
         }
     }
@@ -717,7 +717,7 @@ public sealed class TimeBonus : SagaBehavior
         if (IsNear("player", PickupDistance))
         {
             Shared.Change("time.left", Seconds);
-            Log.Info("+" + Seconds + " seconds!");
+            Say("+" + Seconds + " seconds!");
             Self.Destroy();
         }
     }
@@ -832,14 +832,14 @@ public sealed class TreasureChest : SagaBehavior
         if (open) return;
         if (!TryUsePlayerKey(OpenDistance, out var nearby, Coins))
         {
-            if (nearby && !told) Log.Info("The chest is locked. Bring a key!");
+            if (nearby && !told) Say("The chest is locked. Bring a key!");
             told = nearby;
             return;
         }
         open = true;
         Self.Rotate(-30, 0, 0);
         Broadcast("treasure");
-        Log.Info("Treasure! Coins: " + Shared.Get("coins"));
+        Say("Treasure! Coins: " + Shared.Get("coins"));
     }
 }
 )cs";
@@ -884,13 +884,13 @@ public sealed class LockedDoor : SagaBehavior
         {
             unlocked = true;
             Self.Color = Color.Green;
-            Log.Info("Unlocked!");
+            Say("Unlocked!");
         }
         else if (!nearby) told = false;
         else if (!told)
         {
             told = true;
-            Log.Info("Locked. Bring a key!");
+            Say("Locked. Bring a key!");
         }
     }
 }
@@ -1104,7 +1104,7 @@ public sealed class CoinGate : SagaBehavior
         if (!opened && Shared.Get("coins") >= CoinsNeeded)
         {
             opened = true;
-            Log.Info("The gate opens!");
+            Say("The gate opens!");
         }
         if (opened)
         {
@@ -1117,7 +1117,7 @@ public sealed class CoinGate : SagaBehavior
         if (IsNear("player", 2.5f) && !told)
         {
             told = true;
-            Log.Info("Collect " + CoinsNeeded + " coins to open the gate. You have " + Shared.Get("coins") + ".");
+            Say("Collect " + CoinsNeeded + " coins to open the gate. You have " + Shared.Get("coins") + ".");
         }
         else if (!IsNear("player", 2.5f))
         {
@@ -1278,7 +1278,7 @@ public sealed class SpikeTrap : SagaBehavior, IPlayerHazard
             Self.Position = new Vector3(here.X, up ? downY + Self.Scale.Y : downY, here.Z);
             Self.Color = up ? Color.Red : Color.Gray;
         }
-        if (RespawnPlayersInZone() > 0) Log.Info("Ouch, spikes!");
+        if (RespawnPlayersInZone() > 0) Say("Ouch, spikes!");
     }
 
     public bool HitsPlayer(Vector3 offset)
@@ -1313,7 +1313,7 @@ public sealed class SpinningBar : SagaBehavior, IPlayerHazard
     public override void OnUpdate(float deltaTime)
     {
         Self.Rotate(0, TurnSpeed * deltaTime, 0);
-        if (RespawnPlayersInZone() > 0) Log.Info("Swept away!");
+        if (RespawnPlayersInZone() > 0) Say("Swept away!");
     }
 
     public bool HitsPlayer(Vector3 offset)
@@ -1366,7 +1366,7 @@ public sealed class PatrollingEnemy : SagaBehavior, IPlayerHazard
             Self.Rotate(0, 180, 0);
         }
         Self.Position = home + along * walked;
-        if (RespawnPlayersInZone() > 0) Log.Info("Caught!");
+        if (RespawnPlayersInZone() > 0) Say("Caught!");
     }
 
     public bool HitsPlayer(Vector3 offset)
@@ -1411,7 +1411,7 @@ public sealed class LaserGate : SagaBehavior, IPlayerHazard
             left = on ? OnSeconds : OffSeconds;
             Self.Visible = on;
         }
-        if (RespawnPlayersInZone() > 0) Log.Info("Zapped!");
+        if (RespawnPlayersInZone() > 0) Say("Zapped!");
     }
 
     public bool HitsPlayer(Vector3 offset)
@@ -1441,7 +1441,7 @@ public sealed class FallZone : SagaBehavior, IPlayerHazard
     public override void OnUpdate(float deltaTime)
     {
         if (RespawnPlayersInZone(ignoreShield: true) > 0)
-            Log.Info("Fell off! Falls: " + Shared.Get("falls"));
+            Say("Fell off! Falls: " + Shared.Get("falls"));
     }
 
     public bool HitsPlayer(Vector3 offset) => offset.Y < 0;
@@ -1481,7 +1481,7 @@ public sealed class Crusher : SagaBehavior, IPlayerHazard
     {
         landed = false;
         MoveCrusher(deltaTime);
-        if (RespawnPlayersInZone() > 0) Log.Info("Crushed!");
+        if (RespawnPlayersInZone() > 0) Say("Crushed!");
     }
 
     private void MoveCrusher(float deltaTime)
@@ -1776,7 +1776,8 @@ public sealed class FinishLine : SagaBehavior
             Shared.Set("best.time", time);
         }
         Broadcast("goal");
-        Log.Info("Finished in " + time.ToString("0.0") + " s! Best: " + Shared.Get("best.time").ToString("0.0") + " s");
+        EndRound();
+        Say("Finished in " + time.ToString("0.0") + " s! Best: " + Shared.Get("best.time").ToString("0.0") + " s");
     }
 }
 )cs";
@@ -1819,7 +1820,7 @@ public sealed class RoundTimer : SagaBehavior
             }
             return;
         }
-        if (Received("goal"))
+        if (Received("goal") || IsRoundOver)
         {
             over = true;
             wait = RestartAfter;
@@ -1829,7 +1830,7 @@ public sealed class RoundTimer : SagaBehavior
         var left = (int)System.MathF.Ceiling(Shared.Get("time.left"));
         if (left != shown && (left % 10 == 0 || left <= 5) && left > 0)
         {
-            Log.Info(left + " seconds left");
+            Say(left + " seconds left");
         }
         shown = left;
         if (Shared.Get("time.left") <= 0)
@@ -1837,7 +1838,8 @@ public sealed class RoundTimer : SagaBehavior
             over = true;
             wait = RestartAfter;
             Broadcast("time-up");
-            Log.Info("Time's up! Coins: " + Shared.Get("coins"));
+            EndRound();
+            Say("Time's up! Coins: " + Shared.Get("coins"));
         }
     }
 }
@@ -1860,7 +1862,7 @@ public sealed class CoinGoal : SagaBehavior
     public override void OnStart()
     {
         Self.Visible = false;
-        Log.Info("Collect " + CoinsToWin + " coins!");
+        Say("Collect " + CoinsToWin + " coins!");
     }
 
     public override void OnUpdate(float deltaTime)
@@ -1869,7 +1871,8 @@ public sealed class CoinGoal : SagaBehavior
         {
             won = true;
             Broadcast("goal");
-            Log.Info("You win! " + CoinsToWin + " coins collected.");
+            EndRound();
+            Say("You win! " + CoinsToWin + " coins collected.");
         }
     }
 }
@@ -1923,13 +1926,14 @@ public sealed class Lives : SagaBehavior
         seenFalls = falls;
         if (Shared.Get("lives") > 0)
         {
-            Log.Info("Lives left: " + Shared.Get("lives"));
+            Say("Lives left: " + Shared.Get("lives"));
             return;
         }
         over = true;
         wait = 3;
         Broadcast("game-over");
-        Log.Info("Game over! Coins: " + Shared.Get("coins"));
+        EndRound();
+        Say("Game over! Coins: " + Shared.Get("coins"));
     }
 }
 )cs";
@@ -1945,6 +1949,29 @@ public sealed class GameRules : SagaBehavior
 {
     public override void OnStart()
     {
+    }
+}
+)cs";
+
+constexpr const char* kGameScreen = R"cs(using System;
+using SagaEngine.Scripting;
+
+/// <summary>
+/// What the player sees on the game screen while playing: the numbers the
+/// Kit's parts keep, such as coins, lives and time, in the top left corner,
+/// and what the game says, such as "You win!", in the middle. Saga adds a
+/// line here for each Kit part that keeps a number.
+/// </summary>
+public sealed class GameScreen : SagaBehavior
+{
+    public override void OnStart()
+    {
+        Screen.Text("saga.values", "shown");
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        Screen.Text("saga.say", Said);
     }
 }
 )cs";
@@ -1994,7 +2021,7 @@ public sealed class Racer : SagaBehavior
             return;
         }
         finished = true;
-        Log.Info("You crossed the finish line after " + Shared.Get("race.time").ToString("0.0") + " s!");
+        Say("You crossed the finish line after " + Shared.Get("race.time").ToString("0.0") + " s!");
     }
 
     public override void OnUpdate(float deltaTime)
@@ -2036,7 +2063,8 @@ public sealed class RaceFinish : SagaBehavior
         {
             Self.Color = Color.Green;
             Broadcast("race-won");
-            Log.Info("The race is won in " + Shared.Get("race.time").ToString("0.0") + " s!");
+            EndRound();
+            Say("The race is won in " + Shared.Get("race.time").ToString("0.0") + " s!");
         }
     }
 
@@ -2170,6 +2198,7 @@ constexpr NamedScript kScripts[] = {
     {"Lives", kLives},
     {"RestartKey", kRestartKey},
     {"GameRules", kGameRules},
+    {"GameScreen", kGameScreen},
     {"Racer", kRacer},
     {"RaceFinish", kRaceFinish},
     {"DayNightCycle", kDayNightCycle},
@@ -2517,6 +2546,11 @@ std::vector<KitItem> BuildParts()
         "It has no shape and runs on the server.",
         "game rules server score shared multiplayer every player variable"},
         Components({Place(0, 0, 0)}), "GameRules"), 0.45f, 0.5f, 0.6f));
+    add(Tinted(Part({"game-screen", "Screen", "rules", "Shows the score",
+        "Shows the coins, lives and time the Kit's parts keep, and what the game says, on the game screen. "
+        "Saga adds it with the first Kit part that needs it.",
+        "screen hud score text message say show display coins lives time ui"},
+        Components({Place(0, 0, 0)}), "GameScreen"), 0.45f, 0.5f, 0.6f));
     add(Wearing(Part({"round-timer", "Round Timer", "rules", "Time limit",
         "Gives the round a time limit, then starts the scene again; hides in Play.",
         "timer countdown clock time limit round"},

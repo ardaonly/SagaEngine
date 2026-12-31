@@ -183,7 +183,7 @@ internal static partial class BehaviorBlocks
         new("control.animation-event", Control, "when the animation reaches {event}", "Self.AnimationEvent",
             BlockTemplateShape.IfCall, "if (Self.AnimationEvent({0}))\n{{\n}}", [Text("event", "hit")])
             { Description = "Runs once each time the animation shows a frame marked with this event." },
-        new("game.say", Looks, "say {message}", "Log.Info", BlockTemplateShape.Call,
+        new("game.say", Looks, "write {message} in the output", "Log.Info", BlockTemplateShape.Call,
             "Log.Info({0});", [Text("message", "Hello")]),
         new("game.active", Game, "keep {~} in the game {active}", "Self.Active", BlockTemplateShape.Assign,
             "Self.Active = {0};", [Toggle("active")]),

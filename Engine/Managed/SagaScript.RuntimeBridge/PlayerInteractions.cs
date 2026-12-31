@@ -155,10 +155,19 @@ public abstract partial class SagaScript
         return start;
     }
 
+    /// <summary>
+    /// Ends the round: the game was won or lost. Hazards and enemies leave the
+    /// players alone until the scene starts again or another scene begins.
+    /// </summary>
+    protected void EndRound() => Session.RoundOver = true;
+
+    /// <summary>Whether the round was won or lost and the game waits to start again.</summary>
+    protected bool IsRoundOver => Session.RoundOver;
+
     /// <summary>Send each player entering this hazard to their own most recent safe point.</summary>
     protected int RespawnPlayersInZone(bool ignoreShield = false)
     {
-        if (!Game.IsServer || this is not IPlayerHazard hazard || Context.Host is not { } host ||
+        if (!Game.IsServer || Session.RoundOver || this is not IPlayerHazard hazard || Context.Host is not { } host ||
             !host.TryGetWorldPosition(Self.EntityHandle, out var center)) return 0;
         var count = 0;
         var players = Game.Players;

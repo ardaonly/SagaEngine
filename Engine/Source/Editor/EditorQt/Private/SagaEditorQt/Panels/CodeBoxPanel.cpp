@@ -582,6 +582,18 @@ struct CodeBoxPanel::Impl
         return rules;
     }
 
+    /// The say block shows its words on the game screen: the scene gets the
+    /// Kit's Screen object the first time a behavior says something.
+    void ShowSayingOnScreen()
+    {
+        if (!workspace || !journal || !document || document->Text().find("Say(") == std::string::npos) return;
+        KitItem saying;
+        saying.key = "saga/say-block";
+        saying.scripts.push_back({"Say.cs", "Say("});
+        std::string failure;
+        (void)ShowOnGameScreen(*workspace, *journal, saying, &failure);
+    }
+
     /// Adds C# statements at the end of an event of the behavior, adding the event when it has none.
     std::string AddToEvent(CSharpSourceDocument& script, const std::string& type, const std::string& event,
                            const std::string& code)
@@ -927,6 +939,7 @@ struct CodeBoxPanel::Impl
             QApplication::setOverrideCursor(Qt::WaitCursor);
             auto failure = blocksController->Apply(*document, operation);
             QApplication::restoreOverrideCursor();
+            if (failure.empty()) ShowSayingOnScreen();
             return failure;
         });
         blockCanvas->SetGameNumberMaker([this](const std::string& name) { return MakeGameNumber(name); });

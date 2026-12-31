@@ -16,7 +16,17 @@ public interface IPlayerZone
 
 public abstract partial class SagaScript : IQueryTerm
 {
-    public ScriptContext Context { get; internal set; } = ScriptContext.CreateUnavailable();
+    public ScriptContext Context
+    {
+        get => context;
+        internal set
+        {
+            context = value;
+            context.World.Session = session;
+        }
+    }
+
+    private ScriptContext context = ScriptContext.CreateUnavailable();
 
     /// <summary>Time as seen by this behavior.</summary>
     protected SagaTime Time { get; } = new();
@@ -133,6 +143,24 @@ public abstract partial class SagaScript : IQueryTerm
 
     /// <summary>Sends <paramref name="message"/> to every behavior in the game, this one included.</summary>
     protected void Broadcast(string message) => Session.Messages.Send(message);
+
+    /// <summary>
+    /// Shows <paramref name="message"/> to the player in the middle of the game
+    /// screen for <paramref name="seconds"/>, such as "You win!", and writes it
+    /// in Saga's output too. The scene needs the Kit's Screen object, which
+    /// Saga adds with the first Kit part or say block. A new message replaces
+    /// the one shown.
+    /// </summary>
+    [SagaBlock("say {message}", Category = "Looks",
+        Description = "Shows the words on the game screen for a few seconds.")]
+    protected void Say(string message, float seconds = 3)
+    {
+        Session.Say(message, seconds);
+        Log.Info(message);
+    }
+
+    /// <summary>What the game says on screen now, or empty when it says nothing: the Screen object shows it.</summary>
+    protected string Said => Session.Saying;
 
     /// <summary>
     /// Puts this object where the scene was entered: at the object a door in
@@ -469,7 +497,9 @@ public abstract partial class SagaScript : IQueryTerm
         set
         {
             session = value;
+            value.BehaviorCreated();
             messagesFrom = messagesTo = value.Messages.End;
+            Context.World.Session = value;
         }
     }
 

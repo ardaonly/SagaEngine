@@ -4,6 +4,7 @@
 #include "SagaEditor/Play/PlaySourceSnapshot.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
+#include "SagaEditor/Kit/KitLibrary.h"
 #include "SagaEditor/Kit/DrawingAppearance.h"
 #include "SagaEditor/Kit/DrawingAssembly.h"
 #include "SagaEditor/Kit/SagaAssets.h"
@@ -171,6 +172,53 @@ std::string Component(const SagaEditor::SceneEntityReadModel& entity, std::strin
     return {};
 }
 } // namespace
+
+TEST_F(ProjectDrawingTest, KitPartsPutWhatTheyKeepOnTheGameScreen)
+{
+    const auto items = SagaEditor::SagaKitItems();
+    const auto find = [&](std::string_view key) -> const SagaEditor::KitItem&
+    {
+        const auto item = std::find_if(items.begin(), items.end(), [key](const auto& part) { return part.key == key; });
+        EXPECT_NE(item, items.end()) << key;
+        return *item;
+    };
+    const auto& library = SagaEditor::KitLibraryParts();
+    const auto lives = std::find_if(library.begin(), library.end(), [](const auto& part) { return part.key == "saga/lives"; });
+    ASSERT_NE(lives, library.end());
+    SagaEditor::UndoRedoStack journal;
+    const auto coin = SagaEditor::PlaceKitItem(workspace, journal, find("saga/coin"), std::nullopt);
+    ASSERT_TRUE(coin.entityId) << coin.failure;
+    EXPECT_NE(coin.note.find("The game screen shows its coins."), std::string::npos) << coin.note;
+    EXPECT_NE(coin.note.find("Screen object was added"), std::string::npos) << coin.note;
+    const auto* screen = Named(*workspace.ActiveScene(), "Screen");
+    ASSERT_NE(screen, nullptr);
+    EXPECT_NE(Component(*screen, "BehaviorAttachment").find("behavior://project/game-screen"), std::string::npos);
+
+    // A second coin and the lives use the same Screen; each number shows once.
+    ASSERT_TRUE(SagaEditor::PlaceKitItem(workspace, journal, find("saga/coin"), std::nullopt).entityId);
+    const auto placed = SagaEditor::PlaceKitItem(workspace, journal, *lives, std::nullopt);
+    ASSERT_TRUE(placed.entityId) << placed.failure;
+    EXPECT_NE(placed.note.find("coins and lives"), std::string::npos) << placed.note;
+    EXPECT_EQ(placed.note.find("Screen object was added"), std::string::npos) << placed.note;
+    std::size_t screens = 0;
+    for (const auto& entity : workspace.ActiveScene()->Entities())
+        if (Component(entity, "BehaviorAttachment").find("game-screen") != std::string::npos) ++screens;
+    EXPECT_EQ(screens, 1u);
+
+    const auto script = Read(root / "Scripts/GameScreen.cs");
+    EXPECT_NE(script.find("Screen.Text(\"saga.say\", Said);"), std::string::npos) << script;
+    const auto coins = script.find("Screen.Number(\"coins\"");
+    ASSERT_NE(coins, std::string::npos) << script;
+    EXPECT_EQ(script.find("Screen.Number(\"coins\"", coins + 1), std::string::npos) << "once";
+    EXPECT_GT(script.find("Screen.Number(\"lives\""), coins) << "in the order the parts came";
+
+    const auto screenFile = Read(root / "Content/UI/runtime.ui.json");
+    EXPECT_NE(screenFile.find("\"saga-say\""), std::string::npos) << screenFile;
+    EXPECT_NE(screenFile.find("\"Coins: {value}\""), std::string::npos) << screenFile;
+    EXPECT_NE(screenFile.find("\"Lives: {value}\""), std::string::npos) << screenFile;
+    // The project file in the editor names the screen file, so a later save keeps it.
+    EXPECT_NE(workspace.ProjectSource()->Text().find("Content/UI/runtime.ui.json"), std::string::npos);
+}
 
 TEST_F(ProjectDrawingTest, ANewThreeDimensionalProjectStartsWithTheSagoxModelSaved)
 {

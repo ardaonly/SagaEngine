@@ -199,6 +199,17 @@ struct CanvasColorEdit
 /// components, and no C# files.
 [[nodiscard]] KitItem KitItemWithoutBehavior(const KitItem& item);
 
+/// The Kit's Screen object: what the player sees while playing.
+inline constexpr const char* kGameScreenKey = "saga/game-screen";
+
+/// Makes sure the open scene has the Kit's Screen object, which shows what
+/// the game says with Say on the game screen, and shows there the numbers
+/// the part keeps, such as its coins, lives or time. A part with nothing to
+/// show changes nothing. Empty when nothing was added; otherwise a short note
+/// on what now shows; `failure` says why not when the screen could not be set up.
+[[nodiscard]] std::string ShowOnGameScreen(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                           const KitItem& item, std::string* failure = nullptr);
+
 /// Gets the project ready for `item` without adding it: the models it
 /// carries and its C# files. Empty on success, otherwise why not.
 [[nodiscard]] std::string PrepareKitItem(EditorDocumentWorkspace& workspace, const KitItem& item);

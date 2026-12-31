@@ -14,6 +14,7 @@
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 #include "SagaEditor/SceneEditing/CoopLinks.h"
 #include "SagaEditor/Scripting/NewBehavior.h"
+#include "SagaEditor/VisualBlocks/ValuesPanel.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
 #include <nlohmann/json.hpp>
@@ -584,7 +585,156 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
     placement.note = item.description.empty() ? item.displayName + " added."
                                               : item.displayName + ": " + item.description;
     placement.note += ControlsNote(workspace, item);
+    if (item.key != kGameScreenKey)
+        if (const auto shown = ShowOnGameScreen(workspace, journal, item); !shown.empty())
+            placement.note += " " + shown;
     return placement;
+}
+
+namespace
+{
+/// The game numbers the Kit's parts keep, and how the screen names them.
+struct ScreenNumber
+{
+    const char* key;
+    const char* label;
+};
+constexpr ScreenNumber kScreenNumbers[] = {
+    {"coins", "Coins"}, {"lives", "Lives"}, {"time.left", "Time"}, {"keys", "Keys"},
+};
+
+constexpr const char* kSaidKey = "saga.say";
+constexpr const char* kScreenScript = "GameScreen";
+
+std::string ScreenObjectId(const SceneDocument& scene, const std::string& behaviorId)
+{
+    const auto quoted = "\"" + behaviorId + "\"";
+    for (const auto& entity : scene.Entities())
+        for (const auto& component : entity.components)
+            if (component.type == "BehaviorAttachment" && component.canonicalProperties.find(quoted) != std::string::npos)
+                return entity.entityId;
+    return {};
+}
+
+CSharpSourceDocument* FindScript(EditorDocumentWorkspace& workspace, std::string_view stem)
+{
+    for (const auto& script : workspace.Scripts())
+        if (script->Snapshot().canonicalSourcePath.stem().string() == stem) return script.get();
+    return nullptr;
+}
+
+/// The line the Screen writes a number with, every frame.
+std::string NumberLine(const std::string& key)
+{
+    return "Screen.Number(\"" + key + "\", (int)MathF.Ceiling(Shared.Get(\"" + key + "\")));";
+}
+
+/// Adds the line under the one that writes what the game says. False when
+/// the script no longer has that line, so it was changed by hand.
+bool AddNumberLine(CSharpSourceDocument& script, const std::string& key)
+{
+    const auto line = NumberLine(key);
+    const auto& text = script.Text();
+    if (text.find("Screen.Number(\"" + key + "\"") != std::string::npos) return true;
+    const std::string said = std::string("Screen.Text(\"") + kSaidKey + "\", Said);";
+    const auto at = text.find(said);
+    if (at == std::string::npos) return false;
+    const auto lineStart = text.rfind('\n', at) + 1;
+    const auto indent = text.substr(lineStart, at - lineStart);
+    // After the numbers already there, so they show in the order they came.
+    auto end = text.find('\n', at);
+    while (end != std::string::npos && text.compare(end + 1, indent.size() + 14, indent + "Screen.Number(") == 0)
+        end = text.find('\n', end + 1);
+    if (end == std::string::npos) return false;
+    auto next = text;
+    next.insert(end + 1, indent + line + "\n");
+    return script.ReplaceText(std::move(next)) && script.Save() == DocumentSaveStatus::Saved;
+}
+} // namespace
+
+std::string ShowOnGameScreen(EditorDocumentWorkspace& workspace, UndoRedoStack& journal, const KitItem& item,
+                             std::string* failure)
+{
+    const auto fail = [failure](std::string why)
+    {
+        if (failure) *failure = std::move(why);
+        return std::string{};
+    };
+    if (item.section == KitSection::Mine) return {};
+    const bool screenItself = item.key == kGameScreenKey;
+    bool says = screenItself;
+    std::vector<const ScreenNumber*> numbers;
+    for (const auto& script : item.scripts)
+    {
+        if (script.source.find("Say(") != std::string::npos) says = true;
+        for (const auto& number : kScreenNumbers)
+            if (script.source.find(std::string("\"") + number.key + "\"") != std::string::npos &&
+                std::find(numbers.begin(), numbers.end(), &number) == numbers.end())
+                numbers.push_back(&number);
+    }
+    if (!says && numbers.empty()) return {};
+    auto* scene = workspace.ActiveScene();
+    if (!scene || !workspace.Project()) return fail("Open a scene first.");
+
+    const auto behaviorId = BehaviorIdFromClassName(kScreenScript);
+    auto entityId = ScreenObjectId(*scene, behaviorId);
+    bool added = false;
+    if (entityId.empty())
+    {
+        const auto& parts = KitLibraryParts();
+        const auto screen = std::find_if(parts.begin(), parts.end(),
+            [](const KitItem& part) { return part.key == kGameScreenKey; });
+        if (screen == parts.end()) return fail("The Kit has no Screen object.");
+        const auto placed = PlaceKitItem(workspace, journal, *screen, std::nullopt);
+        if (!placed.entityId) return fail(placed.failure);
+        entityId = *placed.entityId;
+        added = true;
+    }
+    auto* script = FindScript(workspace, kScreenScript);
+    if (!script) return fail("The Screen's script could not be opened.");
+
+    const fs::path root = workspace.Project()->rootPath;
+    const ValuesPanelSwitch panel{behaviorId, entityId};
+    std::vector<std::string> shown;
+    std::string problem;
+    if (auto why = WatchValue(root, {behaviorId, entityId, kSaidKey, "", "String", kValuesPanelSaying}, panel);
+        !why.empty())
+        problem = why;
+    for (const auto* number : numbers)
+    {
+        if (!AddNumberLine(*script, number->key))
+        {
+            problem = "GameScreen.cs was changed by hand, so Saga left it as it is.";
+            continue;
+        }
+        if (auto why = WatchValue(root, {behaviorId, entityId, number->key, number->label, "Int32"}, panel);
+            !why.empty())
+        {
+            problem = why;
+            continue;
+        }
+        shown.push_back(number->label);
+    }
+    // The screen file and the project file were written beside the editor:
+    // read the project file again, or a later change to it would drop them.
+    if (auto* project = workspace.ProjectSource(); project && !project->Snapshot().dirty) (void)project->Reload();
+    if (!problem.empty()) (void)fail(problem);
+
+    std::string note;
+    if (!shown.empty())
+    {
+        note = "The game screen shows its ";
+        for (std::size_t i = 0; i < shown.size(); ++i)
+        {
+            if (i > 0) note += i + 1 == shown.size() ? " and " : ", ";
+            auto word = shown[i];
+            word[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(word[0])));
+            note += word;
+        }
+        note += ".";
+    }
+    if (added) note += std::string(note.empty() ? "" : " ") + "A Screen object was added for what the game shows.";
+    return note;
 }
 
 namespace

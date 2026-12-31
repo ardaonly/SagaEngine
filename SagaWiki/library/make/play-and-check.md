@@ -24,8 +24,9 @@ and Problems lists every error with its file and line, such as
 `DoorOpener.cs line 7`. Saga opens the C# line, or the block on the Blocks
 tab, that needs fixing.
 
-What a behavior says with `Log.Info` or the **say** block goes to the Play
-log, `SagaRuntime.log`, and to the editor. A running game that leaves
+What a behavior writes with `Log.Info` or the **write … in the output** block
+goes to the Play log, `SagaRuntime.log`, and to the editor. The **say** block
+and `Say` show their words on the game screen and write them there too. A running game that leaves
 something out (a missing sound, a screen it cannot read) keeps playing and
 reports it in Problems.
 

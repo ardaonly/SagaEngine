@@ -229,7 +229,7 @@ const char* ForBlock(std::string_view id, std::string_view way)
     if (is({"control.stop"})) return kStop;
     if (is({"looks.visible", "looks.toggle", "game.object-shown", "detect.if-shown"})) return kEye;
     if (is({"looks.color", "looks.hex", "looks.blend", "looks.opacity", "game.object-color"})) return kColor;
-    if (is({"game.say"})) return kSay;
+    if (is({"game.say"}) || starts("api:M:SagaEngine.Scripting.SagaScript.Say(")) return kSay;
     if (is({"looks.play-animation", "looks.stop-animation", "control.if-animation", "control.animation-event"}))
         return kReplay;
     if (is({"motion.scale", "looks.grow", "looks.size-percent", "looks.multiply-size"})) return kSize;

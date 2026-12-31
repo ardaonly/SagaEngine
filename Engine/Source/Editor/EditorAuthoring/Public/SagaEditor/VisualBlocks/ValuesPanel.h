@@ -18,6 +18,9 @@ struct WatchedValue
     std::string stateKey;   ///< "speed": the key of Screen.Number("speed", …).
     std::string label;      ///< Shown before the value: "speed".
     std::string valueType = "Double"; ///< "Int32" for a whole number written as one.
+    /// The panel's element it shows in, such as kValuesPanelSaying; empty: the next free line.
+    /// A value with its own element shows alone, without its label.
+    std::string elementId;
 };
 
 /// What shows the values panel: a text the Game object writes when the game
@@ -33,6 +36,8 @@ inline constexpr const char* kValuesPanelKey = "saga.values";
 inline constexpr const char* kValuesPanelShown = "shown";
 /// How many values the panel has lines for.
 inline constexpr int kValuesPanelLines = 8;
+/// The panel's element in the middle of the screen, for what the game says.
+inline constexpr const char* kValuesPanelSaying = "saga-say";
 
 /// Puts the value on a line of the values panel in the project's screen
 /// file, making the file, and naming it in the project, when the project

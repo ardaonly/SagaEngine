@@ -127,3 +127,26 @@ TEST(ValuesPanelTests, AProjectScreenKeepsItsOwnPartsAndThePanelHasEightLines)
     EXPECT_NE(SagaEditor::WatchValue(project.root, {"behavior://project/door", "door", "speed", {}}, kPanel), "")
         << "the first screen format has no text bindings";
 }
+
+TEST(ValuesPanelTests, WhatTheGameSaysShowsAloneInTheMiddleAndTakesNoLine)
+{
+    Project project;
+    const SagaEditor::WatchedValue said{"behavior://project/game-screen", "screen", "saga.say", "", "String",
+                                       SagaEditor::kValuesPanelSaying};
+    ASSERT_EQ(SagaEditor::WatchValue(project.root, said, kPanel), "");
+    ASSERT_EQ(SagaEditor::WatchValue(project.root, said, kPanel), "") << "the same twice changes nothing";
+    const SagaEditor::WatchedValue coins{"behavior://project/game-screen", "screen", "coins", "Coins", "Int32"};
+    ASSERT_EQ(SagaEditor::WatchValue(project.root, coins, kPanel), "");
+    const auto config = ReadJson(project.root / "Content/UI/runtime.ui.json");
+    ASSERT_EQ(config["textBindings"].size(), 2u);
+    EXPECT_EQ(config["textBindings"][0]["elementId"], "saga-say");
+    EXPECT_EQ(config["textBindings"][0]["format"], "{value}") << "no label before the words";
+    EXPECT_EQ(config["textBindings"][0]["valueType"], "String");
+    EXPECT_EQ(config["textBindings"][1]["elementId"], "saga-value-1") << "the first line stays free for numbers";
+    EXPECT_EQ(config["textBindings"][1]["format"], "Coins: {value}");
+
+    // Another value cannot take the element something already shows in.
+    const SagaEditor::WatchedValue other{"behavior://project/door", "door", "note", "", "String",
+                                         SagaEditor::kValuesPanelSaying};
+    EXPECT_NE(SagaEditor::WatchValue(project.root, other, kPanel), "");
+}

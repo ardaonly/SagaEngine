@@ -160,7 +160,7 @@ public sealed class Raider : SagaBehavior
     public void CountKill() => Kills++;
 
     /// <summary>Shows <paramref name="text"/> in the middle of the screen for a few seconds.</summary>
-    public void Say(string text, float seconds = 3f)
+    public new void Say(string text, float seconds = 3f)
     {
         message = text;
         messageTimer = seconds;

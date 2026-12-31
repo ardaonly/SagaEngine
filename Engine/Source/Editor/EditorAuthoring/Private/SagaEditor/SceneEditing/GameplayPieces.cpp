@@ -267,7 +267,7 @@ public sealed class LavaFloor : SagaBehavior, IPlayerHazard
             glow = !glow;
             Self.Color = glow ? Color.Red : Color.Orange;
         }
-        if (RespawnPlayersInZone() > 0) Log.Info("Ouch! Falls: " + Shared.Get("falls"));
+        if (RespawnPlayersInZone() > 0) Say("Ouch! Falls: " + Shared.Get("falls"));
     }
 }
 )cs";
@@ -314,7 +314,7 @@ public sealed class ChasingEnemy : SagaBehavior, IPlayerHazard
         if (RespawnPlayersInZone() > 0)
         {
             Self.Position = home;
-            Log.Info("Caught!");
+            Say("Caught!");
         }
     }
 }
@@ -347,7 +347,8 @@ public sealed class GoalFlag : SagaBehavior
             reached = true;
             Self.Color = Color.Green;
             Broadcast("goal");
-            Log.Info("You made it! Coins: " + Shared.Get("coins"));
+            EndRound();
+            Say("You made it! Coins: " + Shared.Get("coins"));
         }
         if (reached)
         {

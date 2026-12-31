@@ -166,6 +166,8 @@ std::string WatchValue(const fs::path& projectRoot, const WatchedValue& value, c
     auto& bindings = ArrayIn(config, "textBindings");
     if (std::any_of(bindings.begin(), bindings.end(), [&](const Json& item) { return IsPanelBinding(item, value); }))
         return {};
+    std::string element = value.elementId;
+    std::string format = "{value}";
     std::vector<bool> used(kValuesPanelLines + 1, false);
     for (const auto& item : bindings)
         if (item.is_object() && item.value("documentId", std::string{}) == kDocumentId)
@@ -176,14 +178,22 @@ std::string WatchValue(const fs::path& projectRoot, const WatchedValue& value, c
             const auto line = std::atoi(element.c_str() + prefix.size());
             if (line >= 1 && line <= kValuesPanelLines) used[static_cast<std::size_t>(line)] = true;
         }
-    int line = 1;
-    while (line <= kValuesPanelLines && used[static_cast<std::size_t>(line)]) ++line;
-    if (line > kValuesPanelLines)
-        return "The values panel shows " + std::to_string(kValuesPanelLines) + " values; take one off first.";
-    const auto label = Label(value.label.empty() ? value.stateKey : value.label);
+    if (element.empty())
+    {
+        int line = 1;
+        while (line <= kValuesPanelLines && used[static_cast<std::size_t>(line)]) ++line;
+        if (line > kValuesPanelLines)
+            return "The values panel shows " + std::to_string(kValuesPanelLines) + " values; take one off first.";
+        element = "saga-value-" + std::to_string(line);
+        format = Label(value.label.empty() ? value.stateKey : value.label) + ": {value}";
+    }
+    else if (std::any_of(bindings.begin(), bindings.end(), [&](const Json& item)
+             { return item.is_object() && item.value("documentId", std::string{}) == kDocumentId &&
+                      item.value("elementId", std::string{}) == element; }))
+        return "Something else already shows in " + element + ".";
     bindings.push_back(Json{{"behaviorId", value.behaviorId}, {"documentId", kDocumentId},
-                            {"elementId", "saga-value-" + std::to_string(line)}, {"entityId", value.entityId},
-                            {"format", label + ": {value}"}, {"stateKey", value.stateKey},
+                            {"elementId", element}, {"entityId", value.entityId},
+                            {"format", format}, {"stateKey", value.stateKey},
                             {"valueType", value.valueType.empty() ? std::string("Double") : value.valueType}});
 
     // The panel shows while the Game object says so, which it does when the game starts.
