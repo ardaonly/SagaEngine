@@ -5,6 +5,8 @@
 #include "SagaEditor/Kit/SagaAssets.h"
 #include "SagaEngine/Core/Platform/ProcessPaths.h"
 #include "SagaEditor/Kit/ModelFormat.h"
+#include "SagaEditor/Kit/ProjectSounds.h"
+#include "SagaEditor/Documents/SourceDocuments.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
@@ -953,6 +955,20 @@ KitItem KitItemInScene(EditorDocumentWorkspace& workspace, const KitItem& part, 
                        SagaModelDecoder decodePng, std::string* note)
 {
     const auto* scene = workspace.ActiveScene();
+    // A part that plays Saga's own sounds brings them into the project.
+    if (catalog && workspace.Project() &&
+        std::any_of(part.scripts.begin(), part.scripts.end(),
+                    [](const KitScript& script) { return PlaysSagaSound(script.source); }))
+    {
+        if (auto problem = AddSagaSounds(workspace.Project()->rootPath, catalog->root / "Saga" / "Sounds");
+            !problem.empty())
+        {
+            if (note) *note = "It plays no sound: " + problem;
+        }
+        // The project file was written beside the editor: read it again.
+        else if (auto* project = workspace.ProjectSource(); project && !project->Snapshot().dirty)
+            (void)project->Reload();
+    }
     if (part.look.empty() || part.objects.empty() || !scene) return part;
     if (scene->Dimension() == SceneDimension::TwoD) return KitItemInTwoDimensions(part, catalog, decodePng, note);
     const auto* item = catalog ? catalog->Find(part.look) : nullptr;

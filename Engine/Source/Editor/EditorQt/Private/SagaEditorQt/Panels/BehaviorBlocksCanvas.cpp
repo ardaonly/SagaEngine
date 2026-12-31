@@ -168,6 +168,7 @@ constexpr const char* kKey = "M3 6H21V18H3ZM7 14H17M7 10H7.01M11 10H11.01M15 10H
 constexpr const char* kMessage = "M3 6H21V18H3ZM3 6L12 13L21 6";
 constexpr const char* kColor = "M12 3C9 8 6 11 6 14.5A6 6 0 0 0 18 14.5C18 11 15 8 12 3Z";
 constexpr const char* kSay = "M4 5H20V15H10L6 19V15H4Z";
+constexpr const char* kSpeaker = "M4 9H8L13 5V19L8 15H4ZM16.5 8.5A5 5 0 0 1 16.5 15.5M19 6A8.5 8.5 0 0 1 19 18";
 constexpr const char* kSize = "M4 20L20 4M14 4H20V10M10 20H4V14";
 constexpr const char* kTrash = "M4 7H20M9 7V4H15V7M6 7L7 20H17L18 7";
 constexpr const char* kCopy = "M8 8H20V20H8ZM4 16V4H16";
@@ -230,6 +231,7 @@ const char* ForBlock(std::string_view id, std::string_view way)
     if (is({"looks.visible", "looks.toggle", "game.object-shown", "detect.if-shown"})) return kEye;
     if (is({"looks.color", "looks.hex", "looks.blend", "looks.opacity", "game.object-color"})) return kColor;
     if (is({"game.say"}) || starts("api:M:SagaEngine.Scripting.SagaScript.Say(")) return kSay;
+    if (starts("api:M:SagaEngine.Scripting.SagaScript.PlaySound(")) return kSpeaker;
     if (is({"looks.play-animation", "looks.stop-animation", "control.if-animation", "control.animation-event"}))
         return kReplay;
     if (is({"motion.scale", "looks.grow", "looks.size-percent", "looks.multiply-size"})) return kSize;

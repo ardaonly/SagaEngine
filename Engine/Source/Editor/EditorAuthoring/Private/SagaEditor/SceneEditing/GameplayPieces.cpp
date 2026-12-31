@@ -114,6 +114,7 @@ public sealed class CollectibleCoin : SagaBehavior
         Self.Rotate(0, 180 * deltaTime, 0);
         if (TryAwardNearestPlayer("coins", 1, PickupDistance))
         {
+            PlaySound("saga.coin");
             taken = true;
             Self.Destroy();
         }
@@ -267,7 +268,11 @@ public sealed class LavaFloor : SagaBehavior, IPlayerHazard
             glow = !glow;
             Self.Color = glow ? Color.Red : Color.Orange;
         }
-        if (RespawnPlayersInZone() > 0) Say("Ouch! Falls: " + Shared.Get("falls"));
+        if (RespawnPlayersInZone() > 0)
+        {
+            PlaySound("saga.hurt");
+            Say("Ouch! Falls: " + Shared.Get("falls"));
+        }
     }
 }
 )cs";
@@ -314,6 +319,7 @@ public sealed class ChasingEnemy : SagaBehavior, IPlayerHazard
         if (RespawnPlayersInZone() > 0)
         {
             Self.Position = home;
+            PlaySound("saga.hurt");
             Say("Caught!");
         }
     }
@@ -348,6 +354,7 @@ public sealed class GoalFlag : SagaBehavior
             Self.Color = Color.Green;
             Broadcast("goal");
             EndRound();
+            PlaySound("saga.win");
             Say("You made it! Coins: " + Shared.Get("coins"));
         }
         if (reached)
@@ -391,6 +398,7 @@ public sealed class JumpPad : SagaBehavior
             flying = true;
             lift = JumpSpeed;
             ground = player.Position.Y;
+            PlaySound("saga.jump");
         }
         if (flying)
         {

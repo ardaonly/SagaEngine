@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "credit": "Saga Assets by Arda Koyuncu, licensed under CC BY 4.0",
+  "license": "CC-BY-4.0",
+  "events": {
+    "saga.click": {
+      "clips": [
+        "click.wav"
+      ],
+      "gain": 0.7
+    },
+    "saga.coin": {
+      "clips": [
+        "coin.wav"
+      ],
+      "gain": 0.8
+    },
+    "saga.hurt": {
+      "clips": [
+        "hurt.wav"
+      ],
+      "gain": 0.8
+    },
+    "saga.jump": {
+      "clips": [
+        "jump.wav"
+      ],
+      "gain": 0.8
+    },
+    "saga.key": {
+      "clips": [
+        "key.wav"
+      ],
+      "gain": 0.8
+    },
+    "saga.lose": {
+      "clips": [
+        "lose.wav"
+      ],
+      "gain": 0.8
+    },
+    "saga.pop": {
+      "clips": [
+        "pop.wav"
+      ],
+      "gain": 0.8
+    },
+    "saga.step": {
+      "clips": [
+        "step.wav"
+      ],
+      "gain": 0.6
+    },
+    "saga.whoosh": {
+      "clips": [
+        "whoosh.wav"
+      ],
+      "gain": 0.8
+    },
+    "saga.win": {
+      "clips": [
+        "win.wav"
+      ],
+      "gain": 0.8
+    }
+  }
+}

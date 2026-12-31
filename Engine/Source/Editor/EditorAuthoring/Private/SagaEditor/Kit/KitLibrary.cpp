@@ -72,6 +72,7 @@ public sealed class JumpingPlayer : SagaBehavior
 
     public override void OnUpdate(float deltaTime)
     {
+        if (JumpHeight > 0 && IsOnGround && Input.IsPressed("Jump")) PlaySound("saga.jump");
         WalkWithInput(MoveSpeed * (Shared.Get("boost") > 0 ? 1.8f : 1), JumpHeight);
         if (Self.Position.Y < FallHeight)
         {
@@ -148,7 +149,9 @@ public sealed class FirstPersonPlayer : SagaBehavior
         var right = new Vector3(MathF.Cos(radians), 0, -MathF.Sin(radians));
         var speed = MoveSpeed * (Shared.Get("boost") > 0 ? 1.8f : 1);
         var velocity = (forward * move.Y + right * move.X) * speed;
-        Walk(velocity.X, velocity.Z, IsOnGround && Input.IsPressed("Jump") ? JumpHeight : 0);
+        var jump = IsOnGround && Input.IsPressed("Jump");
+        if (jump) PlaySound("saga.jump");
+        Walk(velocity.X, velocity.Z, jump ? JumpHeight : 0);
 
         if (view is { IsValid: true })
         {
@@ -202,7 +205,9 @@ public sealed class SideScrollerPlayer : SagaBehavior
     public override void OnUpdate(float deltaTime)
     {
         var run = Input.Vector("Move").X * RunSpeed * (Shared.Get("boost") > 0 ? 1.8f : 1);
-        Walk(run, 0, IsOnGround && Input.IsPressed("Jump") ? JumpHeight : 0);
+        var jump = IsOnGround && Input.IsPressed("Jump");
+        if (jump) PlaySound("saga.jump");
+        Walk(run, 0, jump ? JumpHeight : 0);
         if (Self.Position.Y < FallHeight)
         {
             if (Shared.Get("checkpoint.set") > 0)
@@ -316,6 +321,7 @@ public sealed class Platformer2DPlayer : SagaBehavior
                 sinceGround = 10;
                 sinceJumpPress = 10;
                 rising = true;
+                PlaySound("saga.jump");
             }
             else if (airJumpsLeft > 0)
             {
@@ -323,6 +329,7 @@ public sealed class Platformer2DPlayer : SagaBehavior
                 airJumpsLeft--;
                 sinceJumpPress = 10;
                 rising = true;
+                PlaySound("saga.jump");
             }
         }
         // Letting go of Space on the way up ends the jump early.
@@ -477,6 +484,7 @@ public sealed class SceneDoor : SagaBehavior
         }
         if (!ready || string.IsNullOrEmpty(ToScene)) return;
         ready = false;
+        PlaySound("saga.whoosh");
         World.LoadScene(ToScene, ArriveAt);
     }
 }
@@ -513,6 +521,7 @@ public sealed class BigStar : SagaBehavior
         if (TryAwardNearestPlayer("coins", Worth, PickupDistance))
         {
             taken = true;
+            PlaySound("saga.coin");
             Self.Destroy();
         }
     }
@@ -548,6 +557,7 @@ public sealed class ExtraLife : SagaBehavior
         Self.Scale = new Vector3(beat, beat, beat);
         if (!TryAwardNearestPlayer("lives", 1, PickupDistance)) return;
         taken = true;
+        PlaySound("saga.pop");
         Self.Destroy();
     }
 }
@@ -578,6 +588,7 @@ public sealed class KeyPickup : SagaBehavior
         Self.Rotate(0, 90 * deltaTime, 0);
         if (!TryAwardNearestPlayer("keys", 1, PickupDistance)) return;
         taken = true;
+        PlaySound("saga.key");
         Self.Destroy();
     }
 }
@@ -624,6 +635,7 @@ public sealed class SpeedBoost : SagaBehavior
                 last = player.Position;
                 Self.Visible = false;
                 Shared.Set("boost", 1);
+                PlaySound("saga.pop");
                 Say("Speed boost!");
             }
             return;
@@ -679,6 +691,7 @@ public sealed class ShieldPickup : SagaBehavior
             {
                 left = Seconds;
                 Self.Visible = false;
+                PlaySound("saga.pop");
                 Say("Shield on for " + Seconds + " seconds!");
             }
             return;
@@ -717,6 +730,7 @@ public sealed class TimeBonus : SagaBehavior
         if (IsNear("player", PickupDistance))
         {
             Shared.Change("time.left", Seconds);
+            PlaySound("saga.pop");
             Say("+" + Seconds + " seconds!");
             Self.Destroy();
         }
@@ -757,6 +771,7 @@ public sealed class MysteryGift : SagaBehavior
         var amount = heart ? 1 : Random.Chance(0.25f) ? 20 : Random.Range(2, 8);
         if (!TryAwardNearestPlayer(heart ? "lives" : "coins", amount, OpenDistance)) return;
         taken = true;
+        PlaySound(heart ? "saga.pop" : "saga.coin");
         Self.Destroy();
     }
 }
@@ -832,13 +847,18 @@ public sealed class TreasureChest : SagaBehavior
         if (open) return;
         if (!TryUsePlayerKey(OpenDistance, out var nearby, Coins))
         {
-            if (nearby && !told) Say("The chest is locked. Bring a key!");
+            if (nearby && !told)
+            {
+                PlaySound("saga.click");
+                Say("The chest is locked. Bring a key!");
+            }
             told = nearby;
             return;
         }
         open = true;
         Self.Rotate(-30, 0, 0);
         Broadcast("treasure");
+        PlaySound("saga.coin");
         Say("Treasure! Coins: " + Shared.Get("coins"));
     }
 }
@@ -884,12 +904,14 @@ public sealed class LockedDoor : SagaBehavior
         {
             unlocked = true;
             Self.Color = Color.Green;
+            PlaySound("saga.whoosh");
             Say("Unlocked!");
         }
         else if (!nearby) told = false;
         else if (!told)
         {
             told = true;
+            PlaySound("saga.click");
             Say("Locked. Bring a key!");
         }
     }
@@ -1104,6 +1126,7 @@ public sealed class CoinGate : SagaBehavior
         if (!opened && Shared.Get("coins") >= CoinsNeeded)
         {
             opened = true;
+            PlaySound("saga.whoosh");
             Say("The gate opens!");
         }
         if (opened)
@@ -1167,6 +1190,7 @@ public sealed class Teleporter : SagaBehavior
             return;
         }
         player.Position += exit.WorldPosition + new Vector3(0, 0.5f, 0) - player.WorldPosition;
+        PlaySound("saga.whoosh");
         rest = 1;
     }
 }
@@ -1278,7 +1302,11 @@ public sealed class SpikeTrap : SagaBehavior, IPlayerHazard
             Self.Position = new Vector3(here.X, up ? downY + Self.Scale.Y : downY, here.Z);
             Self.Color = up ? Color.Red : Color.Gray;
         }
-        if (RespawnPlayersInZone() > 0) Say("Ouch, spikes!");
+        if (RespawnPlayersInZone() > 0)
+        {
+            PlaySound("saga.hurt");
+            Say("Ouch, spikes!");
+        }
     }
 
     public bool HitsPlayer(Vector3 offset)
@@ -1313,7 +1341,11 @@ public sealed class SpinningBar : SagaBehavior, IPlayerHazard
     public override void OnUpdate(float deltaTime)
     {
         Self.Rotate(0, TurnSpeed * deltaTime, 0);
-        if (RespawnPlayersInZone() > 0) Say("Swept away!");
+        if (RespawnPlayersInZone() > 0)
+        {
+            PlaySound("saga.hurt");
+            Say("Swept away!");
+        }
     }
 
     public bool HitsPlayer(Vector3 offset)
@@ -1366,7 +1398,11 @@ public sealed class PatrollingEnemy : SagaBehavior, IPlayerHazard
             Self.Rotate(0, 180, 0);
         }
         Self.Position = home + along * walked;
-        if (RespawnPlayersInZone() > 0) Say("Caught!");
+        if (RespawnPlayersInZone() > 0)
+        {
+            PlaySound("saga.hurt");
+            Say("Caught!");
+        }
     }
 
     public bool HitsPlayer(Vector3 offset)
@@ -1411,7 +1447,11 @@ public sealed class LaserGate : SagaBehavior, IPlayerHazard
             left = on ? OnSeconds : OffSeconds;
             Self.Visible = on;
         }
-        if (RespawnPlayersInZone() > 0) Say("Zapped!");
+        if (RespawnPlayersInZone() > 0)
+        {
+            PlaySound("saga.hurt");
+            Say("Zapped!");
+        }
     }
 
     public bool HitsPlayer(Vector3 offset)
@@ -1441,7 +1481,10 @@ public sealed class FallZone : SagaBehavior, IPlayerHazard
     public override void OnUpdate(float deltaTime)
     {
         if (RespawnPlayersInZone(ignoreShield: true) > 0)
+        {
+            PlaySound("saga.hurt");
             Say("Fell off! Falls: " + Shared.Get("falls"));
+        }
     }
 
     public bool HitsPlayer(Vector3 offset) => offset.Y < 0;
@@ -1481,7 +1524,11 @@ public sealed class Crusher : SagaBehavior, IPlayerHazard
     {
         landed = false;
         MoveCrusher(deltaTime);
-        if (RespawnPlayersInZone() > 0) Say("Crushed!");
+        if (RespawnPlayersInZone() > 0)
+        {
+            PlaySound("saga.hurt");
+            Say("Crushed!");
+        }
     }
 
     private void MoveCrusher(float deltaTime)
@@ -1777,6 +1824,7 @@ public sealed class FinishLine : SagaBehavior
         }
         Broadcast("goal");
         EndRound();
+        PlaySound("saga.win");
         Say("Finished in " + time.ToString("0.0") + " s! Best: " + Shared.Get("best.time").ToString("0.0") + " s");
     }
 }
@@ -1830,6 +1878,7 @@ public sealed class RoundTimer : SagaBehavior
         var left = (int)System.MathF.Ceiling(Shared.Get("time.left"));
         if (left != shown && (left % 10 == 0 || left <= 5) && left > 0)
         {
+            if (left <= 5) PlaySound("saga.click");
             Say(left + " seconds left");
         }
         shown = left;
@@ -1839,6 +1888,7 @@ public sealed class RoundTimer : SagaBehavior
             wait = RestartAfter;
             Broadcast("time-up");
             EndRound();
+            PlaySound("saga.lose");
             Say("Time's up! Coins: " + Shared.Get("coins"));
         }
     }
@@ -1872,6 +1922,7 @@ public sealed class CoinGoal : SagaBehavior
             won = true;
             Broadcast("goal");
             EndRound();
+            PlaySound("saga.win");
             Say("You win! " + CoinsToWin + " coins collected.");
         }
     }
@@ -1933,6 +1984,7 @@ public sealed class Lives : SagaBehavior
         wait = 3;
         Broadcast("game-over");
         EndRound();
+        PlaySound("saga.lose");
         Say("Game over! Coins: " + Shared.Get("coins"));
     }
 }

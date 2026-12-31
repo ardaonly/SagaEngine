@@ -32,6 +32,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Kit/PartPicture.cpp
         Private/SagaEditor/Kit/KitLibrary.cpp
         Private/SagaEditor/Kit/KitUses.cpp
+        Private/SagaEditor/Kit/ProjectSounds.cpp
         Private/SagaEditor/Kit/Toolbox.cpp
         Private/SagaEditor/InspectorEditing/ComponentEditorRegistry.cpp
         Private/SagaEditor/InspectorEditing/InspectorBinder.cpp
@@ -138,6 +139,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Kit/PartPicture.h
         Public/SagaEditor/Kit/KitLibrary.h
         Public/SagaEditor/Kit/KitUses.h
+        Public/SagaEditor/Kit/ProjectSounds.h
         Public/SagaEditor/Kit/Toolbox.h
         Public/SagaEditor/SceneEditing/SceneObjectPresets.h
         Public/SagaEditor/SceneEditing/SceneEditor.h
@@ -218,6 +220,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/ControlledBlockEditControllerTests.cpp
         Tests/BehaviorBlocksControllerTests.cpp
         Tests/ValuesPanelTests.cpp
+        Tests/ProjectSoundsTests.cpp
         Tests/ViewportCameraTests.cpp
         Tests/EditorRenderSceneSnapshotTests.cpp
         Tests/GizmoPlacementTests.cpp

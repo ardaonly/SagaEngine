@@ -836,7 +836,9 @@ internal static class ProjectWorker
                             continue;
                         }
                         // Sounds play through the game's sound engine.
-                        if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptSound")
+                        if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptSound" ||
+                            (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.SagaScript" &&
+                             target.Name == "PlaySound"))
                         {
                             entityCapabilities.Add("World.Audio.Play");
                             continue;

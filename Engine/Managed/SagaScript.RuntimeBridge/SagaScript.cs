@@ -163,6 +163,18 @@ public abstract partial class SagaScript : IQueryTerm
     protected string Said => Session.Saying;
 
     /// <summary>
+    /// Plays the sound named <paramref name="sound"/> for the player, such as
+    /// one of Saga's own: "saga.coin", "saga.jump", "saga.hurt", "saga.win",
+    /// "saga.lose", "saga.click", "saga.pop", "saga.key", "saga.step" or
+    /// "saga.whoosh". A sound file dropped into the scene plays by its file's
+    /// name. Saga adds its own sounds to the project when a Kit part or a
+    /// block plays one.
+    /// </summary>
+    [SagaBlock("play the sound {sound}", Category = "Looks",
+        Description = "Plays a sound, such as saga.coin, or a sound file you dropped into the scene.")]
+    protected void PlaySound(string sound = "saga.coin") => Sound.Play(sound);
+
+    /// <summary>
     /// Puts this object where the scene was entered: at the object a door in
     /// the last scene named with World.LoadScene(scene, entry). False, and it
     /// stays where it is, when the scene was entered without one.

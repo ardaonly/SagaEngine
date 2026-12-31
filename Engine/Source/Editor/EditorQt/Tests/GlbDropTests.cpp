@@ -530,9 +530,12 @@ TEST_F(GlbDropTests, FilePickerAndDropsKeepModelsAndSpritesSeparate)
     button->click();
     dialog = surface->findChild<QFileDialog*>("SagaModelFileDialog");
     ASSERT_NE(dialog, nullptr);
-    ASSERT_EQ(dialog->nameFilters().size(), 1);
+    // A 2D scene takes PNG pictures, and both kinds of scene take sounds.
+    ASSERT_EQ(dialog->nameFilters().size(), 2);
     EXPECT_TRUE(dialog->nameFilters().first().contains("*.png"));
     EXPECT_FALSE(dialog->nameFilters().first().contains("*.glb", Qt::CaseInsensitive));
+    EXPECT_TRUE(dialog->nameFilters().last().contains("*.wav"));
+    EXPECT_TRUE(filters.last().contains("*.ogg"));
     static_cast<QDialog*>(dialog)->reject();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     for (const auto* file : {"Boat.glb", "Boat.OBJ", "Boat.zip", "Boat.RAR"})

@@ -7,6 +7,7 @@
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Kit/KitLibrary.h"
+#include "SagaEditor/Kit/ProjectSounds.h"
 #include "SagaEditor/Documents/SourceDocumentTransaction.h"
 #include "SagaEditor/Scripting/CSharpOutline.h"
 #include "SagaEditor/Scripting/NewBehavior.h"
@@ -594,6 +595,15 @@ struct CodeBoxPanel::Impl
         (void)ShowOnGameScreen(*workspace, *journal, saying, &failure);
     }
 
+    /// A block that plays one of Saga's own sounds brings them into the project.
+    void BringSagaSounds()
+    {
+        if (!workspace || !workspace->Project() || !document || !PlaysSagaSound(document->Text())) return;
+        if (AddSagaSounds(workspace->Project()->rootPath, EditorSagaAssetsFolder() / "Saga" / "Sounds").empty())
+            if (auto* project = workspace->ProjectSource(); project && !project->Snapshot().dirty)
+                (void)project->Reload();
+    }
+
     /// Adds C# statements at the end of an event of the behavior, adding the event when it has none.
     std::string AddToEvent(CSharpSourceDocument& script, const std::string& type, const std::string& event,
                            const std::string& code)
@@ -939,7 +949,11 @@ struct CodeBoxPanel::Impl
             QApplication::setOverrideCursor(Qt::WaitCursor);
             auto failure = blocksController->Apply(*document, operation);
             QApplication::restoreOverrideCursor();
-            if (failure.empty()) ShowSayingOnScreen();
+            if (failure.empty())
+            {
+                ShowSayingOnScreen();
+                BringSagaSounds();
+            }
             return failure;
         });
         blockCanvas->SetGameNumberMaker([this](const std::string& name) { return MakeGameNumber(name); });

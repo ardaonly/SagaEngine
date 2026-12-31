@@ -131,6 +131,17 @@ public:
         if (!keep) dismiss.start(3500);
     }
 
+    /// A step that is done at once, such as a dropped sound: its file and what came of it.
+    void Done(const QString& file, const QString& message, bool success)
+    {
+        reader.clear();
+        cancelled = false;
+        fileName = file;
+        name->setText(file);
+        name->setToolTip(file.toHtmlEscaped());
+        Finish(message, success, true);
+    }
+
     void Reset()
     {
         dismiss.stop();

@@ -8,6 +8,7 @@
 #include "ModelImportStrip.h"
 #include "ModelPng.h"
 #include "SagaEditor/Kit/SagaAssets.h"
+#include "SagaEditor/Kit/ProjectSounds.h"
 #include "SelectionLayoutMenu.h"
 #include "ObjectPaintTool.h"
 #include "ViewportBoxSelection.h"
@@ -832,6 +833,30 @@ public:
         return IsLocalModelFile(file) ? file : QString{};
     }
 
+    /// A sound file dropped on the scene goes into the game's sounds, in a 2D or a 3D scene.
+    QString DroppedSoundFile(const QDropEvent& event) const
+    {
+        if (!CanImportModel() || !workspace->Project() || !event.possibleActions().testFlag(Qt::CopyAction))
+            return {};
+        const auto urls = event.mimeData()->urls();
+        if (urls.size() != 1 || !urls.front().isLocalFile() || !urls.front().host().isEmpty()) return {};
+        const auto file = urls.front().toLocalFile();
+        if (QDir::fromNativeSeparators(file).startsWith(QStringLiteral("//")) || !QFileInfo(file).isAbsolute())
+            return {};
+        return IsSoundFile(QFileInfo(file).filesystemFilePath()) ? file : QString{};
+    }
+
+    void AddSound(const QString& file)
+    {
+        const auto added = AddSoundFile(workspace->Project()->rootPath, QFileInfo(file).filesystemFilePath());
+        if (added.failure.empty())
+            if (auto* project = workspace->ProjectSource(); project && !project->Snapshot().dirty)
+                (void)project->Reload();
+        if (!importStrip) return;
+        importStrip->Done(QFileInfo(file).fileName(),
+            QString::fromStdString(added.failure.empty() ? added.note : added.failure), added.failure.empty());
+    }
+
     void ChooseModel()
     {
         if (!CanImportModel())
@@ -840,12 +865,15 @@ public:
             return;
         }
         const bool sprite = TwoDimensionalScene();
-        auto* dialog = new QFileDialog(this, sprite ? tr("Import a sprite") : tr("Import a 3D model"));
+        auto* dialog = new QFileDialog(this, sprite ? tr("Import a sprite or a sound")
+                                                    : tr("Import a 3D model or a sound"));
         dialog->setObjectName(QStringLiteral("SagaModelFileDialog"));
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setFileMode(QFileDialog::ExistingFile);
-        if (sprite) dialog->setNameFilters({tr("PNG pictures (*.png *.PNG)")});
-        else dialog->setNameFilters(ModelImportFilters());
+        auto filters = sprite ? QStringList{tr("PNG pictures (*.png *.PNG)")} : ModelImportFilters();
+        // Sounds go into the game's sounds, in a 2D or a 3D scene.
+        filters.append(tr("Sounds (*.wav *.ogg *.flac *.mp3 *.WAV *.OGG *.FLAC *.MP3)"));
+        dialog->setNameFilters(filters);
         dialog->setSupportedSchemes({QStringLiteral("file")});
         QObject::connect(dialog, &QFileDialog::fileSelected, this,
             [this, revision = workspace->RevisionFence(), expected = workspace->Generation()](const QString& file)
@@ -855,6 +883,12 @@ public:
             if (!CanImportModel() || workspace->RevisionFence() != revision || workspace->Generation() != expected)
             {
                 QToolTip::showText(mapToGlobal(centre), tr("The scene changed. Import the model again."), this);
+                return;
+            }
+            if (workspace->Project() && QFileInfo(file).isAbsolute() &&
+                IsSoundFile(QFileInfo(file).filesystemFilePath()))
+            {
+                AddSound(file);
                 return;
             }
             if (!IsLocalModelFile(file))
@@ -1056,6 +1090,12 @@ public:
     // A card dragged from the Kit: the mark follows it, a drop places it.
     void dragEnterEvent(QDragEnterEvent* event) override
     {
+        if (!DroppedSoundFile(*event).isEmpty())
+        {
+            event->setDropAction(Qt::CopyAction);
+            event->accept();
+            return;
+        }
         if (!DroppedModelFile(*event).isEmpty())
         {
             modelPoint = PlacementPoint(event->position());
@@ -1076,6 +1116,12 @@ public:
 
     void dragMoveEvent(QDragMoveEvent* event) override
     {
+        if (!DroppedSoundFile(*event).isEmpty())
+        {
+            event->setDropAction(Qt::CopyAction);
+            event->accept();
+            return;
+        }
         if (!DroppedModelFile(*event).isEmpty())
         {
             modelPoint = PlacementPoint(event->position());
@@ -1098,6 +1144,13 @@ public:
     void dropEvent(QDropEvent* event) override
     {
         if (modelPoint) { modelPoint.reset(); RequestFrame(); }
+        if (const auto sound = DroppedSoundFile(*event); !sound.isEmpty())
+        {
+            event->setDropAction(Qt::CopyAction);
+            event->accept();
+            AddSound(sound);
+            return;
+        }
         const auto file = DroppedModelFile(*event);
         if (!file.isEmpty())
         {

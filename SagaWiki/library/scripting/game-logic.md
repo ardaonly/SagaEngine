@@ -339,6 +339,19 @@ action can read.
 
 ## Sounds
 
+Saga comes with ten short sounds of its own: `saga.coin`, `saga.jump`,
+`saga.hurt`, `saga.win`, `saga.lose`, `saga.click`, `saga.pop`, `saga.key`,
+`saga.step` and `saga.whoosh`. The Kit's coins, players, hazards, doors and
+goals play them, and the **play the sound** block (`PlaySound("saga.coin");`
+in C#) plays any of them. The first Kit part or block that plays one copies
+them into `Content/Audio/Saga` and lists their bank in the project file.
+
+To use a sound of your own, drop a `.wav`, `.ogg`, `.flac` or `.mp3` file on
+the scene, or pick it with **Import** above the scene. Saga copies it into
+`Content/Audio`, names it after the file, so `Door Creak.wav` plays as
+`door-creak`, and adds it to the project's `sounds.bank.json`. Then use the
+name in the block or in `PlaySound("door-creak");`.
+
 A project lists its sound banks under `audioBanks` in the project file:
 
 ```json
@@ -358,6 +371,7 @@ distance; `"loop": true` repeats it until it is stopped:
 
 | C# | What it does |
 | --- | --- |
+| `PlaySound("saga.coin");` | Plays the sound for the player, from no place: the **play the sound** block. |
 | `Self.PlaySound("door.open");` | Plays the event from this object. A spatial sound follows the object while it plays. |
 | `var rain = Sound.Play("rain");` | Plays the event without a place, for music and the player's own sounds. |
 | `Sound.Stop(rain);` | Stops a sound that is playing. |

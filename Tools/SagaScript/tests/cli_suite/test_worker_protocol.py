@@ -203,6 +203,29 @@ public sealed class Teleporter : SagaBehavior
                 "Gameplay.Configuration.Read", "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity"]
 
 
+def test_play_sound_block_needs_the_sound_capability() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "StarterArena"
+        shutil.copytree(STARTER_ROOT, project, ignore=shutil.ignore_patterns("Build"))
+        (project / "Scripts" / "Teleporter.cs").write_text("""using SagaEngine.Scripting;
+public sealed class Teleporter : SagaBehavior
+{
+    public override void OnStart() => PlaySound("saga.coin");
+}
+""", encoding="utf-8")
+        output = root / "out"
+        request, result, progress, _ = prepare_worker_request(root / "work", project, output, "sound")
+        worker = run_cli("worker", "--request", str(request), "--result", str(result),
+                         "--progress", str(progress))
+        report = json.loads(result.read_text(encoding="utf-8"))
+        assert worker.returncode == 0, report["diagnostics"]
+        _, artifacts = read_current_artifacts(output)
+        behaviors = json.loads(artifacts["scripts.behaviors"])["behaviors"]
+        sound = next(item for item in behaviors if item["declaringType"] == "Teleporter")
+        assert "World.Audio.Play" in sound["capabilities"], sound["capabilities"]
+
+
 def test_screen_keys_use_typed_state_and_reject_dynamic_targets() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1178,6 +1201,7 @@ def test_behavior_identity_migration_is_cancel_safe_and_idempotent() -> None:
 TESTS = (
     test_replay_worker_declares_ghost_and_rejects_dynamic_targets,
     test_world_find_accepts_an_instance_setting_but_not_computed_ids,
+    test_play_sound_block_needs_the_sound_capability,
     test_project_forms_analyze_compile_and_project_blocks,
     test_project_worker_is_deterministic_across_clean_roots,
     test_worker_grants_profile_management_to_the_settings_caller,
