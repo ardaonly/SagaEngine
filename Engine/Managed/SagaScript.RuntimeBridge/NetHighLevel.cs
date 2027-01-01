@@ -124,6 +124,11 @@ public sealed class ScriptGame
     [SagaBlock("if at least {count} players are here", Category = "Game",
         Description = "Runs the blocks inside once enough players have joined, for example to start a round.")]
     public bool HasPlayers(int count) => Players.Count >= count;
+
+    /// <summary>True when fewer than <paramref name="count"/> people are playing.</summary>
+    [SagaBlock("if fewer than {count} players are here", Category = "Game",
+        Description = "Runs the blocks inside when too few players are left, for example to end a round.")]
+    public bool HasFewerPlayers(int count) => Players.Count < count;
 }
 
 /// <summary>

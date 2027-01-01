@@ -153,6 +153,14 @@
       "visibility": "Public"
     },
     {
+      "apiId": "ScriptGame.HasFewerPlayers",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGame.HasFewerPlayers(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
       "apiId": "ClientAttribute",
       "documentationId": "T:SagaEngine.Scripting.ClientAttribute",
       "blockProjection": "Unsupported",
@@ -299,6 +307,46 @@
     {
       "apiId": "SagaScript.GiveCharacter",
       "documentationId": "M:SagaEngine.Scripting.SagaScript.GiveCharacter(SagaEngine.Scripting.Player,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.GiveBackToServer",
+      "documentationId": "M:SagaEngine.Scripting.SagaScript.GiveBackToServer",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.IsPlayerMoved",
+      "documentationId": "M:SagaEngine.Scripting.SagaScript.IsPlayerMoved",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.SendToEveryone",
+      "documentationId": "M:SagaEngine.Scripting.SagaScript.SendToEveryone(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.SendToServer",
+      "documentationId": "M:SagaEngine.Scripting.SagaScript.SendToServer(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.SayToEveryone",
+      "documentationId": "M:SagaEngine.Scripting.SagaScript.SayToEveryone(System.String,System.Single)",
       "blockProjection": "Supported",
       "capability": "Gameplay.State.ReadWrite",
       "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",

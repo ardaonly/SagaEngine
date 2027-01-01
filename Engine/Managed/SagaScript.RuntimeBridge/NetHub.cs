@@ -613,11 +613,52 @@ internal sealed class NetHub
     }
 
     // ─── Game numbers ───────────────────────────────────────────────────────
-    // Message: entity 0, "@values" (server to players: name, value…) or
-    // "@changes" (a player to the server: name, added, value…).
+    // Message: entity 0, "@values" (server to players: name, value…),
+    // "@changes" (a player to the server: name, added, value…), "@message"
+    // (the server to players, or a player to the server: text) or "@say"
+    // (the server to players: text, seconds).
 
     private const string ValuesKey = "@values";
     private const string ChangesKey = "@changes";
+    private const string MessageKey = "@message";
+    private const string SayKey = "@say";
+
+    /// <summary>Sends a message from the server to every player's machine: entity 0, "@message", the text.</summary>
+    public bool SendToPlayers(string message)
+    {
+        EnsureInfo();
+        if (Role != NetRole.Server) return false;
+        writer.Clear();
+        writer.Write(0L);
+        writer.Write(MessageKey);
+        writer.Write(message);
+        return Send(ScriptNet.Everyone, SyncChannel, writer.Bytes, true);
+    }
+
+    /// <summary>Sends a message from a player's machine to the server: entity 0, "@message", the text.</summary>
+    public bool SendToServer(string message)
+    {
+        EnsureInfo();
+        if (Role != NetRole.Client) return false;
+        writer.Clear();
+        writer.Write(0L);
+        writer.Write(MessageKey);
+        writer.Write(message);
+        return Send(ScriptNet.Server, SyncChannel, writer.Bytes, true);
+    }
+
+    /// <summary>Shows words on every player's screen: entity 0, "@say", the text, the seconds.</summary>
+    public bool SayToPlayers(string message, float seconds)
+    {
+        EnsureInfo();
+        if (Role != NetRole.Server) return false;
+        writer.Clear();
+        writer.Write(0L);
+        writer.Write(SayKey);
+        writer.Write(message ?? "");
+        writer.Write(seconds);
+        return Send(ScriptNet.Everyone, SyncChannel, writer.Bytes, true);
+    }
 
     /// <summary>Sends what changed in the game numbers, once a frame.</summary>
     private void SendValues(GameSession session)
@@ -687,7 +728,22 @@ internal sealed class NetHub
     private void ReceiveValues(uint from, string kind, NetReader reader)
     {
         if (scripts.Count == 0) return;
-        var values = scripts[0].Session.Values;
+        var session = scripts[0].Session;
+        // The server sends messages and words to everyone; a player sends messages to the server only.
+        if (kind == MessageKey && (Role == NetRole.Client ? from == ScriptNet.Server : Role == NetRole.Server && from != 0))
+        {
+            var message = reader.ReadString();
+            if (message.Length > 0) session.Messages.Send(message);
+            return;
+        }
+        if (kind == SayKey)
+        {
+            if (Role != NetRole.Client || from != ScriptNet.Server) return;
+            var words = reader.ReadString();
+            session.Say(words, reader.ReadSingle());
+            return;
+        }
+        var values = session.Values;
         if (kind == ValuesKey && Role == NetRole.Client && from == ScriptNet.Server)
         {
             while (reader.Remaining > 0) values.Receive(reader.ReadString(), reader.ReadSingle());

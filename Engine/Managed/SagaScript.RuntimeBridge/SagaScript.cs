@@ -109,6 +109,79 @@ public abstract partial class SagaScript : IQueryTerm
     }
 
     /// <summary>
+    /// Gives this object back to the server, which then moves it: for a car a
+    /// player got out of, or a ball nobody holds. Only the server does this.
+    /// </summary>
+    [SagaBlock("give this object back to the server", Category = "Game",
+        Description = "No player moves this object any more; the server does. Only the server can do this.")]
+    protected void GiveBackToServer()
+    {
+        if (!ServerOnly("GiveBackToServer")) return;
+        NetHub.Instance.SetOwner(Self.EntityHandle, 0);
+    }
+
+    /// <summary>True when a player moves this object, not the server.</summary>
+    [SagaBlock("if a player moves this object", Category = "Game",
+        Description = "Runs the blocks inside while some player has this object, such as their character.")]
+    protected bool IsPlayerMoved() => NetHub.Instance.OwnerOf(Self.EntityHandle) != 0;
+
+    /// <summary>
+    /// Sends <paramref name="message"/> to the behaviors on every machine, the
+    /// server's included, where "when I receive" picks it up. Only the server
+    /// sends to everyone, so no player can start something on the others' machines.
+    /// </summary>
+    [SagaBlock("send {message} to every player", Category = "Game",
+        Description = "Every machine receives the message, as with broadcast. Only the server can do this.")]
+    protected void SendToEveryone(string message)
+    {
+        if (string.IsNullOrEmpty(message) || !ServerOnly("SendToEveryone")) return;
+        Broadcast(message);
+        NetHub.Instance.SendToPlayers(message);
+    }
+
+    /// <summary>
+    /// Sends <paramref name="message"/> from a player's machine to the server,
+    /// where "when I receive" picks it up: a player asks, the server decides.
+    /// On the server and offline it arrives here at once.
+    /// </summary>
+    [SagaBlock("send {message} to the server", Category = "Game",
+        Description = "The server receives the message, as with broadcast. Use it to ask the server to do something.")]
+    protected void SendToServer(string message)
+    {
+        if (string.IsNullOrEmpty(message)) return;
+        if (Game.IsServer) Broadcast(message);
+        else NetHub.Instance.SendToServer(message);
+    }
+
+    /// <summary>
+    /// Shows <paramref name="message"/> in the middle of every player's screen
+    /// for <paramref name="seconds"/>, such as "Round 2!". Only the server does this.
+    /// </summary>
+    [SagaBlock("say {message} on every screen", Category = "Game",
+        Description = "Every player sees the words, as with say. Only the server can do this.")]
+    protected void SayToEveryone(string message, float seconds = 3)
+    {
+        if (!ServerOnly("SayToEveryone")) return;
+        Say(message, seconds);
+        NetHub.Instance.SayToPlayers(message, seconds);
+    }
+
+    private bool warnedServerOnly;
+
+    /// <summary>True on the server and offline; on a player's machine say once why nothing happens.</summary>
+    private bool ServerOnly(string command)
+    {
+        if (Game.IsServer) return true;
+        if (!warnedServerOnly)
+        {
+            warnedServerOnly = true;
+            Log.Warn($"{command} only works on the server. Put it inside \"if this is the server\", " +
+                "or send the server a message and let it do this.");
+        }
+        return false;
+    }
+
+    /// <summary>
     /// True once every <paramref name="seconds"/> of game time, counted from the
     /// first time this line runs. Use it as the condition of an if inside
     /// OnUpdate: <c>if (Every(2)) { ... }</c> runs its blocks every two seconds.

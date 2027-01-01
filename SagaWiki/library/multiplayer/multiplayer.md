@@ -40,10 +40,25 @@ The same questions are blocks, in Game:
 | if this is a player's screen | `if (Game.OnPlayerScreen()) { }` |
 | if playing online | `if (Game.Online()) { }` |
 | if at least 2 players are here | `if (Game.HasPlayers(2)) { }` |
+| if fewer than 2 players are here | `if (Game.HasFewerPlayers(2)) { }` |
 | if this is mine | `if (IsMine()) { }` |
+| if a player moves this object | `if (IsPlayerMoved()) { }` |
 
 **if this is mine** is true on the machine that moves the object, so a
 player's controls inside it move only their own character.
+
+Four more Game blocks reach across the network. Only the server sends to
+everyone, so no player can start something on the other players' machines:
+
+| Block | C# | What it does |
+| --- | --- | --- |
+| send "round-over" to every player | `SendToEveryone("round-over");` | Every machine receives it, as with broadcast. |
+| send "open-door" to the server | `SendToServer("open-door");` | The server receives it: a player asks, the server decides. |
+| say "Round 2!" on every screen | `SayToEveryone("Round 2!");` | Every player sees the words, as with say. |
+| give this object back to the server | `GiveBackToServer();` | No player moves it any more; the server does. |
+
+"when I receive" picks up a message sent either way. On a player's
+machine, the server-only blocks do nothing and say so once in the console.
 
 ## Giving players a character
 

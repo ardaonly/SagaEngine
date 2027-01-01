@@ -425,10 +425,23 @@ def test_multiplayer_package_asks_its_questions_as_blocks() -> None:
                            ("ScriptGame.OnPlayerScreen", "Game.OnPlayerScreen()"),
                            ("ScriptGame.Online", "Game.Online()"),
                            ("ScriptGame.HasPlayers(System.Int32)", "Game.HasPlayers({0})"),
-                           ("SagaScript.IsMine", "IsMine()")):
+                           ("ScriptGame.HasFewerPlayers(System.Int32)", "Game.HasFewerPlayers({0})"),
+                           ("SagaScript.IsMine", "IsMine()"),
+                           ("SagaScript.IsPlayerMoved", "IsPlayerMoved()")):
             item = palette[prefix + name]
             assert item["category"] == "Game" and item["container"] is True, (name, item)
             assert item["code"] == "if (" + code + ")\n{\n}", (name, item["code"])
+        # Messages and words that cross the network, and handing an object back.
+        for name, label, code in (
+                ("SagaScript.SendToEveryone(System.String)", "send {message} to every player",
+                 "SendToEveryone({0});"),
+                ("SagaScript.SendToServer(System.String)", "send {message} to the server", "SendToServer({0});"),
+                ("SagaScript.SayToEveryone(System.String,System.Single)", "say {message} on every screen",
+                 "SayToEveryone({0});"),
+                ("SagaScript.GiveBackToServer", "give this object back to the server", "GiveBackToServer();")):
+            item = palette[prefix + name]
+            assert item["category"] == "Game" and item["container"] is False, (name, item)
+            assert (item["label"], item["code"]) == (label, code), (name, item)
         blocks = projection["behaviors"][0]["events"][0]["blocks"]
         assert [block["templateId"] for block in blocks] == [prefix + "ScriptGame.OnServer"]
 
