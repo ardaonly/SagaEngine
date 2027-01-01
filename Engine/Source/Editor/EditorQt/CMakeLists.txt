@@ -100,6 +100,8 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/SelectionLayoutMenu.h
         Private/SagaEditorQt/QtSettingsStore.cpp
         Private/SagaEditorQt/QtUIMainWindow.cpp
+        Private/SagaEditorQt/QtUIMainWindowImpl.h
+        Private/SagaEditorQt/QtUIMainWindowLayout.cpp
         Private/SagaEditorQt/Style/CSharpHighlighter.cpp
         Private/SagaEditorQt/Style/CSharpHighlighter.h
         Private/SagaEditorQt/Style/EditorIcons.cpp
