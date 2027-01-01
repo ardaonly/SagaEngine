@@ -91,7 +91,10 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
                              "foldlight.scene", "graphics.highlevel", "graphics.lowlevel", "gameplay.highlevel",
                              "net.highlevel", "net.lowlevel", "physics.highlevel", "physics.lowlevel",
                              "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel",
-                             "time.highlevel", "ui.highlevel", "ui.lowlevel"}
+                             "subscene.highlevel", "time.highlevel", "ui.highlevel", "ui.lowlevel"}
+        subscene = rows["subscene.highlevel"]
+        assert not subscene["enabled"] and subscene["capabilities"] == ["World.Subscene.Control"]
+        assert {"ScriptSubscene.Open", "ScriptSubscene.Heard"} <= set(subscene["previewBlockApiIds"])
         clock = rows["time.highlevel"]
         assert not clock["enabled"] and clock["capabilities"] == ["Runtime.Time"]
         assert {"ScriptClock.Pause", "ScriptClock.Freeze", "ScriptClock.SetSpeed"} <= set(clock["previewBlockApiIds"])

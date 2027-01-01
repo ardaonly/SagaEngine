@@ -561,3 +561,43 @@ public sealed class ReplayProbe : SagaBehavior
         }
     }
 }
+
+/// <summary>Plays both sides of a scene inside another, whichever it finds itself on.</summary>
+public sealed class SubsceneProbeScript : SagaScript
+{
+    private string Side => Subscene.IsInside() ? "inside" : "outside";
+
+    public override void OnStart()
+    {
+        if (Subscene.IsInside())
+        {
+            Log.Info($"inside difficulty:{Shared.Get("difficulty")} score:{Shared.Get("score")}");
+            Log.Info("inside opened:" + Subscene.Open("deeper", "Level3"));
+            return;
+        }
+        Shared.Set("score", 5);
+        Log.Info("outside opened:" + Subscene.Open("arcade", "Level2"));
+        Subscene.SetValue("arcade", "difficulty", 3);
+        Subscene.Send("arcade", "coin");
+        Subscene.SetSpeed("arcade", 0.5f);
+        Subscene.Pause("arcade");
+        Subscene.Resume("arcade");
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        Log.Info($"{Side} finds itself:{ReferenceEquals(Self.Behavior<SubsceneProbeScript>(), this)}");
+        if (Received("coin"))
+        {
+            Log.Info(Side + " got the coin");
+            Shared.Set("score", 40);
+            Subscene.SendOut("over");
+        }
+        if (!Subscene.Heard("arcade", "over")) return;
+        Subscene.CopyValue("arcade", "score", "arcade score");
+        Log.Info($"outside heard over: arcade {Shared.Get("arcade score")}, own {Shared.Get("score")}, " +
+            $"as its own message {Received("over")}");
+        Subscene.Close("arcade");
+        Log.Info("outside still open:" + Subscene.IsOpen("arcade"));
+    }
+}

@@ -77,6 +77,8 @@ saga_add_program(SagaRuntime
         Private/RuntimeGraphicsSettings.h
         Private/RuntimeStateStore.cpp
         Private/RuntimeStateStore.h
+        Private/RuntimeSubscenes.cpp
+        Private/RuntimeSubscenes.h
         Private/RuntimeTriggerSession.cpp
         Private/RuntimeTriggerSession.h
         Private/RuntimeUiPromptController.cpp

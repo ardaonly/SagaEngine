@@ -1,0 +1,132 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptSubscene",
+      "documentationId": "T:SagaEngine.Scripting.ScriptSubscene",
+      "blockProjection": "Unsupported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.Open",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.Open(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.Close",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.Close(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.IsOpen",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.IsOpen(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.SetSpeed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.SetSpeed(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.Pause",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.Pause(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.Resume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.Resume(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.Send",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.Send(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.Heard",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.Heard(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.SetValue",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.SetValue(System.String,System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.GetValue",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.GetValue(System.String,System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.CopyValue",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.CopyValue(System.String,System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.IsInside",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.IsInside",
+      "blockProjection": "Supported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSubscene.SendOut",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSubscene.SendOut(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Subscene",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Subscene",
+      "blockProjection": "Unsupported",
+      "capability": "World.Subscene.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SubsceneHighLevel.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "subscene.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptSubscene",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.subscene/subscene.highlevel"
+}

@@ -18,6 +18,7 @@ saga_add_runtime_module(Scripting
         Private/SagaEngine/Scripting/CSharpScriptHostAudio.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostCamera.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostGraphics.cpp
+        Private/SagaEngine/Scripting/CSharpScriptHostSubscene.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostNetCallbacks.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostPhysicsCallbacks.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostReplay.cpp

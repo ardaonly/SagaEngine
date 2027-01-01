@@ -288,9 +288,27 @@ internal sealed class GameSession(string? projectAssembly = null)
     // exports, project moves and scene changes. Detached scripts have no store.
     private ScriptSave? save;
     internal ScriptSave Save => save ??= new ScriptSave(Values,
-        SaveFiles.ForGame(projectAssembly, NetHub.Instance.CurrentRole));
+        // A scene inside another would write over the outer game's own saves.
+        PlaysInside ? null : SaveFiles.ForGame(projectAssembly, NetHub.Instance.CurrentRole));
     internal void CheckAutoSave() => save?.CheckAutoSave();
     internal void FinishSaving() => save?.FinishSaving();
+
+    private NetHub? hub;
+    /// <summary>This game's players and behaviors, made when the game first runs.</summary>
+    internal NetHub Hub => hub ??= new NetHub();
+
+    /// <summary>What the last scene change named as the way in. It lives across scene changes, as the values do.</summary>
+    internal string SceneEntry { get; set; } = "";
+
+    // ─── Scenes inside scenes (com.saga.subscene) ───────────────────────────
+
+    /// <summary>The engine was asked whether this game plays inside another.</summary>
+    internal bool OutsideKnown { get; set; }
+    internal bool PlaysInside { get; set; }
+    /// <summary>The way out, for a scene inside another.</summary>
+    internal SubsceneLink? Outside { get; set; }
+    /// <summary>The scenes open inside this one, by the name they were given.</summary>
+    internal Dictionary<string, SubsceneLink>? Subscenes { get; set; }
 
     public SharedValues Values { get; } = new();
     internal uint LastTiedCollector { get; set; }

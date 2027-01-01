@@ -31,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 25;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 26;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -52,6 +52,7 @@ inline constexpr std::string_view kCapabilitySound = "World.Audio.Play";
 inline constexpr std::string_view kCapabilityCamera = "World.Camera.Control";
 inline constexpr std::string_view kCapabilityMix = "World.Audio.Mix";
 inline constexpr std::string_view kCapabilityGraphics = "World.Graphics.Control";
+inline constexpr std::string_view kCapabilitySubscene = "World.Subscene.Control";
 
 /// Four-float entity properties reached through one callback pair.
 enum class EntityVectorProperty : int
@@ -272,6 +273,11 @@ struct NativeCallbackTable
     /// look's values and weights with how many there are, four numbers out.
     int (*graphics)(std::int64_t, std::int64_t, int, int, const float*, const float*, const float*, int,
                     float*) = nullptr;
+
+    // ── Subscene package (version 26) ──
+    /// ScriptSubsceneOperation, id of an open scene (0 for none), scene name,
+    /// argument and answer.
+    int (*subscene)(std::int64_t, int, std::int64_t, const char*, double, double*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -634,6 +640,9 @@ struct CSharpScriptHost::Impl
         const float*, const float*, const float*, int, float*);
     static int GraphicsCallback(std::int64_t, std::int64_t, int, int,
         const float*, const float*, const float*, int, float*) noexcept;
+    [[nodiscard]] NativeCallbackStatus SubsceneFromManaged(
+        std::int64_t, int, std::int64_t, const char*, double, double*);
+    static int SubsceneCallback(std::int64_t, int, std::int64_t, const char*, double, double*) noexcept;
     static int MixCallback(std::int64_t, std::int64_t, int, int, const char*, const float*, double*) noexcept;
     static int SetEntityVectorCallback(
         std::int64_t, std::int64_t, int, float, float, float, float) noexcept;

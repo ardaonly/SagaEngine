@@ -81,6 +81,11 @@ PackageLook LookOf(const std::string& packageId)
         return {QStringLiteral("Time"),
             QStringLiteral("Slow down, speed up, pause or freeze the game. Menus and sound keep working."),
             EditorIcon::Pause, QStringLiteral("Gameplay"), QStringLiteral("Control")};
+    if (packageId == "com.saga.subscene")
+        return {QStringLiteral("Subscene"),
+            QStringLiteral("Play another scene inside this one, such as a game on an arcade machine, and steer it "
+                           "from outside with messages, numbers and a speed of its own."),
+            EditorIcon::World, QStringLiteral("Gameplay"), QStringLiteral("Game")};
     if (packageId == "com.saga.graphics")
         return {QStringLiteral("Graphics"),
             QStringLiteral("Fog, sky, light, colors, focus and a look of its own for each place in a 3D scene. "
@@ -173,6 +178,7 @@ QString AccessSentence(const std::string& capability)
         {"World.Audio.Mix", "Plays music and sounds and changes how loud they are."},
         {"World.Camera.Control", "Moves, turns, shakes and zooms the game's camera."},
         {"World.Graphics.Control", "Changes how the scene looks and the player's graphics settings."},
+        {"World.Subscene.Control", "Plays other scenes of the project inside this one."},
         {"World.Transform.ReadWrite", "Changes an object's position, rotation or scale."},
         {"Gameplay.Transform.Write", "Changes an object's position, rotation or scale."},
         {"Gameplay.Transform.Read", "Reads where objects are."},

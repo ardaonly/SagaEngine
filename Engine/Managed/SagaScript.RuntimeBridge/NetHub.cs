@@ -20,7 +20,13 @@ internal sealed class NetHub
     private const int MaxEventsPerFrame = 4096;
     private const float SyncInterval = 1f / 20f;
 
-    public static NetHub Instance { get; } = new();
+    /// <summary>
+    /// The hub of the game whose behaviors run now. A scene inside another is a
+    /// game of its own whose objects have the same handles, so each has a hub.
+    /// </summary>
+    public static NetHub Instance { get; private set; } = new();
+    /// <summary>Called by the bridge before it runs anything of a game.</summary>
+    public static void Enter(GameSession session) => Instance = session.Hub;
 
     private readonly List<SagaScript> scripts = new();
     private readonly Dictionary<(long Entity, string Type), SagaScript> byEntityType = new();
@@ -37,7 +43,7 @@ internal sealed class NetHub
     private NativeScriptHost? host;
     private bool infoRead;
     private bool offlinePlayerAnnounced;
-    private long batch;
+    private static long batch;
     private long pumpedBatch = -1;
     private byte[] receiveBuffer = new byte[2048];
     private (SagaScript Script, string Method)? incoming;
@@ -121,7 +127,7 @@ internal sealed class NetHub
         byEntityType.TryGetValue((entity, TypeKey(type)), out var script) ? script : null;
 
     /// <summary>Called by the bridge before each batch of updates.</summary>
-    public void BeginBatch() => ++batch;
+    public static void BeginBatch() => ++batch;
 
     // ─── Where behaviors run ────────────────────────────────────────────────
 

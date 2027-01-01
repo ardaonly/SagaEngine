@@ -16,6 +16,7 @@
 #include "RuntimePlayWarnings.h"
 #include "RuntimeRenderSession.h"
 #include "RuntimeScriptContracts.h"
+#include "RuntimeSubscenes.h"
 
 #include <chrono>
 #include <cstdio>
@@ -292,9 +293,14 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
             });
     }
 
+    // Scenes inside the running one, each with scripts of its own. They play on
+    // this computer only; a multiplayer game does not share them.
+    RuntimeSubscenes subscenes(controlPort, MakeSubsceneStarter(envelope, artifacts));
+
     // Behaviors read the session to decide where they run (com.saga.net).
     RuntimeScriptSession scripts(envelope, artifacts, *world, stateStore, inputPort, controlPort,
-        net.Role() == RuntimeNetRole::Offline ? nullptr : &net, &audio, &animations, &camera, &look);
+        net.Role() == RuntimeNetRole::Offline ? nullptr : &net, &audio, &animations, &camera, &look,
+        &subscenes);
     if (auto error = scripts.Start(envelope, artifacts, *world, contracts)) return fail(*error);
     RuntimeZoneInput zone(inputPort);
     if (inputOptions.localZone && !zone.Start(inputOptions.recording))
@@ -394,7 +400,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 
             RuntimeFrameExecution execution{envelope, artifacts, *world, stateStore, gameplay,
                 physics, dispatcher, binding, *proof, smokeInteractions, controlPort, net,
-                proof->sceneChanges == 0, graphicsOptions, &audio, &camera, &look};
+                proof->sceneChanges == 0, graphicsOptions, &audio, &camera, &look, &subscenes};
             const auto failure = headless
                 ? execution.RunHeadless()
                 : execution.RunGraphical(render, diagnostics, inputPort, eventDispatcher);
@@ -419,6 +425,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
             if (auto error = recording.Finish(world->Script())) return fail(*error);
         }
         if (auto error = scripts.Stop()) return fail(*error);
+        subscenes.CloseAll();
         // What OnDestroy asked for came too late: the next scene is chosen.
         controlPort.ClearScene();
         // A click before a zero-tick transition belongs to the old world.
@@ -455,6 +462,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         return fail({"Runtime.Input.ZoneFinishFailed", zone.Error(), "InputFailure"});
     if (!inputOptions.recording.empty()) PrintZoneReport(zone.Report(), zone.Prediction(), true);
     if (auto error = scripts.Stop()) return fail(*error);
+    subscenes.CloseAll();
 
     return FinishRuntimePlay(result, diagnostics, artifacts, *proof,
         actions, ticks, headless, smokeInteractions);

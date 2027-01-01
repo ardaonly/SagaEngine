@@ -12,6 +12,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- The Subscene package plays another scene inside the running one, with its
+  own objects, physics, speed and game numbers, and steers it from outside
+  with messages and numbers. It is not drawn and makes no sound yet.
 - Every built-in package shows a pixel picture of itself at work on its card in the Packages panel, in the light and the dark theme.
 - The UI package draws titles, corner lines and bars in six colors and three sizes, fills real bars, counts down, shows a talk box and shows a message, title or bar on one player's screen. Screens shows, hides and fills screens you make yourself.
 - Slow down, speed up or freeze a scene with the Time package. A pause event keeps menus responsive in C# and Visual Blocks.

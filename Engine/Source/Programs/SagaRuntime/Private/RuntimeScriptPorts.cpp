@@ -400,6 +400,14 @@ std::optional<std::size_t> RuntimeControlPort::FindScene(const std::string_view 
     return found;
 }
 
+std::string RuntimeControlPort::SceneNames() const
+{
+    std::string known;
+    for (const auto& choice : scenes_)
+        known += (known.empty() ? "" : ", ") + (choice.name.empty() ? choice.id : choice.name);
+    return known;
+}
+
 void RuntimeControlPort::Report(
     const std::string& behavior, const std::string& scene, const std::string& problem)
 {
@@ -424,13 +432,8 @@ Scripting::ScriptHostOperationResult RuntimeControlPort::LoadScene(
         result.succeeded = true;
     }
     else
-    {
-        std::string known;
-        for (const auto& choice : scenes_)
-            known += (known.empty() ? "" : ", ") + (choice.name.empty() ? choice.id : choice.name);
         Report(context.behaviorId, scene, "the project has no scene with this name. Its scenes: " +
-            known + ".");
-    }
+            SceneNames() + ".");
     return result;
 }
 

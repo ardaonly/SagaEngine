@@ -300,6 +300,20 @@
       ]
     },
     {
+      "id": "subscene",
+      "source": "library/scripting/subscene.md",
+      "title": "Subscene",
+      "section": "Scripting",
+      "summary": "Play another scene inside the running one and steer it from outside with messages and numbers.",
+      "tags": [
+        "subscene",
+        "scene inside a scene",
+        "nested scene",
+        "mini game",
+        "arcade"
+      ]
+    },
+    {
       "id": "json",
       "source": "library/scripting/json.md",
       "title": "JSON",

@@ -19,6 +19,7 @@
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeGraphicsEffectsTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeGraphicsAreasTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeScreenFitTests.cpp
+        ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeSubscenesTests.cpp
     )
     target_link_libraries(SagaRuntimeVisibleSliceTests PRIVATE
         SagaEngine
@@ -390,6 +391,7 @@
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostHighLevelTests.hpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostLowLevelTests.hpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostPhysicsTests.hpp
+            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostSubsceneTests.hpp
         )
         add_dependencies(CSharpScriptHostTests
             SagaScriptRuntimeBridge

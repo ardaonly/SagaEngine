@@ -7,6 +7,7 @@
 #include "RuntimeNetSession.h"
 #include "RuntimePhysicsSession.h"
 #include "RuntimePlayEvidence.h"
+#include "RuntimeSubscenes.h"
 
 #include <chrono>
 #include <cmath>
@@ -45,6 +46,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunHeadless()
             // A script or a disconnected client can end Play without a Stop file.
             if (controlPort.Requested()) break;
             if (SceneChangeWaiting()) return std::nullopt;
+            if (subscenes) subscenes->Advance(1.0 / RuntimeGameplaySession::TickRate);
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
         // Match the initial observation with this peer's final view before
@@ -84,6 +86,7 @@ bool RuntimeFrameExecution::Tick(int count)
     for (int index = 0; index < count; ++index)
     {
         if (!gameplay.AdvanceFrame()) return false;
+        if (subscenes) subscenes->Advance(1.0 / RuntimeGameplaySession::TickRate);
         ++proof.frames;
     }
     return true;

@@ -37,6 +37,7 @@ struct CSharpScriptHostOptions
     ISagaScriptAnimationPort* animationPort = nullptr; ///< Optional sprite animations.
     ISagaScriptCameraPort* cameraPort = nullptr; ///< Optional camera; nothing moves without one.
     ISagaScriptGraphicsPort* graphicsPort = nullptr; ///< Optional graphics; nothing changes without one.
+    ISagaScriptSubscenePort* subscenePort = nullptr; ///< Optional scenes inside this one; none open without it.
     /// A running game sets this: a behavior that throws, or asks for
     /// something it may not have, is reported in the result's diagnostics
     /// and the other behaviors of the batch still update. Without it the

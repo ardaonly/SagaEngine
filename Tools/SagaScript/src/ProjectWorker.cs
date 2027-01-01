@@ -861,6 +861,12 @@ internal static class ProjectWorker
                                     [("moveAction", "GetVector", "Vector2"), ("jumpAction", "Pressed", "Bool")]);
                             continue;
                         }
+                        // The Subscene package plays other scenes inside this one.
+                        if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptSubscene")
+                        {
+                            entityCapabilities.Add("World.Subscene.Control");
+                            continue;
+                        }
                         // The Graphics package asks the engine's renderer.
                         if (target.ContainingType.ToDisplayString() is
                             "SagaEngine.Scripting.ScriptGraphics" or "SagaEngine.Scripting.ScriptRenderer")

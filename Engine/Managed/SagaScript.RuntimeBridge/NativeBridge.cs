@@ -149,6 +149,7 @@ public static unsafe class NativeBridge
                 return BridgeStatus.ClassInvalid;
             }
 
+            NetHub.Enter(package.Session);
             var instance = (SagaScript?)Activator.CreateInstance(type);
             if (instance is null)
             {
@@ -161,6 +162,8 @@ public static unsafe class NativeBridge
                 : new ScriptContext(
                     new NativeScriptHost(contextHandle, *callbacks),
                     selfEntityHandle);
+            // Before the behavior joins the game: numbers from a scene outside are there when it starts.
+            SubsceneLink.Join(package.Session, instance.Context.Host);
             instance.Session = package.Session;
             NetHub.Instance.Register(instance);
 
@@ -201,6 +204,7 @@ public static unsafe class NativeBridge
 
         try
         {
+            NetHub.Enter(instance.Session);
             switch (lifecycleMethod)
             {
             case 0:
@@ -212,7 +216,8 @@ public static unsafe class NativeBridge
                 instance.RunStart();
                 break;
             case 2:
-                NetHub.Instance.BeginBatch();
+                NetHub.BeginBatch();
+                instance.Session.Outside?.Deliver();
                 instance.RunUpdate(deltaTime);
                 break;
             case 3:
@@ -265,7 +270,7 @@ public static unsafe class NativeBridge
         *failedIndex = -1;
         lock (Sync)
         {
-            NetHub.Instance.BeginBatch();
+            NetHub.BeginBatch();
             for (var index = 0; index < count; ++index)
             {
                 if (!Instances.TryGetValue(instanceHandles[index], out var instance))
@@ -277,6 +282,8 @@ public static unsafe class NativeBridge
 
                 try
                 {
+                    NetHub.Enter(instance.Session);
+                    instance.Session.Outside?.Deliver();
                     instance.RunUpdate(deltaTime);
                 }
                 catch (Exception ex)
@@ -335,6 +342,7 @@ public static unsafe class NativeBridge
 
         try
         {
+            NetHub.Enter(instance.Session);
             var binding = ActionBindings.ForUiAction(instance.GetType(), managedMethodName);
             if (binding.Status != BridgeStatus.Ok)
             {
@@ -385,6 +393,7 @@ public static unsafe class NativeBridge
 
         try
         {
+            NetHub.Enter(instance.Session);
             var binding = ActionBindings.ForNamedAction(
                 instance.GetType(), managedMethodName, managedActionId);
             if (binding.Status != BridgeStatus.Ok)
@@ -442,6 +451,7 @@ public static unsafe class NativeBridge
 
         try
         {
+            NetHub.Enter(instance.Session);
             var binding = ActionBindings.ForInt32Binary(instance.GetType(), managedMethodName);
             if (binding.Status != BridgeStatus.Ok)
             {
@@ -466,7 +476,9 @@ public static unsafe class NativeBridge
         {
             if (Packages.Remove(packageHandle, out var package))
             {
+                NetHub.Enter(package.Session);
                 package.Session.FinishSaving();
+                SubsceneLink.Forget(package.Session);
                 NetHub.Instance.ForgetSession(package.Session);
             }
         }
@@ -488,6 +500,7 @@ public static unsafe class NativeBridge
             foreach (var (handle, _) in Instances
                          .Where(item => ReferenceEquals(item.Value.Session, package.Session)).ToArray())
                 Instances.Remove(handle);
+            NetHub.Enter(package.Session);
             NetHub.Instance.ForgetSession(package.Session);
         }
 

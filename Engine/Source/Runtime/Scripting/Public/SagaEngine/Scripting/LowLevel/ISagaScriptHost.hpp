@@ -870,6 +870,26 @@ public:
     virtual bool Command(const ScriptGraphicsRequest& request, std::array<float, 4>& result) = 0;
 };
 
+/// What com.saga.subscene asks. Keep in step with SubsceneOperation in C#.
+enum class ScriptSubsceneOperation : int
+{
+    Inside = 0,   ///< Answers the id of the scene this game plays as, or 0 for a game of its own.
+    Open = 1,     ///< Scene name, and the id of an open scene it takes the place of. Answers its id.
+    Close = 2,
+    IsOpen = 3,   ///< Answers 1 or 0.
+    SetSpeed = 4, ///< Times normal, 0 to 4; 0 stands still.
+};
+
+/// Optional scenes that play inside the running one.
+class ISagaScriptSubscenePort
+{
+public:
+    virtual ~ISagaScriptSubscenePort() = default;
+    /// Takes one request. False for one it refuses; it says why itself.
+    virtual bool Command(ScriptSubsceneOperation operation, std::int64_t id, const std::string& scene,
+                         double value, double& result) = 0;
+};
+
 /// Generic runtime control requests, intentionally free of game-specific policy.
 class ISagaScriptRuntimePort
 {

@@ -12,6 +12,7 @@
 #include "RuntimePlayEvidence.h"
 #include "RuntimePlayWarnings.h"
 #include "RuntimeRenderSession.h"
+#include "RuntimeSubscenes.h"
 #include "RuntimeUiPromptController.h"
 
 #include <SagaEngine/Input/Mapping/DigitalActionMap.h>
@@ -275,6 +276,9 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
             }
             break;
         }
+        // The scenes inside play on, also while this one is paused.
+        if (subscenes)
+            subscenes->Advance(smokeInteractions ? 1.0 / RuntimeGameplaySession::TickRate : elapsed);
         std::optional<RuntimeEvidenceCaptureRequest> captureRequest;
         if (smokeInteractions)
         {

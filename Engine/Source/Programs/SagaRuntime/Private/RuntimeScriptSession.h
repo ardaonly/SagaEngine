@@ -368,6 +368,8 @@ public:
     void SetCurrentScene(std::string id) { current_ = std::move(id); clock_ = {}; }
     /// Index of the scene with this id or, failing that, this name.
     [[nodiscard]] std::optional<std::size_t> FindScene(std::string_view scene) const;
+    /// The known scenes, for a message: "Menu, Level2".
+    [[nodiscard]] std::string SceneNames() const;
     /// The scene to switch to, as an index into the known scenes.
     [[nodiscard]] std::optional<std::size_t> RequestedScene() const noexcept { return scene_; }
     void ClearScene() noexcept { scene_.reset(); }
@@ -420,7 +422,8 @@ public:
         SagaEngine::Scripting::ISagaScriptSoundPort* soundPort = nullptr,
         SagaEngine::Scripting::ISagaScriptAnimationPort* animationPort = nullptr,
         SagaEngine::Scripting::ISagaScriptCameraPort* cameraPort = nullptr,
-        SagaEngine::Scripting::ISagaScriptGraphicsPort* graphicsPort = nullptr);
+        SagaEngine::Scripting::ISagaScriptGraphicsPort* graphicsPort = nullptr,
+        SagaEngine::Scripting::ISagaScriptSubscenePort* subscenePort = nullptr);
     [[nodiscard]] std::optional<RuntimePlayError> Start(
         const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
         const RuntimePlayArtifacts& artifacts, RuntimeWorld& world,

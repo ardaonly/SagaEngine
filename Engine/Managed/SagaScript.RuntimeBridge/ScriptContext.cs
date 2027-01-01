@@ -248,21 +248,8 @@ public sealed class ScriptStatePort
     private NativeScriptHost? Host { get; }
 }
 
-/// <summary>
-/// Where the game entered the scene that runs now. It lives while the game
-/// runs, across scene changes, as shared values do.
-/// </summary>
 internal static class SceneEntries
 {
-    private static string current = "";
-    private static readonly object Sync = new();
-
-    public static string Current
-    {
-        get { lock (Sync) return current; }
-        set { lock (Sync) current = value; }
-    }
-
     /// <summary>"Cave Door" gives "cave-door": the scene id the editor gives an object of that name.</summary>
     public static string IdFromName(string name)
     {
@@ -356,15 +343,13 @@ public sealed class ScriptWorld
     /// </summary>
     public bool LoadScene(string scene, string entry)
     {
-        var previous = SceneEntries.Current;
-        SceneEntries.Current = entry ?? "";
-        if (Host is not null && Host.LoadScene(scene))
+        if (Host is null || !Host.LoadScene(scene)) return false;
+        if (Session is not null)
         {
-            Session?.SceneBegins();
-            return true;
+            Session.SceneEntry = entry ?? "";
+            Session.SceneBegins();
         }
-        SceneEntries.Current = previous;
-        return false;
+        return true;
     }
 
     /// <summary>
@@ -372,7 +357,7 @@ public sealed class ScriptWorld
     /// when the game started here or the scene was loaded without one. It
     /// stays the same when the scene starts again.
     /// </summary>
-    public string SceneEntry => SceneEntries.Current;
+    public string SceneEntry => Session?.SceneEntry ?? "";
 
     /// <summary>
     /// Puts <paramref name="who"/>, usually the player, where the object
@@ -382,7 +367,7 @@ public sealed class ScriptWorld
     /// </summary>
     public bool ArriveAtEntry(GameObject who)
     {
-        var entry = SceneEntries.Current;
+        var entry = SceneEntry;
         if (string.IsNullOrEmpty(entry) || !who.IsValid) return false;
         var at = Find(entry);
         if (!at.IsValid) at = Find(SceneEntries.IdFromName(entry));
@@ -1147,8 +1132,12 @@ public unsafe struct NativeCallbackTable
     // four numbers out).
     public delegate* unmanaged[Cdecl]<long, long, int, int, float*, float*, float*, int, float*, int> Graphics;
 
+    // Version 26: a request about the scenes inside this one (operation, id of
+    // an open scene, scene name, argument, answer).
+    public delegate* unmanaged[Cdecl]<long, int, long, byte*, double, double*, int> Subscene;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 25;
+    public const int CurrentVersion = 26;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1783,6 +1772,24 @@ internal unsafe sealed class NativeScriptHost
                 return false;
         }
         answer = output[0];
+        return true;
+    }
+
+    /// <summary>One request about the scenes inside this one; false when the engine did not take it.</summary>
+    public bool Subscene(SubsceneOperation operation, long id, string scene, double value, out double answer)
+    {
+        answer = 0;
+        if (Callbacks.Subscene == null || scene is null || scene.Length > 256 || scene.Contains('\0')) return false;
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(scene, scratch);
+        double result = 0;
+        fixed (byte* pointer = argument.Bytes)
+        {
+            if (Callbacks.Subscene(ContextHandle, (int)operation, id, pointer, value, &result) !=
+                NativeCallbackStatus.Ok)
+                return false;
+        }
+        answer = result;
         return true;
     }
 
