@@ -98,6 +98,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/VisualBlocks/ValuesPanel.cpp
         Private/SagaEditor/VisualBlocks/ControlledBlockEditController.cpp
         Private/SagaEditor/Workspace/EditorDocumentWorkspace.cpp
+        Private/SagaEditor/Workspace/EditorDocumentWorkspaceModels.cpp
         Private/SagaEditor/Workspace/ProjectViewState.cpp
         Private/SagaEditor/Viewport/CameraController.cpp
         Private/SagaEditor/Viewport/EditorRenderSceneSnapshot.cpp
