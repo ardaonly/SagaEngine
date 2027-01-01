@@ -108,6 +108,10 @@ struct RuntimeRenderSession::Impl
     std::map<std::string, SagaEngine::Render::World::MeshId> meshes;
     std::map<std::string, SagaEngine::Render::World::MaterialId> materials;
     std::vector<SagaEngine::Render::TextureHandle> albedoTextures;
+    /// The picture of each material that has one, by its logical id.
+    std::map<std::string, SagaEngine::Render::TextureHandle> materialPictures;
+    /// A round spot for decals without a picture; made when first needed.
+    SagaEngine::Render::TextureHandle spot = SagaEngine::Render::TextureHandle::kInvalid;
     RuntimeEvidenceSession evidence;
     std::size_t lastDrawCount = 0;
     Input::RawInputFrame raw;
@@ -341,9 +345,36 @@ struct RuntimeRenderSession::Impl
                 if (handle == SagaEngine::Render::World::MaterialId::kInvalid)
                     return Fail("Runtime.Render.MaterialUploadFailed");
                 materials.emplace(renderer.material.logicalId, handle);
+                const auto picture = loaded.material.textures[
+                    static_cast<std::size_t>(SagaEngine::Render::MaterialTextureSlot::Albedo)];
+                if (picture != SagaEngine::Render::TextureHandle::kInvalid)
+                    materialPictures.emplace(renderer.material.logicalId, picture);
             }
         }
         return !meshes.empty() && !materials.empty();
+    }
+
+    /// White, and see-through towards its round edge.
+    [[nodiscard]] SagaEngine::Render::TextureHandle Spot()
+    {
+        if (spot != SagaEngine::Render::TextureHandle::kInvalid) return spot;
+        constexpr std::uint32_t size = 128;
+        std::vector<std::uint8_t> pixels(std::size_t{size} * size * 4, 255);
+        for (std::uint32_t y = 0; y < size; ++y)
+            for (std::uint32_t x = 0; x < size; ++x)
+            {
+                const float across = (static_cast<float>(x) + 0.5f) * 2.0f / size - 1.0f;
+                const float down = (static_cast<float>(y) + 0.5f) * 2.0f / size - 1.0f;
+                const float inside = std::clamp((0.95f - std::hypot(across, down)) / 0.25f, 0.0f, 1.0f);
+                pixels[(std::size_t{y} * size + x) * 4 + 3] =
+                    static_cast<std::uint8_t>(255.0f * inside * inside * (3.0f - 2.0f * inside) + 0.5f);
+            }
+        SagaEngine::Render::Backend::TextureUploadDesc upload{};
+        upload.width = upload.height = size;
+        upload.rgba = pixels.data();
+        spot = backend->UploadTexture(upload);
+        if (spot != SagaEngine::Render::TextureHandle::kInvalid) albedoTextures.push_back(spot);
+        return spot;
     }
 
     /// Takes over what a script's settings menu chose.
@@ -536,6 +567,8 @@ void RuntimeRenderSession::Shutdown()
         for (auto texture : impl_->albedoTextures)
             impl_->backend->DestroyTexture(texture);
         impl_->albedoTextures.clear();
+        impl_->materialPictures.clear();
+        impl_->spot = SagaEngine::Render::TextureHandle::kInvalid;
         impl_->backend->Shutdown();
         impl_->backend.reset();
     }
@@ -1061,20 +1094,44 @@ bool RuntimeRenderSession::RenderFrame(
         view.lighting.directional.intensity = directional->intensity;
         view.lighting.ambient = {{1.0f, 1.0f, 1.0f}, 0.12f};
     }
-    if (impl_->look && (impl_->look->LookInUse() || impl_->look->SurfacesInUse()))
+    const auto locate = [&](const SagaEngine::Scripting::ScriptEntityHandle entity)
+        -> std::optional<RuntimeGraphics::Place>
+    {
+        const auto index = world.IndexOf(entity);
+        if (!index || *index >= entities.size() || world.IsDestroyed(*index)) return std::nullopt;
+        return RuntimeGraphics::Place{FilledBox(entities[*index], transforms[*index]), states[*index].active,
+            transforms[*index].position};
+    };
+    const bool effects = impl_->look && impl_->look->Effects().InUse();
+    if (impl_->look && (impl_->look->LookInUse() || impl_->look->SurfacesInUse() || effects))
     {
         if (world.TwoDimensional())
             WarnPlay("graphics", "Runtime.Graphics.LookIn2D",
                 "The Graphics package changes the look of 3D scenes only. This 2D scene keeps its own, so its "
                 "pictures show their exact colors.");
         else
-            impl_->look->ApplyLook(view.environment, camera.position, forward, view.frameSeconds,
-                [&](const SagaEngine::Scripting::ScriptEntityHandle entity) -> std::optional<RuntimeGraphics::Place>
-                {
-                    const auto index = world.IndexOf(entity);
-                    if (!index || *index >= entities.size() || world.IsDestroyed(*index)) return std::nullopt;
-                    return RuntimeGraphics::Place{FilledBox(entities[*index], transforms[*index]), states[*index].active};
-                });
+            impl_->look->ApplyLook(view.environment, camera.position, forward, view.frameSeconds, locate);
+    }
+    if (effects)
+    {
+        // They belong to the game, so they wait and slow down with its clock.
+        impl_->look->Effects().Draw(view, static_cast<float>(view.frameSeconds * gameSpeed), locate,
+            [&](const SagaEngine::Scripting::ScriptEntityHandle entity)
+            {
+                const auto index = world.IndexOf(entity);
+                const auto* shown = index && *index < entities.size() && entities[*index].meshRenderer
+                    ? &*entities[*index].meshRenderer : nullptr;
+                const auto& known = impl_->materialPictures;
+                const auto found = shown ? known.find(shown->material.logicalId) : known.end();
+                return found == known.end() ? SagaEngine::Render::TextureHandle::kInvalid : found->second;
+            });
+        for (auto& decal : view.decals)
+            if (decal.texture == SagaEngine::Render::TextureHandle::kInvalid) decal.texture = impl_->Spot();
+        if (world.TwoDimensional())
+        {
+            view.particleEmitters.clear();
+            view.decals.clear();
+        }
     }
     impl_->backend->BeginFrame();
     impl_->backend->Submit(camera, view);

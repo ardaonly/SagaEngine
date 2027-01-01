@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file GraphicsHighLevel.cs
-/// @brief com.saga.graphics high level: the scene's look, focus and the player's settings.
+/// @brief com.saga.graphics high level: the scene's look, focus, surfaces, effects and the player's settings.
 ///
 /// The engine keeps what was asked for and works the look out once a frame:
 /// the scene's own, then the profile, then the volumes the camera is in, then
@@ -25,6 +25,10 @@ internal enum GraphicsOperation
     Surface = 11,
     ClearSurface = 12,
     LampShadows = 13,
+    Emit = 14,
+    StopEmitting = 15,
+    PlaceDecal = 16,
+    RemoveDecal = 17,
 }
 
 /// <summary>A part of an object's surface; matches the native ScriptSurfacePart.</summary>
@@ -78,7 +82,7 @@ public sealed class ScriptGraphics
     internal static float Ask(SagaScript script, GraphicsOperation operation, long entity, int volume,
         GraphicsProfile? look, params ReadOnlySpan<float> numbers) =>
         script.Context.Self.Host is { } host &&
-        host.Graphics(operation, entity, volume, look, numbers, out var answer) ? answer : 0;
+        host.Graphics(operation, entity, volume, look?.Values, look?.Weights, numbers, out var answer) ? answer : 0;
 
     private float Ask(GraphicsOperation operation, GraphicsProfile? look, params ReadOnlySpan<float> numbers) =>
         Ask(script, operation, 0, 0, look, numbers);
@@ -326,6 +330,134 @@ public sealed class ScriptGraphics
     [SagaBlock("my lamp casts shadows: {on}", Category = "Looks",
         Description = "For a point or spot light. Each one costs time, so give it to the few that matter.")]
     public void CastShadows(bool on = true) => SetShadows(Self, on);
+
+    private int Emit(GameObject? source, Vector3 place, bool stays, ParticleEmitter emitter, int burst)
+    {
+        ArgumentNullException.ThrowIfNull(emitter);
+        Span<float> values = stackalloc float[ParticleEmitter.Settings];
+        emitter.Write(values);
+        if (burst > 0)
+        {
+            // All of them within a few frames.
+            const float seconds = 0.05f;
+            values[4] = burst / seconds;
+            values[7] = seconds;
+            values[8] = burst;
+        }
+        var at = place + emitter.Offset;
+        return Effect(GraphicsOperation.Emit, source, emitter.Picture, values, at.X, at.Y, at.Z, stays ? 1 : 0);
+    }
+
+    private int Effect(GraphicsOperation operation, GameObject? thing, GameObject? picture,
+        ReadOnlySpan<float> values, params ReadOnlySpan<float> numbers) =>
+        script.Context.Self.Host is { } host &&
+        host.Graphics(operation, thing is { IsValid: true } ? thing.EntityHandle : 0,
+            picture is { IsValid: true } ? checked((int)picture.EntityHandle) : 0, values, default, numbers, out var answer)
+            ? (int)answer : 0;
+
+    /// <summary>
+    /// Lets particles come out of an object and follows it. They stop when
+    /// the object is gone or <see cref="StopEmitting(int, bool)"/> is called,
+    /// and the ones that fly live on. Call it once, not on every frame.
+    /// Returns the emitter's number, or 0.
+    /// </summary>
+    public int Emit(GameObject source, ParticleEmitter emitter) =>
+        source.IsValid ? Emit(source, Vector3.Zero, false, emitter, 0) : 0;
+
+    /// <summary>Lets particles come out of a place in the world.</summary>
+    public int Emit(Vector3 position, ParticleEmitter emitter) => Emit(null, position, true, emitter, 0);
+
+    /// <summary>
+    /// Throws out <paramref name="count"/> particles at once where an object
+    /// is now, such as for a hit or an explosion. They stay when the object is
+    /// destroyed right after. The emitter's rate and duration do not count.
+    /// </summary>
+    public int Burst(GameObject source, ParticleEmitter emitter, int count) =>
+        source.IsValid && count > 0 ? Emit(source, Vector3.Zero, true, emitter, count) : 0;
+
+    /// <summary>Throws out particles at once at a place in the world.</summary>
+    public int Burst(Vector3 position, ParticleEmitter emitter, int count) =>
+        count > 0 ? Emit(null, position, true, emitter, count) : 0;
+
+    /// <summary>
+    /// Ends an emitter. The particles that fly live on, or go
+    /// <paramref name="atOnce"/>. False when there is none with this number.
+    /// </summary>
+    public bool StopEmitting(int emitter, bool atOnce = false) => emitter > 0 &&
+        Ask(script, GraphicsOperation.StopEmitting, 0, emitter, null, atOnce ? 1 : 0) != 0;
+
+    /// <summary>Ends every emitter that follows an object.</summary>
+    [SagaBlock(Hidden = true)]
+    public void StopEmitting(GameObject source, bool atOnce = false) =>
+        Surface(source, GraphicsOperation.StopEmitting, atOnce ? 1 : 0);
+
+    /// <summary>
+    /// Lays a decal where a ray hit, such as a bullet hole. It moves with the
+    /// object that was hit and goes when that is destroyed. Returns the
+    /// decal's number, or 0.
+    /// </summary>
+    public int PlaceDecal(RaycastHit hit, Decal decal) => Place(hit.Object, hit.Point, hit.Normal, decal);
+
+    /// <summary>
+    /// Lays a decal on the surfaces around <paramref name="point"/>, where
+    /// <paramref name="normal"/> points away from the surface:
+    /// <see cref="Vector3.Up"/> for a floor.
+    /// </summary>
+    public int PlaceDecal(Vector3 point, Vector3 normal, Decal decal) => Place(null, point, normal, decal);
+
+    private int Place(GameObject? on, Vector3 point, Vector3 normal, Decal decal, bool under = false)
+    {
+        ArgumentNullException.ThrowIfNull(decal);
+        Span<float> values = stackalloc float[Decal.Settings];
+        decal.Write(values, normal);
+        return Effect(GraphicsOperation.PlaceDecal, on, decal.Picture, values,
+            point.X, point.Y, point.Z, under ? 1 : 0);
+    }
+
+    /// <summary>Fades a decal out; false when there is none with this number.</summary>
+    public bool RemoveDecal(int decal, float seconds = 0f) =>
+        decal > 0 && Ask(script, GraphicsOperation.RemoveDecal, 0, decal, null, seconds) != 0;
+
+    /// <summary>
+    /// Lets this object give off particles; it replaces what it gave off
+    /// before. <see cref="Emit(GameObject, ParticleEmitter)"/> sets all of it.
+    /// </summary>
+    [SagaBlock("give off {perSecond} {color} particles a second, {size} meters big and {speed} meters a second fast",
+        Category = "Looks", Description = "Use it once, such as when the game starts. They fly up from me and fade out.")]
+    public void StartParticles(Color color, float perSecond = 30f, float size = 0.2f, float speed = 1f)
+    {
+        StopEmitting(Self);
+        Emit(Self, new ParticleEmitter { Color = color, Rate = perSecond, Size = size, Speed = speed });
+    }
+
+    /// <summary>Ends what <see cref="StartParticles"/> began.</summary>
+    [SagaBlock("stop giving off particles", Category = "Looks",
+        Description = "The ones that fly live on for a moment.")]
+    public void StopParticles() => StopEmitting(Self);
+
+    /// <summary>Throws particles out to all sides at once.</summary>
+    [SagaBlock("burst into {count} {color} particles, {size} meters big and {speed} meters a second fast",
+        Category = "Looks", Description = "Good for a hit, a coin or an explosion, also right before I am destroyed.")]
+    public void BurstParticles(Color color, float count = 40f, float size = 0.15f, float speed = 4f) =>
+        Burst(Self, new ParticleEmitter
+        {
+            Color = color, Size = size, Speed = speed, Lifetime = 1, Spread = 180, Drag = 1,
+            Acceleration = new Vector3(0, -5, 0),
+        }, (int)Math.Clamp(count, 0, 16384));
+
+    /// <summary>Leaves a round mark on the ground below this object.</summary>
+    [SagaBlock("leave a {color} mark {size} meters wide under me for {seconds} seconds", Category = "Looks",
+        Description = "A round spot on the ground, such as a burn or a puddle. 0 seconds leaves it until the scene ends.")]
+    public void LeaveMark(Color color, float size = 1f, float seconds = 10f) =>
+        Place(Self, Vector3.Zero, Vector3.Up, new Decal
+        {
+            Color = color, Width = size, Height = size, Depth = 1, Seconds = seconds,
+        }, under: true);
+
+    /// <summary>Fades every decal out.</summary>
+    [SagaBlock("wipe all marks away over {seconds} seconds", Category = "Looks",
+        Description = "Every mark and decal in the scene.")]
+    public void ClearDecals(float seconds = 1f) => Ask(GraphicsOperation.RemoveDecal, null, seconds);
 
     private float Read(PlayerGraphics setting) => Ask(GraphicsOperation.GetPlayer, null, (float)setting);
 

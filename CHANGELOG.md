@@ -17,7 +17,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   scene while the game runs, gives single places a look of their own, and lets a
   settings menu change quality, render scale, vertical sync and full screen.
   Single objects can glow, turn to metal or shine without changing others that
-  share their material, and lamps can cast shadows.
+  share their material, and lamps can cast shadows. Objects give off fire, smoke
+  and sparks, and shots and steps leave marks that fade away.
 - The Audio package fades from one music to the next and keeps it on from
   scene to scene, sets the music, effects and speech volumes, and plays sounds
   that are heard only from nearby. Music gets quieter while speech plays.

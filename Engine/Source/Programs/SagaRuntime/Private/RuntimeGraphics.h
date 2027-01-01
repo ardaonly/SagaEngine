@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "RuntimeGraphicsEffects.h"
 #include "RuntimeGraphicsSettings.h"
 
 #include <SagaEngine/Math/Quat.h>
@@ -35,26 +36,15 @@ public:
     static constexpr std::size_t kSettings = SagaEngine::Scripting::kScriptLookSettings;
     using Values = std::array<float, kSettings>;
 
-    /// The box an object fills, turned with it.
-    struct Box
-    {
-        Vec3 center{};
-        SagaEngine::Math::Quat rotation = SagaEngine::Math::Quat::Identity();
-        Vec3 half{0.5f, 0.5f, 0.5f};
-    };
-    /// Where an object is; nothing once it is gone. `active` is false while
-    /// it is switched off, which turns its volume off too.
-    struct Place
-    {
-        Box box;
-        bool active = true;
-    };
-    using Locate = std::function<std::optional<Place>(Entity)>;
+    using Place = RuntimeGraphicsPlace;
+    using Box = Place::Box;
+    /// Where an object is; nothing once it is gone.
+    using Locate = RuntimeGraphicsEffects::Locate;
 
     bool Command(const SagaEngine::Scripting::ScriptGraphicsRequest& request,
                  std::array<float, 4>& result) override;
 
-    /// Forgets the look and every surface: a new scene starts from its own.
+    /// Forgets the look, every surface and effect: a new scene starts from its own.
     /// The player's settings stay.
     void Reset();
 
@@ -74,6 +64,9 @@ public:
     [[nodiscard]] const SagaEngine::Render::Scene::SurfaceOverride* Surface(Entity entity) const noexcept;
     /// Whether a script let the object's lamp cast shadows.
     [[nodiscard]] bool LampCastsShadows(Entity entity) const noexcept;
+
+    /// The particles and decals in the scene.
+    [[nodiscard]] RuntimeGraphicsEffects& Effects() noexcept { return effects_; }
 
     /// What the player uses now, told by whoever draws the game.
     void ShowSettings(const RuntimeGraphicsSettings& settings, RuntimeQualityPreset recommended) noexcept;
@@ -140,6 +133,7 @@ private:
     std::int32_t nextVolume_ = 1;
     std::optional<Focus> focus_;
     std::unordered_map<std::uint64_t, ObjectSurface> surfaces_;
+    RuntimeGraphicsEffects effects_;
 
     RuntimeGraphicsSettings settings_;
     RuntimeQualityPreset recommended_ = RuntimeQualityPreset::High;

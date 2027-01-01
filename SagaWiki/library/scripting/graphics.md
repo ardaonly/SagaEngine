@@ -3,13 +3,13 @@
 The Graphics package changes how a 3D scene looks while the game runs: its sky,
 ambient light, fog, exposure, colors, glow, lens and focus. It can give each
 place a look of its own, change the surface of a single object, let lamps cast
-shadows, and it holds the choices of a settings menu. Add
-**Graphics** from the Packages panel, then use its blocks or its C#.
+shadows, throw out particles and leave marks, and it holds the choices of a
+settings menu. Add **Graphics** from the Packages panel, then use its blocks or its C#.
 
 Every scene keeps [the look it has](../make/graphics.md#the-default-look) until
 something asks for a change, and only what was asked for changes. 2D scenes
-keep the exact colors of their pictures, so the look and the surfaces do nothing
-there; the player's settings work in both.
+keep the exact colors of their pictures, so only the player's settings work
+there.
 
 ## Blocks
 
@@ -30,6 +30,11 @@ there; the player's settings work in both.
 | make me 100 percent metal over 0 seconds | `Graphics.SetMetal(100, 0);` | Also `SetRoughness` (0 is a mirror) and `SetVarnish` (a clear coat). |
 | go back to my own surface over 0.3 seconds | `Graphics.ResetSurface(0.3f);` | Ends the glow and every change to the surface. |
 | my lamp casts shadows: on | `Graphics.CastShadows(true);` | For a point or spot light. |
+| give off 30 Gray particles a second, 0.2 meters big and 1 meters a second fast | `Graphics.StartParticles(Color.Gray, 30, 0.2f, 1);` | Use it once. They fly up and fade out. |
+| stop giving off particles | `Graphics.StopParticles();` | The ones that fly live on for a moment. |
+| burst into 40 Gold particles, 0.15 meters big and 4 meters a second fast | `Graphics.BurstParticles(Color.Gold, 40, 0.15f, 4);` | To all sides at once, also right before the object is destroyed. |
+| leave a Black mark 1 meters wide under me for 10 seconds | `Graphics.LeaveMark(Color.Black, 1, 10);` | A round spot on the ground. 0 seconds leaves it. |
+| wipe all marks away over 1 seconds | `Graphics.ClearDecals(1);` | Every mark and decal. |
 | set the graphics quality to high | `Graphics.UseHighQuality();` | Also low, medium, ultra and what fits this computer. |
 | draw the scene at 100 percent of the screen's size | `Graphics.SetRenderScale(100);` | 50 to 100. Less is faster. |
 | wait for the screen between frames: on | `Graphics.SetVSync(true);` | On, the picture never tears. |
@@ -173,6 +178,102 @@ first:
 | Medium | 12 | 2 |
 | High | 24 | 4 |
 | Ultra | 36 | 6 |
+
+## Particles
+
+A `ParticleEmitter` says what the particles are like. `Graphics.Emit` lets them
+come out of an object until you stop it, and `Graphics.Burst` throws out a number
+of them at once:
+
+```csharp
+using SagaEngine.Scripting;
+
+public sealed class Torch : SagaBehavior
+{
+    private static readonly ParticleEmitter Fire = new()
+    {
+        Rate = 60, Lifetime = 0.8f, Speed = 1.5f, Spread = 12,
+        Size = 0.3f, EndSize = 0.05f,
+        Color = Color.Orange, EndColor = Color.Red with { A = 0 },
+        Brightness = 3, Additive = true,
+    };
+
+    private static readonly ParticleEmitter Sparks = new()
+    {
+        Lifetime = 1, Speed = 5, Spread = 180, Size = 0.04f, Color = Color.Yellow,
+        Brightness = 6, Additive = true, Acceleration = new Vector3(0, -9.8f, 0),
+    };
+
+    private int fire;
+
+    public override void OnStart() => fire = Graphics.Emit(Self, Fire);
+
+    public override void OnTouch(GameObject other)
+    {
+        Graphics.StopEmitting(fire);
+        Graphics.Burst(Self, Sparks, 80);
+    }
+}
+```
+
+| Setting | What it does |
+| --- | --- |
+| `Rate`, `Lifetime`, `Duration`, `MaxParticles` | Born a second, seconds each lives, seconds new ones are born for (0 is until stopped) and the most at once. |
+| `Direction`, `Spread`, `Speed`, `Offset` | Where they fly, degrees they stray from it (180 is all around), how fast, and where they start. Direction and offset turn with the object. |
+| `Acceleration`, `Drag` | What pulls on them in the world, and the share of their speed the air takes each second. |
+| `Size`, `EndSize`, `Color`, `EndColor` | At birth and at the end. Without an end color they fade out. |
+| `Variance` | How much they differ from each other, 0 to 1. |
+| `Brightness`, `Additive`, `Lit` | Above 1 they glow. Additive ones add their light, as fire does. The scene's light falls on the others. |
+| `Picture` | An object whose picture gives them their shape where it is see-through. It may be invisible. |
+
+Both also take a place in the world instead of an object. Particles wait and slow
+down with the game's clock. They fly through walls.
+
+## Decals
+
+A `Decal` is laid over what is already there, such as a bullet hole, a stain or a
+sign. Give it to `Graphics.PlaceDecal` with what a ray hit:
+
+```csharp
+using SagaEngine.Scripting;
+
+public sealed class Gun : SagaBehavior
+{
+    public override void OnClick()
+    {
+        if (!Self.Raycast(Self.Forward, 50, out var hit)) return;
+        Graphics.PlaceDecal(hit, new Decal
+        {
+            Color = Color.Black, Width = 0.15f, Height = 0.15f, Depth = 0.1f,
+            Seconds = 20, FadeSeconds = 2,
+        });
+    }
+}
+```
+
+It moves with the object that was hit and goes with it. Without a hit, give a
+place and the direction away from the surface:
+`Graphics.PlaceDecal(new Vector3(0, 0, 0), Vector3.Up, new Decal { Roughness = 0.05f });`
+
+- `Picture` is an object whose picture it shows; the object may be invisible.
+  Without one the decal is a round spot in its `Color`.
+- `Depth` is how far it reaches through the surface. Everything solid in there is
+  covered, also someone who walks by, so keep it small.
+- `Turn` turns it on the surface, and `Roughness` and `Metallic` change the
+  surface below it: a low roughness looks wet.
+- `Seconds` is how long it stays; 0 is until `Graphics.RemoveDecal(number, 1)`,
+  `Graphics.ClearDecals(1)` or the end of the scene.
+
+The player's quality sets how many show at once; the nearest to the camera go
+first. A scene keeps up to 256 emitters and 1024 decals, and a new one takes the
+place of the oldest.
+
+| Quality | Particles | Decals |
+| --- | --- | --- |
+| Low | 16384 | 32 |
+| Medium | 32768 | 64 |
+| High | 65536 | 128 |
+| Ultra | 131072 | 128 |
 
 ## A settings menu
 

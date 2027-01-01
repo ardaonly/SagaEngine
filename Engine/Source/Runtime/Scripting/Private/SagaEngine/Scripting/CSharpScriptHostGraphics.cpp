@@ -17,20 +17,20 @@ NativeCallbackStatus CSharpScriptHost::Impl::GraphicsFromManaged(const std::int6
     const float* values, const float* weights, const int count, float* result)
 {
     auto* state = FindInstanceByContext(contextHandle);
-    const bool look = count != 0;
     if (state == nullptr || numbers == nullptr || result == nullptr || entityHandle < 0 || volume < 0 ||
         operation < static_cast<int>(ScriptGraphicsOperation::Apply) ||
-        operation > static_cast<int>(ScriptGraphicsOperation::LampShadows) ||
-        (look && (count != static_cast<int>(kScriptLookSettings) || values == nullptr || weights == nullptr)))
+        operation > static_cast<int>(ScriptGraphicsOperation::RemoveDecal))
         return NativeCallbackStatus::InvalidArgument;
     ScriptGraphicsRequest request;
     request.operation = static_cast<ScriptGraphicsOperation>(operation);
+    const auto expected = ScriptGraphicsValues(request.operation);
+    const bool look = expected == kScriptLookSettings;
+    if (count != static_cast<int>(expected) || (expected != 0 && values == nullptr) ||
+        (look && weights == nullptr))
+        return NativeCallbackStatus::InvalidArgument;
     request.volume = volume;
-    if (look)
-    {
-        request.values = {values, kScriptLookSettings};
-        request.weights = {weights, kScriptLookSettings};
-    }
+    if (expected != 0) request.values = {values, expected};
+    if (look) request.weights = {weights, expected};
     const auto finite = [](const float value) { return std::isfinite(value); };
     std::copy_n(numbers, request.numbers.size(), request.numbers.begin());
     std::fill_n(result, 4, 0.0F);
@@ -44,6 +44,9 @@ NativeCallbackStatus CSharpScriptHost::Impl::GraphicsFromManaged(const std::int6
     {
         if (!RequireWorld(*state, "Graphics")) return NativeCallbackStatus::WorldUnavailable;
         if (!options.world->Exists(request.entity)) return NativeCallbackStatus::InvalidEntity;
+        if (request.operation == ScriptGraphicsOperation::Emit ||
+            request.operation == ScriptGraphicsOperation::PlaceDecal)
+            request.position = options.world->GetWorldPosition(request.entity).position;
     }
     if (options.graphicsPort == nullptr) return NativeCallbackStatus::Ok;
     std::array<float, 4> answer{};

@@ -718,6 +718,14 @@ enum class ScriptGraphicsOperation : std::int32_t
     Surface = 11,     ///< Entity; ScriptSurfacePart, its value, seconds.
     ClearSurface = 12, ///< Entity; ScriptSurfacePart or -1 for all, seconds. Back to the material's own.
     LampShadows = 13, ///< Entity; 1 to cast shadows, 0 not to.
+    /// Entity or none, an emitter; offset or place (3), 1 to stay there.
+    /// The volume is the object whose picture it has, or 0. Answers its number.
+    Emit = 14,
+    StopEmitting = 15, ///< Entity, or its number as the volume; 1 for at once. Answers 1 or 0.
+    /// Entity or none, a decal; place (3), 1 for under the entity. The volume
+    /// is the object whose picture it has, or 0. Answers its number.
+    PlaceDecal = 16,
+    RemoveDecal = 17, ///< Its number as the volume, or 0 for all; seconds. Answers 1 or 0.
 };
 
 /// A part of an object's surface; matches the managed SurfacePart.
@@ -772,6 +780,59 @@ enum class ScriptLookSetting : std::int32_t
 };
 inline constexpr std::size_t kScriptLookSettings = 53;
 
+/// The numbers of a particle emitter, in order; the managed ParticleEmitter
+/// writes them.
+enum class ScriptEmitterSetting : std::int32_t
+{
+    Direction = 0,
+    Spread = 3, ///< Degrees from the direction.
+    Rate = 4,
+    Lifetime = 5,
+    Variance = 6,
+    Duration = 7,
+    MaxParticles = 8,
+    Speed = 9,
+    Drag = 10,
+    Acceleration = 11,
+    StartSize = 14,
+    EndSize = 15,
+    StartColor = 16, ///< Four each, with how much they cover.
+    EndColor = 20,
+    Additive = 24,
+    Lit = 25,
+};
+inline constexpr std::size_t kScriptEmitterSettings = 26;
+
+/// The numbers of a decal, in order; the managed Decal writes them.
+enum class ScriptDecalSetting : std::int32_t
+{
+    Normal = 0, ///< Of the surface it lies on.
+    Width = 3,
+    Height = 4,
+    Depth = 5,
+    Turn = 6, ///< Degrees on the surface.
+    Color = 7, ///< Four, with how much it covers.
+    Roughness = 11, ///< Negative for the surface's own, as the next.
+    Metallic = 12,
+    Seconds = 13,
+    FadeSeconds = 14,
+};
+inline constexpr std::size_t kScriptDecalSettings = 15;
+
+/// How many values an operation takes, besides its four numbers.
+[[nodiscard]] constexpr std::size_t ScriptGraphicsValues(const ScriptGraphicsOperation operation) noexcept
+{
+    switch (operation)
+    {
+    case ScriptGraphicsOperation::Apply:
+    case ScriptGraphicsOperation::Change:
+    case ScriptGraphicsOperation::AddVolume: return kScriptLookSettings;
+    case ScriptGraphicsOperation::Emit: return kScriptEmitterSettings;
+    case ScriptGraphicsOperation::PlaceDecal: return kScriptDecalSettings;
+    default: return 0;
+    }
+}
+
 /// The player's own graphics settings; matches the managed PlayerGraphics.
 enum class ScriptPlayerGraphics : std::int32_t
 {
@@ -788,9 +849,11 @@ struct ScriptGraphicsRequest
     ScriptEntityHandle entity{};
     std::int32_t volume = 0;
     std::array<float, 4> numbers{};
-    /// kScriptLookSettings of each, or none where no look is taken.
+    /// As many as ScriptGraphicsValues says; only looks have weights.
     std::span<const float> values;
     std::span<const float> weights;
+    /// Where the entity of a new emitter or decal is in the world.
+    ScriptVector3 position{};
 };
 
 /// Optional graphics control supplied by a runtime that draws. Without it

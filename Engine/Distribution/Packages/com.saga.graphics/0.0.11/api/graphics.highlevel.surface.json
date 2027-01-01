@@ -273,6 +273,118 @@
       "visibility": "Public"
     },
     {
+      "apiId": "ScriptGraphics.Emit",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.Emit(SagaEngine.Scripting.GameObject,SagaEngine.Scripting.ParticleEmitter)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.Emit.Vector3",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.Emit(SagaEngine.Scripting.Vector3,SagaEngine.Scripting.ParticleEmitter)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.Burst",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.Burst(SagaEngine.Scripting.GameObject,SagaEngine.Scripting.ParticleEmitter,System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.Burst.Vector3",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.Burst(SagaEngine.Scripting.Vector3,SagaEngine.Scripting.ParticleEmitter,System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.StopEmitting",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.StopEmitting(System.Int32,System.Boolean)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.StopEmitting.GameObject",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.StopEmitting(SagaEngine.Scripting.GameObject,System.Boolean)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.PlaceDecal",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.PlaceDecal(SagaEngine.Scripting.RaycastHit,SagaEngine.Scripting.Decal)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.PlaceDecal.Vector3",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.PlaceDecal(SagaEngine.Scripting.Vector3,SagaEngine.Scripting.Vector3,SagaEngine.Scripting.Decal)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.RemoveDecal",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.RemoveDecal(System.Int32,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.StartParticles",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.StartParticles(SagaEngine.Scripting.Color,System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.StopParticles",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.StopParticles",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.BurstParticles",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.BurstParticles(SagaEngine.Scripting.Color,System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.LeaveMark",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.LeaveMark(SagaEngine.Scripting.Color,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.ClearDecals",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.ClearDecals(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
       "apiId": "ScriptGraphics.Quality",
       "documentationId": "P:SagaEngine.Scripting.ScriptGraphics.Quality",
       "blockProjection": "Unsupported",
@@ -814,6 +926,254 @@
       "blockProjection": "Unsupported",
       "capability": "World.Graphics.Control",
       "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter",
+      "documentationId": "T:SagaEngine.Scripting.ParticleEmitter",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Rate",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Rate",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Lifetime",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Lifetime",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Duration",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Duration",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.MaxParticles",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.MaxParticles",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Variance",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Variance",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Offset",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Offset",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Direction",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Direction",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Spread",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Spread",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Speed",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Speed",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Drag",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Drag",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Acceleration",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Acceleration",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Size",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Size",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.EndSize",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.EndSize",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Color",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Color",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.EndColor",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.EndColor",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Brightness",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Brightness",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Additive",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Additive",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Lit",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Lit",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ParticleEmitter.Picture",
+      "documentationId": "P:SagaEngine.Scripting.ParticleEmitter.Picture",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Decal",
+      "documentationId": "T:SagaEngine.Scripting.Decal",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Decal.Color",
+      "documentationId": "P:SagaEngine.Scripting.Decal.Color",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Decal.Picture",
+      "documentationId": "P:SagaEngine.Scripting.Decal.Picture",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Decal.Width",
+      "documentationId": "P:SagaEngine.Scripting.Decal.Width",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Decal.Height",
+      "documentationId": "P:SagaEngine.Scripting.Decal.Height",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Decal.Depth",
+      "documentationId": "P:SagaEngine.Scripting.Decal.Depth",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Decal.Turn",
+      "documentationId": "P:SagaEngine.Scripting.Decal.Turn",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Decal.Roughness",
+      "documentationId": "P:SagaEngine.Scripting.Decal.Roughness",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Decal.Metallic",
+      "documentationId": "P:SagaEngine.Scripting.Decal.Metallic",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Decal.Seconds",
+      "documentationId": "P:SagaEngine.Scripting.Decal.Seconds",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Decal.FadeSeconds",
+      "documentationId": "P:SagaEngine.Scripting.Decal.FadeSeconds",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsEffects.cs",
       "visibility": "Public"
     }
   ],

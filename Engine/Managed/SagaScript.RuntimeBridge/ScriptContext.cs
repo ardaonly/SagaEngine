@@ -1767,19 +1767,19 @@ internal unsafe sealed class NativeScriptHost
     }
 
     /// <summary>One request to the graphics; false when the engine did not take it.</summary>
-    public bool Graphics(GraphicsOperation operation, long entity, int volume, GraphicsProfile? look,
-        ReadOnlySpan<float> numbers, out float answer)
+    public bool Graphics(GraphicsOperation operation, long entity, int volume, ReadOnlySpan<float> values,
+        ReadOnlySpan<float> weights, ReadOnlySpan<float> numbers, out float answer)
     {
         answer = 0;
         if (Callbacks.Graphics == null) return false;
         var input = stackalloc float[4];
         for (var index = 0; index < 4; index++) input[index] = index < numbers.Length ? numbers[index] : 0;
         var output = stackalloc float[4];
-        fixed (float* values = look?.Values)
-        fixed (float* weights = look?.Weights)
+        fixed (float* value = values)
+        fixed (float* weight = weights)
         {
-            if (Callbacks.Graphics(ContextHandle, entity, (int)operation, volume, input, values, weights,
-                    look is null ? 0 : GraphicsProfile.Settings, output) != NativeCallbackStatus.Ok)
+            if (Callbacks.Graphics(ContextHandle, entity, (int)operation, volume, input, value, weight,
+                    values.Length, output) != NativeCallbackStatus.Ok)
                 return false;
         }
         answer = output[0];
