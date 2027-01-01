@@ -29,6 +29,9 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Gizmos/RangeRing.cpp
         Private/SagaEditor/SceneEditing/SceneTransformSelection.cpp
         Private/SagaEditor/Kit/KitItems.cpp
+        Private/SagaEditor/Kit/KitItemsDetail.h
+        Private/SagaEditor/Kit/KitItemsCanvas.cpp
+        Private/SagaEditor/Kit/KitItemsBackpack.cpp
         Private/SagaEditor/Kit/DrawingAppearance.cpp
         Private/SagaEditor/Kit/DrawingAssembly.cpp
         Private/SagaEditor/Kit/SagaAssets.cpp
