@@ -64,6 +64,7 @@ saga_add_program(SagaRuntime
         Private/RuntimeScriptContracts.cpp
         Private/RuntimeGameplayResultWriter.cpp
         Private/RuntimeGameplayResultWriter.h
+        Private/RuntimeGameClock.h
         Private/RuntimeGameplaySession.cpp
         Private/RuntimeGameplaySession.h
         Private/RuntimeGraphicsSettings.cpp

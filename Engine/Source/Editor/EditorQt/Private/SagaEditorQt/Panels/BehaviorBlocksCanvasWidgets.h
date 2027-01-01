@@ -575,6 +575,7 @@ inline QString EventLabel(const std::string& event)
         {"OnCreate", "When I appear"}, {"OnStart", "When the game starts"},
         {"OnUpdate", "Forever"}, {"OnDestroy", "When I am removed"},
         {"OnTouch", "When I touch something"}, {"OnTouchEnd", "When I stop touching something"},
+        {"OnPausedUpdate", "While the game is paused"},
         {"OnClick", "When I am clicked"},
         {"OnPlayerJoined", "When a player joins"}, {"OnPlayerLeft", "When a player leaves"}};
     const auto found = labels.find(event);

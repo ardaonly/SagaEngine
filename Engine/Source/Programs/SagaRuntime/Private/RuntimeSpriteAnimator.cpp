@@ -70,6 +70,11 @@ RuntimeSpriteFrame AdvanceSpriteAnimation(const RuntimeSpriteAnimation& animatio
 {
     if (animation.clips.empty()) return {};
     if (!std::isfinite(seconds) || seconds < 0.0) seconds = 0.0;
+    // A frozen runner keeps its last pose instead of switching to idle.
+    if (seconds == 0.0 && state.clip < animation.clips.size() &&
+        state.frame < animation.clips[state.clip].frames.size())
+        return {&animation.clips[state.clip].frames[state.frame], animation.faceMovement && state.facingLeft &&
+            (!animation.topDown || state.facing == RuntimeSpriteFacing::Side)};
     double vx = 0.0;
     double vy = 0.0;
     if (state.hasLastPosition && seconds > 0.0)

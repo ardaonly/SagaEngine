@@ -698,11 +698,15 @@ public:
         const std::array<float, 4>& values, std::array<float, 4>& result) = 0;
 };
 
+/// Clock commands from com.saga.time. Keep in step with ClockOperation in C#.
+enum class ScriptClockOperation : int { Speed, RealSeconds, SetSpeed, Resume, Freeze };
+
 /// Generic runtime control requests, intentionally free of game-specific policy.
 class ISagaScriptRuntimePort
 {
 public:
     virtual ~ISagaScriptRuntimePort() = default;
+    virtual bool Clock(ScriptClockOperation, double, double&) { return false; }
     [[nodiscard]] virtual ScriptHostOperationResult RequestExit(
         const ScriptStateContext&) = 0;
     /// Asks to switch the game to another scene, by scene id or by the scene

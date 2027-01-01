@@ -1,0 +1,19 @@
+{
+  "artifacts": [
+    {
+      "artifactId": "com.saga.time.highlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "time.highlevel",
+      "path": "Packages/com.saga.time/0.0.11/api/time.highlevel.surface.json"
+    }
+  ],
+  "license": "MPL-2.0",
+  "modules": [
+    "time.highlevel"
+  ],
+  "origin": "SagaEngine 0.0.11 built-in distribution",
+  "packageId": "com.saga.time",
+  "schemaVersion": 1,
+  "trust": "TrustedEngineDistribution",
+  "version": "0.0.11"
+}

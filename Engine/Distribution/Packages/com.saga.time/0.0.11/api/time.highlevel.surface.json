@@ -1,0 +1,92 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptClock",
+      "documentationId": "T:SagaEngine.Scripting.ScriptClock",
+      "blockProjection": "Unsupported",
+      "capability": "Runtime.Time",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TimeHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClock.SetSpeed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClock.SetSpeed(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Time",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TimeHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClock.Pause",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClock.Pause",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Time",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TimeHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClock.Resume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClock.Resume",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Time",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TimeHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClock.Freeze",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClock.Freeze(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Time",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TimeHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClock.IsPaused",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClock.IsPaused",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Time",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TimeHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClock.Speed",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClock.Speed",
+      "blockProjection": "Unsupported",
+      "capability": "Runtime.Time",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TimeHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClock.RealSeconds",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClock.RealSeconds",
+      "blockProjection": "Unsupported",
+      "capability": "Runtime.Time",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TimeHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Clock",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Clock",
+      "blockProjection": "Unsupported",
+      "capability": "Runtime.Time",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TimeHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.OnPausedUpdate",
+      "documentationId": "M:SagaEngine.Scripting.SagaScript.OnPausedUpdate",
+      "blockProjection": "Unsupported",
+      "capability": "Runtime.Time",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TimeHighLevel.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "time.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptClock",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.time/time.highlevel"
+}

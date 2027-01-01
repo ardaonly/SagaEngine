@@ -151,6 +151,20 @@ bool RuntimeNetSession::ServerSendOwner(std::size_t index, NetPeerId to)
     return true;
 }
 
+bool RuntimeNetSession::ServerSendSpeed(PeerState& peer)
+{
+    if (!clock_) return true;
+    const float speed = static_cast<float>(clock_->Speed());
+    if (peer.sentSpeed == speed) return true;
+    Writer writer;
+    writer.Put(sceneNumber_);
+    writer.Put(speed);
+    if (!session_->Send(peer.id, kSpeedChannel, writer.Bytes(), true)) return false;
+    peer.sentSpeed = speed;
+    CountCost(RuntimeNetCostKind::Shared, std::nullopt, {}, "speed", writer.Size(), 1);
+    return true;
+}
+
 void RuntimeNetSession::ServerSendUpdate(PeerState& peer)
 {
     // Reliable channels share an order. The last world record lets the
@@ -161,6 +175,7 @@ void RuntimeNetSession::ServerSendUpdate(PeerState& peer)
         peer.scenePending = false;
         peer.nextOwner = 0;
     }
+    if (!ServerSendSpeed(peer)) return;
     // A copy before who owns it and before its first state.
     while (peer.nextCopy < shared_.size())
         if (!ServerSendCopy(peer, shared_[peer.nextCopy])) return;
@@ -346,7 +361,9 @@ void RuntimeNetSession::ServerReceiveMoves(NetPeerId from, std::span<const std::
 
         const auto entity = HandleAt(index);
         const float seconds = std::max(0.05F, static_cast<float>(nowMs_ - owned.acceptedMs) / 1000.0F);
-        const float allowed = options_.maxPlayerSpeed * seconds + 0.5F;
+        const float speed = clock_ ? static_cast<float>(clock_->Speed()) : 1.0F;
+        if (speed == 0.0F) continue;
+        const float allowed = options_.maxPlayerSpeed * seconds * speed + 0.5F;
         if (Distance(position, owned.position) > allowed)
         {
             // Too far, too fast. Keep it where it was; ServerCheckOwnedMoves

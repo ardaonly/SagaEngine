@@ -34,6 +34,7 @@
 #pragma once
 
 #include "RuntimeNetCost.h"
+#include "RuntimeGameClock.h"
 #include "RuntimeNetOptions.h"
 #include "RuntimeStateStore.h"
 
@@ -104,6 +105,9 @@ public:
     /// reason when it cannot start.
     [[nodiscard]] std::optional<std::string> Start(
         std::unique_ptr<SagaEngine::Networking::IDatagramSocket> socket = {});
+
+    /// Only the server writes speed. A late joiner gets it before its world.
+    void UseClock(RuntimeGameClock& clock) noexcept { clock_ = &clock; }
 
     /// Before the frame's simulation: takes in what arrived.
     void BeginFrame(std::uint32_t nowMs);
@@ -243,6 +247,7 @@ private:
     {
         NetPeerId id = 0;
         std::vector<EntityRecord> sent; ///< What this player last got, per entity.
+        float sentSpeed = 1.0F;
         std::uint64_t stateRevision = 0;
         bool sentEmptyWorld = false;
         bool scenePending = false;
@@ -299,6 +304,7 @@ private:
     void ServerPeerJoined(NetPeerId id, const std::string& name);
     void ServerPeerLeft(NetPeerId id, const std::string& name);
     [[nodiscard]] bool ServerSendScene(NetPeerId to);
+    bool ServerSendSpeed(PeerState& peer);
     void ServerSendUpdate(PeerState& peer);
     void ServerSendWorld(PeerState& peer);
     /// Where the characters `peer` owns stand, for its range.
@@ -373,6 +379,7 @@ private:
     bool everJoined_ = false;
     bool receivedWorld_ = false;
     bool sceneStartPending_ = false; ///< Server: first frame after BeginScene.
+    RuntimeGameClock* clock_ = nullptr;
     std::uint32_t nowMs_ = 0;
     std::uint32_t lastSendMs_ = 0;
     std::uint32_t lastMoveSendMs_ = 0;

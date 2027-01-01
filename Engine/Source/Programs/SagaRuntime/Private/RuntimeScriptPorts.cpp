@@ -324,6 +324,29 @@ Scripting::ScriptInputVectorResult RuntimeScriptInputPort::GetVector(
     return result;
 }
 
+bool RuntimeControlPort::Clock(const Scripting::ScriptClockOperation operation, double value, double& result)
+{
+    using Op = Scripting::ScriptClockOperation;
+    if (operation == Op::RealSeconds)
+    {
+        result = clock_.RealSeconds();
+        return true;
+    }
+    if (operation != Op::Speed)
+    {
+        if (rule_ == RuntimeSceneRule::PlayersFollowServer) return false;
+        switch (operation)
+        {
+            case Op::SetSpeed: if (!clock_.SetSpeed(value)) return false; break;
+            case Op::Resume: clock_.Resume(); break;
+            case Op::Freeze: if (!clock_.Freeze(value)) return false; break;
+            default: return false;
+        }
+    }
+    result = clock_.Speed();
+    return true;
+}
+
 Scripting::ScriptHostOperationResult RuntimeControlPort::RequestExit(
     const Scripting::ScriptStateContext&)
 {

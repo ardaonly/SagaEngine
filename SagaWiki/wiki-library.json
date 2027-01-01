@@ -268,6 +268,21 @@
       ]
     },
     {
+      "id": "time",
+      "source": "library/scripting/time.md",
+      "title": "Time",
+      "section": "Scripting",
+      "summary": "Change the speed of the game, freeze a moment or pause and resume from a menu.",
+      "tags": [
+        "time",
+        "clock",
+        "speed",
+        "slow motion",
+        "pause",
+        "freeze"
+      ]
+    },
+    {
       "id": "json",
       "source": "library/scripting/json.md",
       "title": "JSON",

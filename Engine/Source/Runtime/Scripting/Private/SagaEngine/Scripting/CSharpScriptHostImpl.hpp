@@ -31,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 23;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 24;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -42,6 +42,7 @@ inline constexpr std::string_view kCapabilityInput = "Gameplay.Input.Read";
 inline constexpr std::string_view kCapabilityEntityLookup = "Gameplay.World.FindEntity";
 inline constexpr std::string_view kCapabilityEntityActive = "Gameplay.Entity.Active";
 inline constexpr std::string_view kCapabilityRuntimeExit = "Runtime.Exit";
+inline constexpr std::string_view kCapabilityClock = "Runtime.Time";
 inline constexpr std::string_view kCapabilityAppearance = "World.Appearance.ReadWrite";
 inline constexpr std::string_view kCapabilityDestroyEntity = "Gameplay.World.DestroyEntity";
 inline constexpr std::string_view kCapabilityLoadScene = "Gameplay.World.LoadScene";
@@ -261,6 +262,9 @@ struct NativeCallbackTable
     // ── Audio package (version 23) ──
     /// Entity (0 for none), ScriptMixOperation, sound, event, eight numbers in and one out.
     int (*mix)(std::int64_t, std::int64_t, int, int, const char*, const float*, double*) = nullptr;
+
+    // Game clock (version 24). Operation, argument and result.
+    int (*clock)(std::int64_t, int, double, double*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -489,6 +493,8 @@ struct CSharpScriptHost::Impl
         std::int64_t, const char*, std::int32_t);
     [[nodiscard]] NativeCallbackStatus SetStateDoubleFromManaged(
         std::int64_t, const char*, double);
+    [[nodiscard]] NativeCallbackStatus ClockFromManaged(std::int64_t, int, double, double*);
+    static int ClockCallback(std::int64_t, int, double, double*) noexcept;
     [[nodiscard]] NativeCallbackStatus RequestExitFromManaged(std::int64_t);
     [[nodiscard]] NativeCallbackStatus LoadSceneFromManaged(std::int64_t, const char*);
     [[nodiscard]] NativeCallbackStatus SoundFromManaged(

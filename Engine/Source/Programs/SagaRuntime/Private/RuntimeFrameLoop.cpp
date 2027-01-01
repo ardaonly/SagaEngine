@@ -212,6 +212,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     // starts, so its first frame already shows the server's game.
     RuntimeNetSession net(netOptions, world->Script(), world->EntityCount(), stateStore,
         envelope.canonicalManifestHash);
+    net.UseClock(controlPort.GameClock());
     RuntimeNetRecording recording(net, netOptions.recording);
     if (!recording.Start())
         return fail({"Runtime.Net.RecordStart", "Cannot start multiplayer recording.", "NetworkFailure", false});
@@ -354,30 +355,32 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                 return fail({"Runtime.Script.ActionBindingMissing",
                     "Runtime scene has no observable script action binding.", "ActionBindingFailure"});
 
-            RuntimeGameplaySession gameplay(*world, inputPort, triggers,
-                [&](double fixedDelta)
-                {
-                    if (net.Role() == RuntimeNetRole::Offline)
-                    {
-                        const bool updated = scripts.Update(fixedDelta);
-                        (void)world->TakeStoredCopies();
-                        return updated;
-                    }
-                    net.BeginFrame(netNow());
-                    shareCopies();
-                    const bool updated = scripts.Update(fixedDelta);
-                    shareCopies();
-                    net.EndFrame(netNow(), fixedDelta);
-                    // The server went away: end this player's game the way a script would.
-                    if (net.Ended() && !controlPort.Requested()) (void)controlPort.RequestExit({});
-                    return updated;
-                },
+            const auto networkFrame = [&](double step, bool runScripts)
+            {
+                net.BeginFrame(netNow());
+                shareCopies();
+                const bool updated = !runScripts || scripts.Update(step);
+                shareCopies();
+                net.EndFrame(netNow(), step);
+                if (net.Ended() && !controlPort.Requested()) (void)controlPort.RequestExit({});
+                return updated;
+            };
+            const auto update = [&](double step)
+            {
+                if (!singlePlayer) return networkFrame(step, true);
+                const bool updated = scripts.Update(step);
+                (void)world->TakeStoredCopies();
+                return updated;
+            };
+            RuntimeGameplaySession gameplay(*world, inputPort, triggers, update,
                 [&]
                 {
                     return RuntimeGameplayOwnershipCounters{
                         world->EntityCount(), scripts.InstanceCount(), eventDispatcher.BindingCount(),
                         0, stateStore.KeyCount(), proof->PendingRespawns(stateStore, binding.entity)};
                 }, &physics, inputOptions.localZone ? &zone : nullptr);
+            gameplay.UseClock(controlPort.GameClock(), [&] { return update(0.0); },
+                [&] { if (!singlePlayer) (void)networkFrame(0.0, false); });
             if (recording.Active())
             {
                 net.RecordTick(world->Script());

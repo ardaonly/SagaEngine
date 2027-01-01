@@ -10,6 +10,7 @@
 ///   5 Moves    player -> server, unreliable: where its character went.
 ///   6 Scene    server -> player, reliable: the game moved to another scene.
 ///   7 Copy     server -> player, reliable: the server copied a stored object.
+///   8 Speed    server -> player, reliable: game speed, zero during a pause.
 /// Game messages use channel kGameChannelBase + the game's channel.
 ///
 /// Reliable messages to one player arrive in order whatever their channel,
@@ -401,6 +402,12 @@ void RuntimeNetSession::EndFrame(std::uint32_t nowMs, double frameSeconds)
             ++costRound_;
             for (auto& peer : peers_) ServerSendUpdate(peer);
         }
+        else if (clock_)
+        {
+            // Even a freeze shorter than the world snapshot interval must arrive.
+            for (auto& peer : peers_)
+                if (!peer.scenePending) (void)ServerSendSpeed(peer);
+        }
     }
     else
     {
@@ -465,6 +472,15 @@ void RuntimeNetSession::ClientHandleMessage(Net::GameSessionEvent& event, bool e
         case kOwnerChannel: ClientReceiveOwner(event.bytes); break;
         case kSceneChannel: ClientReceiveScene(event.bytes); break;
         case kCopyChannel: ClientReceiveCopy(event.bytes); break;
+        case kSpeedChannel:
+        {
+            Reader reader(event.bytes);
+            std::uint8_t scene = 0;
+            float speed = 1.0F;
+            if (clock_ && reader.Get(scene) && scene == sceneNumber_ && reader.Get(speed) && reader.AtEnd())
+                clock_->SetSpeed(speed);
+            break;
+        }
         default:
             if (event.channel >= kGameChannelBase) ReceiveGameMessage(0, event);
             break;
@@ -519,6 +535,7 @@ void RuntimeNetSession::BeginScene(Scripting::ISagaScriptWorld& world,
             peer.nextCopy = 0;
             peer.known = sceneCount_;
             peer.stateRevision = 0;
+            peer.sentSpeed = 1.0F;
             peer.sentEmptyWorld = false;
             peer.nextOwner = 0;
             peer.scenePending = !ServerSendScene(peer.id);

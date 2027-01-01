@@ -336,6 +336,19 @@ NativeCallbackStatus CopyString(const std::string& value, char* buffer, const in
         ? NativeCallbackStatus::Ok : NativeCallbackStatus::OperationFailed;
 }
 
+NativeCallbackStatus CSharpScriptHost::Impl::ClockFromManaged(
+    const std::int64_t contextHandle, const int operation, const double value, double* result)
+{
+    auto* state = FindInstanceByContext(contextHandle);
+    if (!state || !result || operation < 0 || operation > static_cast<int>(ScriptClockOperation::Freeze))
+        return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityClock, "Clock"))
+        return NativeCallbackStatus::CapabilityDenied;
+    return options.runtimePort &&
+        options.runtimePort->Clock(static_cast<ScriptClockOperation>(operation), value, *result)
+        ? NativeCallbackStatus::Ok : NativeCallbackStatus::OperationFailed;
+}
+
 [[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::RequestExitFromManaged(
     const std::int64_t contextHandle)
 {

@@ -90,7 +90,11 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         assert set(rows) == {"audio.highlevel", "audio.lowlevel", "camera.highlevel", "camera.lowlevel",
                              "foldlight.scene", "gameplay.highlevel",
                              "net.highlevel", "net.lowlevel", "physics.highlevel", "physics.lowlevel",
-                             "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel", "ui.highlevel"}
+                             "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel",
+                             "time.highlevel", "ui.highlevel", "ui.lowlevel"}
+        clock = rows["time.highlevel"]
+        assert not clock["enabled"] and clock["capabilities"] == ["Runtime.Time"]
+        assert {"ScriptClock.Pause", "ScriptClock.Freeze", "ScriptClock.SetSpeed"} <= set(clock["previewBlockApiIds"])
         for module in ("json.highlevel", "json.lowlevel"):
             assert not rows[module]["enabled"]
             assert rows[module]["runtimeReadiness"] == "RuntimeBacked"

@@ -450,6 +450,7 @@ internal static partial class BehaviorBlocks
         ("OnCreate", "When I appear", "public override void OnCreate()"),
         ("OnStart", "When the game starts", "public override void OnStart()"),
         ("OnUpdate", "Forever", "public override void OnUpdate(float deltaTime)"),
+        ("OnPausedUpdate", "While the game is paused", "public override void OnPausedUpdate()"),
         ("OnDestroy", "When I am removed", "public override void OnDestroy()"),
         ("OnTouch", "When I touch something", "public override void OnTouch(GameObject other)"),
         ("OnTouchEnd", "When I stop touching something", "public override void OnTouchEnd(GameObject other)"),
@@ -1147,6 +1148,10 @@ internal static partial class BehaviorBlocks
             foreach (var (name, label, _) in EventMethods)
             {
                 var method = FindEventMethod(type, name);
+                if (name == "OnPausedUpdate" && method is null &&
+                    (model?.Compilation.GetTypeByMetadataName("SagaEngine.Scripting.SagaScript")
+                        ?.GetMembers(name).FirstOrDefault() is not { } member || hidden?.Invoke(member) != false))
+                    continue;
                 if (method is null) { missing.Add(name); continue; }
                 shown.Add(method);
                 events.Add(ProjectMethod(type, method, name, label, "event", text));

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "RuntimeHost.h"
+#include "RuntimeGameClock.h"
 #include "RuntimeSpriteAnimator.h"
 
 #include <SagaEngine/Core/Threading/JobSystem.h>
@@ -346,11 +347,14 @@ enum class RuntimeSceneRule
     EvidenceRun,         ///< A scripted evidence run checks one scene.
 };
 
-/// What scripts ask of the running game as a whole: to end it, or to go to
-/// another scene. Both are only noted here; the frame loop acts between ticks.
+/// Scene clock, exit and scene changes requested by scripts. The scheduler
+/// checks the clock between ticks, including while gameplay is paused.
 class RuntimeControlPort final : public SagaEngine::Scripting::ISagaScriptRuntimePort
 {
 public:
+    bool Clock(SagaEngine::Scripting::ScriptClockOperation operation, double value, double& result) override;
+    RuntimeGameClock& GameClock() noexcept { return clock_; }
+    const RuntimeGameClock& GameClock() const noexcept { return clock_; }
     SagaEngine::Scripting::ScriptHostOperationResult RequestExit(
         const SagaEngine::Scripting::ScriptStateContext&) override;
     /// The last accepted request of a tick wins. A refused one is reported
@@ -361,7 +365,7 @@ public:
 
     void SetScenes(std::vector<RuntimeSceneChoice> scenes, RuntimeSceneRule rule);
     /// The scene running now, by id: LoadScene with no name starts it again.
-    void SetCurrentScene(std::string id) { current_ = std::move(id); }
+    void SetCurrentScene(std::string id) { current_ = std::move(id); clock_ = {}; }
     /// Index of the scene with this id or, failing that, this name.
     [[nodiscard]] std::optional<std::size_t> FindScene(std::string_view scene) const;
     /// The scene to switch to, as an index into the known scenes.
@@ -375,6 +379,7 @@ private:
     void Report(const std::string& behavior, const std::string& scene, const std::string& problem);
 
     bool requested_ = false;
+    RuntimeGameClock clock_;
     std::vector<RuntimeSceneChoice> scenes_;
     RuntimeSceneRule rule_ = RuntimeSceneRule::Allowed;
     std::optional<std::size_t> scene_;

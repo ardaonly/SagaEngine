@@ -34,6 +34,7 @@ constexpr std::uint16_t kWorldChannel = 2;
 constexpr std::uint16_t kStateChannel = 3;
 constexpr std::uint16_t kOwnerChannel = 4;
 constexpr std::uint16_t kMovesChannel = 5;
+constexpr std::uint16_t kSpeedChannel = 8;
 
 constexpr std::size_t kMessageBudget = 1100;
 

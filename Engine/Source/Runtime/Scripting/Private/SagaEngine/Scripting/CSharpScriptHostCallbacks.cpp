@@ -489,6 +489,12 @@ int CSharpScriptHost::Impl::SetStateDoubleCallback(
     SAGA_CALLBACK_BODY(impl->SetStateDoubleFromManaged(contextHandle, key, value))
 }
 
+int CSharpScriptHost::Impl::ClockCallback(const std::int64_t contextHandle,
+    const int operation, const double value, double* result) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->ClockFromManaged(contextHandle, operation, value, result))
+}
+
 int CSharpScriptHost::Impl::RequestExitCallback(
     const std::int64_t contextHandle) noexcept
 {

@@ -66,6 +66,10 @@ TEST(RuntimeSpriteAnimatorTests, MotionPicksIdleRunJumpAndFallAndTheSpriteFacesI
     EXPECT_TRUE(frame.faceLeft);
     frame = AdvanceSpriteAnimation(animation, state, -0.4, 0, 0.1);
     EXPECT_EQ(Shown(frame), "run-1.mesh");
+    // Pausing mid-stride holds the pose and facing instead of switching to idle.
+    frame = AdvanceSpriteAnimation(animation, state, -0.4, 0, 0.0);
+    EXPECT_EQ(Shown(frame), "run-1.mesh");
+    EXPECT_TRUE(frame.faceLeft);
     // Going up, then down with no fall clip: the jump shows for both.
     EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, -0.4, 0.5, 0.1)), "jump-0.mesh");
     EXPECT_EQ(Shown(AdvanceSpriteAnimation(animation, state, -0.4, 0.0, 0.1)), "jump-0.mesh");

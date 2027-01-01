@@ -106,6 +106,8 @@ public sealed class SagaTime
     /// <summary>Seconds since this behavior started.</summary>
     public float Elapsed { get; private set; }
 
+    internal void Pause() => Delta = 0f;
+
     /// <summary>Updates this behavior has run.</summary>
     public long Frame { get; private set; }
 

@@ -70,35 +70,68 @@ bool RuntimeGameplaySession::AdvanceElapsed(const double deltaSeconds,
     const std::function<bool()>& stopAfterTick)
 {
     if (!std::isfinite(deltaSeconds) || deltaSeconds < 0) return false;
+    // Poll at the ordinary rate even at zero speed. Only whole 1/60 game
+    // seconds reach simulation, so slow motion never changes the physics step.
     accumulator_ += std::min(deltaSeconds, MaximumCatchUp);
     while (accumulator_ + 1e-12 >= FixedDelta)
     {
-        if (!pendingInput_) input_.ClearEdges();
-        pendingInput_ = false;
-        if (!schedule_.Execute(FixedDelta)) return false;
-        input_.ConsumePointerInput();
         accumulator_ -= FixedDelta;
-        ++tickCount_;
-        if (tickObserver_) tickObserver_();
-        constexpr auto hz = TickRate;
-        if (zone_)
+        const bool paused = clock_ && clock_->Speed() == 0.0;
+        gameSeconds_ += clock_ ? clock_->Advance(FixedDelta) : FixedDelta;
+        if (paused)
         {
-            if (!zone_->Step(hz)) return false;
+            if (!pendingInput_) input_.ClearEdges();
+            if (pausedUpdate_ && !pausedUpdate_()) return false;
+            pendingInput_ = false;
+            input_.ClearEdges();
+            input_.ConsumePointerInput();
         }
-        else input_.StepNetworkInput(hz);
-        // Finish the tick that requested a scene change or exit, never run
-        // additional catch-up ticks in the world that is being left.
-        if (stopAfterTick && stopAfterTick())
+
+        if (gameSeconds_ + 1e-12 < FixedDelta)
         {
-            accumulator_ = 0;
-            break;
+            if (!paused && idle_) idle_();
+            if (stopAfterTick && stopAfterTick())
+            {
+                gameSeconds_ = accumulator_ = 0;
+                return true;
+            }
+            continue;
+        }
+        while (gameSeconds_ + 1e-12 >= FixedDelta)
+        {
+            gameSeconds_ -= FixedDelta;
+            if (!Step()) return false;
+            if (stopAfterTick && stopAfterTick())
+            {
+                gameSeconds_ = accumulator_ = 0;
+                return true;
+            }
+            if (clock_ && clock_->Speed() == 0.0)
+            {
+                gameSeconds_ = 0;
+                break;
+            }
         }
     }
     return true;
 }
 
+bool RuntimeGameplaySession::Step()
+{
+    if (!pendingInput_) input_.ClearEdges();
+    pendingInput_ = false;
+    if (!schedule_.Execute(FixedDelta)) return false;
+    input_.ConsumePointerInput();
+    ++tickCount_;
+    if (tickObserver_) tickObserver_();
+    if (zone_) return zone_->Step(TickRate);
+    input_.StepNetworkInput(TickRate);
+    return true;
+}
+
 void RuntimeGameplaySession::Reset() noexcept
 {
+    gameSeconds_ = 0;
     accumulator_ = 0;
     pendingInput_ = false;
     input_.Clear();

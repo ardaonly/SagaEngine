@@ -516,6 +516,17 @@ public abstract partial class SagaScript : IQueryTerm
         // In a multiplayer game a behavior runs on one machine; the others only see its results.
         if (!hub.ShouldRun(this)) return;
         EnsureStarted();
+        // Zero is the native scheduler's menu-only pass. Keep network
+        // events live without running gameplay, touch, tweens or replay.
+        if (deltaTime == 0f)
+        {
+            Time.Pause();
+            OnPausedUpdate();
+            ui?.RefreshPausedScreen();
+            Session.CheckAutoSave();
+            hub.AfterUpdate(this);
+            return;
+        }
         Time.Advance(deltaTime);
         messagesFrom = messagesTo;
         messagesTo = Session.Messages.End;

@@ -241,7 +241,8 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
                 "Script OnUpdate failed.", "ScriptLifecycleFailure"};
         }
         // After every behavior, so the camera is never a frame behind.
-        if (camera) AdvanceCamera(*camera, world, physics, render.GameAspect(), elapsed);
+        const double speed = controlPort.GameClock().Speed();
+        if (camera) AdvanceCamera(*camera, world, physics, render.GameAspect(), elapsed * speed);
         if (audio)
         {
             // Sounds follow the objects and the camera where this frame left them.
@@ -281,7 +282,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
                 return error;
         }
         if (!render.RenderFrame(artifacts.ui ? &ui : nullptr,
-                                captureRequest ? &*captureRequest : nullptr))
+                                captureRequest ? &*captureRequest : nullptr, speed))
         {
             return RuntimePlayError{"Runtime.Render.FrameFailed",
                 "Runtime renderer failed a frame.", "RendererFailure"};

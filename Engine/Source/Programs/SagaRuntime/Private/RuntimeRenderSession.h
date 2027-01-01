@@ -89,7 +89,7 @@ public:
     /// What scripts ask of the camera, borrowed; null draws the scene's own.
     void UseCameraRig(const RuntimeCameraRig* rig) noexcept;
     [[nodiscard]] bool RenderFrame(RuntimeUiSession* ui,
-        const RuntimeEvidenceCaptureRequest* evidence = nullptr);
+        const RuntimeEvidenceCaptureRequest* evidence = nullptr, double gameSpeed = 1.0);
     [[nodiscard]] bool HasMeaningfulPixels() const noexcept;
     [[nodiscard]] std::size_t LastDrawCount() const noexcept;
     [[nodiscard]] const std::vector<RuntimeEvidenceCaptureRecord>& EvidenceRecords() const noexcept;

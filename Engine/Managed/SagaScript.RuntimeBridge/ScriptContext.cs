@@ -1139,8 +1139,11 @@ public unsafe struct NativeCallbackTable
     // event, eight numbers in, one out).
     public delegate* unmanaged[Cdecl]<long, long, int, int, byte*, float*, double*, int> Mix;
 
+    // Version 24: change or read the scene clock.
+    public delegate* unmanaged[Cdecl]<long, int, double, double*, int> Clock;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 23;
+    public const int CurrentVersion = 24;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1664,6 +1667,15 @@ internal unsafe sealed class NativeScriptHost
     public bool RequestUse(long target) =>
         Callbacks.RequestUse != null &&
         Callbacks.RequestUse(ContextHandle, target) == NativeCallbackStatus.Ok;
+
+    public bool Clock(ClockOperation operation, double value, out double result)
+    {
+        double answer = 0;
+        var ok = Callbacks.Clock != null &&
+            Callbacks.Clock(ContextHandle, (int)operation, value, &answer) == NativeCallbackStatus.Ok;
+        result = answer;
+        return ok;
+    }
 
     public bool RequestExit() =>
         Callbacks.RequestExit != null &&

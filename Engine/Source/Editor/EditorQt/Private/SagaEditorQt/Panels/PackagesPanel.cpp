@@ -77,6 +77,10 @@ PackageLook LookOf(const std::string& packageId)
             QStringLiteral("Follow the player, shake, zoom and look at things. "
                            "Makes third and first person cameras that stay out of walls."),
             EditorIcon::Camera, QStringLiteral("Graphics"), QStringLiteral("Looks")};
+    if (packageId == "com.saga.time")
+        return {QStringLiteral("Time"),
+            QStringLiteral("Slow down, speed up, pause or freeze the game. Menus and sound keep working."),
+            EditorIcon::Pause, QStringLiteral("Gameplay"), QStringLiteral("Control")};
     if (packageId == "com.saga.json")
         return {QStringLiteral("JSON"),
             QStringLiteral("Build and read JSON objects and lists for inventories, dialogue and levels. "
@@ -160,6 +164,7 @@ QString AccessSentence(const std::string& capability)
         {"Gameplay.State.ReadWrite", "Keeps and changes the game's shared values."},
         {"Gameplay.SaveFiles", "Reads, writes and deletes this game's local save files."},
         {"Gameplay.Json", "Creates and reads JSON in memory."},
+        {"Runtime.Time", "Controls the game clock."},
         {"World.Audio.Mix", "Plays music and sounds and changes how loud they are."},
         {"World.Camera.Control", "Moves, turns, shakes and zooms the game's camera."},
         {"World.Transform.ReadWrite", "Changes an object's position, rotation or scale."},

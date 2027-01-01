@@ -215,7 +215,11 @@ internal static class ModuleUsageAnalysis
                 {
                     if (node.AncestorsAndSelf().OfType<UsingDirectiveSyntax>()
                         .Any()) continue;
-                    if (node is InvocationExpressionSyntax)
+                    if (node is MethodDeclarationSyntax { Identifier.ValueText: "OnPausedUpdate" } paused)
+                        AddSymbol((model.GetDeclaredSymbol(paused) as IMethodSymbol)?.OverriddenMethod, node,
+                            source.Path, text, tree, model, ownership, seen,
+                            usages, packageCode, codeModule);
+                    else if (node is InvocationExpressionSyntax)
                     {
                         var called = model.GetSymbolInfo(node).Symbol;
                         AddSymbol(called, node,

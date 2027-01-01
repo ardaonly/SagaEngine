@@ -340,6 +340,12 @@ public sealed class ScriptUi
         Description = "Takes the title, the corner lines, the bars, the buttons, the menu, the countdown and the talk away.")]
     public void Clear() => Board.Clear();
 
+    private string[]? screenButtons;
+    internal void RefreshPausedScreen()
+    {
+        if (screenButtons is { } buttons) ShowHere(buttons);
+    }
+
     // ── The Screen object ───────────────────────────────────────────────────
 
     /// <summary>
@@ -351,6 +357,7 @@ public sealed class ScriptUi
     [SagaBlock(Hidden = true)]
     public void ShowHere(params string[] buttons)
     {
+        screenButtons = buttons;
         var board = Board;
         var now = Environment.TickCount64;
         if (board.FinishCountdown(now)) script.Session.Messages.Send(CountdownOver);

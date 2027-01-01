@@ -585,6 +585,8 @@ internal static class ProjectWorker
                     methodNodes[item.Symbol.OriginalDefinition] = item.Syntax;
                 var roots = lifecycleMethods.Select(item => item.Symbol).Concat(touchMethods)
                     .Concat(clickMethods)
+                    .Concat(declaredMethods.Where(item => item.Symbol.IsOverride && item.Symbol.Name == "OnPausedUpdate")
+                        .Select(item => item.Symbol))
                     .Concat(networkMethods).Concat(actionRoots)
                     .OrderBy(item => item.Locations.FirstOrDefault()?.SourceSpan.Start ?? int.MaxValue)
                     .ThenBy(item => item.ToDisplayString(), StringComparer.Ordinal)
@@ -992,6 +994,11 @@ internal static class ProjectWorker
                              .OfType<SimpleNameSyntax>())
                     {
                         var symbol = model.GetSymbolInfo(name).Symbol?.OriginalDefinition;
+                        if (symbol?.ContainingType?.ToDisplayString() == "SagaEngine.Scripting.ScriptClock")
+                        {
+                            entityCapabilities.Add("Runtime.Time");
+                            continue;
+                        }
                         if (symbol is not (IPropertySymbol or IMethodSymbol) ||
                             symbol.ContainingType?.ToDisplayString() is not
                                 ("SagaEngine.Scripting.GameObject" or "SagaEngine.Scripting.EntityQuery"))

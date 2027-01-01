@@ -674,7 +674,7 @@ float RuntimeRenderSession::GameAspect() const noexcept
 void RuntimeRenderSession::UseCameraRig(const RuntimeCameraRig* rig) noexcept { impl_->cameraRig = rig; }
 
 bool RuntimeRenderSession::RenderFrame(
-    RuntimeUiSession* ui, const RuntimeEvidenceCaptureRequest* evidence)
+    RuntimeUiSession* ui, const RuntimeEvidenceCaptureRequest* evidence, const double gameSpeed)
 {
     // Keep the event loop alive while minimized, without submitting a zero-sized target.
     if (!impl_->metrics.Drawable())
@@ -737,7 +737,7 @@ bool RuntimeRenderSession::RenderFrame(
         {
             const auto& at = transforms[index].position;
             const auto frame = SagaRuntime::Play::AdvanceSpriteAnimation(*entity.spriteAnimation,
-                *animator, at.x, at.y, view.frameSeconds);
+                *animator, at.x, at.y, view.frameSeconds * gameSpeed);
             if (frame.picture) picture = frame.picture;
             faceLeft = frame.faceLeft;
         }
@@ -841,7 +841,7 @@ bool RuntimeRenderSession::RenderFrame(
         }
         const auto looked = SagaRuntime::Play::AdvanceCamera2D(settings, impl_->cameras2D[cameraIndex], target,
             transform.position.x, transform.position.y, orthographicSize, fit.gameAspect,
-            static_cast<int>(fit.gameHeight), view.frameSeconds);
+            static_cast<int>(fit.gameHeight), view.frameSeconds * gameSpeed);
         camera.position.x = static_cast<float>(looked.x);
         camera.position.y = static_cast<float>(looked.y);
         halfHeight2D = looked.halfHeight;

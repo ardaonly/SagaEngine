@@ -58,8 +58,16 @@ public:
     // Advance the already submitted input by wall time, without sampling it again.
     [[nodiscard]] bool AdvanceElapsed(double deltaSeconds,
         const std::function<bool()>& stopAfterTick = {});
-    // Headless runs and scripted evidence advance exactly one tick at a time.
+    // Headless and scripted evidence runs supply one fixed interval of unscaled time.
     [[nodiscard]] bool AdvanceFrame();
+    /// A paused step still services menus and networking, never physics or triggers.
+    void UseClock(RuntimeGameClock& clock, std::function<bool()> pausedUpdate,
+                  std::function<void()> idle = {})
+    {
+        clock_ = &clock;
+        pausedUpdate_ = std::move(pausedUpdate);
+        idle_ = std::move(idle);
+    }
     void Reset() noexcept;
     /// Called once after all systems have completed a fixed tick.
     void SetTickObserver(std::function<void()> observer) { tickObserver_ = std::move(observer); }
@@ -76,6 +84,11 @@ private:
     RuntimeTriggerSession& triggers_;
     SagaEngine::ECS::ParallelSystemExecutor schedule_;
     LiveOwnershipQuery liveOwnershipQuery_;
+    [[nodiscard]] bool Step();
+    RuntimeGameClock* clock_ = nullptr;
+    std::function<bool()> pausedUpdate_;
+    std::function<void()> idle_;
+    double gameSeconds_ = 0;
     bool pendingInput_ = false;
     double accumulator_ = 0;
     std::uint64_t tickCount_ = 0;

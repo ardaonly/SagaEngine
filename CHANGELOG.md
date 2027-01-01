@@ -12,6 +12,7 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- Slow down, speed up or freeze a scene with the Time package. A pause event keeps menus responsive in C# and Visual Blocks.
 - The Audio package fades from one music to the next and keeps it on from
   scene to scene, sets the music, effects and speech volumes, and plays sounds
   that are heard only from nearby. Music gets quieter while speech plays.
