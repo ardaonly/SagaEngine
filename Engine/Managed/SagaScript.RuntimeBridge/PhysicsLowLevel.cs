@@ -141,6 +141,8 @@ public sealed class ScriptBodies
         Apply(bodies, PhysicsBatchKind.Impulse, impulses);
 
     /// <summary>Twists every body in the list the same way, in newton-meters, for this frame.</summary>
+    [SagaBlock("add torque {torque} to every body in {bodies}", Category = "Physics", Level = BlockLevel.Low,
+        Description = "One engine call for the whole list.")]
     public int AddTorque(BodyList bodies, Vector3 torque) => Apply(bodies, PhysicsBatchKind.Torque, torque);
 
     /// <summary>Twists body i with <paramref name="torques"/>[i], in newton-meters, for this frame.</summary>

@@ -12,8 +12,9 @@
 // [SagaBlock] is optional. It changes the words, category, level or
 // description, gives the exact statement with Code, offers a method that
 // would not be found on its own (one that returns a value, say), or hides a
-// method with Hidden = true. A [SagaBlock] method that returns bool and has
-// no Code is a question, so its block is an "if" with a body: "if on the ground".
+// method with Hidden = true. A [SagaBlock] method that returns bool, has no
+// Code and a label that starts with "if" is a question, so its block is an
+// "if" with a body: "if on the ground".
 //
 // Nothing here runs project code: methods are read through Roslyn symbols.
 
@@ -363,9 +364,12 @@ internal static class BehaviorBlockLibrary
 
         // A question such as Physics.IsOnGround() reads as "if on the ground" with
         // a body: the C# is a plain if, so the block and the code stay one thing.
+        // A command that only reports whether it worked, such as "go to sleep",
+        // stays a command: only a label that asks, starting with "if", is a question.
         // With Code the block is the statement written there, as before.
         var question = options.Reported && authored.Length == 0 &&
-            method.ReturnType.SpecialType == SpecialType.System_Boolean;
+            method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+            label.StartsWith("if ", StringComparison.OrdinalIgnoreCase);
         if (question)
         {
             if (order.Where((rank, index) => rank != index).Any())

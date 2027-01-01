@@ -113,6 +113,86 @@
       "visibility": "Public"
     },
     {
+      "apiId": "ScriptPhysics.PushBack",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.PushBack(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.PushLeft",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.PushLeft(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.PushRight",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.PushRight(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.SlowDown",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.SlowDown(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.SetGravity",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.SetGravity(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.IsFalling",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.IsFalling",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.IsStill",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.IsStill",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.IsFrozen",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.IsFrozen",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.PushAwayFrom",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.PushAwayFrom(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.Pull",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.Pull(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
       "apiId": "SagaScript.Physics",
       "documentationId": "P:SagaEngine.Scripting.SagaScript.Physics",
       "blockProjection": "Unsupported",

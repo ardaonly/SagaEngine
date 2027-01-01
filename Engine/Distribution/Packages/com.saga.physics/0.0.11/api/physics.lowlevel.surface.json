@@ -179,7 +179,7 @@
     {
       "apiId": "ScriptBodies.AddTorque",
       "documentationId": "M:SagaEngine.Scripting.ScriptBodies.AddTorque(SagaEngine.Scripting.BodyList,SagaEngine.Scripting.Vector3)",
-      "blockProjection": "Unsupported",
+      "blockProjection": "Supported",
       "capability": "World.Physics.ReadWrite",
       "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
       "visibility": "Public"

@@ -292,10 +292,17 @@ weighs:
 | use gravity off | `Physics.UseGravity(false);` | Lets the object float where it is pushed. |
 | freeze me | `Physics.Freeze();` | Stops it where it is until `Physics.Unfreeze()`. |
 | launch up with strength 6 | `Physics.Launch(6);` | Throws it upward, in the air too. |
-| push forward with strength 4 | `Physics.PushForward(4);` | Adds speed the way it faces. |
+| push forward with strength 4 | `Physics.PushForward(4);` | Adds speed the way it faces; the same block pushes back, left or right. |
+| push away from "enemy" with strength 3 | `Physics.PushAwayFrom("enemy", 3);` | Adds that much speed away from the object. |
+| pull bodies within 6 meters toward me with strength 4 | `Physics.Pull(6, 4);` | Draws every body nearby toward this object, like a magnet. |
 | spin at 90 degrees a second | `Physics.Spin(90);` | Sets it turning around its up axis; 0 stops the turn. |
 | stop moving | `Physics.Stop();` | Takes away all speed and spin; it can still fall. |
+| slow down by 10 percent | `Physics.SlowDown(10);` | Takes that share of its speed away; each frame, it brakes smoothly. |
+| fall with 50 percent gravity | `Physics.SetGravity(50);` | 100 is normal, 50 falls slowly, 0 floats. |
 | if moving faster than 3 | `if (Physics.IsFasterThan(3)) { }` | Whether it moves faster than that, in meters per second. |
+| if falling | `if (Physics.IsFalling()) { }` | Whether it goes down through the air. |
+| if standing still | `if (Physics.IsStill()) { }` | Whether it barely moves. |
+| if frozen | `if (Physics.IsFrozen()) { }` | Whether `Physics.Freeze()` holds it. |
 
 An object without a Body has nothing for these blocks to move. The first time
 one runs on such an object, the console says so and names the command.

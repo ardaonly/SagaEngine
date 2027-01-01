@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file PhysicsHighLevel.cs
-/// @brief com.saga.physics high level: jump, launch, push, spin, stop, explode, ground, speed, gravity, freeze.
+/// @brief com.saga.physics high level: jump, launch, push, pull, spin, brake, explode, gravity, freeze and questions.
 ///
 /// Each call reads like a sentence and does one whole thing: "jump 2 meters"
 /// works out the speed, checks the ground and works for a RigidBody and for a
@@ -82,13 +82,25 @@ public sealed class ScriptPhysics
     /// Pushes the object the way it faces, adding <paramref name="strength"/>
     /// meters per second of speed.
     /// </summary>
-    [SagaBlock("push forward with strength {strength}", Category = "Physics",
+    [SagaBlock("push {~} with strength {strength}", Category = "Physics", Family = "push", Choice = "forward",
         Description = "Adds speed the way this object faces. Needs a RigidBody.", Faster = "Bodies.SetVelocity")]
-    public void PushForward(float strength)
-    {
-        if (!float.IsFinite(strength) || strength == 0f || !OwnedHere(Self) || !HasBody("PushForward")) return;
-        Self.Velocity += Self.Forward * strength;
-    }
+    public void PushForward(float strength) => PushAlong(Self.Forward, strength, "PushForward");
+
+    /// <summary>Pushes the object away from the way it faces.</summary>
+    [SagaBlock("push {~} with strength {strength}", Category = "Physics", Family = "push", Choice = "back",
+        Description = "Adds speed away from the way this object faces. Needs a RigidBody.",
+        Faster = "Bodies.SetVelocity")]
+    public void PushBack(float strength) => PushAlong(Self.Forward * -1f, strength, "PushBack");
+
+    /// <summary>Pushes the object to its own left.</summary>
+    [SagaBlock("push {~} with strength {strength}", Category = "Physics", Family = "push", Choice = "left",
+        Description = "Adds speed to this object's left. Needs a RigidBody.", Faster = "Bodies.SetVelocity")]
+    public void PushLeft(float strength) => PushAlong(RightOf(Self) * -1f, strength, "PushLeft");
+
+    /// <summary>Pushes the object to its own right.</summary>
+    [SagaBlock("push {~} with strength {strength}", Category = "Physics", Family = "push", Choice = "right",
+        Description = "Adds speed to this object's right. Needs a RigidBody.", Faster = "Bodies.SetVelocity")]
+    public void PushRight(float strength) => PushAlong(RightOf(Self), strength, "PushRight");
 
     /// <summary>
     /// Sets the object turning around its up axis at <paramref name="degreesPerSecond"/>;
@@ -113,10 +125,54 @@ public sealed class ScriptPhysics
         Self.AngularVelocity = Vector3.Zero;
     }
 
+    /// <summary>
+    /// Takes <paramref name="percent"/> percent of the object's speed and spin
+    /// away: 100 stops it, 10 each frame brakes it smoothly.
+    /// </summary>
+    [SagaBlock("slow down by {percent} percent", Category = "Physics",
+        Description = "Takes that share of the speed and spin away. Needs a RigidBody.")]
+    public void SlowDown(float percent)
+    {
+        if (!float.IsFinite(percent) || !(percent > 0f) || !OwnedHere(Self) || !HasBody("SlowDown")) return;
+        var keep = 1f - Math.Min(percent, 100f) / 100f;
+        Self.Velocity *= keep;
+        Self.AngularVelocity *= keep;
+    }
+
+    /// <summary>
+    /// Sets how strongly gravity pulls this object, in percent of the scene's
+    /// gravity: 100 is normal, 50 falls slowly, 0 floats, 200 falls hard.
+    /// </summary>
+    [SagaBlock("fall with {percent} percent gravity", Category = "Physics",
+        Description = "100 is normal, 50 falls slowly, 0 floats. Needs a RigidBody.",
+        Faster = "Bodies.SetGravityScale")]
+    public void SetGravity(float percent)
+    {
+        if (!float.IsFinite(percent) || percent < 0f || !OwnedHere(Self) || !HasBody("SetGravity")) return;
+        Host?.TrySetBodySetting(Self.EntityHandle, BodySetting.GravityScale, percent / 100.0);
+    }
+
     /// <summary>True when the object moves faster than <paramref name="speed"/> meters per second.</summary>
     [SagaBlock("if moving faster than {speed}", Category = "Physics",
         Description = "Runs the blocks inside while this object is faster than that, in meters per second.")]
     public bool IsFasterThan(float speed) => float.IsFinite(speed) && Self.Velocity.Length > speed;
+
+    /// <summary>True when the object goes down through the air: not on the ground, and falling.</summary>
+    [SagaBlock("if falling", Category = "Physics",
+        Description = "Runs the blocks inside while this object falls through the air.")]
+    public bool IsFalling() => Self.Velocity.Y < -0.5f && !IsOnGround();
+
+    /// <summary>True when the object barely moves: under 5 centimeters a second.</summary>
+    [SagaBlock("if standing still", Category = "Physics",
+        Description = "Runs the blocks inside while this object does not move.")]
+    public bool IsStill() => Self.Velocity.Length < 0.05f;
+
+    /// <summary>True when the object is frozen with Freeze.</summary>
+    [SagaBlock("if frozen", Category = "Physics",
+        Description = "Runs the blocks inside while this object is frozen.")]
+    public bool IsFrozen() =>
+        Host is not null && Host.TryGetBodySetting(Self.EntityHandle, BodySetting.Frozen, out var frozen) &&
+        frozen != 0.0;
 
     /// <summary>
     /// Pushes the object toward the object named <paramref name="target"/>,
@@ -136,6 +192,14 @@ public sealed class ScriptPhysics
     }
 
     /// <summary>
+    /// Pushes the object away from the object named <paramref name="target"/>,
+    /// adding <paramref name="strength"/> meters per second of speed.
+    /// </summary>
+    [SagaBlock("push away from {target} with strength {strength}", Category = "Physics",
+        Description = "Adds speed away from another object. Needs a RigidBody.", Faster = "Bodies.SetVelocity")]
+    public void PushAwayFrom(string target, float strength) => PushTowards(target, -strength);
+
+    /// <summary>
     /// Throws every body within <paramref name="radius"/> meters away from
     /// this object. Close bodies fly at <paramref name="strength"/> meters per
     /// second, bodies at the edge barely move; this object itself stays put.
@@ -143,7 +207,19 @@ public sealed class ScriptPhysics
     [SagaBlock("explode here with radius {radius} and strength {strength}", Category = "Physics",
         Description = "Throws the bodies around this object away from it, harder the closer they are.",
         Faster = "Bodies.FindNear and Bodies.AddImpulse")]
-    public void Explode(float radius, float strength)
+    public void Explode(float radius, float strength) => Blast(radius, strength, outward: true);
+
+    /// <summary>
+    /// Pulls every body within <paramref name="radius"/> meters toward this
+    /// object, the opposite of explode: close bodies at <paramref name="strength"/>
+    /// meters per second, bodies at the edge barely.
+    /// </summary>
+    [SagaBlock("pull bodies within {radius} meters toward me with strength {strength}", Category = "Physics",
+        Description = "Draws the bodies around this object toward it, like a magnet.",
+        Faster = "Bodies.FindNear and Bodies.AddImpulse")]
+    public void Pull(float radius, float strength) => Blast(radius, strength, outward: false);
+
+    private void Blast(float radius, float strength, bool outward)
     {
         var host = Host;
         if (host is null || !(radius > 0f) || !float.IsFinite(radius) || !float.IsFinite(strength) || strength == 0f)
@@ -173,8 +249,10 @@ public sealed class ScriptPhysics
             var distance = away.Length;
             var direction = distance > 1e-4f ? away / distance : Vector3.Up;
             var falloff = Math.Clamp(1f - distance / radius, 0f, 1f);
-            // A little lift keeps bodies on the ground from only sliding.
-            speeds[index] += (direction + Vector3.Up * 0.3f).Normalized * (strength * falloff);
+            // A little lift keeps bodies on the ground from only sliding; a pull draws them straight in.
+            speeds[index] += outward
+                ? (direction + Vector3.Up * 0.3f).Normalized * (strength * falloff)
+                : direction * (-strength * falloff);
         }
         host.PhysicsApply(bodies, PhysicsBatchKind.SetVelocity, speeds, uniform: false);
     }
@@ -232,6 +310,19 @@ public sealed class ScriptPhysics
     public void Unfreeze()
     {
         if (OwnedHere(Self) && HasBody("Unfreeze")) Host?.TrySetBodySetting(Self.EntityHandle, BodySetting.Frozen, 0.0);
+    }
+
+    private void PushAlong(Vector3 direction, float strength, string command)
+    {
+        if (!float.IsFinite(strength) || strength == 0f || !OwnedHere(Self) || !HasBody(command)) return;
+        Self.Velocity += direction * strength;
+    }
+
+    /// <summary>The object's own right, level with the ground: the way it faces turned a quarter.</summary>
+    private static Vector3 RightOf(GameObject body)
+    {
+        var right = Vector3.Cross(body.Forward, Vector3.Up);
+        return right.Length < 1e-4f ? Vector3.Right : right.Normalized;
     }
 
     /// <summary>

@@ -339,16 +339,40 @@ def test_physics_package_blocks_read_in_both_levels() -> None:
         # A question is an if block with a body.
         assert palette[ground]["container"] is True
         assert palette[ground]["code"] == "if (Physics.IsOnGround())\n{\n}"
-        # Launching, pushing forward, spinning and stopping are everyday blocks too.
+        # Launching, pushing, pulling, spinning, braking and gravity are everyday blocks too.
         for name, label in (("Launch(System.Single)", "launch up with strength {strength}"),
-                            ("PushForward(System.Single)", "push forward with strength {strength}"),
                             ("Spin(System.Single)", "spin at {degreesPerSecond} degrees a second"),
-                            ("Stop", "stop moving")):
+                            ("Stop", "stop moving"),
+                            ("SlowDown(System.Single)", "slow down by {percent} percent"),
+                            ("SetGravity(System.Single)", "fall with {percent} percent gravity"),
+                            ("PushAwayFrom(System.String,System.Single)",
+                             "push away from {target} with strength {strength}"),
+                            ("Pull(System.Single,System.Single)",
+                             "pull bodies within {radius} meters toward me with strength {strength}")):
             item = palette[prefix + "ScriptPhysics." + name]
             assert item["label"] == label and item["level"] == "High" and item["category"] == "Physics"
-        faster = palette[prefix + "ScriptPhysics.IsFasterThan(System.Single)"]
-        assert faster["container"] is True
-        assert faster["code"] == "if (Physics.IsFasterThan({0}))\n{\n}"
+            assert item["container"] is False, (name, item)
+        # Pushing forward, back, left and right is one block with the way to pick.
+        forward = prefix + "ScriptPhysics.PushForward(System.Single)"
+        for name, way in (("PushForward", "forward"), ("PushBack", "back"),
+                          ("PushLeft", "left"), ("PushRight", "right")):
+            item = palette[prefix + "ScriptPhysics." + name + "(System.Single)"]
+            assert (item["family"], item["choice"]) == (forward, way), (name, item)
+            assert item["code"] == "Physics." + name + "({0});"
+        for name, code in (("IsFasterThan(System.Single)", "Physics.IsFasterThan({0})"),
+                           ("IsFalling", "Physics.IsFalling()"),
+                           ("IsStill", "Physics.IsStill()"),
+                           ("IsFrozen", "Physics.IsFrozen()")):
+            item = palette[prefix + "ScriptPhysics." + name]
+            assert item["container"] is True, (name, item)
+            assert item["code"] == "if (" + code + ")\n{\n}", (name, item["code"])
+        # A command that only reports whether it worked is a command, not an if block.
+        for name in ("Sleep", "Wake", "SetLayers(System.UInt32)", "SetGravityScale(System.Single)",
+                     "AddForceAtPoint(SagaEngine.Scripting.Vector3,SagaEngine.Scripting.Vector3)"):
+            item = palette[prefix + "ScriptBodies." + name]
+            assert item["container"] is False and not item["code"].startswith("if ("), (name, item)
+        torque = palette[prefix + "ScriptBodies.AddTorque(SagaEngine.Scripting.BodyList,SagaEngine.Scripting.Vector3)"]
+        assert torque["level"] == "Low" and torque["code"] == "Bodies.AddTorque({0}, {1});"
         # The categories keep their order, with Physics after Variables.
         categories = [item["category"] for item in projection["palette"]]
         order = ["Events", "Control", "Motion", "Looks", "Detect", "Math", "Game", "Variables", "Lists", "Physics", "Code"]
