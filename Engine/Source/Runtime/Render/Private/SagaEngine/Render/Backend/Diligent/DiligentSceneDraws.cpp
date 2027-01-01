@@ -205,6 +205,22 @@ GpuObjectConstants SceneObjectConstants(const DrawRecord& record, bool sampleSha
     object.material = F4(mat.metallic, mat.roughness, mat.normalScale, mat.alphaCutoff);
     if (mat.shadingModel == OpaqueShadingModel::LitPBR)
         object.clearCoat = F4(mat.clearCoat, mat.clearCoatRoughness, 0.0f, 0.0f);
+    if (const auto* surface = record.item->surface)
+    {
+        const auto mix = [](float& value, float other, float share) {
+            value += (other - value) * share;
+        };
+        mix(object.emissive.x, surface->emissive[0], surface->emissiveShare);
+        mix(object.emissive.y, surface->emissive[1], surface->emissiveShare);
+        mix(object.emissive.z, surface->emissive[2], surface->emissiveShare);
+        mix(object.material.x, surface->metallic, surface->metallicShare);
+        mix(object.material.y, surface->roughness, surface->roughnessShare);
+        if (mat.shadingModel == OpaqueShadingModel::LitPBR)
+        {
+            mix(object.clearCoat.x, surface->clearCoat, surface->clearCoatShare);
+            mix(object.clearCoat.y, surface->clearCoatRoughness, surface->clearCoatRoughnessShare);
+        }
+    }
     const bool decals = mat.receivesDecals && mat.renderQueue < MaterialRenderQueue::Transparent;
     const std::uint32_t bits = TextureBits(mat) |
                                (IsLit(mat.shadingModel) && mat.receivesShadows
@@ -226,12 +242,17 @@ std::size_t SceneBatchLength(const std::vector<DrawRecord>& records,
     if (!instancing || lead.skinned)
         return 1u;
     const auto& tint = lead.item->tint;
+    // One call gives all its draws the same surface.
+    const auto* surface = lead.item->surface;
     std::size_t next = first + 1u;
     for (; next < records.size() && next - first < kSceneInstancesPerDraw; ++next)
     {
         const DrawRecord& record = records[next];
         if (record.skinned || &record.Geometry() != &lead.Geometry() ||
             record.material != lead.material || !std::equal(tint, tint + 4, record.item->tint))
+            break;
+        const auto* other = record.item->surface;
+        if (other != surface && (!other || !surface || !(*other == *surface)))
             break;
     }
     return next - first;

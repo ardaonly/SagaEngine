@@ -2,13 +2,14 @@
 
 The Graphics package changes how a 3D scene looks while the game runs: its sky,
 ambient light, fog, exposure, colors, glow, lens and focus. It can give each
-place a look of its own, and it holds the choices of a settings menu. Add
+place a look of its own, change the surface of a single object, let lamps cast
+shadows, and it holds the choices of a settings menu. Add
 **Graphics** from the Packages panel, then use its blocks or its C#.
 
 Every scene keeps [the look it has](../make/graphics.md#the-default-look) until
 something asks for a change, and only what was asked for changes. 2D scenes
-keep the exact colors of their pictures, so the look does nothing there; the
-player's settings work in both.
+keep the exact colors of their pictures, so the look and the surfaces do nothing
+there; the player's settings work in both.
 
 ## Blocks
 
@@ -24,6 +25,11 @@ player's settings work in both.
 | go back to the scene's own look over 1 seconds | `Graphics.Clear(1);` | Ends every change above. |
 | focus the camera on "boss" with the lens at f/2.8 over 0.5 seconds | `Graphics.FocusOn("boss", 2.8f, 0.5f);` | Blurs what is nearer or further away. A smaller f blurs more. |
 | stop focusing over 0.5 seconds | `Graphics.StopFocus(0.5f);` | Everything is sharp again. |
+| glow Red with strength 4 over 0.3 seconds | `Graphics.Glow(Color.Red, 4, 0.3f);` | Only this object gives off light. |
+| stop glowing over 0.3 seconds | `Graphics.StopGlowing(0.3f);` | It looks as its material again. |
+| make me 100 percent metal over 0 seconds | `Graphics.SetMetal(100, 0);` | Also `SetRoughness` (0 is a mirror) and `SetVarnish` (a clear coat). |
+| go back to my own surface over 0.3 seconds | `Graphics.ResetSurface(0.3f);` | Ends the glow and every change to the surface. |
+| my lamp casts shadows: on | `Graphics.CastShadows(true);` | For a point or spot light. |
 | set the graphics quality to high | `Graphics.UseHighQuality();` | Also low, medium, ultra and what fits this computer. |
 | draw the scene at 100 percent of the screen's size | `Graphics.SetRenderScale(100);` | 50 to 100. Less is faster. |
 | wait for the screen between frames: on | `Graphics.SetVSync(true);` | On, the picture never tears. |
@@ -118,6 +124,55 @@ focus last. What the player's quality switches off is not drawn.
 `Graphics.FocusOn(enemy, fStop: 1.8f, seconds: 0.5f)` keeps an object sharp
 while it or the camera moves. Focusing on something else pulls the focus over,
 as in a film, and everything is sharp again when the object is gone.
+
+## Surfaces
+
+Objects that share a material look the same. These calls change one object and
+leave the others alone; from C# they take any object:
+
+```csharp
+using SagaEngine.Scripting;
+
+public sealed class Crystal : SagaBehavior
+{
+    public override void OnStart() => Graphics.SetSurface(Self, metallic: 0, roughness: 0.1f);
+
+    public override void OnTouch(GameObject other)
+    {
+        Graphics.SetEmission(Self, Color.Red, 4, seconds: 0.3f);
+        Graphics.SetClearCoat(other, 1);
+    }
+
+    public override void OnTouchEnd(GameObject other)
+    {
+        Graphics.ClearEmission(Self, seconds: 1);
+        Graphics.ClearSurface(other);
+    }
+}
+```
+
+`metallic` is 0 for stone, wood and plastic and 1 for bare metal. `roughness`
+goes from 0, a mirror, to 1, chalk. Leave one out to keep it. The color itself
+is `Self.Color`.
+
+Emission shows on the object and glows, but lights nothing around it. Put a lamp
+there as well when it should. Parts attached to an object keep their own
+surface, so change each one that should.
+
+## Lamp shadows
+
+`Graphics.SetShadows(lamp, true)` lets a point or spot light cast shadows, also
+in a scene whose sun casts none. They cost time, and a point light needs six
+times as much as a spot light, so give them to the few lamps that matter. How
+many cast at once follows the player's quality; the nearest to the camera go
+first:
+
+| Quality | Spot lights | or point lights |
+| --- | --- | --- |
+| Low | 0 | 0 |
+| Medium | 12 | 2 |
+| High | 24 | 4 |
+| Ultra | 36 | 6 |
 
 ## A settings menu
 

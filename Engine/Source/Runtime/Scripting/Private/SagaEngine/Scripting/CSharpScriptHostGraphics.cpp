@@ -20,7 +20,7 @@ NativeCallbackStatus CSharpScriptHost::Impl::GraphicsFromManaged(const std::int6
     const bool look = count != 0;
     if (state == nullptr || numbers == nullptr || result == nullptr || entityHandle < 0 || volume < 0 ||
         operation < static_cast<int>(ScriptGraphicsOperation::Apply) ||
-        operation > static_cast<int>(ScriptGraphicsOperation::GetPlayer) ||
+        operation > static_cast<int>(ScriptGraphicsOperation::LampShadows) ||
         (look && (count != static_cast<int>(kScriptLookSettings) || values == nullptr || weights == nullptr)))
         return NativeCallbackStatus::InvalidArgument;
     ScriptGraphicsRequest request;

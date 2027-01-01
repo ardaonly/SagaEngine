@@ -17,6 +17,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace SagaRuntimeApp
@@ -53,8 +54,8 @@ public:
     bool Command(const SagaEngine::Scripting::ScriptGraphicsRequest& request,
                  std::array<float, 4>& result) override;
 
-    /// Forgets the look: a new scene starts from its own. The player's
-    /// settings stay.
+    /// Forgets the look and every surface: a new scene starts from its own.
+    /// The player's settings stay.
     void Reset();
 
     /// Whether anything asks for a look; the scene draws as it is until then.
@@ -62,6 +63,17 @@ public:
     /// Moves every change on by `seconds` and lays the result over `look`.
     void ApplyLook(SagaEngine::Render::Scene::RenderEnvironmentData& look, const Vec3& camera,
                    const Vec3& forward, float seconds, const Locate& locate);
+
+    /// Whether any object's surface or lamp differs from the scene's.
+    [[nodiscard]] bool SurfacesInUse() const noexcept { return !surfaces_.empty(); }
+    /// Moves the changes of surfaces on by `seconds` and forgets objects
+    /// that `exists` no longer knows. Call it before the draws are made.
+    void AdvanceSurfaces(float seconds, const std::function<bool(Entity)>& exists);
+    /// How the object's surface differs from its material's; null for not at
+    /// all. Valid until the next change, AdvanceSurfaces or Reset.
+    [[nodiscard]] const SagaEngine::Render::Scene::SurfaceOverride* Surface(Entity entity) const noexcept;
+    /// Whether a script let the object's lamp cast shadows.
+    [[nodiscard]] bool LampCastsShadows(Entity entity) const noexcept;
 
     /// What the player uses now, told by whoever draws the game.
     void ShowSettings(const RuntimeGraphicsSettings& settings, RuntimeQualityPreset recommended) noexcept;
@@ -82,6 +94,19 @@ private:
         float from = 0.0f, fromWeight = 0.0f;
         float to = 0.0f, toWeight = 0.0f;
         float passed = 0.0f, seconds = 0.0f;
+        /// The value and how much of it counts, `step` seconds later.
+        struct Now { float value, weight; };
+        Now Advance(float step) noexcept;
+        /// Goes on to another value from where it is now.
+        void Begin(float value, float weight, float duration) noexcept;
+    };
+    /// Red, green and blue emission, then a ScriptSurfacePart each.
+    static constexpr std::size_t kSurfaceValues = 7;
+    struct ObjectSurface
+    {
+        std::array<Change, kSurfaceValues> changes{};
+        SagaEngine::Render::Scene::SurfaceOverride shown;
+        bool lampShadows = false;
     };
     struct Volume
     {
@@ -105,6 +130,7 @@ private:
     [[nodiscard]] static std::optional<Look> Read(std::span<const float> values, std::span<const float> weights);
     void Begin(const Look& look, float seconds, bool replace) noexcept;
     bool Setting(int setting, float value) noexcept;
+    bool ChangeSurface(const SagaEngine::Scripting::ScriptGraphicsRequest& request);
     [[nodiscard]] static float Share(const Volume& volume, const Box& box, const Vec3& camera) noexcept;
     void AdvanceFocus(Look& look, const Vec3& camera, const Vec3& forward, float seconds, const Locate& locate);
 
@@ -113,6 +139,7 @@ private:
     std::vector<Volume> volumes_; ///< Lowest priority first.
     std::int32_t nextVolume_ = 1;
     std::optional<Focus> focus_;
+    std::unordered_map<std::uint64_t, ObjectSurface> surfaces_;
 
     RuntimeGraphicsSettings settings_;
     RuntimeQualityPreset recommended_ = RuntimeQualityPreset::High;

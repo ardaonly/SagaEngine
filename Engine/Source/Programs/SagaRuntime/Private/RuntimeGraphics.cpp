@@ -213,6 +213,19 @@ void WriteLook(const RuntimeGraphics::Values& values, Scene::RenderEnvironmentDa
 [[nodiscard]] float Seconds(const float value) noexcept { return std::clamp(value, 0.0f, 3600.0f); }
 } // namespace
 
+RuntimeGraphics::Change::Now RuntimeGraphics::Change::Advance(const float step) noexcept
+{
+    passed = std::min(passed + step, seconds);
+    const float share = Progress(passed, seconds);
+    return {Mix(from, to, share), Mix(fromWeight, toWeight, share)};
+}
+
+void RuntimeGraphics::Change::Begin(const float value, const float weight, const float duration) noexcept
+{
+    const auto now = Advance(0.0f);
+    *this = {now.value, now.weight, value, weight, 0.0f, duration};
+}
+
 void RuntimeGraphics::Look::Over(const Look& other, const float amount) noexcept
 {
     for (std::size_t index = 0; index < kSettings; ++index)
@@ -242,10 +255,7 @@ void RuntimeGraphics::Begin(const Look& look, const float seconds, const bool re
     for (std::size_t index = 0; index < kSettings; ++index)
     {
         if (!replace && look.weight[index] == 0.0f) continue;
-        auto& change = game_[index];
-        const float share = Progress(change.passed, change.seconds);
-        change = {Mix(change.from, change.to, share), Mix(change.fromWeight, change.toWeight, share),
-            look.value[index], look.weight[index], 0.0f, seconds};
+        game_[index].Begin(look.value[index], look.weight[index], seconds);
     }
     gameInUse_ = true;
 }
@@ -322,6 +332,10 @@ bool RuntimeGraphics::Command(const Scripting::ScriptGraphicsRequest& request, s
         }
         result[0] = 1.0f;
         return true;
+    case Operation::Emission:
+    case Operation::Surface:
+    case Operation::ClearSurface:
+    case Operation::LampShadows: return ChangeSurface(request);
     case Operation::SetPlayer: return Setting(static_cast<int>(numbers[0]), numbers[1]);
     case Operation::GetPlayer:
         switch (static_cast<Scripting::ScriptPlayerGraphics>(static_cast<int>(numbers[0])))
@@ -335,6 +349,92 @@ bool RuntimeGraphics::Command(const Scripting::ScriptGraphicsRequest& request, s
         return false;
     }
     return false;
+}
+
+bool RuntimeGraphics::ChangeSurface(const Scripting::ScriptGraphicsRequest& request)
+{
+    if (!request.entity.IsValid()) return false;
+    const auto& numbers = request.numbers;
+    // The emission's three colors change together and the rest one by one.
+    const auto slots = [](const float part) -> std::pair<std::size_t, std::size_t>
+    {
+        if (part == 0.0f) return {0, 3};
+        const bool known = part >= 1.0f && part <= static_cast<float>(Scripting::ScriptSurfacePart::ClearCoatRoughness);
+        return known ? std::pair{static_cast<std::size_t>(part) + 2, static_cast<std::size_t>(part) + 3}
+                     : std::pair{std::size_t{0}, std::size_t{0}};
+    };
+    const auto ask = [&](const std::size_t slot, const float value, const float seconds)
+    {
+        auto& change = surfaces_[request.entity.value].changes[slot];
+        change.Begin(value, 1.0f, Seconds(seconds));
+        // Nothing to come from: only its share grows, over the material's own.
+        if (change.fromWeight <= 0.0f) change.from = value;
+    };
+    const auto known = surfaces_.find(request.entity.value);
+    switch (request.operation)
+    {
+    case Operation::Emission:
+        for (std::size_t channel = 0; channel < 3; ++channel)
+            ask(channel, std::clamp(numbers[channel], 0.0f, 10000.0f), numbers[3]);
+        return true;
+    case Operation::Surface:
+    {
+        const auto [slot, end] = slots(numbers[0]);
+        if (numbers[0] == 0.0f || slot == end) return false;
+        ask(slot, std::clamp(numbers[1], 0.0f, 1.0f), numbers[2]);
+        return true;
+    }
+    case Operation::ClearSurface:
+    {
+        const auto [first, end] = numbers[0] < 0.0f ? std::pair{std::size_t{0}, kSurfaceValues} : slots(numbers[0]);
+        if (first == end) return false;
+        if (known == surfaces_.end()) return true;
+        for (std::size_t slot = first; slot < end; ++slot)
+        {
+            auto& change = known->second.changes[slot];
+            // The value stays while its share goes, so a red glow fades red.
+            change.Begin(change.Advance(0.0f).value, 0.0f, Seconds(numbers[1]));
+        }
+        return true;
+    }
+    case Operation::LampShadows:
+        if (numbers[0] != 0.0f) surfaces_[request.entity.value].lampShadows = true;
+        else if (known != surfaces_.end()) known->second.lampShadows = false;
+        return true;
+    default: return false;
+    }
+}
+
+void RuntimeGraphics::AdvanceSurfaces(const float seconds, const std::function<bool(Entity)>& exists)
+{
+    std::erase_if(surfaces_, [&](auto& entry)
+    {
+        auto& [entity, surface] = entry;
+        if (!exists(Entity{entity})) return true;
+        std::array<Change::Now, kSurfaceValues> now{};
+        bool asked = surface.lampShadows;
+        for (std::size_t slot = 0; slot < kSurfaceValues; ++slot)
+        {
+            auto& change = surface.changes[slot];
+            now[slot] = change.Advance(std::max(seconds, 0.0f));
+            asked = asked || change.toWeight > 0.0f || change.passed < change.seconds;
+        }
+        surface.shown = {{now[0].value, now[1].value, now[2].value}, now[0].weight, now[3].value, now[3].weight,
+            now[4].value, now[4].weight, now[5].value, now[5].weight, now[6].value, now[6].weight};
+        return !asked;
+    });
+}
+
+const Scene::SurfaceOverride* RuntimeGraphics::Surface(const Entity entity) const noexcept
+{
+    const auto found = surfaces_.find(entity.value);
+    return found == surfaces_.end() ? nullptr : &found->second.shown;
+}
+
+bool RuntimeGraphics::LampCastsShadows(const Entity entity) const noexcept
+{
+    const auto found = surfaces_.find(entity.value);
+    return found != surfaces_.end() && found->second.lampShadows;
 }
 
 bool RuntimeGraphics::Setting(const int setting, const float value) noexcept
@@ -381,6 +481,7 @@ void RuntimeGraphics::Reset()
     gameInUse_ = false;
     volumes_.clear();
     focus_.reset();
+    surfaces_.clear();
 }
 
 bool RuntimeGraphics::LookInUse() const noexcept { return gameInUse_ || !volumes_.empty() || focus_.has_value(); }
@@ -446,11 +547,10 @@ void RuntimeGraphics::ApplyLook(Scene::RenderEnvironmentData& environment, const
     for (std::size_t index = 0; index < kSettings; ++index)
     {
         auto& change = game_[index];
-        change.passed = std::min(change.passed + step, change.seconds);
+        const auto now = change.Advance(step);
         asked = asked || change.toWeight > 0.0f || change.passed < change.seconds;
-        const float share = Progress(change.passed, change.seconds);
-        look.value[index] = Mix(change.from, change.to, share);
-        look.weight[index] = Mix(change.fromWeight, change.toWeight, share);
+        look.value[index] = now.value;
+        look.weight[index] = now.weight;
     }
     gameInUse_ = asked;
     std::erase_if(volumes_, [&](const Volume& volume) { return !locate(volume.entity); });

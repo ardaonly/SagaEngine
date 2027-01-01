@@ -173,8 +173,8 @@ void PrepareLocalShadows(DiligentBackendState& impl,
     ForgetLocalShadows(lights);
     auto& map = impl.localShadows;
     // Only the first view of a frame owns the map.
-    if (!lights.ready || lights.count == 0u || !quality.enabled || !lighting.shadowsEnabled ||
-        map.drawnThisFrame)
+    if (!lights.ready || lights.count == 0u || !quality.enabled ||
+        !(lighting.shadowsEnabled || lighting.localShadowsEnabled) || map.drawnThisFrame)
         return;
 
     struct Candidate

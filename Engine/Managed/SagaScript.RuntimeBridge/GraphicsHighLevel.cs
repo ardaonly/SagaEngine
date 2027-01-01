@@ -21,6 +21,21 @@ internal enum GraphicsOperation
     StopFocus = 7,
     SetPlayer = 8,
     GetPlayer = 9,
+    Emission = 10,
+    Surface = 11,
+    ClearSurface = 12,
+    LampShadows = 13,
+}
+
+/// <summary>A part of an object's surface; matches the native ScriptSurfacePart.</summary>
+internal enum SurfacePart
+{
+    All = -1,
+    Emission = 0,
+    Metallic = 1,
+    Roughness = 2,
+    ClearCoat = 3,
+    ClearCoatRoughness = 4,
 }
 
 /// <summary>The player's own settings; matches the native ScriptPlayerGraphics.</summary>
@@ -207,6 +222,110 @@ public sealed class ScriptGraphics
     [SagaBlock("stop focusing over {seconds} seconds", Category = "Looks",
         Description = "Everything is sharp again.")]
     public void StopFocus(float seconds = 0.5f) => Ask(GraphicsOperation.StopFocus, null, seconds);
+
+    private GameObject Self => script.Context.Self;
+
+    private void Surface(GameObject thing, GraphicsOperation operation, params ReadOnlySpan<float> numbers)
+    {
+        if (thing.IsValid) Ask(script, operation, thing.EntityHandle, 0, null, numbers);
+    }
+
+    private void Part(GameObject thing, SurfacePart part, float? value, float seconds)
+    {
+        if (value is { } number) Surface(thing, GraphicsOperation.Surface, (float)part, number, seconds);
+    }
+
+    /// <summary>
+    /// Makes one object give off light of its own, <paramref name="strength"/>
+    /// times as bright as <paramref name="color"/>. Other objects with the same
+    /// material stay as they are. Above about 1 it glows; it does not light
+    /// what is around it, which a lamp does.
+    /// </summary>
+    [SagaBlock(Hidden = true)]
+    public void SetEmission(GameObject thing, Color color, float strength = 4f, float seconds = 0f) =>
+        Surface(thing, GraphicsOperation.Emission, color.R * strength, color.G * strength, color.B * strength, seconds);
+
+    /// <summary>Ends what <see cref="SetEmission"/> began.</summary>
+    [SagaBlock(Hidden = true)]
+    public void ClearEmission(GameObject thing, float seconds = 0f) =>
+        Surface(thing, GraphicsOperation.ClearSurface, (float)SurfacePart.Emission, seconds);
+
+    /// <summary>
+    /// Changes what one object is made of: <paramref name="metallic"/> is 0
+    /// for stone, wood and plastic and 1 for bare metal, and
+    /// <paramref name="roughness"/> goes from 0, a mirror, to 1, chalk. What is
+    /// left out stays as it is.
+    /// </summary>
+    [SagaBlock(Hidden = true)]
+    public void SetSurface(GameObject thing, float? metallic = null, float? roughness = null, float seconds = 0f)
+    {
+        Part(thing, SurfacePart.Metallic, metallic, seconds);
+        Part(thing, SurfacePart.Roughness, roughness, seconds);
+    }
+
+    /// <summary>
+    /// Lays a clear varnish over one object, as on car paint or wet stone:
+    /// <paramref name="amount"/> 0 is none and 1 a full coat.
+    /// </summary>
+    [SagaBlock(Hidden = true)]
+    public void SetClearCoat(GameObject thing, float amount, float? roughness = null, float seconds = 0f)
+    {
+        Part(thing, SurfacePart.ClearCoat, amount, seconds);
+        Part(thing, SurfacePart.ClearCoatRoughness, roughness, seconds);
+    }
+
+    /// <summary>Gives one object the surface of its own material back, and ends its glow.</summary>
+    [SagaBlock(Hidden = true)]
+    public void ClearSurface(GameObject thing, float seconds = 0f) =>
+        Surface(thing, GraphicsOperation.ClearSurface, (float)SurfacePart.All, seconds);
+
+    /// <summary>
+    /// Lets a point or spot light cast shadows. Each costs time, a point light
+    /// six times as much as a spot light; where the player's quality has room
+    /// for fewer, the ones nearest to the camera cast. Low quality has none.
+    /// </summary>
+    [SagaBlock(Hidden = true)]
+    public void SetShadows(GameObject lamp, bool on = true) =>
+        Surface(lamp, GraphicsOperation.LampShadows, on ? 1 : 0);
+
+    /// <summary>Makes this object glow; see <see cref="SetEmission"/>.</summary>
+    [SagaBlock("glow {color} with strength {strength} over {seconds} seconds", Category = "Looks",
+        Description = "Only this object glows, not others with its material. It lights nothing around it; a lamp does.")]
+    public void Glow(Color color, float strength = 4f, float seconds = 0.3f) =>
+        SetEmission(Self, color, strength, seconds);
+
+    /// <summary>Ends this object's glow.</summary>
+    [SagaBlock("stop glowing over {seconds} seconds", Category = "Looks",
+        Description = "The object looks as its material again.")]
+    public void StopGlowing(float seconds = 0.3f) => ClearEmission(Self, seconds);
+
+    /// <summary>Makes this object look like metal; 100 is bare metal.</summary>
+    [SagaBlock("make me {percent} percent {~} over {seconds} seconds", Category = "Looks",
+        Family = "surface", Choice = "metal", Description = "0 is stone, wood or plastic and 100 bare metal.")]
+    public void SetMetal(float percent = 100f, float seconds = 0f) =>
+        SetSurface(Self, metallic: percent / 100f, seconds: seconds);
+
+    /// <summary>Sets how rough this object is; 0 shines like a mirror.</summary>
+    [SagaBlock("make me {percent} percent {~} over {seconds} seconds", Category = "Looks",
+        Family = "surface", Choice = "rough", Description = "0 shines like a mirror and 100 is dull like chalk.")]
+    public void SetRoughness(float percent = 50f, float seconds = 0f) =>
+        SetSurface(Self, roughness: percent / 100f, seconds: seconds);
+
+    /// <summary>Lays a clear varnish over this object.</summary>
+    [SagaBlock("make me {percent} percent {~} over {seconds} seconds", Category = "Looks",
+        Family = "surface", Choice = "varnished", Description = "A clear coat, as on car paint or wet stone.")]
+    public void SetVarnish(float percent = 100f, float seconds = 0f) =>
+        SetClearCoat(Self, percent / 100f, seconds: seconds);
+
+    /// <summary>Gives this object the surface of its own material back.</summary>
+    [SagaBlock("go back to my own surface over {seconds} seconds", Category = "Looks",
+        Description = "Ends the glow and every change to metal, roughness and varnish.")]
+    public void ResetSurface(float seconds = 0.3f) => ClearSurface(Self, seconds);
+
+    /// <summary>Lets this lamp cast shadows; see <see cref="SetShadows"/>.</summary>
+    [SagaBlock("my lamp casts shadows: {on}", Category = "Looks",
+        Description = "For a point or spot light. Each one costs time, so give it to the few that matter.")]
+    public void CastShadows(bool on = true) => SetShadows(Self, on);
 
     private float Read(PlayerGraphics setting) => Ask(GraphicsOperation.GetPlayer, null, (float)setting);
 

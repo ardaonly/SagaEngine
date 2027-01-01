@@ -85,6 +85,9 @@ struct RenderLightingData
 {
     bool directionalEnabled = false;
     bool shadowsEnabled = false;
+    /// Local lights that cast shadows do so even while shadowsEnabled is off,
+    /// as in a cave or under a sun that casts none.
+    bool localShadowsEnabled = false;
     DirectionalLightData directional{};
     AmbientLightData ambient{};
     std::vector<LocalLightData> localLights;
@@ -310,6 +313,27 @@ inline constexpr std::uint32_t kMaxBonesPerDraw = 128;
 // ─── DrawItem ─────────────────────────────────────────────────────────
 
 /// One draw command at the backend-agnostic level.
+/// How one draw's surface differs from its material's, so things that share
+/// a material can look different. Each share is how much of the value takes
+/// the material's place, from 0, the material as it is, to 1. Like the
+/// material's own, all but the emission need LitPBR.
+struct SurfaceOverride
+{
+    /// Light the surface gives off, multiplied by its strength already.
+    float emissive[3] = {0.0f, 0.0f, 0.0f};
+    float emissiveShare = 0.0f;
+    float metallic = 0.0f;
+    float metallicShare = 0.0f;
+    float roughness = 0.0f;
+    float roughnessShare = 0.0f;
+    float clearCoat = 0.0f;
+    float clearCoatShare = 0.0f;
+    float clearCoatRoughness = 0.0f;
+    float clearCoatRoughnessShare = 0.0f;
+
+    [[nodiscard]] bool operator==(const SurfaceOverride&) const = default;
+};
+
 struct DrawItem
 {
     ::SagaEngine::Render::World::RenderEntityId entity =
@@ -330,6 +354,10 @@ struct DrawItem
     /// Per-draw color multiplied with the material's base color (RGBA).
     /// White leaves the material unchanged.
     float tint[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+
+    /// What differs from the material's surface; null for nothing. It must
+    /// stay valid until Submit() returns.
+    const SurfaceOverride* surface = nullptr;
 
     /// The order of see-through draws, such as sprites, before distance: a
     /// higher layer is drawn over a lower one, and inside a layer a higher

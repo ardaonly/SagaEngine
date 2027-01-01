@@ -16,6 +16,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - The Graphics package changes the sky, fog, light, colors and focus of a 3D
   scene while the game runs, gives single places a look of their own, and lets a
   settings menu change quality, render scale, vertical sync and full screen.
+  Single objects can glow, turn to metal or shine without changing others that
+  share their material, and lamps can cast shadows.
 - The Audio package fades from one music to the next and keeps it on from
   scene to scene, sets the music, effects and speech volumes, and plays sounds
   that are heard only from nearby. Music gets quieter while speech plays.

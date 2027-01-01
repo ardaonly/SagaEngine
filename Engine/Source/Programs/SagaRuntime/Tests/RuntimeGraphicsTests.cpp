@@ -249,6 +249,82 @@ TEST(RuntimeGraphicsTests, ANewSceneStartsFromItsOwnLook)
     ASSERT_TRUE(stage.graphics.TakeSettings().has_value());
 }
 
+TEST(RuntimeGraphicsTests, SurfacesChangeOneObjectAndGoBack)
+{
+    using Part = SagaEngine::Scripting::ScriptSurfacePart;
+    const auto part = [](const Part value) { return static_cast<float>(value); };
+    Stage stage;
+    const auto step = [&](const float seconds)
+    { stage.graphics.AdvanceSurfaces(seconds, [&](const auto entity) { return entity.value != kCave.value || stage.cave; }); };
+    EXPECT_FALSE(stage.graphics.SurfacesInUse());
+
+    // A new glow has its own color from the start and only grows stronger.
+    ASSERT_TRUE(stage.Do(Op::Emission, {4.0f, 0.0f, 0.0f, 1.0f}, kBoss));
+    step(0.5f);
+    const auto* boss = stage.graphics.Surface(kBoss);
+    ASSERT_NE(boss, nullptr);
+    EXPECT_FLOAT_EQ(boss->emissive[0], 4.0f);
+    EXPECT_FLOAT_EQ(boss->emissiveShare, 0.5f);
+    EXPECT_FLOAT_EQ(boss->metallicShare, 0.0f);
+    EXPECT_EQ(stage.graphics.Surface(kCave), nullptr);
+
+    // From one color to the next it goes on from where it is.
+    step(0.5f);
+    ASSERT_TRUE(stage.Do(Op::Emission, {0.0f, 0.0f, 2.0f, 1.0f}, kBoss));
+    step(0.0f);
+    EXPECT_FLOAT_EQ(stage.graphics.Surface(kBoss)->emissive[0], 4.0f);
+    step(1.0f);
+    EXPECT_FLOAT_EQ(stage.graphics.Surface(kBoss)->emissive[0], 0.0f);
+    EXPECT_FLOAT_EQ(stage.graphics.Surface(kBoss)->emissive[2], 2.0f);
+
+    ASSERT_TRUE(stage.Do(Op::Surface, {part(Part::Metallic), 9.0f, 0.0f}, kBoss));
+    ASSERT_TRUE(stage.Do(Op::Surface, {part(Part::ClearCoatRoughness), 0.3f, 0.0f}, kBoss));
+    step(0.0f);
+    EXPECT_FLOAT_EQ(stage.graphics.Surface(kBoss)->metallic, 1.0f);
+    EXPECT_FLOAT_EQ(stage.graphics.Surface(kBoss)->clearCoatRoughness, 0.3f);
+    EXPECT_FLOAT_EQ(stage.graphics.Surface(kBoss)->clearCoatShare, 0.0f);
+    EXPECT_FALSE(stage.Do(Op::Surface, {part(Part::Emission), 1.0f}, kBoss));
+    EXPECT_FALSE(stage.Do(Op::Surface, {9.0f, 1.0f}, kBoss));
+    EXPECT_FALSE(stage.Do(Op::Surface, {part(Part::Metallic), 1.0f}));
+
+    // One part goes back alone, keeping its color on the way.
+    ASSERT_TRUE(stage.Do(Op::ClearSurface, {part(Part::Emission), 1.0f}, kBoss));
+    step(0.5f);
+    EXPECT_FLOAT_EQ(stage.graphics.Surface(kBoss)->emissive[2], 2.0f);
+    EXPECT_FLOAT_EQ(stage.graphics.Surface(kBoss)->emissiveShare, 0.5f);
+    step(0.5f);
+    EXPECT_FLOAT_EQ(stage.graphics.Surface(kBoss)->metallicShare, 1.0f);
+    ASSERT_TRUE(stage.Do(Op::ClearSurface, {-1.0f, 0.0f}, kBoss));
+    step(0.1f);
+    EXPECT_FALSE(stage.graphics.SurfacesInUse());
+    EXPECT_TRUE(stage.Do(Op::ClearSurface, {-1.0f, 0.0f}, kBoss));
+    EXPECT_FALSE(stage.graphics.SurfacesInUse());
+
+    // Gone with its object and with the scene.
+    ASSERT_TRUE(stage.Do(Op::Emission, {1.0f}, kCave));
+    stage.cave.reset();
+    step(0.1f);
+    EXPECT_FALSE(stage.graphics.SurfacesInUse());
+    ASSERT_TRUE(stage.Do(Op::Emission, {1.0f}, kBoss));
+    stage.graphics.Reset();
+    EXPECT_FALSE(stage.graphics.SurfacesInUse());
+}
+
+TEST(RuntimeGraphicsTests, LampsCastShadowsWhenAsked)
+{
+    Stage stage;
+    const auto step = [&] { stage.graphics.AdvanceSurfaces(0.1f, [](auto) { return true; }); };
+    EXPECT_FALSE(stage.graphics.LampCastsShadows(kBoss));
+    ASSERT_TRUE(stage.Do(Op::LampShadows, {1.0f}, kBoss));
+    step();
+    EXPECT_TRUE(stage.graphics.LampCastsShadows(kBoss));
+    EXPECT_FALSE(stage.graphics.LampCastsShadows(kCave));
+    ASSERT_TRUE(stage.Do(Op::LampShadows, {0.0f}, kBoss));
+    EXPECT_FALSE(stage.graphics.LampCastsShadows(kBoss));
+    step();
+    EXPECT_FALSE(stage.graphics.SurfacesInUse());
+}
+
 TEST(RuntimeGraphicsTests, PlayerSettingsAreTakenOnceAndRead)
 {
     Stage stage;

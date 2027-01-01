@@ -29,6 +29,10 @@ public sealed class Atmosphere : SagaBehavior
         Graphics.Apply(Day, 2);
         cave = Graphics.AddVolume(Self, Night, blendDistance: 5, priority: 1);
         Graphics.FocusOn(Self, fStop: 1.8f, seconds: 0.5f);
+        Graphics.SetEmission(Self, Color.Red, 4);
+        Graphics.SetSurface(Self, metallic: 1, roughness: 0.2f);
+        Graphics.SetClearCoat(Self, 1);
+        Graphics.SetShadows(Self, true);
     }
     public override void OnUpdate(float dt)
     {
@@ -97,6 +101,7 @@ def test_graphics_package_blocks_read_in_both_levels() -> None:
                   "public sealed class Hero : SagaBehavior\n{\n"
                   "    public override void OnStart()\n    {\n"
                   "        Graphics.SetFog(Color.Gray, 40f, 1f);\n        Graphics.FocusOn(\"boss\", 2.8f, 0.5f);\n"
+                  "        Graphics.Glow(Color.Red, 4f, 0.3f);\n        Graphics.CastShadows(true);\n"
                   "        Graphics.UseHighQuality();\n        Graphics.SetVSync(true);\n"
                   "        Renderer.FocusAt(5f, 2f, 0.5f);\n    }\n}\n")
         identity = {"documentId": "hero", "documentVersion": 1}
@@ -115,6 +120,7 @@ def test_graphics_package_blocks_read_in_both_levels() -> None:
                   for item in projection["palette"]
                   if "ScriptGraphics." in item["templateId"] or "ScriptRenderer." in item["templateId"]}
         assert {name.split(".")[1] for name in blocks if name.startswith("ScriptGraphics.")} == {
+            "Glow", "StopGlowing", "SetMetal", "SetRoughness", "SetVarnish", "ResetSurface", "CastShadows",
             "SetFog", "RemoveFog", "SetSky", "SetAmbientLight", "SetExposure", "SetTemperature",
             "SetSaturation", "SetContrast", "SetBloom", "SetVignette", "SetMotionBlur", "FocusOn",
             "StopFocus", "Clear", "UseLowQuality", "UseMediumQuality", "UseHighQuality",

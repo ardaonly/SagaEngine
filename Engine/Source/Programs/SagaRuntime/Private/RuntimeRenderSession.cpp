@@ -704,7 +704,8 @@ namespace
 
 // Spot lights shine along their local -Y, like the directional light.
 void AddLocalLight(SagaEngine::Render::Scene::RenderView& view,
-    const SagaEngine::ECS::LocalLightComponent& source, const SagaEngine::Math::AffineTransform& transform)
+    const SagaEngine::ECS::LocalLightComponent& source, const SagaEngine::Math::AffineTransform& transform,
+    const bool castsShadows)
 {
     constexpr double degreesToRadians = 3.14159265358979323846 / 180.0;
     SagaEngine::Render::Scene::LocalLightData light;
@@ -720,6 +721,8 @@ void AddLocalLight(SagaEngine::Render::Scene::RenderView& view,
         std::cos(static_cast<double>(source.innerConeDegrees) * 0.5 * degreesToRadians));
     light.outerConeCos = static_cast<float>(
         std::cos(static_cast<double>(source.outerConeDegrees) * 0.5 * degreesToRadians));
+    light.castsShadows = castsShadows;
+    view.lighting.localShadowsEnabled = view.lighting.localShadowsEnabled || castsShadows;
     view.lighting.localLights.push_back(light);
 }
 } // namespace
@@ -779,6 +782,17 @@ bool RuntimeRenderSession::RenderFrame(
     std::size_t cameraIndex = 0;
     std::size_t lightIndex = 0;
     const SagaEngine::ECS::DirectionalLightComponent* directional = nullptr;
+    // What scripts changed of single objects' surfaces and lamps.
+    const RuntimeGraphics* surfaces = nullptr;
+    if (impl_->look && impl_->look->SurfacesInUse())
+    {
+        impl_->look->AdvanceSurfaces(view.frameSeconds, [&world](const auto entity)
+        {
+            const auto at = world.IndexOf(entity);
+            return at && !world.IsDestroyed(*at);
+        });
+        if (!world.TwoDimensional()) surfaces = impl_->look;
+    }
     for (std::size_t index = 0; index < entities.size(); ++index)
     {
         const auto& entity = entities[index];
@@ -795,7 +809,8 @@ bool RuntimeRenderSession::RenderFrame(
             directional = light;
         }
         if (const auto* local = world.LocalLight(index))
-            AddLocalLight(view, *local, transforms[index]);
+            AddLocalLight(view, *local, transforms[index],
+                surfaces && surfaces->LampCastsShadows(RuntimeWorld::HandleAt(index)));
         if (!entity.meshRenderer) continue;
         SagaEngine::Render::Scene::DrawItem item;
         item.entity = static_cast<SagaEngine::Render::World::RenderEntityId>(nextEntity++);
@@ -829,6 +844,7 @@ bool RuntimeRenderSession::RenderFrame(
             item.sortOrder = sprite->sortByY
                 ? OrderSeenFromAbove(transforms[index].position.y, sprite->order) : sprite->order;
         }
+        if (surfaces) item.surface = surfaces->Surface(RuntimeWorld::HandleAt(index));
         if (entity.foldlight && entity.sprite)
             facingDraws.push_back({view.drawItems.size(), pose, entity.foldlight->upright});
         else
@@ -1045,7 +1061,7 @@ bool RuntimeRenderSession::RenderFrame(
         view.lighting.directional.intensity = directional->intensity;
         view.lighting.ambient = {{1.0f, 1.0f, 1.0f}, 0.12f};
     }
-    if (impl_->look && impl_->look->LookInUse())
+    if (impl_->look && (impl_->look->LookInUse() || impl_->look->SurfacesInUse()))
     {
         if (world.TwoDimensional())
             WarnPlay("graphics", "Runtime.Graphics.LookIn2D",

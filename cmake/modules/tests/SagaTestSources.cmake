@@ -65,6 +65,7 @@
         "${SAGA_ROOT}/Engine/Source/Runtime/Render/Tests/DiligentGpuTimelineTests.cpp"
         "${SAGA_ROOT}/Engine/Source/Runtime/Render/Tests/DiligentOverlayRendererTests.cpp"
         "${SAGA_ROOT}/Engine/Source/Runtime/Render/Tests/DiligentRenderBackendTests.cpp"
+        "${SAGA_ROOT}/Engine/Source/Runtime/Render/Tests/DiligentSceneSurfaceTests.cpp"
         "${SAGA_ROOT}/Engine/Source/Runtime/RHI/Tests/GraphicsDiligentBackendBindingTests.cpp"
         "${SAGA_ROOT}/Engine/Source/Runtime/RHI/Tests/GraphicsDiligentBackendLifecycleTests.cpp"
         "${SAGA_ROOT}/Engine/Source/Runtime/RHI/Tests/GraphicsDiligentBackendNativeBufferTests.cpp"

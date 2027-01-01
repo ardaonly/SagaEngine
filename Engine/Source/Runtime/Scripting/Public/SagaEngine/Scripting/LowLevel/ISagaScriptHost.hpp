@@ -714,6 +714,20 @@ enum class ScriptGraphicsOperation : std::int32_t
     StopFocus = 7,    ///< Seconds. Answers 1 or 0.
     SetPlayer = 8,    ///< ScriptPlayerGraphics, value.
     GetPlayer = 9,    ///< ScriptPlayerGraphics. Answers its value.
+    Emission = 10,    ///< Entity; red, green, blue, each times the strength, seconds.
+    Surface = 11,     ///< Entity; ScriptSurfacePart, its value, seconds.
+    ClearSurface = 12, ///< Entity; ScriptSurfacePart or -1 for all, seconds. Back to the material's own.
+    LampShadows = 13, ///< Entity; 1 to cast shadows, 0 not to.
+};
+
+/// A part of an object's surface; matches the managed SurfacePart.
+enum class ScriptSurfacePart : std::int32_t
+{
+    Emission = 0,
+    Metallic = 1,
+    Roughness = 2,
+    ClearCoat = 3,
+    ClearCoatRoughness = 4,
 };
 
 /// The numbers of a look, in order; colors take three. Matches the managed

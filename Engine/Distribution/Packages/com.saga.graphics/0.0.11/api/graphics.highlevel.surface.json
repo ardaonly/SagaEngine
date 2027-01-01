@@ -169,6 +169,110 @@
       "visibility": "Public"
     },
     {
+      "apiId": "ScriptGraphics.SetEmission",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetEmission(SagaEngine.Scripting.GameObject,SagaEngine.Scripting.Color,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.ClearEmission",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.ClearEmission(SagaEngine.Scripting.GameObject,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetSurface",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetSurface(SagaEngine.Scripting.GameObject,System.Nullable{System.Single},System.Nullable{System.Single},System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetClearCoat",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetClearCoat(SagaEngine.Scripting.GameObject,System.Single,System.Nullable{System.Single},System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.ClearSurface",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.ClearSurface(SagaEngine.Scripting.GameObject,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetShadows",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetShadows(SagaEngine.Scripting.GameObject,System.Boolean)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.Glow",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.Glow(SagaEngine.Scripting.Color,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.StopGlowing",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.StopGlowing(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetMetal",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetMetal(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetRoughness",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetRoughness(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetVarnish",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetVarnish(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.ResetSurface",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.ResetSurface(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.CastShadows",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.CastShadows(System.Boolean)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
       "apiId": "ScriptGraphics.Quality",
       "documentationId": "P:SagaEngine.Scripting.ScriptGraphics.Quality",
       "blockProjection": "Unsupported",
