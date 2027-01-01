@@ -1,36 +1,81 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* The UI package's screen: white text with a dark outline, readable on any scene. */
-body.saga-ui, body.saga-ui-menu, body.saga-ui-buttons {
+/* The UI package's screen: text with an outline, readable on any scene. */
+body.saga-ui, body.saga-ui-menu, body.saga-ui-buttons, body.saga-ui-bars, body.saga-ui-talk {
   font-family: "DejaVu Sans"; font-size: 18dp; color: #ffffff;
   position: absolute; left: 0; top: 0; width: 100%; height: 100%;
   pointer-events: none;
 }
-.saga-ui-title {
-  display: block; position: absolute; left: 0; top: 18%; width: 100%;
-  text-align: center; font-size: 48dp; line-height: 56dp;
-  font-effect: outline(3dp #000000c0);
+.saga-ui-piece { display: block; position: absolute; font-effect: outline(2dp #000000c0); }
+.saga-ui-title, .saga-ui-subtitle { left: 0; width: 100%; text-align: center; }
+.saga-ui-title { top: 18%; }
+.saga-ui-subtitle { top: 18%; margin-top: 64dp; }
+.saga-ui-top-left, .saga-ui-top-right, .saga-ui-bottom-left, .saga-ui-bottom-right { width: 45%; }
+.saga-ui-top-left, .saga-ui-top-right { top: 16dp; }
+.saga-ui-bottom-left, .saga-ui-bottom-right { bottom: 16dp; }
+.saga-ui-top-left, .saga-ui-bottom-left { left: 16dp; text-align: left; }
+.saga-ui-top-right, .saga-ui-bottom-right { right: 16dp; text-align: right; }
+.saga-ui-title-small { font-size: 36dp; line-height: 44dp; }
+.saga-ui-title-normal { font-size: 48dp; line-height: 56dp; }
+.saga-ui-title-large { font-size: 64dp; line-height: 72dp; }
+.saga-ui-subtitle-small { font-size: 18dp; line-height: 24dp; }
+.saga-ui-subtitle-normal { font-size: 24dp; line-height: 30dp; }
+.saga-ui-subtitle-large { font-size: 32dp; line-height: 40dp; }
+.saga-ui-top-left-small { font-size: 16dp; line-height: 22dp; }
+.saga-ui-top-left-normal { font-size: 20dp; line-height: 26dp; }
+.saga-ui-top-left-large { font-size: 28dp; line-height: 34dp; }
+.saga-ui-top-right-small { font-size: 16dp; line-height: 22dp; }
+.saga-ui-top-right-normal { font-size: 20dp; line-height: 26dp; }
+.saga-ui-top-right-large { font-size: 28dp; line-height: 34dp; }
+.saga-ui-bottom-left-small { font-size: 16dp; line-height: 22dp; }
+.saga-ui-bottom-left-normal { font-size: 20dp; line-height: 26dp; }
+.saga-ui-bottom-left-large { font-size: 28dp; line-height: 34dp; }
+.saga-ui-bottom-right-small { font-size: 16dp; line-height: 22dp; }
+.saga-ui-bottom-right-normal { font-size: 20dp; line-height: 26dp; }
+.saga-ui-bottom-right-large { font-size: 28dp; line-height: 34dp; }
+.saga-ui-white { color: #ffffff; font-effect: outline(2dp #000000c0); }
+.saga-ui-yellow { color: #ffd23f; font-effect: outline(2dp #000000c0); }
+.saga-ui-red { color: #ff4d4d; font-effect: outline(2dp #000000c0); }
+.saga-ui-green { color: #4ddc6a; font-effect: outline(2dp #000000c0); }
+.saga-ui-blue { color: #5b93ff; font-effect: outline(2dp #000000c0); }
+.saga-ui-black { color: #111111; font-effect: outline(2dp #ffffffc0); }
+/* The countdown: in the middle at the top. */
+.saga-ui-countdown {
+  display: block; position: absolute; left: 0; top: 16dp; width: 100%; text-align: center;
+  font-size: 32dp; line-height: 40dp; font-effect: outline(2dp #000000c0);
 }
-.saga-ui-subtitle {
-  display: block; position: absolute; left: 0; top: 18%; width: 100%; margin-top: 60dp;
-  text-align: center; font-size: 24dp; line-height: 30dp;
-  font-effect: outline(2dp #000000c0);
-}
-.saga-ui-corner {
-  display: block; position: absolute; width: 45%; line-height: 26dp; font-size: 20dp;
-  font-effect: outline(2dp #000000c0);
-}
-.saga-ui-top { top: 16dp; }
-.saga-ui-bottom { bottom: 16dp; }
-.saga-ui-left { left: 16dp; text-align: left; }
-.saga-ui-right { right: 16dp; text-align: right; }
-/* A bar is its name and a row of blocks, so it shows with the font alone. */
-.saga-ui-bar {
+/* A bar drawn with the font, for a screen file with no room for real bars. */
+.saga-ui-text-bar {
   display: block; position: absolute; left: 0; width: 100%; text-align: center;
   line-height: 26dp; font-size: 20dp; font-effect: outline(2dp #000000c0);
 }
-.saga-ui-bar-1 { bottom: 104dp; }
-.saga-ui-bar-2 { bottom: 76dp; }
-.saga-ui-bar-3 { bottom: 48dp; }
+.saga-ui-text-bar-1 { bottom: 104dp; }
+.saga-ui-text-bar-2 { bottom: 76dp; }
+.saga-ui-text-bar-3 { bottom: 48dp; }
+/* A real bar: its name over a track; the fills lie on the track, one per color. */
+.saga-ui-bar-name {
+  display: block; position: absolute; left: 30%; width: 40%; text-align: center;
+  font-size: 16dp; line-height: 20dp; font-effect: outline(2dp #000000c0);
+}
+.saga-ui-bar-track {
+  display: block; position: absolute; left: 30%; width: 40%; height: 14dp;
+  background-color: #000000a0; border: 1dp #ffffff60;
+}
+.saga-ui-bar-fill {
+  display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  background-color: transparent;
+}
+.saga-ui-bar-slot-1 .saga-ui-bar-name { bottom: 150dp; }
+.saga-ui-bar-slot-1 .saga-ui-bar-track { bottom: 134dp; }
+.saga-ui-bar-slot-2 .saga-ui-bar-name { bottom: 110dp; }
+.saga-ui-bar-slot-2 .saga-ui-bar-track { bottom: 94dp; }
+.saga-ui-bar-slot-3 .saga-ui-bar-name { bottom: 70dp; }
+.saga-ui-bar-slot-3 .saga-ui-bar-track { bottom: 54dp; }
+.saga-ui-fill-white fill { background-color: #ffffff; }
+.saga-ui-fill-yellow fill { background-color: #ffd23f; }
+.saga-ui-fill-red fill { background-color: #ff4d4d; }
+.saga-ui-fill-green fill { background-color: #4ddc6a; }
+.saga-ui-fill-blue fill { background-color: #5b93ff; }
+.saga-ui-fill-black fill { background-color: #111111; }
 /* The menu: the game dimmed behind a card in the middle. */
 body.saga-ui-menu { background-color: #000000a0; }
 .saga-ui-menu-title {
@@ -52,3 +97,10 @@ body.saga-ui-menu { background-color: #000000a0; }
 .saga-ui-slot-2 .saga-ui-button { top: 40%; margin-top: 52dp; }
 .saga-ui-slot-3 .saga-ui-button { top: 40%; margin-top: 104dp; }
 .saga-ui-slot-4 .saga-ui-button { top: 40%; margin-top: 156dp; }
+/* The talk box: a dark card at the bottom, the speaker's name over their words. */
+.saga-ui-talk-box {
+  display: block; position: absolute; left: 15%; width: 70%; bottom: 24dp;
+  padding: 14dp 20dp; background-color: #15151af0; border-top: 3dp #4d7cff;
+}
+.saga-ui-talk-name { display: block; font-size: 18dp; line-height: 24dp; color: #9fbaff; }
+.saga-ui-talk-text { display: block; font-size: 22dp; line-height: 30dp; color: #ffffff; }

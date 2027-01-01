@@ -637,11 +637,26 @@ internal static class ProjectWorker
                         if (model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol target)
                             continue;
                         target = target.OriginalDefinition;
+                        // The UI package's Screen object writes every key of its screen.
+                        if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptUi" &&
+                            target.Name == "ShowHere")
+                        {
+                            foreach (var (operation, valueType, stateKey) in UiScreenKeys.Writes)
+                                stateAccesses.Add((operation, valueType, stateKey));
+                            continue;
+                        }
                         if (target.ContainingType.ToDisplayString() is
-                            "SagaEngine.Scripting.ScriptStatePort" or "SagaEngine.Scripting.ScriptScreen")
+                            "SagaEngine.Scripting.ScriptStatePort" or "SagaEngine.Scripting.ScriptScreen" or
+                            "SagaEngine.Scripting.ScriptScreens")
                         {
                             var access = target.Name switch
                             {
+                                // The UI package's low level: the project's own screens.
+                                "Show" or "Hide" or "SetText" when target.ContainingType.Name == "ScriptScreens"
+                                    => ("SetString", "String"),
+                                "SetNumber" or "Fill" when target.ContainingType.Name == "ScriptScreens"
+                                    => ("SetDouble", "Double"),
+                                "IsShown" when target.ContainingType.Name == "ScriptScreens" => ("GetString", "String"),
                                 "TryGetBool" => ("GetBool", "Bool"),
                                 "TryGetInt32" => ("GetInt32", "Int32"),
                                 "TryGetDouble" => ("GetDouble", "Double"),

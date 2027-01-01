@@ -620,8 +620,9 @@ internal sealed class NetHub
     // ─── Game numbers ───────────────────────────────────────────────────────
     // Message: entity 0, "@values" (server to players: name, value…),
     // "@changes" (a player to the server: name, added, value…), "@message"
-    // (the server to players, or a player to the server: text) or "@say"
-    // (the server to players: text, seconds).
+    // (the server to players, or a player to the server: text), "@say"
+    // (the server to players: text, seconds) or "@ui" (the server to one
+    // player: what, text, name, number).
 
     private const string ValuesKey = "@values";
     private const string ChangesKey = "@changes";
@@ -650,6 +651,26 @@ internal sealed class NetHub
         writer.Write(MessageKey);
         writer.Write(message);
         return Send(ScriptNet.Server, SyncChannel, writer.Bytes, true);
+    }
+
+    private const string UiKey = "@ui";
+
+    /// <summary>
+    /// Shows something on one player's screen with the UI package: entity 0,
+    /// "@ui", what (message, title, bar or clear), the text, the bar's name, a number.
+    /// </summary>
+    public bool SendUi(uint player, byte what, string text, string name, float number)
+    {
+        EnsureInfo();
+        if (Role != NetRole.Server || player == ScriptNet.Server) return false;
+        writer.Clear();
+        writer.Write(0L);
+        writer.Write(UiKey);
+        writer.Write(what);
+        writer.Write(text);
+        writer.Write(name);
+        writer.Write(number);
+        return Send(player, SyncChannel, writer.Bytes, true);
     }
 
     /// <summary>Shows words on every player's screen: entity 0, "@say", the text, the seconds.</summary>
@@ -739,6 +760,31 @@ internal sealed class NetHub
         {
             var message = reader.ReadString();
             if (message.Length > 0) session.Messages.Send(message);
+            return;
+        }
+        if (kind == UiKey)
+        {
+            if (Role != NetRole.Client || from != ScriptNet.Server) return;
+            var what = reader.ReadByte();
+            var text = reader.ReadString();
+            var name = reader.ReadString();
+            var number = reader.ReadSingle();
+            var board = session.Board;
+            switch (what)
+            {
+            case ScreenBoard.UiMessage:
+                session.Say(text, number);
+                break;
+            case ScreenBoard.UiTitle:
+                board.SetPiece(ScreenBoard.Title, text);
+                break;
+            case ScreenBoard.UiBar:
+                if (name.Length > 0 && float.IsFinite(number)) board.SetBar(name, Math.Clamp(number, 0f, 100f));
+                break;
+            case ScreenBoard.UiClear:
+                board.Clear();
+                break;
+            }
             return;
         }
         if (kind == SayKey)

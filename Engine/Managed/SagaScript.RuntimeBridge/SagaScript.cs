@@ -76,6 +76,9 @@ public abstract partial class SagaScript : IQueryTerm
 
     /// <summary>Titles, corner lines, values, bars, buttons and a menu on the game screen (com.saga.ui).</summary>
     protected ScriptUi Ui => ui ??= new ScriptUi(this);
+
+    /// <summary>The project's own RmlUi screens, opened, closed and filled (com.saga.ui low level).</summary>
+    protected ScriptScreens Screens => screens ??= new ScriptScreens(this);
     /// <summary>Record this object's motion and present it on a separate scene object.</summary>
     protected ScriptReplay Replay => replay ??= new ScriptReplay(Context);
     internal void ReleaseReplay() => replay?.Stop();
@@ -619,6 +622,7 @@ public abstract partial class SagaScript : IQueryTerm
     private ScriptPhysics? physics;
     private ScriptBodies? bodies;
     private ScriptUi? ui;
+    private ScriptScreens? screens;
     private ScriptReplay? replay;
     private static readonly ConcurrentDictionary<Type, bool> touchTypes = new();
     private static readonly ConcurrentDictionary<Type, bool> clickTypes = new();

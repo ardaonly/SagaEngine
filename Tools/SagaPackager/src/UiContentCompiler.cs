@@ -182,7 +182,7 @@ internal static partial class UiContentCompiler
     /// The UI files the engine brings, written as "@saga/…": the mark
     /// template, the shared rows, the values panel with its font, which
     /// shows the values a creator chose to watch while playing, and the UI
-    /// package's screen, menu and buttons.
+    /// package's screen, menu, talk box, bars and buttons.
     /// </summary>
     private static readonly HashSet<(string Property, string Path)> SharedComponents =
     [
@@ -197,6 +197,10 @@ internal static partial class UiContentCompiler
         ("documents", "@saga/ui-button-2.rml"),
         ("documents", "@saga/ui-button-3.rml"),
         ("documents", "@saga/ui-button-4.rml"),
+        ("documents", "@saga/ui-talk.rml"),
+        ("documents", "@saga/ui-bar-1.rml"),
+        ("documents", "@saga/ui-bar-2.rml"),
+        ("documents", "@saga/ui-bar-3.rml"),
         ("stylesheets", "@saga/ui.rcss"),
     ];
 
@@ -210,6 +214,10 @@ internal static partial class UiContentCompiler
         ["@saga/ui-button-2.rml"] = "saga.ui.button-2",
         ["@saga/ui-button-3.rml"] = "saga.ui.button-3",
         ["@saga/ui-button-4.rml"] = "saga.ui.button-4",
+        ["@saga/ui-talk.rml"] = "saga.ui.talk",
+        ["@saga/ui-bar-1.rml"] = "saga.ui.bar-1",
+        ["@saga/ui-bar-2.rml"] = "saga.ui.bar-2",
+        ["@saga/ui-bar-3.rml"] = "saga.ui.bar-3",
     };
 
     private sealed record Resource(JsonObject Record, string SourcePath,

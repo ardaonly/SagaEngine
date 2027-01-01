@@ -53,17 +53,18 @@ inline constexpr const char* kValuesPanelSaying = "saga-say";
 [[nodiscard]] std::vector<std::string> WatchedKeys(const std::filesystem::path& projectRoot,
                                                    const std::string& behaviorId, const std::string& entityId);
 
-/// The UI package's screen (com.saga.ui): the title, the corner lines and
-/// the bars, the menu, and one document per button. The Screen object writes
-/// what the blocks asked for under these keys.
+/// The UI package's screen (com.saga.ui): the styled words, the countdown,
+/// the menu, the talk box, one document per bar and one per button. The
+/// Screen object writes what the blocks asked for under these keys.
 inline constexpr const char* kUiDocumentId = "saga.ui";
 inline constexpr const char* kUiMenuDocumentId = "saga.ui.menu";
+inline constexpr const char* kUiTalkDocumentId = "saga.ui.talk";
+inline constexpr const char* kUiBarDocumentPrefix = "saga.ui.bar-";
 inline constexpr const char* kUiButtonDocumentPrefix = "saga.ui.button-";
 /// The screen state that shows the UI package's screen: "shown".
 inline constexpr const char* kUiShownKey = "saga.ui";
-/// A button shows while the state under this prefix and its control's name is "shown".
-inline constexpr const char* kUiButtonKeyPrefix = "saga.ui.button.";
-/// How many buttons the screen has room for.
+/// How many bars and buttons the screen has room for.
+inline constexpr int kUiBars = 3;
 inline constexpr int kUiButtons = 4;
 
 /// What the UI package's screen shows for one project.
@@ -76,8 +77,11 @@ struct UiScreenRequest
 
 /// Puts the UI package's screen in the project's screen file, making the
 /// file, and naming it in the project, when the project has none, and a
-/// button for each control in `request.buttons` that has none yet. Empty on
+/// button for each control in `request.buttons` that has none yet. What an
+/// older screen of the package bound that this one lacks goes. `buttonSlots`
+/// gets the control of each button place in order, for Ui.ShowHere. Empty on
 /// success, otherwise what is still missing, such as a button with no room.
-[[nodiscard]] std::string ShowUiScreen(const std::filesystem::path& projectRoot, const UiScreenRequest& request);
+[[nodiscard]] std::string ShowUiScreen(const std::filesystem::path& projectRoot, const UiScreenRequest& request,
+                                       std::vector<std::string>* buttonSlots = nullptr);
 
 } // namespace SagaEditor

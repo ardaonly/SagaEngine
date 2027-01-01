@@ -355,15 +355,37 @@ inline bool AddNumberLine(CSharpSourceDocument& script, const std::string& key)
     return script.ReplaceText(std::move(next)) && script.Save() == DocumentSaveStatus::Saved;
 }
 
-/// The line the Screen draws the UI package's blocks with, every frame.
-constexpr const char* kUiLine = "Ui.ShowHere();";
+/// The call the Screen draws the UI package's blocks with, every frame.
+constexpr const char* kUiCall = "Ui.ShowHere(";
 
-/// Adds the UI package's line under the Screen's numbers. False when the
-/// script no longer has the line that writes what the game says.
-inline bool AddUiLine(CSharpSourceDocument& script)
+/// The line for the Screen: Ui.ShowHere("Jump", "Use"); names the control of
+/// each button place in order, so the right button shows.
+inline std::string UiLine(const std::vector<std::string>& slots)
+{
+    std::string line = kUiCall;
+    for (std::size_t index = 0; index < slots.size(); ++index)
+        line += (index == 0 ? "\"" : ", \"") + slots[index] + "\"";
+    return line + ");";
+}
+
+/// Puts the UI package's line under the Screen's numbers, or brings the one
+/// there up to date. False when the script no longer has the line that
+/// writes what the game says, so it was changed by hand.
+inline bool AddUiLine(CSharpSourceDocument& script, const std::vector<std::string>& slots)
 {
     const auto& text = script.Text();
-    if (text.find(kUiLine) != std::string::npos) return true;
+    const auto line = UiLine(slots);
+    if (const auto at = text.find(kUiCall); at != std::string::npos)
+    {
+        const auto end = text.find('\n', at);
+        auto close = text.find(");", at);
+        if (close == std::string::npos || (end != std::string::npos && close > end)) return false;
+        close += 2;
+        if (text.compare(at, close - at, line) == 0) return true;
+        auto next = text;
+        next.replace(at, close - at, line);
+        return script.ReplaceText(std::move(next)) && script.Save() == DocumentSaveStatus::Saved;
+    }
     const std::string said = std::string("Screen.Text(\"") + kSaidKey + "\", Said);";
     const auto at = text.find(said);
     if (at == std::string::npos) return false;
@@ -374,7 +396,7 @@ inline bool AddUiLine(CSharpSourceDocument& script)
         end = text.find('\n', end + 1);
     if (end == std::string::npos) return false;
     auto next = text;
-    next.insert(end + 1, indent + kUiLine + "\n");
+    next.insert(end + 1, indent + line + "\n");
     return script.ReplaceText(std::move(next)) && script.Save() == DocumentSaveStatus::Saved;
 }
 
@@ -443,20 +465,18 @@ inline std::string ApplyScreenContent(EditorDocumentWorkspace& workspace, UndoRe
     bool uiShown = false;
     if (content.ui)
     {
-        if (!AddUiLine(*script)) problem = "GameScreen.cs was changed by hand, so Saga left it as it is.";
-        else
+        std::vector<std::string> kept;
+        for (const auto& control : content.buttons)
         {
-            std::vector<std::string> kept;
-            for (const auto& control : content.buttons)
-            {
-                if (IsButtonControl(workspace, control)) kept.push_back(control);
-                else
-                    problem = "The project's controls have no button named \"" + control +
-                        "\" with a key, so it has no button on the screen. Add it to the controls first.";
-            }
-            if (auto why = ShowUiScreen(root, {behaviorId, entityId, kept}); !why.empty()) problem = why;
-            else uiShown = true;
+            if (IsButtonControl(workspace, control)) kept.push_back(control);
+            else
+                problem = "The project's controls have no button named \"" + control +
+                    "\" with a key, so it has no button on the screen. Add it to the controls first.";
         }
+        std::vector<std::string> slots;
+        if (auto why = ShowUiScreen(root, {behaviorId, entityId, kept}, &slots); !why.empty()) problem = why;
+        if (!AddUiLine(*script, slots)) problem = "GameScreen.cs was changed by hand, so Saga left it as it is.";
+        else uiShown = problem.empty();
     }
     // The screen file and the project file were written beside the editor:
     // read the project file again, or a later change to it would drop them.

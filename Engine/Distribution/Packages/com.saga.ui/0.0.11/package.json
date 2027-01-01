@@ -5,11 +5,18 @@
       "kind": "apiSurface",
       "module": "ui.highlevel",
       "path": "Packages/com.saga.ui/0.0.11/api/ui.highlevel.surface.json"
+    },
+    {
+      "artifactId": "com.saga.ui.lowlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "ui.lowlevel",
+      "path": "Packages/com.saga.ui/0.0.11/api/ui.lowlevel.surface.json"
     }
   ],
   "license": "MPL-2.0",
   "modules": [
-    "ui.highlevel"
+    "ui.highlevel",
+    "ui.lowlevel"
   ],
   "origin": "SagaEngine 0.0.11 built-in distribution",
   "packageId": "com.saga.ui",

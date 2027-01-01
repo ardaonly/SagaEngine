@@ -265,6 +265,54 @@ def test_screen_keys_use_typed_state_and_reject_dynamic_targets() -> None:
             } <= writes
 
 
+def test_the_ui_package_screen_declares_the_keys_it_writes() -> None:
+    """Ui.ShowHere writes every key of the UI package's screen, and Screens writes the keys it names."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "ArenaRush"
+        shutil.copytree(ARENA_RUSH_ROOT, project, ignore=shutil.ignore_patterns("Build"))
+        (project / "Scripts" / "UiScreen.cs").write_text(
+            """// SPDX-License-Identifier: MIT
+using SagaEngine.Scripting;
+namespace ArenaRush;
+public sealed class UiScreen : SagaBehavior
+{
+    public override void OnUpdate(float deltaTime)
+    {
+        Ui.ShowHere("Jump");
+        Screens.Show("hud.shown");
+        Screens.Fill("hud.energy", 40);
+    }
+}
+""", encoding="utf-8")
+        manifest_path = project / "ArenaRush.sagaproj"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["dependencies"].append({
+            "modules": ["ui.highlevel", "ui.lowlevel"], "packageId": "com.saga.ui", "version": "0.0.11"})
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        output = root / "output"
+        request, result, progress, _ = prepare_worker_request(root / "work", project, output, "ui-screen")
+        worker = run_cli("worker", "--request", str(request), "--result", str(result), "--progress", str(progress))
+        assert worker.returncode == 0, worker.stderr + worker.stdout
+        _, artifacts = read_current_artifacts(output)
+        behaviors = json.loads(artifacts["scripts.behaviors"])["behaviors"]
+        screen = next(b for b in behaviors if b["sourceSymbolId"] == "ArenaRush.UiScreen")
+        writes = {(a["key"], a["operation"], a["valueType"]) for a in screen["stateAccesses"]}
+        assert {
+            ("saga.ui", "SetString", "String"),
+            ("saga.ui.title.white.normal", "SetString", "String"),
+            ("saga.ui.bottom-right.black.large", "SetString", "String"),
+            ("saga.ui.countdown", "SetString", "String"),
+            ("saga.ui.talk.text", "SetString", "String"),
+            ("saga.ui.bar-3.name", "SetString", "String"),
+            ("saga.ui.bar-1.green", "SetDouble", "Double"),
+            ("saga.ui.button-4", "SetString", "String"),
+            ("hud.shown", "SetString", "String"),
+            ("hud.energy", "SetDouble", "Double"),
+        } <= writes
+        assert len([key for key, _, _ in writes if key.startswith("saga.ui.")]) == 108 + 6 + 3 * 9 + 4
+
+
 def test_worker_grants_profile_management_to_the_settings_caller() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1221,4 +1269,5 @@ TESTS = (
     test_worker_infers_capabilities_of_high_and_low_level_behaviors,
     test_worker_infers_capabilities_of_live_ecs_queries,
     test_worker_accepts_the_editor_new_behavior_template,
+    test_the_ui_package_screen_declares_the_keys_it_writes,
 )

@@ -157,16 +157,23 @@ TEST(ValuesPanelTests, TheUiPackageScreenGetsItsDocumentsAndAButtonPerControl)
 {
     Project project;
     const SagaEditor::UiScreenRequest request{"behavior://project/game-screen", "screen", {"Jump", "Use"}};
-    ASSERT_EQ(SagaEditor::ShowUiScreen(project.root, request), "");
+    std::vector<std::string> slots;
+    ASSERT_EQ(SagaEditor::ShowUiScreen(project.root, request, &slots), "");
+    EXPECT_EQ(slots, (std::vector<std::string>{"Jump", "Use"}));
     const auto config = ReadJson(project.root / "Content/UI/runtime.ui.json");
     std::vector<std::string> documents;
     for (const auto& document : config["documents"]) documents.push_back(document["documentId"].get<std::string>());
-    EXPECT_EQ(documents, (std::vector<std::string>{"saga.ui", "saga.ui.menu", "saga.ui.button-1", "saga.ui.button-2"}));
+    EXPECT_EQ(documents, (std::vector<std::string>{"saga.ui", "saga.ui.menu", "saga.ui.talk", "saga.ui.bar-1",
+                                                   "saga.ui.bar-2", "saga.ui.bar-3", "saga.ui.button-1",
+                                                   "saga.ui.button-2"}));
     EXPECT_EQ(config["documents"][0]["path"], "@saga/ui.rml");
     EXPECT_EQ(config["documents"][0]["visibility"]["stateKey"], SagaEditor::kUiShownKey);
-    EXPECT_EQ(config["documents"][2]["visibility"]["stateKey"], "saga.ui.button.Jump");
+    EXPECT_EQ(config["documents"][6]["visibility"]["stateKey"], "saga.ui.button-1");
     EXPECT_EQ(config["stylesheets"][0]["path"], "@saga/ui.rcss");
-    EXPECT_EQ(config["textBindings"].size(), 10u) << "nine pieces of the screen and the menu's title";
+    // Six styled pieces in six colors and three sizes, the countdown, the
+    // menu's title, the talk's name and words, and each bar's name.
+    EXPECT_EQ(config["textBindings"].size(), 108u + 1u + 1u + 2u + 3u);
+    EXPECT_EQ(config["progressBindings"].size(), 18u) << "three bars with a fill per color";
     ASSERT_EQ(config["inputLabelBindings"].size(), 2u);
     EXPECT_EQ(config["inputLabelBindings"][1]["actionId"], "Use");
     EXPECT_EQ(config["inputLabelBindings"][1]["documentId"], "saga.ui.button-2");
@@ -175,9 +182,29 @@ TEST(ValuesPanelTests, TheUiPackageScreenGetsItsDocumentsAndAButtonPerControl)
     // The same controls again change nothing; a fifth button has no room.
     const SagaEditor::UiScreenRequest more{"behavior://project/game-screen", "screen",
                                            {"Jump", "Restart", "Pause", "Quit"}};
-    EXPECT_NE(SagaEditor::ShowUiScreen(project.root, more).find("Quit"), std::string::npos);
+    slots.clear();
+    EXPECT_NE(SagaEditor::ShowUiScreen(project.root, more, &slots).find("Quit"), std::string::npos);
+    EXPECT_EQ(slots, (std::vector<std::string>{"Jump", "Use", "Restart", "Pause"}));
     const auto again = ReadJson(project.root / "Content/UI/runtime.ui.json");
-    EXPECT_EQ(again["documents"].size(), 6u);
+    EXPECT_EQ(again["documents"].size(), 10u);
     EXPECT_EQ(again["inputLabelBindings"].size(), 4u);
-    EXPECT_EQ(again["textBindings"].size(), 10u);
+    EXPECT_EQ(again["textBindings"].size(), 115u);
+}
+
+TEST(ValuesPanelTests, TheUiPackageDrawsBarsWithTheFontWhenTheProjectsBarsReadAnotherObject)
+{
+    Project project;
+    WriteText(project.root / "MyGame.sagaproj",
+              R"({"displayName": "MyGame", "uiDocuments": [{"id": "my-game.ui", "kind": "ui-config", "path": "Content/UI/runtime.ui.json"}]})");
+    WriteText(project.root / "Content/UI/runtime.ui.json", R"({
+        "documents": [], "fonts": [], "inputLabelBindings": [], "schemaVersion": 2, "screenId": "my-game.ui",
+        "stylesheets": [], "textBindings": [],
+        "progressBindings": [{"behaviorId": "behavior://project/rules", "documentId": "hud", "elementId": "energy",
+                              "entityId": "game", "stateKey": "energy"}]})");
+    ASSERT_EQ(SagaEditor::ShowUiScreen(project.root, {"behavior://project/game-screen", "screen", {}}), "");
+    const auto config = ReadJson(project.root / "Content/UI/runtime.ui.json");
+    EXPECT_EQ(config["progressBindings"].size(), 1u) << "the project's own bar stays, and the package adds none";
+    for (const auto& document : config["documents"])
+        EXPECT_NE(document["documentId"].get<std::string>().rfind("saga.ui.bar-", 0), 0u);
+    EXPECT_EQ(config["textBindings"].size(), 108u + 1u + 1u + 2u + 3u) << "three bars drawn with the font";
 }

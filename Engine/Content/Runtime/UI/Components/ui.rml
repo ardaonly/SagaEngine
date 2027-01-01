@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <!--
   The UI package's screen: a title and a line under it in the middle, a line
-  in each corner, and up to three bars at the bottom. Each piece stays empty
-  until a block of the UI package shows something there. The Screen object
-  writes what the blocks asked for, once a frame.
+  in each corner, a countdown at the top and, when the project's screen file
+  has no room for real bars, three bars drawn with the font. Each styled piece
+  has one element per color and size; the Screen object writes the words into
+  the one the blocks chose and leaves the rest empty.
 -->
 <rml>
 <head>
@@ -11,14 +12,117 @@
   <link type="text/rcss" href="ui.rcss"/>
 </head>
 <body class="saga-ui">
-  <div id="saga-ui-title" class="saga-ui-title"></div>
-  <div id="saga-ui-subtitle" class="saga-ui-subtitle"></div>
-  <div id="saga-ui-top-left" class="saga-ui-corner saga-ui-top saga-ui-left"></div>
-  <div id="saga-ui-top-right" class="saga-ui-corner saga-ui-top saga-ui-right"></div>
-  <div id="saga-ui-bottom-left" class="saga-ui-corner saga-ui-bottom saga-ui-left"></div>
-  <div id="saga-ui-bottom-right" class="saga-ui-corner saga-ui-bottom saga-ui-right"></div>
-  <div id="saga-ui-bar-1" class="saga-ui-bar saga-ui-bar-1"></div>
-  <div id="saga-ui-bar-2" class="saga-ui-bar saga-ui-bar-2"></div>
-  <div id="saga-ui-bar-3" class="saga-ui-bar saga-ui-bar-3"></div>
+  <div id="saga-ui-title-white-small" class="saga-ui-piece saga-ui-title saga-ui-white saga-ui-title-small"></div>
+  <div id="saga-ui-title-white-normal" class="saga-ui-piece saga-ui-title saga-ui-white saga-ui-title-normal"></div>
+  <div id="saga-ui-title-white-large" class="saga-ui-piece saga-ui-title saga-ui-white saga-ui-title-large"></div>
+  <div id="saga-ui-title-yellow-small" class="saga-ui-piece saga-ui-title saga-ui-yellow saga-ui-title-small"></div>
+  <div id="saga-ui-title-yellow-normal" class="saga-ui-piece saga-ui-title saga-ui-yellow saga-ui-title-normal"></div>
+  <div id="saga-ui-title-yellow-large" class="saga-ui-piece saga-ui-title saga-ui-yellow saga-ui-title-large"></div>
+  <div id="saga-ui-title-red-small" class="saga-ui-piece saga-ui-title saga-ui-red saga-ui-title-small"></div>
+  <div id="saga-ui-title-red-normal" class="saga-ui-piece saga-ui-title saga-ui-red saga-ui-title-normal"></div>
+  <div id="saga-ui-title-red-large" class="saga-ui-piece saga-ui-title saga-ui-red saga-ui-title-large"></div>
+  <div id="saga-ui-title-green-small" class="saga-ui-piece saga-ui-title saga-ui-green saga-ui-title-small"></div>
+  <div id="saga-ui-title-green-normal" class="saga-ui-piece saga-ui-title saga-ui-green saga-ui-title-normal"></div>
+  <div id="saga-ui-title-green-large" class="saga-ui-piece saga-ui-title saga-ui-green saga-ui-title-large"></div>
+  <div id="saga-ui-title-blue-small" class="saga-ui-piece saga-ui-title saga-ui-blue saga-ui-title-small"></div>
+  <div id="saga-ui-title-blue-normal" class="saga-ui-piece saga-ui-title saga-ui-blue saga-ui-title-normal"></div>
+  <div id="saga-ui-title-blue-large" class="saga-ui-piece saga-ui-title saga-ui-blue saga-ui-title-large"></div>
+  <div id="saga-ui-title-black-small" class="saga-ui-piece saga-ui-title saga-ui-black saga-ui-title-small"></div>
+  <div id="saga-ui-title-black-normal" class="saga-ui-piece saga-ui-title saga-ui-black saga-ui-title-normal"></div>
+  <div id="saga-ui-title-black-large" class="saga-ui-piece saga-ui-title saga-ui-black saga-ui-title-large"></div>
+  <div id="saga-ui-subtitle-white-small" class="saga-ui-piece saga-ui-subtitle saga-ui-white saga-ui-subtitle-small"></div>
+  <div id="saga-ui-subtitle-white-normal" class="saga-ui-piece saga-ui-subtitle saga-ui-white saga-ui-subtitle-normal"></div>
+  <div id="saga-ui-subtitle-white-large" class="saga-ui-piece saga-ui-subtitle saga-ui-white saga-ui-subtitle-large"></div>
+  <div id="saga-ui-subtitle-yellow-small" class="saga-ui-piece saga-ui-subtitle saga-ui-yellow saga-ui-subtitle-small"></div>
+  <div id="saga-ui-subtitle-yellow-normal" class="saga-ui-piece saga-ui-subtitle saga-ui-yellow saga-ui-subtitle-normal"></div>
+  <div id="saga-ui-subtitle-yellow-large" class="saga-ui-piece saga-ui-subtitle saga-ui-yellow saga-ui-subtitle-large"></div>
+  <div id="saga-ui-subtitle-red-small" class="saga-ui-piece saga-ui-subtitle saga-ui-red saga-ui-subtitle-small"></div>
+  <div id="saga-ui-subtitle-red-normal" class="saga-ui-piece saga-ui-subtitle saga-ui-red saga-ui-subtitle-normal"></div>
+  <div id="saga-ui-subtitle-red-large" class="saga-ui-piece saga-ui-subtitle saga-ui-red saga-ui-subtitle-large"></div>
+  <div id="saga-ui-subtitle-green-small" class="saga-ui-piece saga-ui-subtitle saga-ui-green saga-ui-subtitle-small"></div>
+  <div id="saga-ui-subtitle-green-normal" class="saga-ui-piece saga-ui-subtitle saga-ui-green saga-ui-subtitle-normal"></div>
+  <div id="saga-ui-subtitle-green-large" class="saga-ui-piece saga-ui-subtitle saga-ui-green saga-ui-subtitle-large"></div>
+  <div id="saga-ui-subtitle-blue-small" class="saga-ui-piece saga-ui-subtitle saga-ui-blue saga-ui-subtitle-small"></div>
+  <div id="saga-ui-subtitle-blue-normal" class="saga-ui-piece saga-ui-subtitle saga-ui-blue saga-ui-subtitle-normal"></div>
+  <div id="saga-ui-subtitle-blue-large" class="saga-ui-piece saga-ui-subtitle saga-ui-blue saga-ui-subtitle-large"></div>
+  <div id="saga-ui-subtitle-black-small" class="saga-ui-piece saga-ui-subtitle saga-ui-black saga-ui-subtitle-small"></div>
+  <div id="saga-ui-subtitle-black-normal" class="saga-ui-piece saga-ui-subtitle saga-ui-black saga-ui-subtitle-normal"></div>
+  <div id="saga-ui-subtitle-black-large" class="saga-ui-piece saga-ui-subtitle saga-ui-black saga-ui-subtitle-large"></div>
+  <div id="saga-ui-top-left-white-small" class="saga-ui-piece saga-ui-top-left saga-ui-white saga-ui-top-left-small"></div>
+  <div id="saga-ui-top-left-white-normal" class="saga-ui-piece saga-ui-top-left saga-ui-white saga-ui-top-left-normal"></div>
+  <div id="saga-ui-top-left-white-large" class="saga-ui-piece saga-ui-top-left saga-ui-white saga-ui-top-left-large"></div>
+  <div id="saga-ui-top-left-yellow-small" class="saga-ui-piece saga-ui-top-left saga-ui-yellow saga-ui-top-left-small"></div>
+  <div id="saga-ui-top-left-yellow-normal" class="saga-ui-piece saga-ui-top-left saga-ui-yellow saga-ui-top-left-normal"></div>
+  <div id="saga-ui-top-left-yellow-large" class="saga-ui-piece saga-ui-top-left saga-ui-yellow saga-ui-top-left-large"></div>
+  <div id="saga-ui-top-left-red-small" class="saga-ui-piece saga-ui-top-left saga-ui-red saga-ui-top-left-small"></div>
+  <div id="saga-ui-top-left-red-normal" class="saga-ui-piece saga-ui-top-left saga-ui-red saga-ui-top-left-normal"></div>
+  <div id="saga-ui-top-left-red-large" class="saga-ui-piece saga-ui-top-left saga-ui-red saga-ui-top-left-large"></div>
+  <div id="saga-ui-top-left-green-small" class="saga-ui-piece saga-ui-top-left saga-ui-green saga-ui-top-left-small"></div>
+  <div id="saga-ui-top-left-green-normal" class="saga-ui-piece saga-ui-top-left saga-ui-green saga-ui-top-left-normal"></div>
+  <div id="saga-ui-top-left-green-large" class="saga-ui-piece saga-ui-top-left saga-ui-green saga-ui-top-left-large"></div>
+  <div id="saga-ui-top-left-blue-small" class="saga-ui-piece saga-ui-top-left saga-ui-blue saga-ui-top-left-small"></div>
+  <div id="saga-ui-top-left-blue-normal" class="saga-ui-piece saga-ui-top-left saga-ui-blue saga-ui-top-left-normal"></div>
+  <div id="saga-ui-top-left-blue-large" class="saga-ui-piece saga-ui-top-left saga-ui-blue saga-ui-top-left-large"></div>
+  <div id="saga-ui-top-left-black-small" class="saga-ui-piece saga-ui-top-left saga-ui-black saga-ui-top-left-small"></div>
+  <div id="saga-ui-top-left-black-normal" class="saga-ui-piece saga-ui-top-left saga-ui-black saga-ui-top-left-normal"></div>
+  <div id="saga-ui-top-left-black-large" class="saga-ui-piece saga-ui-top-left saga-ui-black saga-ui-top-left-large"></div>
+  <div id="saga-ui-top-right-white-small" class="saga-ui-piece saga-ui-top-right saga-ui-white saga-ui-top-right-small"></div>
+  <div id="saga-ui-top-right-white-normal" class="saga-ui-piece saga-ui-top-right saga-ui-white saga-ui-top-right-normal"></div>
+  <div id="saga-ui-top-right-white-large" class="saga-ui-piece saga-ui-top-right saga-ui-white saga-ui-top-right-large"></div>
+  <div id="saga-ui-top-right-yellow-small" class="saga-ui-piece saga-ui-top-right saga-ui-yellow saga-ui-top-right-small"></div>
+  <div id="saga-ui-top-right-yellow-normal" class="saga-ui-piece saga-ui-top-right saga-ui-yellow saga-ui-top-right-normal"></div>
+  <div id="saga-ui-top-right-yellow-large" class="saga-ui-piece saga-ui-top-right saga-ui-yellow saga-ui-top-right-large"></div>
+  <div id="saga-ui-top-right-red-small" class="saga-ui-piece saga-ui-top-right saga-ui-red saga-ui-top-right-small"></div>
+  <div id="saga-ui-top-right-red-normal" class="saga-ui-piece saga-ui-top-right saga-ui-red saga-ui-top-right-normal"></div>
+  <div id="saga-ui-top-right-red-large" class="saga-ui-piece saga-ui-top-right saga-ui-red saga-ui-top-right-large"></div>
+  <div id="saga-ui-top-right-green-small" class="saga-ui-piece saga-ui-top-right saga-ui-green saga-ui-top-right-small"></div>
+  <div id="saga-ui-top-right-green-normal" class="saga-ui-piece saga-ui-top-right saga-ui-green saga-ui-top-right-normal"></div>
+  <div id="saga-ui-top-right-green-large" class="saga-ui-piece saga-ui-top-right saga-ui-green saga-ui-top-right-large"></div>
+  <div id="saga-ui-top-right-blue-small" class="saga-ui-piece saga-ui-top-right saga-ui-blue saga-ui-top-right-small"></div>
+  <div id="saga-ui-top-right-blue-normal" class="saga-ui-piece saga-ui-top-right saga-ui-blue saga-ui-top-right-normal"></div>
+  <div id="saga-ui-top-right-blue-large" class="saga-ui-piece saga-ui-top-right saga-ui-blue saga-ui-top-right-large"></div>
+  <div id="saga-ui-top-right-black-small" class="saga-ui-piece saga-ui-top-right saga-ui-black saga-ui-top-right-small"></div>
+  <div id="saga-ui-top-right-black-normal" class="saga-ui-piece saga-ui-top-right saga-ui-black saga-ui-top-right-normal"></div>
+  <div id="saga-ui-top-right-black-large" class="saga-ui-piece saga-ui-top-right saga-ui-black saga-ui-top-right-large"></div>
+  <div id="saga-ui-bottom-left-white-small" class="saga-ui-piece saga-ui-bottom-left saga-ui-white saga-ui-bottom-left-small"></div>
+  <div id="saga-ui-bottom-left-white-normal" class="saga-ui-piece saga-ui-bottom-left saga-ui-white saga-ui-bottom-left-normal"></div>
+  <div id="saga-ui-bottom-left-white-large" class="saga-ui-piece saga-ui-bottom-left saga-ui-white saga-ui-bottom-left-large"></div>
+  <div id="saga-ui-bottom-left-yellow-small" class="saga-ui-piece saga-ui-bottom-left saga-ui-yellow saga-ui-bottom-left-small"></div>
+  <div id="saga-ui-bottom-left-yellow-normal" class="saga-ui-piece saga-ui-bottom-left saga-ui-yellow saga-ui-bottom-left-normal"></div>
+  <div id="saga-ui-bottom-left-yellow-large" class="saga-ui-piece saga-ui-bottom-left saga-ui-yellow saga-ui-bottom-left-large"></div>
+  <div id="saga-ui-bottom-left-red-small" class="saga-ui-piece saga-ui-bottom-left saga-ui-red saga-ui-bottom-left-small"></div>
+  <div id="saga-ui-bottom-left-red-normal" class="saga-ui-piece saga-ui-bottom-left saga-ui-red saga-ui-bottom-left-normal"></div>
+  <div id="saga-ui-bottom-left-red-large" class="saga-ui-piece saga-ui-bottom-left saga-ui-red saga-ui-bottom-left-large"></div>
+  <div id="saga-ui-bottom-left-green-small" class="saga-ui-piece saga-ui-bottom-left saga-ui-green saga-ui-bottom-left-small"></div>
+  <div id="saga-ui-bottom-left-green-normal" class="saga-ui-piece saga-ui-bottom-left saga-ui-green saga-ui-bottom-left-normal"></div>
+  <div id="saga-ui-bottom-left-green-large" class="saga-ui-piece saga-ui-bottom-left saga-ui-green saga-ui-bottom-left-large"></div>
+  <div id="saga-ui-bottom-left-blue-small" class="saga-ui-piece saga-ui-bottom-left saga-ui-blue saga-ui-bottom-left-small"></div>
+  <div id="saga-ui-bottom-left-blue-normal" class="saga-ui-piece saga-ui-bottom-left saga-ui-blue saga-ui-bottom-left-normal"></div>
+  <div id="saga-ui-bottom-left-blue-large" class="saga-ui-piece saga-ui-bottom-left saga-ui-blue saga-ui-bottom-left-large"></div>
+  <div id="saga-ui-bottom-left-black-small" class="saga-ui-piece saga-ui-bottom-left saga-ui-black saga-ui-bottom-left-small"></div>
+  <div id="saga-ui-bottom-left-black-normal" class="saga-ui-piece saga-ui-bottom-left saga-ui-black saga-ui-bottom-left-normal"></div>
+  <div id="saga-ui-bottom-left-black-large" class="saga-ui-piece saga-ui-bottom-left saga-ui-black saga-ui-bottom-left-large"></div>
+  <div id="saga-ui-bottom-right-white-small" class="saga-ui-piece saga-ui-bottom-right saga-ui-white saga-ui-bottom-right-small"></div>
+  <div id="saga-ui-bottom-right-white-normal" class="saga-ui-piece saga-ui-bottom-right saga-ui-white saga-ui-bottom-right-normal"></div>
+  <div id="saga-ui-bottom-right-white-large" class="saga-ui-piece saga-ui-bottom-right saga-ui-white saga-ui-bottom-right-large"></div>
+  <div id="saga-ui-bottom-right-yellow-small" class="saga-ui-piece saga-ui-bottom-right saga-ui-yellow saga-ui-bottom-right-small"></div>
+  <div id="saga-ui-bottom-right-yellow-normal" class="saga-ui-piece saga-ui-bottom-right saga-ui-yellow saga-ui-bottom-right-normal"></div>
+  <div id="saga-ui-bottom-right-yellow-large" class="saga-ui-piece saga-ui-bottom-right saga-ui-yellow saga-ui-bottom-right-large"></div>
+  <div id="saga-ui-bottom-right-red-small" class="saga-ui-piece saga-ui-bottom-right saga-ui-red saga-ui-bottom-right-small"></div>
+  <div id="saga-ui-bottom-right-red-normal" class="saga-ui-piece saga-ui-bottom-right saga-ui-red saga-ui-bottom-right-normal"></div>
+  <div id="saga-ui-bottom-right-red-large" class="saga-ui-piece saga-ui-bottom-right saga-ui-red saga-ui-bottom-right-large"></div>
+  <div id="saga-ui-bottom-right-green-small" class="saga-ui-piece saga-ui-bottom-right saga-ui-green saga-ui-bottom-right-small"></div>
+  <div id="saga-ui-bottom-right-green-normal" class="saga-ui-piece saga-ui-bottom-right saga-ui-green saga-ui-bottom-right-normal"></div>
+  <div id="saga-ui-bottom-right-green-large" class="saga-ui-piece saga-ui-bottom-right saga-ui-green saga-ui-bottom-right-large"></div>
+  <div id="saga-ui-bottom-right-blue-small" class="saga-ui-piece saga-ui-bottom-right saga-ui-blue saga-ui-bottom-right-small"></div>
+  <div id="saga-ui-bottom-right-blue-normal" class="saga-ui-piece saga-ui-bottom-right saga-ui-blue saga-ui-bottom-right-normal"></div>
+  <div id="saga-ui-bottom-right-blue-large" class="saga-ui-piece saga-ui-bottom-right saga-ui-blue saga-ui-bottom-right-large"></div>
+  <div id="saga-ui-bottom-right-black-small" class="saga-ui-piece saga-ui-bottom-right saga-ui-black saga-ui-bottom-right-small"></div>
+  <div id="saga-ui-bottom-right-black-normal" class="saga-ui-piece saga-ui-bottom-right saga-ui-black saga-ui-bottom-right-normal"></div>
+  <div id="saga-ui-bottom-right-black-large" class="saga-ui-piece saga-ui-bottom-right saga-ui-black saga-ui-bottom-right-large"></div>
+  <div id="saga-ui-countdown" class="saga-ui-countdown"></div>
+  <div id="saga-ui-bar-1" class="saga-ui-text-bar saga-ui-text-bar-1"></div>
+  <div id="saga-ui-bar-2" class="saga-ui-text-bar saga-ui-text-bar-2"></div>
+  <div id="saga-ui-bar-3" class="saga-ui-text-bar saga-ui-text-bar-3"></div>
 </body>
 </rml>

@@ -20,6 +20,10 @@
     <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui-button-2.rml" LogicalName="Saga.UI.ui-button-2.rml" />
     <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui-button-3.rml" LogicalName="Saga.UI.ui-button-3.rml" />
     <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui-button-4.rml" LogicalName="Saga.UI.ui-button-4.rml" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui-talk.rml" LogicalName="Saga.UI.ui-talk.rml" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui-bar-1.rml" LogicalName="Saga.UI.ui-bar-1.rml" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui-bar-2.rml" LogicalName="Saga.UI.ui-bar-2.rml" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui-bar-3.rml" LogicalName="Saga.UI.ui-bar-3.rml" />
     <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui.rcss" LogicalName="Saga.UI.ui.rcss" />
     <EmbeddedResource Include="../../Engine/Content/Runtime/UI/ThirdParty/DejaVu/DejaVuSans.ttf" LogicalName="Saga.UI.DejaVuSans.ttf" />
   </ItemGroup>

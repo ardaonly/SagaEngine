@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <fstream>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -295,7 +296,8 @@ std::vector<std::string> WatchedKeys(const fs::path& projectRoot, const std::str
     return keys;
 }
 
-std::string ShowUiScreen(const fs::path& projectRoot, const UiScreenRequest& request)
+std::string ShowUiScreen(const fs::path& projectRoot, const UiScreenRequest& request,
+                         std::vector<std::string>* buttonSlots)
 {
     if (request.behaviorId.empty() || request.entityId.empty()) return "The UI package's screen needs the Screen object.";
     auto found = FindScreen(projectRoot);
@@ -322,6 +324,8 @@ std::string ShowUiScreen(const fs::path& projectRoot, const UiScreenRequest& req
                       {"textBindings", Json::array()}};
     }
 
+    const auto ours = [](const Json& item)
+    { return item.is_object() && item.value("documentId", std::string{}).rfind(kUiDocumentId, 0) == 0; };
     // Each piece shows while the Screen object writes "shown" under its key.
     const auto shownBy = [&](const std::string& stateKey)
     {
@@ -342,6 +346,7 @@ std::string ShowUiScreen(const fs::path& projectRoot, const UiScreenRequest& req
     };
     placeDocument(kUiDocumentId, "@saga/ui.rml", kUiShownKey);
     placeDocument(kUiMenuDocumentId, "@saga/ui-menu.rml", "saga.ui.menu");
+    placeDocument(kUiTalkDocumentId, "@saga/ui-talk.rml", "saga.ui.talk");
 
     auto& styles = ArrayIn(config, "stylesheets");
     if (std::none_of(styles.begin(), styles.end(), [](const Json& item)
@@ -352,41 +357,103 @@ std::string ShowUiScreen(const fs::path& projectRoot, const UiScreenRequest& req
             { return item.is_object() && item.value("family", std::string{}) == kFontFamily; }))
         fonts.push_back(Json{{"family", kFontFamily}, {"path", kFontPath}});
 
+    // Real bars are progress bindings, which Play reads from the object of the
+    // first text binding. A project whose own bars read another object keeps
+    // the bars drawn with the font.
+    auto& progress = ArrayIn(config, "progressBindings");
+    const bool realBars = std::all_of(progress.begin(), progress.end(), [&](const Json& item)
+    { return ours(item) || (item.is_object() && item.value("entityId", std::string{}) == request.entityId); });
+
+    // What the screen binds, by document and element; anything else of ours is from an older screen and goes.
+    std::set<std::pair<std::string, std::string>> texts, fills;
     auto& bindings = ArrayIn(config, "textBindings");
+    std::vector<Json> added;
     const auto showText = [&](const std::string& documentId, const std::string& elementId, const std::string& stateKey)
     {
+        texts.emplace(documentId, elementId);
         if (std::any_of(bindings.begin(), bindings.end(), [&](const Json& item)
             { return item.is_object() && item.value("documentId", std::string{}) == documentId &&
                      item.value("elementId", std::string{}) == elementId; }))
             return;
-        bindings.push_back(Json{{"behaviorId", request.behaviorId}, {"documentId", documentId},
-                                {"elementId", elementId}, {"entityId", request.entityId}, {"format", "{value}"},
-                                {"stateKey", stateKey}, {"valueType", "String"}});
+        added.push_back(Json{{"behaviorId", request.behaviorId}, {"documentId", documentId},
+                             {"elementId", elementId}, {"entityId", request.entityId}, {"format", "{value}"},
+                             {"stateKey", stateKey}, {"valueType", "String"}});
     };
-    static constexpr std::pair<const char*, const char*> kPieces[] = {
-        {"saga-ui-title", "saga.ui.title"},           {"saga-ui-subtitle", "saga.ui.subtitle"},
-        {"saga-ui-top-left", "saga.ui.top-left"},     {"saga-ui-top-right", "saga.ui.top-right"},
-        {"saga-ui-bottom-left", "saga.ui.bottom-left"}, {"saga-ui-bottom-right", "saga.ui.bottom-right"},
-        {"saga-ui-bar-1", "saga.ui.bar-1"},           {"saga-ui-bar-2", "saga.ui.bar-2"},
-        {"saga-ui-bar-3", "saga.ui.bar-3"},
-    };
-    for (const auto& [element, key] : kPieces) showText(kUiDocumentId, element, key);
+    static constexpr const char* kPieces[] = {"title", "subtitle", "top-left", "top-right", "bottom-left", "bottom-right"};
+    static constexpr const char* kColors[] = {"white", "yellow", "red", "green", "blue", "black"};
+    static constexpr const char* kSizes[] = {"small", "normal", "large"};
+    for (const char* piece : kPieces)
+        for (const char* color : kColors)
+            for (const char* size : kSizes)
+                showText(kUiDocumentId, std::string("saga-ui-") + piece + "-" + color + "-" + size,
+                         std::string("saga.ui.") + piece + "." + color + "." + size);
+    showText(kUiDocumentId, "saga-ui-countdown", "saga.ui.countdown");
     showText(kUiMenuDocumentId, "saga-ui-menu-title", "saga.ui.menu.title");
+    showText(kUiTalkDocumentId, "saga-ui-talk-name", "saga.ui.talk.name");
+    showText(kUiTalkDocumentId, "saga-ui-talk-text", "saga.ui.talk.text");
+    std::vector<Json> bars;
+    for (int bar = 1; bar <= kUiBars; ++bar)
+    {
+        const auto number = std::to_string(bar);
+        const auto documentId = kUiBarDocumentPrefix + number;
+        if (!realBars)
+        {
+            showText(kUiDocumentId, "saga-ui-bar-" + number, "saga.ui.bar-" + number);
+            if (auto item = findDocument(documentId); item != documents.end()) documents.erase(item);
+            continue;
+        }
+        placeDocument(documentId, "@saga/ui-bar-" + number + ".rml", "saga.ui.bar-" + number + ".shown");
+        showText(documentId, "saga-ui-bar-name", "saga.ui.bar-" + number + ".name");
+        for (const char* color : kColors)
+        {
+            const auto element = std::string("saga-ui-bar-fill-") + color;
+            fills.emplace(documentId, element);
+            if (std::none_of(progress.begin(), progress.end(), [&](const Json& item)
+                { return item.is_object() && item.value("documentId", std::string{}) == documentId &&
+                         item.value("elementId", std::string{}) == element; }))
+                bars.push_back(Json{{"behaviorId", request.behaviorId}, {"documentId", documentId},
+                                    {"elementId", element}, {"entityId", request.entityId},
+                                    {"stateKey", "saga.ui.bar-" + number + "." + color}});
+        }
+    }
+    const auto stale = [&](const std::set<std::pair<std::string, std::string>>& keep)
+    {
+        return [&](const Json& item)
+        {
+            return ours(item) && !keep.contains({item.value("documentId", std::string{}),
+                                                 item.value("elementId", std::string{})});
+        };
+    };
+    bindings.erase(std::remove_if(bindings.begin(), bindings.end(), stale(texts)), bindings.end());
+    progress.erase(std::remove_if(progress.begin(), progress.end(), stale(fills)), progress.end());
+    for (auto& item : added) bindings.push_back(std::move(item));
+    for (auto& item : bars) progress.push_back(std::move(item));
+    if (realBars && !bindings.empty() && bindings.front().value("entityId", std::string{}) != request.entityId)
+    {
+        // Play reads every bar from the object of the first text binding: make it the Screen object.
+        const auto first = std::find_if(bindings.begin(), bindings.end(), [&](const Json& item)
+        { return ours(item) && item.value("entityId", std::string{}) == request.entityId; });
+        if (first != bindings.end()) std::rotate(bindings.begin(), first, first + 1);
+    }
+    if (progress.empty()) config.erase("progressBindings");
 
     // A button is a document of its own, so it shows and hides by itself;
     // clicking it presses the control it is for.
     auto& labels = ArrayIn(config, "inputLabelBindings");
+    const auto controlOn = [&](const std::string& documentId) -> std::string
+    {
+        for (const auto& label : labels)
+            if (label.is_object() && label.value("documentId", std::string{}) == documentId)
+                return label.value("actionId", std::string{});
+        return {};
+    };
     std::vector<std::string> left;
     for (const auto& control : request.buttons)
     {
         if (control.empty()) continue;
-        const auto stateKey = kUiButtonKeyPrefix + control;
-        const bool placed = std::any_of(documents.begin(), documents.end(), [&](const Json& item)
-        {
-            return item.is_object() && item.value("documentId", std::string{}).rfind(kUiButtonDocumentPrefix, 0) == 0 &&
-                item.contains("visibility") && item["visibility"].is_object() &&
-                item["visibility"].value("stateKey", std::string{}) == stateKey;
-        });
+        bool placed = false;
+        for (int slot = 1; slot <= kUiButtons && !placed; ++slot)
+            placed = controlOn(kUiButtonDocumentPrefix + std::to_string(slot)) == control;
         if (placed) continue;
         int slot = 1;
         while (slot <= kUiButtons && findDocument(kUiButtonDocumentPrefix + std::to_string(slot)) != documents.end())
@@ -397,10 +464,20 @@ std::string ShowUiScreen(const fs::path& projectRoot, const UiScreenRequest& req
             continue;
         }
         const auto documentId = kUiButtonDocumentPrefix + std::to_string(slot);
-        placeDocument(documentId, "@saga/ui-button-" + std::to_string(slot) + ".rml", stateKey);
+        placeDocument(documentId, "@saga/ui-button-" + std::to_string(slot) + ".rml", documentId);
         labels.push_back(Json{{"actionId", control}, {"activateOnClick", true}, {"documentId", documentId},
                               {"elementId", "saga-ui-button"}, {"format", "{label}: " + control}});
     }
+    // A button placed by an older screen keeps its place and shows by its place's key.
+    for (int slot = 1; slot <= kUiButtons; ++slot)
+    {
+        const auto documentId = kUiButtonDocumentPrefix + std::to_string(slot);
+        if (findDocument(documentId) != documents.end())
+            placeDocument(documentId, "@saga/ui-button-" + std::to_string(slot) + ".rml", documentId);
+        if (buttonSlots) buttonSlots->push_back(controlOn(documentId));
+    }
+    if (buttonSlots)
+        while (!buttonSlots->empty() && buttonSlots->back().empty()) buttonSlots->pop_back();
 
     if (!Write(screen.configPath, config)) return "The project's screen file could not be written.";
     if (!screen.named)

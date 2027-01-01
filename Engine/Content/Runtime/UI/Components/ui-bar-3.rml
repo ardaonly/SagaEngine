@@ -1,0 +1,22 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!--
+  Bar 3 of the UI package: its name, and a track with one fill per color.
+  The Screen object fills the one in the bar's color and leaves the rest empty.
+-->
+<rml>
+<head>
+  <title>Bar 3</title>
+  <link type="text/rcss" href="ui.rcss"/>
+</head>
+<body class="saga-ui-bars saga-ui-bar-slot-3">
+  <div id="saga-ui-bar-name" class="saga-ui-bar-name"></div>
+  <div class="saga-ui-bar-track">
+    <progress id="saga-ui-bar-fill-white" class="saga-ui-bar-fill saga-ui-fill-white" max="1" value="0"></progress>
+    <progress id="saga-ui-bar-fill-yellow" class="saga-ui-bar-fill saga-ui-fill-yellow" max="1" value="0"></progress>
+    <progress id="saga-ui-bar-fill-red" class="saga-ui-bar-fill saga-ui-fill-red" max="1" value="0"></progress>
+    <progress id="saga-ui-bar-fill-green" class="saga-ui-bar-fill saga-ui-fill-green" max="1" value="0"></progress>
+    <progress id="saga-ui-bar-fill-blue" class="saga-ui-bar-fill saga-ui-fill-blue" max="1" value="0"></progress>
+    <progress id="saga-ui-bar-fill-black" class="saga-ui-bar-fill saga-ui-fill-black" max="1" value="0"></progress>
+  </div>
+</body>
+</rml>

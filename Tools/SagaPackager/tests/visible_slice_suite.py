@@ -731,24 +731,32 @@ def test_the_ui_package_screen_needs_no_project_ui_files() -> None:
             return {"behaviorId": screen, "documentId": document, "elementId": element, "entityId": "screen",
                     "format": "{value}", "stateKey": key, "valueType": "String"}
 
-        pieces = ["title", "subtitle", "top-left", "top-right", "bottom-left", "bottom-right",
-                  "bar-1", "bar-2", "bar-3"]
         config = project / "Content/UI/runtime.ui.json"
         write_json(config, {
             "documents": [
                 {"documentId": "saga.ui", "path": "@saga/ui.rml", "visibility": shown_by("saga.ui")},
                 {"documentId": "saga.ui.menu", "path": "@saga/ui-menu.rml", "visibility": shown_by("saga.ui.menu")},
+                {"documentId": "saga.ui.talk", "path": "@saga/ui-talk.rml", "visibility": shown_by("saga.ui.talk")},
+                {"documentId": "saga.ui.bar-1", "path": "@saga/ui-bar-1.rml",
+                 "visibility": shown_by("saga.ui.bar-1.shown")},
                 {"documentId": "saga.ui.button-1", "path": "@saga/ui-button-1.rml",
-                 "visibility": shown_by("saga.ui.button.Jump")},
+                 "visibility": shown_by("saga.ui.button-1")},
             ],
             "fonts": [{"family": "DejaVu Sans", "path": "@saga/DejaVuSans.ttf"}],
             "inputLabelBindings": [{"actionId": "Jump", "activateOnClick": True, "documentId": "saga.ui.button-1",
                                     "elementId": "saga-ui-button", "format": "{label}: Jump"}],
+            "progressBindings": [{"behaviorId": screen, "documentId": "saga.ui.bar-1",
+                                  "elementId": "saga-ui-bar-fill-" + color, "entityId": "screen",
+                                  "stateKey": "saga.ui.bar-1." + color}
+                                 for color in ("white", "yellow", "red", "green", "blue", "black")],
             "schemaVersion": 2,
             "screenId": "coin-rush-arena.ui",
             "stylesheets": [{"path": "@saga/ui.rcss"}],
-            "textBindings": [text("saga.ui", "saga-ui-" + piece, "saga.ui." + piece) for piece in pieces] +
-                            [text("saga.ui.menu", "saga-ui-menu-title", "saga.ui.menu.title")],
+            "textBindings": [text("saga.ui", "saga-ui-title-white-normal", "saga.ui.title.white.normal"),
+                             text("saga.ui", "saga-ui-countdown", "saga.ui.countdown"),
+                             text("saga.ui.menu", "saga-ui-menu-title", "saga.ui.menu.title"),
+                             text("saga.ui.talk", "saga-ui-talk-text", "saga.ui.talk.text"),
+                             text("saga.ui.bar-1", "saga-ui-bar-name", "saga.ui.bar-1.name")],
         })
         manifest = project / "CoinRushArena.sagaproj"
         data = load(manifest)
@@ -758,13 +766,15 @@ def test_the_ui_package_screen_needs_no_project_ui_files() -> None:
         result = run_cli("compile-ui", "--project", str(manifest), "--out", str(out))
         assert result.returncode == 0, result.stdout + result.stderr
         payload = artifact(out, "coin-rush-arena.ui")["payload"]
-        assert [item["documentId"] for item in payload["documents"]] == ["saga.ui", "saga.ui.menu", "saga.ui.button-1"]
+        assert [item["documentId"] for item in payload["documents"]] == [
+            "saga.ui", "saga.ui.menu", "saga.ui.talk", "saga.ui.bar-1", "saga.ui.button-1"]
+        assert len(payload["progressBindings"]) == 6
         [label] = payload["inputLabelBindings"]
         assert label["documentId"] == "saga.ui.button-1" and label["activateOnClick"] is True
 
         # A shared document keeps its own documentId, so its screen state has one name.
         source = load(config)
-        source["documents"][2]["documentId"] = "my.button"
+        source["documents"][4]["documentId"] = "my.button"
         source["inputLabelBindings"][0]["documentId"] = "my.button"
         write_json(config, source)
         refused = run_cli("compile-ui", "--project", str(manifest), "--out", str(root / "refused"))

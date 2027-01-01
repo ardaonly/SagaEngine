@@ -447,10 +447,10 @@ def test_multiplayer_package_asks_its_questions_as_blocks() -> None:
 
 
 def test_ui_package_shows_the_game_screen_as_blocks() -> None:
-    """com.saga.ui: titles, corners, values, bars, buttons and a menu, in Looks."""
+    """com.saga.ui: words, colors, bars, buttons, a menu, a countdown, a talk box and its low level."""
     with tempfile.TemporaryDirectory(prefix="sagascript-ui-") as temporary:
         root = Path(temporary).resolve()
-        payload, _ = _package_snapshot(root, extra_modules={"com.saga.ui": ["ui.highlevel"]})
+        payload, _ = _package_snapshot(root, extra_modules={"com.saga.ui": ["ui.highlevel", "ui.lowlevel"]})
         document = root / "Hud.cs"
         source = (
             "using SagaEngine.Scripting;\n"
@@ -508,6 +508,35 @@ def test_ui_package_shows_the_game_screen_as_blocks() -> None:
         assert (palette[hide]["family"], palette[hide]["choice"]) == (button, "hide")
         menu = palette[prefix + "IsMenuOpen"]
         assert menu["container"] is True and menu["code"] == "if (Ui.IsMenuOpen())\n{\n}"
+        # Colors and sizes are one block each, with the piece to pick.
+        color = prefix + "SetTitleColor(SagaEngine.Scripting.Color)"
+        for name, piece in (("SetTitleColor", "title"), ("SetSubtitleColor", "subtitle"),
+                            ("SetCornerColor", "corner lines"), ("SetBarColor", "bars")):
+            item = palette[prefix + name + "(SagaEngine.Scripting.Color)"]
+            assert (item["family"], item["choice"]) == (color, piece), (name, item)
+        size = prefix + "SetTitleSize(System.Single)"
+        assert palette[prefix + "SetCornerSize(System.Single)"]["family"] == size
+        # The countdown, the talk box and one player's screen.
+        for name, label, container in (
+                ("StartCountdown(System.Single)", "start a countdown from {seconds} seconds", False),
+                ("IsCountingDown", "if the countdown is running", True),
+                ("CountdownUnder(System.Single)", "if the countdown has less than {seconds} seconds left", True),
+                ("Talk(System.String,System.String)", "{name} says {text}", False),
+                ("NextLine", "go to the next line", False),
+                ("IsTalking", "if someone is talking", True),
+                ("MessageTo(System.String,SagaEngine.Scripting.Player,System.Single)",
+                 "show {text} to {player} for {seconds} seconds", False),
+                ("ShowBarTo(System.String,System.Single,SagaEngine.Scripting.Player)",
+                 "show the bar {name} at {percent} percent to {player}", False)):
+            item = palette[prefix + name]
+            assert item["label"] == label and item["container"] is container, (name, item)
+        # The low level opens and fills the project's own screens.
+        low = "api:M:SagaEngine.Scripting.ScriptScreens."
+        for name, code in (("Show(System.String)", "Screens.Show({0});"),
+                           ("Fill(System.String,System.Double)", "Screens.Fill({0}, {1});")):
+            item = palette[low + name]
+            assert item["level"] == "Low" and item["code"] == code, (name, item)
+        assert palette[low + "IsShown(System.String)"]["container"] is True
         # What the Screen object calls to draw them is no block.
         assert prefix + "ShowHere" not in palette
         blocks = projection["behaviors"][0]["events"][0]["blocks"]

@@ -1,0 +1,17 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!--
+  The UI package's talk box: who speaks and what they say, at the bottom of
+  the screen, one line at a time.
+-->
+<rml>
+<head>
+  <title>Talk</title>
+  <link type="text/rcss" href="ui.rcss"/>
+</head>
+<body class="saga-ui-talk">
+  <div class="saga-ui-talk-box">
+    <div id="saga-ui-talk-name" class="saga-ui-talk-name"></div>
+    <div id="saga-ui-talk-text" class="saga-ui-talk-text"></div>
+  </div>
+</body>
+</rml>

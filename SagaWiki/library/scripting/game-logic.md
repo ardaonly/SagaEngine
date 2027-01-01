@@ -92,23 +92,60 @@ UI file. Its blocks are in Looks:
 | show the subtitle "Find the key" | `Ui.ShowSubtitle("Find the key");` | Smaller words under the title. |
 | show "Ready" at the top left | `Ui.ShowTopLeft("Ready");` | A line in a corner; pick which one on the block. |
 | show "Coins" 5 at the top right | `Ui.ShowValueTopRight("Coins", 5);` | "Coins: 5" in a corner. |
-| show the bar "Health" at 80 percent | `Ui.ShowBar("Health", 80);` | A bar of ten blocks; three bars at most. |
+| show the bar "Health" at 80 percent | `Ui.ShowBar("Health", 80);` | A bar that fills; three bars at most. |
 | show the button "Jump" | `Ui.ShowButton("Jump");` | A button for a control; clicking it presses the control. |
 | open the menu "Paused" | `Ui.OpenMenu("Paused");` | Dims the game behind a card; buttons sit on it. |
 | if the menu is open | `if (Ui.IsMenuOpen()) { }` | Whether the menu shows. |
+| start a countdown from 30 seconds | `Ui.StartCountdown(30);` | Counts down at the top; at zero every behavior receives "countdown over". |
+| "Guard" says "Halt!" | `Ui.Talk("Guard", "Halt!");` | Adds a line to the talk box at the bottom. |
+| go to the next line | `Ui.NextLine();` | Shows the next line; after the last, every behavior receives "talk over". |
 | clear the screen | `Ui.Clear();` | Takes all of the above away. |
+
+**set the title color to** and **set the title size to … percent** style the
+title, the subtitle, the corner lines or the bars; pick which on the block.
+The screen has six colors, white, yellow, red, green, blue and black, and a
+chosen color becomes the closest of them. A size up to 85 percent is small,
+from 115 large.
 
 A button shows a control of the project, so "when Jump is pressed" runs
 when it is clicked. The controls need a button by that name with a key; the
 button shows the key too, such as "Space: Jump". The screen has room for
-four buttons.
+four buttons. The talk box moves on with **go to the next line**, so put it
+under "when Use is pressed", or in the button's own "when … is pressed".
 
 The first time a behavior uses these blocks, Saga adds the Screen object if
 the scene has none, puts the UI package's screen in the project's screen
 file and adds `Ui.ShowHere();` to `GameScreen.cs`: that line draws what the
-blocks asked for. What they show is for the screen of the machine they run
-on; from the server, **say on every screen** in the Multiplayer package
-reaches every player.
+blocks asked for, and Saga writes the controls of the buttons into it. When
+the project's own bars read another object than the Screen, the package's
+bars are drawn with the font instead, because Play reads every bar from one
+object.
+
+What the blocks show is for the screen of the machine they run on. On the
+server, the blocks that end in **to** a player, such as `Ui.MessageTo("Your
+turn", player)`, `Ui.ShowTitleTo`, `Ui.ShowBarTo` and `Ui.ClearFor`, show
+on that player's screen alone, and **say on every screen** in the
+Multiplayer package reaches everyone.
+
+### Your own screens
+
+The UI package's low level, `Screens` in C#, is for screens you make
+yourself: RmlUi documents named in `Content/UI/runtime.ui.json`, each shown
+while a key has the value `"shown"`, with texts and bars bound to other keys
+of the same object. Its blocks write those keys:
+
+| Block | C# |
+| --- | --- |
+| show the screen "pause.shown" | `Screens.Show("pause.shown");` |
+| hide the screen "pause.shown" | `Screens.Hide("pause.shown");` |
+| if the screen "pause.shown" is shown | `if (Screens.IsShown("pause.shown")) { }` |
+| set the screen text "hud.name" to "Ada" | `Screens.SetText("hud.name", "Ada");` |
+| set the screen number "hud.time" to 12 | `Screens.SetNumber("hud.time", 12);` |
+| fill the screen bar "hud.energy" to 40 percent | `Screens.Fill("hud.energy", 40);` |
+
+Each key is written in quotes, as in the screen file, so Saga knows before
+Play which keys the behavior writes. A button bound in the screen file
+presses its control, which "when … is pressed" hears.
 
 ## Game numbers
 

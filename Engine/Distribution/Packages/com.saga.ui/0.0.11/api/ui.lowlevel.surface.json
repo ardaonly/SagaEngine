@@ -1,0 +1,76 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptScreens",
+      "documentationId": "T:SagaEngine.Scripting.ScriptScreens",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/UiLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptScreens.Show",
+      "documentationId": "M:SagaEngine.Scripting.ScriptScreens.Show(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/UiLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptScreens.Hide",
+      "documentationId": "M:SagaEngine.Scripting.ScriptScreens.Hide(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/UiLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptScreens.IsShown",
+      "documentationId": "M:SagaEngine.Scripting.ScriptScreens.IsShown(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/UiLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptScreens.SetText",
+      "documentationId": "M:SagaEngine.Scripting.ScriptScreens.SetText(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/UiLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptScreens.SetNumber",
+      "documentationId": "M:SagaEngine.Scripting.ScriptScreens.SetNumber(System.String,System.Double)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/UiLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptScreens.Fill",
+      "documentationId": "M:SagaEngine.Scripting.ScriptScreens.Fill(System.String,System.Double)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/UiLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Screens",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Screens",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "ui.lowlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptScreens",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.ui/ui.lowlevel"
+}
