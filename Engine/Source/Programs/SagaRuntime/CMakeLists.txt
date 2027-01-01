@@ -21,6 +21,9 @@ saga_add_program(SagaRuntime
         Private/RuntimeNetOptions.h
         Private/RuntimeNetSession.cpp
         Private/RuntimeNetSession.h
+        Private/RuntimeNetSessionDetail.h
+        Private/RuntimeNetSessionServer.cpp
+        Private/RuntimeNetSessionClient.cpp
         Private/RuntimeRouterPort.cpp
         Private/RuntimeRouterPort.h
         Private/RuntimeArtifactSession.cpp
