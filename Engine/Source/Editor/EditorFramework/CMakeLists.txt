@@ -126,6 +126,8 @@ saga_register_module_tests(EditorFramework
         Tests/EditorProjectWorkflowControllerTests.cpp
         Tests/PackagesPanelViewModelTests.cpp
         Tests/EditorShellTests.cpp
+        Tests/EditorShellTestsSupport.h
+        Tests/EditorShellStudioTests.cpp
         Tests/PlayAvailabilityTests.cpp
         Tests/WorkspaceCustomizationTests.cpp
         Tests/WorkspaceCustomizationTestsSupport.h
