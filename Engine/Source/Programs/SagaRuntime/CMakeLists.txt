@@ -33,6 +33,8 @@ saga_add_program(SagaRuntime
         Private/RuntimeCameraRig.h
         Private/RuntimeGraphics.cpp
         Private/RuntimeGraphics.h
+        Private/RuntimeGraphicsAreas.cpp
+        Private/RuntimeGraphicsAreas.h
         Private/RuntimeGraphicsEffects.cpp
         Private/RuntimeGraphicsEffects.h
         Private/RuntimeArtifactSession.h

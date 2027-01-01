@@ -385,6 +385,70 @@
       "visibility": "Public"
     },
     {
+      "apiId": "ScriptGraphics.AddReflections",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.AddReflections(SagaEngine.Scripting.GameObject,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.AddIndirectLight",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.AddIndirectLight(SagaEngine.Scripting.GameObject,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.RemoveLightArea",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.RemoveLightArea(System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.RemoveLightArea.GameObject",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.RemoveLightArea(SagaEngine.Scripting.GameObject)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.RefreshLight",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.RefreshLight",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.ReflectMyPlace",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.ReflectMyPlace",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.LightMyPlace",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.LightMyPlace",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.ClearMyPlace",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.ClearMyPlace",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
       "apiId": "ScriptGraphics.Quality",
       "documentationId": "P:SagaEngine.Scripting.ScriptGraphics.Quality",
       "blockProjection": "Unsupported",

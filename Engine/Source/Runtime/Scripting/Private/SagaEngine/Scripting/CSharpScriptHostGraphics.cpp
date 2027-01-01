@@ -19,7 +19,7 @@ NativeCallbackStatus CSharpScriptHost::Impl::GraphicsFromManaged(const std::int6
     auto* state = FindInstanceByContext(contextHandle);
     if (state == nullptr || numbers == nullptr || result == nullptr || entityHandle < 0 || volume < 0 ||
         operation < static_cast<int>(ScriptGraphicsOperation::Apply) ||
-        operation > static_cast<int>(ScriptGraphicsOperation::RemoveDecal))
+        operation > static_cast<int>(ScriptGraphicsOperation::RefreshLightEvery))
         return NativeCallbackStatus::InvalidArgument;
     ScriptGraphicsRequest request;
     request.operation = static_cast<ScriptGraphicsOperation>(operation);

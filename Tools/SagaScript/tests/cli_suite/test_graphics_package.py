@@ -33,6 +33,8 @@ public sealed class Atmosphere : SagaBehavior
         Graphics.SetSurface(Self, metallic: 1, roughness: 0.2f);
         Graphics.SetClearCoat(Self, 1);
         Graphics.SetShadows(Self, true);
+        Graphics.AddReflections(Self);
+        Graphics.RemoveLightArea(Graphics.AddIndirectLight(Self, blendDistance: 2));
         var fire = Graphics.Emit(Self, new ParticleEmitter { Color = Color.Orange, Additive = true });
         Graphics.StopEmitting(fire);
         Graphics.PlaceDecal(Vector3.Zero, Vector3.Up, new Decal { Color = Color.Black, Seconds = 5 });
@@ -104,6 +106,7 @@ def test_graphics_package_blocks_read_in_both_levels() -> None:
                   "public sealed class Hero : SagaBehavior\n{\n"
                   "    public override void OnStart()\n    {\n"
                   "        Graphics.SetFog(Color.Gray, 40f, 1f);\n        Graphics.FocusOn(\"boss\", 2.8f, 0.5f);\n"
+                  "        Graphics.LightMyPlace();\n        Renderer.SetLightRefresh(5f);\n"
                   "        Graphics.BurstParticles(Color.Gold, 40f, 0.15f, 4f);\n        Graphics.LeaveMark(Color.Black, 1f, 10f);\n"
                   "        Graphics.Glow(Color.Red, 4f, 0.3f);\n        Graphics.CastShadows(true);\n"
                   "        Graphics.UseHighQuality();\n        Graphics.SetVSync(true);\n"
@@ -124,6 +127,7 @@ def test_graphics_package_blocks_read_in_both_levels() -> None:
                   for item in projection["palette"]
                   if "ScriptGraphics." in item["templateId"] or "ScriptRenderer." in item["templateId"]}
         assert {name.split(".")[1] for name in blocks if name.startswith("ScriptGraphics.")} == {
+            "RefreshLight", "ReflectMyPlace", "LightMyPlace", "ClearMyPlace",
             "StartParticles", "StopParticles", "BurstParticles", "LeaveMark", "ClearDecals",
             "Glow", "StopGlowing", "SetMetal", "SetRoughness", "SetVarnish", "ResetSurface", "CastShadows",
             "SetFog", "RemoveFog", "SetSky", "SetAmbientLight", "SetExposure", "SetTemperature",
@@ -132,7 +136,8 @@ def test_graphics_package_blocks_read_in_both_levels() -> None:
             "UseUltraQuality", "UseRecommendedQuality", "SetRenderScale", "SetVSync",
             "SetFullscreen"}, sorted(blocks)
         assert {name.split(".")[1] for name in blocks if name.startswith("ScriptRenderer.")} == {
-            "SetVolumeWeight", "SetFog", "SetSunDisk", "SetExposureRange", "FocusAt", "SetFilm"}, sorted(blocks)
+            "SetVolumeWeight", "SetFog", "SetSunDisk", "SetExposureRange", "FocusAt", "SetFilm",
+            "SetLightRefresh"}, sorted(blocks)
         assert all(item["category"] == "Looks" for item in blocks.values())
         assert all((item["level"] == "Low") == name.startswith("ScriptRenderer.")
                    for name, item in blocks.items())

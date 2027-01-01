@@ -274,6 +274,9 @@ struct ReflectionProbeData
     ::SagaEngine::Math::Vec3 boxMax{10.0f, 10.0f, 10.0f};
     float blendDistance = 1.0f;
     std::uint32_t revision = 0;
+    /// Off, a change of the sky, the sun or the fog alone does not draw it
+    /// again, for light that changes on every frame; raise `revision`.
+    bool followsLight = true;
 };
 
 /// A box of light probes for indirect light: a grid of probes across the
@@ -287,7 +290,9 @@ struct ReflectionProbeData
 /// The probes see RenderView::probeDrawItems, the same list as the
 /// reflection probe. They are drawn again, a few each frame, when
 /// `revision`, the box, the sky, the sun, the local lights or the quality
-/// changes; until a new set is done the previous one stays in use.
+/// changes; until a new set is done the previous one stays in use. A change
+/// of the light or the revision while a set is drawn waits for the next set,
+/// so light that keeps changing still shows.
 struct IrradianceVolumeData
 {
     bool enabled = false;
@@ -295,6 +300,9 @@ struct IrradianceVolumeData
     ::SagaEngine::Math::Vec3 boxMax{8.0f, 4.0f, 8.0f};
     float blendDistance = 1.0f;
     std::uint32_t revision = 0;
+    /// Off, a change of the light alone does not draw them again; raise
+    /// `revision`.
+    bool followsLight = true;
 };
 
 struct RenderEnvironmentData

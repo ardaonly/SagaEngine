@@ -3,8 +3,8 @@
 The Graphics package changes how a 3D scene looks while the game runs: its sky,
 ambient light, fog, exposure, colors, glow, lens and focus. It can give each
 place a look of its own, change the surface of a single object, let lamps cast
-shadows, throw out particles and leave marks, and it holds the choices of a
-settings menu. Add **Graphics** from the Packages panel, then use its blocks or its C#.
+shadows, give a room its own reflections and bounced light, throw out particles
+and leave marks, and it holds the choices of a settings menu. Add **Graphics** from the Packages panel, then use its blocks or its C#.
 
 Every scene keeps [the look it has](../make/graphics.md#the-default-look) until
 something asks for a change, and only what was asked for changes. 2D scenes
@@ -30,6 +30,9 @@ there.
 | make me 100 percent metal over 0 seconds | `Graphics.SetMetal(100, 0);` | Also `SetRoughness` (0 is a mirror) and `SetVarnish` (a clear coat). |
 | go back to my own surface over 0.3 seconds | `Graphics.ResetSurface(0.3f);` | Ends the glow and every change to the surface. |
 | my lamp casts shadows: on | `Graphics.CastShadows(true);` | For a point or spot light. |
+| give the place I fill its own reflections | `Graphics.ReflectMyPlace();` | Also `LightMyPlace` for indirect light. See [rooms](#reflections-and-indirect-light). |
+| take reflections and indirect light from the place I fill | `Graphics.ClearMyPlace();` | The sky lights it again. |
+| draw reflections and indirect light again | `Graphics.RefreshLight();` | After things moved, such as a door that opened. |
 | give off 30 Gray particles a second, 0.2 meters big and 1 meters a second fast | `Graphics.StartParticles(Color.Gray, 30, 0.2f, 1);` | Use it once. They fly up and fade out. |
 | stop giving off particles | `Graphics.StopParticles();` | The ones that fly live on for a moment. |
 | burst into 40 Gold particles, 0.15 meters big and 4 meters a second fast | `Graphics.BurstParticles(Color.Gold, 40, 0.15f, 4);` | To all sides at once, also right before the object is destroyed. |
@@ -160,8 +163,9 @@ public sealed class Crystal : SagaBehavior
 goes from 0, a mirror, to 1, chalk. Leave one out to keep it. The color itself
 is `Self.Color`.
 
-Emission shows on the object and glows, but lights nothing around it. Put a lamp
-there as well when it should. Parts attached to an object keep their own
+Emission shows on the object and glows, but lights nothing around it outside a
+place with [indirect light](#reflections-and-indirect-light). Put a lamp there as
+well when it should. Parts attached to an object keep their own
 surface, so change each one that should.
 
 ## Lamp shadows
@@ -178,6 +182,45 @@ first:
 | Medium | 12 | 2 |
 | High | 24 | 4 |
 | Ultra | 36 | 6 |
+
+## Reflections and indirect light
+
+Without more, shiny things reflect only the sky, and the sky lights the shade
+everywhere, also in a closed room. Put a big invisible box around a room, such as
+a trigger, and give it a light of its own:
+
+```csharp
+using SagaEngine.Scripting;
+
+public sealed class ThroneRoom : SagaBehavior
+{
+    public override void OnStart()
+    {
+        Graphics.AddReflections(Self);
+        Graphics.AddIndirectLight(Self, blendDistance: 2);
+    }
+}
+```
+
+- **Reflections** show the room in metal, glass and polished floors. The box
+  should follow the walls, since the picture is fitted to it.
+- **Indirect light** is light that bounces: a red carpet tints the wall beside
+  it, glowing things light what is around them, and it gets dark where no light
+  comes in. Give a closed room a lamp or a window.
+
+Both follow the light by themselves, such as a day that turns to night or a lamp
+that goes out, about once a second. Call `Graphics.RefreshLight()` after things
+moved, such as a door that opened, and not on every frame.
+`Renderer.SetLightRefresh(5)` does it every five seconds.
+
+Good to know:
+
+- One place of each kind counts at a time: the smallest the camera is in, or else
+  the last one. In another place the sky's light is used.
+- Things that move are left out: what has a body that falls or is pushed, what
+  sets off triggers, and what they carry.
+- The box runs along the world's axes, also when its object is turned.
+- Low quality has neither.
 
 ## Particles
 
@@ -299,6 +342,7 @@ fits their graphics card.
 | `Renderer.SetExposureRange(0, 12, 1);` | The darkest and brightest place the picture gets used to, in EV. |
 | `Renderer.FocusAt(5, 2, 0.5f);` | A distance in place of an object. |
 | `Renderer.SetFilm(0.2f, 0.1f, 1);` | Film grain and colored edges. |
+| `Renderer.SetLightRefresh(5);` | Seconds between drawings of reflections and indirect light; 0 is only when the light changes. |
 | `Renderer.SetVolumeWeight(volume, 0.5f);` | How much of a volume shows. |
 
 ## With several players

@@ -910,6 +910,8 @@ struct ReflectionProbeResources
 
     /// What the probe sees, kept until the view gives a new list.
     std::vector<Scene::DrawItem> items;
+    /// The surfaces those items point to.
+    std::vector<Scene::SurfaceOverride> surfaces;
     Scene::ReflectionProbeData drawn{};
     EnvironmentConstants drawnSky{};
     bool filled = false;

@@ -73,6 +73,14 @@
       "visibility": "Public"
     },
     {
+      "apiId": "ScriptRenderer.SetLightRefresh",
+      "documentationId": "M:SagaEngine.Scripting.ScriptRenderer.SetLightRefresh(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
       "apiId": "ScriptRenderer.SetFilm",
       "documentationId": "M:SagaEngine.Scripting.ScriptRenderer.SetFilm(System.Single,System.Single,System.Single)",
       "blockProjection": "Supported",

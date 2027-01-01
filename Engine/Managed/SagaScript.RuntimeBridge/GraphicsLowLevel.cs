@@ -69,6 +69,17 @@ public sealed class ScriptRenderer
             ScriptGraphics.Ask(script, GraphicsOperation.Focus, 0, 0, null, fStop, seconds, meters);
     }
 
+    /// <summary>
+    /// Draws reflections and indirect light again every
+    /// <paramref name="seconds"/>, such as for a place where much moves; 0 is
+    /// only when the light changes. Each time costs the graphics card work.
+    /// </summary>
+    [SagaBlock("renderer: draw reflections and indirect light again every {seconds} seconds", Category = "Looks",
+        Level = BlockLevel.Low, Code = "Renderer.SetLightRefresh({seconds});",
+        Description = "0 is only when the light changes. Each time costs the graphics card work.")]
+    public void SetLightRefresh(float seconds) =>
+        ScriptGraphics.Ask(script, GraphicsOperation.RefreshLightEvery, 0, 0, null, seconds);
+
     /// <summary>Sets film grain and the colored edges of a cheap lens, from 0 to 1.</summary>
     [SagaBlock("renderer: film grain {grain} and colored edges {colorFringe}", Category = "Looks",
         Level = BlockLevel.Low, Code = "Renderer.SetFilm({grain}, {colorFringe}, 1);",

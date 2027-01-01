@@ -735,6 +735,25 @@ namespace
     return box;
 }
 
+/// Whether reflections and indirect light show an object. They are drawn now
+/// and then, so what walks or falls would leave its picture behind, as would
+/// anything it carries.
+[[nodiscard]] bool StandsStill(const RuntimeWorld& world, std::size_t index)
+{
+    const auto& entities = world.Definitions();
+    if (entities[index].sprite) return false;
+    for (std::size_t depth = 0; depth < entities.size(); ++depth)
+    {
+        const auto& entity = entities[index];
+        if (entity.triggerParticipant || (entity.rigidBody && entity.rigidBody->bodyType != "Static")) return false;
+        const auto parent = world.Script().Parent(RuntimeWorld::HandleAt(index));
+        const auto at = parent.IsValid() ? world.IndexOf(parent) : std::nullopt;
+        if (!at || *at >= entities.size()) return true;
+        index = *at;
+    }
+    return true;
+}
+
 // Spot lights shine along their local -Y, like the directional light.
 void AddLocalLight(SagaEngine::Render::Scene::RenderView& view,
     const SagaEngine::ECS::LocalLightComponent& source, const SagaEngine::Math::AffineTransform& transform,
@@ -826,6 +845,9 @@ bool RuntimeRenderSession::RenderFrame(
         });
         if (!world.TwoDimensional()) surfaces = impl_->look;
     }
+    const bool lightAreas = impl_->look && impl_->look->Areas().InUse();
+    // The draw and the object of each, for reflections and indirect light.
+    std::vector<std::pair<std::size_t, std::size_t>> areaDraws;
     for (std::size_t index = 0; index < entities.size(); ++index)
     {
         const auto& entity = entities[index];
@@ -886,6 +908,7 @@ bool RuntimeRenderSession::RenderFrame(
             item.model = SagaEngine::Math::Mat4::FromAffine(pose);
         }
         if (entity.parallax) parallaxDraws.emplace_back(view.drawItems.size(), *entity.parallax);
+        if (lightAreas) areaDraws.emplace_back(view.drawItems.size(), index);
         view.drawItems.push_back(item);
     }
     // A scene with no camera is still shown, from above and behind the middle
@@ -1103,14 +1126,19 @@ bool RuntimeRenderSession::RenderFrame(
             transforms[*index].position};
     };
     const bool effects = impl_->look && impl_->look->Effects().InUse();
-    if (impl_->look && (impl_->look->LookInUse() || impl_->look->SurfacesInUse() || effects))
+    if (impl_->look && (impl_->look->LookInUse() || impl_->look->SurfacesInUse() || effects || lightAreas))
     {
         if (world.TwoDimensional())
             WarnPlay("graphics", "Runtime.Graphics.LookIn2D",
                 "The Graphics package changes the look of 3D scenes only. This 2D scene keeps its own, so its "
                 "pictures show their exact colors.");
         else
+        {
             impl_->look->ApplyLook(view.environment, camera.position, forward, view.frameSeconds, locate);
+            if (lightAreas && impl_->look->Areas().Light(view, camera.position, view.frameSeconds, locate))
+                for (const auto& [draw, object] : areaDraws)
+                    if (StandsStill(world, object)) view.probeDrawItems.push_back(view.drawItems[draw]);
+        }
     }
     if (effects)
     {

@@ -340,6 +340,10 @@ bool RuntimeGraphics::Command(const Scripting::ScriptGraphicsRequest& request, s
     case Operation::StopEmitting:
     case Operation::PlaceDecal:
     case Operation::RemoveDecal: return effects_.Command(request, result);
+    case Operation::AddLightArea:
+    case Operation::RemoveLightArea:
+    case Operation::RefreshLight:
+    case Operation::RefreshLightEvery: return areas_.Command(request, result);
     case Operation::SetPlayer: return Setting(static_cast<int>(numbers[0]), numbers[1]);
     case Operation::GetPlayer:
         switch (static_cast<Scripting::ScriptPlayerGraphics>(static_cast<int>(numbers[0])))
@@ -487,6 +491,7 @@ void RuntimeGraphics::Reset()
     focus_.reset();
     surfaces_.clear();
     effects_.Reset();
+    areas_.Reset();
 }
 
 bool RuntimeGraphics::LookInUse() const noexcept { return gameInUse_ || !volumes_.empty() || focus_.has_value(); }

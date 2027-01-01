@@ -477,13 +477,20 @@ void PrepareIrradianceVolume(DiligentBackendState& impl,
     IrradianceVolumeKey key{};
     key.volume = data;
     key.cells = CellsFor(data, quality.probes);
-    key.light = LightKey(DescribeSky(view.environment, lighting), lighting);
+    if (data.followsLight)
+        key.light = LightKey(DescribeSky(view.environment, lighting), lighting);
     key.shadows = impl.shadow.texture.IsValid() && lighting.directionalEnabled &&
                   lighting.shadowsEnabled && impl.quality.applied.shadows.enabled;
     // Only the boxes, the cells, the revision and the light count.
     key.volume.blendDistance = 0.0f;
     key.volume.enabled = true;
-    if (!(volume.building ? key == volume.wanted : (volume.front >= 0 && key == volume.shown)))
+    // A set being drawn is finished unless it is for another box: starting
+    // over on every change would never show light that keeps changing. What
+    // changed since is seen when the finished set is compared.
+    const auto& wanted = volume.wanted;
+    const bool drawable = key.volume.boxMin == wanted.volume.boxMin && key.volume.boxMax == wanted.volume.boxMax &&
+                          key.cells == wanted.cells && key.shadows == wanted.shadows;
+    if (!(volume.building ? drawable : (volume.front >= 0 && key == volume.shown)))
     {
         volume.wanted = key;
         volume.next = 0;

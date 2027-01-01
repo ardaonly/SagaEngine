@@ -726,6 +726,10 @@ enum class ScriptGraphicsOperation : std::int32_t
     /// is the object whose picture it has, or 0. Answers its number.
     PlaceDecal = 16,
     RemoveDecal = 17, ///< Its number as the volume, or 0 for all; seconds. Answers 1 or 0.
+    AddLightArea = 18, ///< Entity; 0 for reflections or 1 for indirect light, meters it blends over. Answers its number.
+    RemoveLightArea = 19, ///< Entity, or its number as the volume. Answers 1 or 0.
+    RefreshLight = 20, ///< Draws the reflections and indirect light again now.
+    RefreshLightEvery = 21, ///< Seconds between drawings, 0 for only when the light changes.
 };
 
 /// A part of an object's surface; matches the managed SurfacePart.

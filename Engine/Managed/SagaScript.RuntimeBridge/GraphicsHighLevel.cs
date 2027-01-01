@@ -29,6 +29,10 @@ internal enum GraphicsOperation
     StopEmitting = 15,
     PlaceDecal = 16,
     RemoveDecal = 17,
+    AddLightArea = 18,
+    RemoveLightArea = 19,
+    RefreshLight = 20,
+    RefreshLightEvery = 21,
 }
 
 /// <summary>A part of an object's surface; matches the native ScriptSurfacePart.</summary>
@@ -458,6 +462,62 @@ public sealed class ScriptGraphics
     [SagaBlock("wipe all marks away over {seconds} seconds", Category = "Looks",
         Description = "Every mark and decal in the scene.")]
     public void ClearDecals(float seconds = 1f) => Ask(GraphicsOperation.RemoveDecal, null, seconds);
+
+    private int AddLightArea(GameObject area, bool indirect, float blendDistance) =>
+        area.IsValid && blendDistance >= 0
+            ? (int)Ask(script, GraphicsOperation.AddLightArea, area.EntityHandle, 0, null, indirect ? 1 : 0, blendDistance)
+            : 0;
+
+    /// <summary>
+    /// Lets shiny things in the place that <paramref name="area"/> fills
+    /// reflect that place and not only the sky. The place is found as
+    /// <see cref="AddVolume"/> finds it, and is used along the world's axes
+    /// also when the object is turned, so let it fit the walls. One place
+    /// counts at a time: the smallest the camera is in, or else the nearest.
+    /// Things that move are left out. Returns its number, or 0.
+    /// </summary>
+    public int AddReflections(GameObject area, float blendDistance = 1f) => AddLightArea(area, false, blendDistance);
+
+    /// <summary>
+    /// Lets light bounce in the place that <paramref name="area"/> fills: a
+    /// red wall tints the floor beside it, glowing things light what is
+    /// around them, and it gets dark where no light comes in. It takes the
+    /// place of the sky's light there. Places count as for
+    /// <see cref="AddReflections"/>. Returns its number, or 0.
+    /// </summary>
+    public int AddIndirectLight(GameObject area, float blendDistance = 1f) => AddLightArea(area, true, blendDistance);
+
+    /// <summary>Ends reflections or indirect light; false when there are none with this number.</summary>
+    public bool RemoveLightArea(int area) =>
+        area > 0 && Ask(script, GraphicsOperation.RemoveLightArea, 0, area, null) != 0;
+
+    /// <summary>Ends the reflections and indirect light of an object's place.</summary>
+    [SagaBlock(Hidden = true)]
+    public void RemoveLightArea(GameObject area) => Surface(area, GraphicsOperation.RemoveLightArea);
+
+    /// <summary>
+    /// Draws the reflections and indirect light again. They follow the light
+    /// by themselves; use this after things moved or changed, such as a door
+    /// that opened. Not on every frame.
+    /// </summary>
+    [SagaBlock("draw reflections and indirect light again", Category = "Looks",
+        Description = "After things moved, such as a door that opened. A change of light is followed by itself.")]
+    public void RefreshLight() => Ask(GraphicsOperation.RefreshLight, null);
+
+    /// <summary>Gives the place this object fills reflections; see <see cref="AddReflections"/>.</summary>
+    [SagaBlock("give the place I fill its own {~}", Category = "Looks", Family = "light area", Choice = "reflections",
+        Description = "Shiny things there reflect the place, not only the sky. For a big see-through box around a room.")]
+    public void ReflectMyPlace() => AddReflections(Self);
+
+    /// <summary>Gives the place this object fills indirect light; see <see cref="AddIndirectLight"/>.</summary>
+    [SagaBlock("give the place I fill its own {~}", Category = "Looks", Family = "light area", Choice = "indirect light",
+        Description = "Light bounces off walls and floors, and it gets dark where no light comes in.")]
+    public void LightMyPlace() => AddIndirectLight(Self);
+
+    /// <summary>Ends what <see cref="ReflectMyPlace"/> and <see cref="LightMyPlace"/> began.</summary>
+    [SagaBlock("take reflections and indirect light from the place I fill", Category = "Looks",
+        Description = "The sky lights it again.")]
+    public void ClearMyPlace() => RemoveLightArea(Self);
 
     private float Read(PlayerGraphics setting) => Ask(GraphicsOperation.GetPlayer, null, (float)setting);
 

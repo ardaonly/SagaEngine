@@ -247,8 +247,10 @@ void DestroyMaps(DiligentBackendState& impl) noexcept
     // What the probe sees is the scene's, not the GPU's; it stays for when
     // the probe is drawn again.
     auto items = std::move(environment.probe.items);
+    auto surfaces = std::move(environment.probe.surfaces);
     environment.probe = {};
     environment.probe.items = std::move(items);
+    environment.probe.surfaces = std::move(surfaces);
     environment.filled = false;
 }
 

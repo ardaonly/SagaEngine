@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "RuntimeGraphicsAreas.h"
 #include "RuntimeGraphicsEffects.h"
 #include "RuntimeGraphicsSettings.h"
 
@@ -44,7 +45,7 @@ public:
     bool Command(const SagaEngine::Scripting::ScriptGraphicsRequest& request,
                  std::array<float, 4>& result) override;
 
-    /// Forgets the look, every surface and effect: a new scene starts from its own.
+    /// Forgets the look, every surface, effect and area: a new scene starts from its own.
     /// The player's settings stay.
     void Reset();
 
@@ -67,6 +68,9 @@ public:
 
     /// The particles and decals in the scene.
     [[nodiscard]] RuntimeGraphicsEffects& Effects() noexcept { return effects_; }
+
+    /// The places with reflections and indirect light of their own.
+    [[nodiscard]] RuntimeGraphicsAreas& Areas() noexcept { return areas_; }
 
     /// What the player uses now, told by whoever draws the game.
     void ShowSettings(const RuntimeGraphicsSettings& settings, RuntimeQualityPreset recommended) noexcept;
@@ -134,6 +138,7 @@ private:
     std::optional<Focus> focus_;
     std::unordered_map<std::uint64_t, ObjectSurface> surfaces_;
     RuntimeGraphicsEffects effects_;
+    RuntimeGraphicsAreas areas_;
 
     RuntimeGraphicsSettings settings_;
     RuntimeQualityPreset recommended_ = RuntimeQualityPreset::High;

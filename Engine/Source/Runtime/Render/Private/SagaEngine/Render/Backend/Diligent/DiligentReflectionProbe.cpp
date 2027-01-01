@@ -176,10 +176,17 @@ bool PrepareReflectionProbe(DiligentBackendState& impl,
         // Bone palettes live for one frame only, so moving characters are
         // left to the camera.
         probe.items.clear();
+        probe.surfaces.clear();
+        // Never grown below, so the items may point into it.
+        probe.surfaces.reserve(view.probeDrawItems.size());
         for (const auto& item : view.probeDrawItems)
         {
-            if (item.boneMatrices == nullptr || item.boneCount == 0)
-                probe.items.push_back(item);
+            if (item.boneMatrices != nullptr && item.boneCount != 0)
+                continue;
+            probe.items.push_back(item);
+            // The view's own surface is gone once Submit returns.
+            if (item.surface != nullptr)
+                probe.items.back().surface = &probe.surfaces.emplace_back(*item.surface);
         }
     }
 
@@ -197,7 +204,7 @@ bool PrepareReflectionProbe(DiligentBackendState& impl,
     const bool same = probe.filled && drawn.revision == data.revision &&
                       drawn.position == data.position && drawn.boxMin == data.boxMin &&
                       drawn.boxMax == data.boxMax &&
-                      std::memcmp(&sky, &probe.drawnSky, sizeof(sky)) == 0;
+                      (!data.followsLight || std::memcmp(&sky, &probe.drawnSky, sizeof(sky)) == 0);
     if (!same)
     {
         // The camera's counters stay its own; the probe's draws are counted

@@ -253,6 +253,35 @@ TEST_F(DiligentIrradianceGPU, ProbesAreDrawnAFewEachFrameAndReadOnceDone)
     EXPECT_EQ(m_Backend.LastFrameDiagnostics().irradianceProbesDrawn, 16u);
 }
 
+TEST_F(DiligentIrradianceGPU, LightThatNeverStandsStillStillShows)
+{
+    UseProbes(4u, 16u);
+    auto view = SunlitView();
+    AddBox(view, m_Red, {0.0f, -0.5f, 0.0f}, {16.0f, 1.0f, 16.0f});
+    AddVolume(view, {-4.0f, 0.1f, -4.0f}, {4.0f, 8.1f, 4.0f});
+    const auto camera = LookingAt({0.0f, 1.5f, 5.0f}, {0.0f, 1.0f, -1.0f});
+
+    // The sun changes on every frame; each set of four frames is finished.
+    std::uint32_t updates = 0;
+    for (int frame = 0; frame < 8; ++frame)
+    {
+        view.lighting.directional.intensity += 0.1f;
+        (void)RenderAndCapture(camera, view);
+        updates += static_cast<std::uint32_t>(m_Backend.LastFrameDiagnostics().irradianceVolumeUpdates);
+    }
+    EXPECT_EQ(updates, 2u);
+
+    // A view that raises the revision itself is not drawn again for light.
+    view.environment.irradiance.followsLight = false;
+    for (int frame = 0; frame < 8; ++frame) (void)RenderAndCapture(camera, view);
+    view.lighting.directional.intensity += 1.0f;
+    (void)RenderAndCapture(camera, view);
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().irradianceProbesDrawn, 0u);
+    ++view.environment.irradiance.revision;
+    (void)RenderAndCapture(camera, view);
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().irradianceProbesDrawn, 16u);
+}
+
 TEST_F(DiligentIrradianceGPU, OutsideTheBoxOrWithTheVolumeOffNothingChanges)
 {
     auto view = SunlitView();
