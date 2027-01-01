@@ -28,6 +28,9 @@ saga_add_runtime_module(Scripting
         Private/SagaEngine/Scripting/ScriptBindingRuntime.cpp
         Private/SagaEngine/Scripting/ScriptLifecycleService.cpp
         Private/SagaEngine/Scripting/ScriptPackageValidator.cpp
+        Private/SagaEngine/Scripting/ScriptPackageValidatorDetail.h
+        Private/SagaEngine/Scripting/ScriptPackageValidatorHashes.cpp
+        Private/SagaEngine/Scripting/ScriptPackageValidatorCapabilities.cpp
         Private/SagaEngine/Scripting/WorldStateScriptWorld.cpp
         Public/SagaEngine/Scripting.hpp
         Public/SagaEngine/Scripting/Authoring.hpp
