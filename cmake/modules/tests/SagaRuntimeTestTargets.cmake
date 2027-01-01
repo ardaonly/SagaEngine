@@ -3,6 +3,8 @@
     add_executable(SagaRuntimeVisibleSliceTests
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeVisibleSliceTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeSessionOwnershipTests.cpp
+        ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeSessionScriptTests.cpp
+        ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeSessionInputTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimePhysicsSessionTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeNetSessionTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeGraphicsSettingsTests.cpp
