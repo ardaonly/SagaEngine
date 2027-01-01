@@ -92,6 +92,7 @@ saga_register_module_tests(Simulation
         Tests/PhysicsWorldTests.cpp
         Tests/Physics2DWorldTests.cpp
         Tests/SimulationTests.cpp
+        Tests/SimulationPhysicsWorldTests.cpp
         Tests/WorldPartitionTests.cpp
         Tests/CharacterAnimationTests.cpp
         Tests/TwoBoneIKTests.cpp
