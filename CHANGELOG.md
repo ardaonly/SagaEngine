@@ -12,6 +12,7 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- A built-in package can build on another one. Adding it brings the other package too, and the package page says which package it came with.
 - The Subscene package plays another scene inside the running one, with its
   own objects, physics, speed and game numbers, and steers it from outside
   with messages and numbers. It is not drawn and makes no sound yet.

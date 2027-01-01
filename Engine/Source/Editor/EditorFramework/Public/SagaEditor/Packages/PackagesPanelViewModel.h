@@ -26,6 +26,9 @@ struct PackagesPanelRow final
     bool enabled = false;
     bool required = false;
     std::string origin;
+    /// Package ids this one builds on, and those that brought it in.
+    std::vector<std::string> dependsOn;
+    std::vector<std::string> requiredBy;
     std::vector<std::string> previewBlockApiIds;
     std::string localSourceHash;
     /// "high" or "low" for a project code package; empty for built-ins,

@@ -59,6 +59,11 @@ struct PackageCatalogModule final
     std::vector<std::string> apiSurfaces;
     std::vector<std::string> blocksSurfaces;
     std::vector<std::string> capabilities;
+    /// Built-in packages this one builds on, and the ones that brought it
+    /// into the project. A package that another one brings stays while that
+    /// one is in the project.
+    std::vector<std::string> dependsOn;
+    std::vector<std::string> requiredBy;
     std::string license;
     std::string trust;
     std::string origin;

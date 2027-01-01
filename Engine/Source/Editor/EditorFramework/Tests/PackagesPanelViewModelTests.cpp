@@ -76,6 +76,40 @@ TEST(PackagesPanelViewModelTests, RefreshesPreviewAndProtectsTheManagedReference
     EXPECT_EQ(model.Rows()[1].previewBlockApiIds.back(), "Stats.Save");
 }
 
+TEST(PackagesPanelViewModelTests, APackageAnotherBuildsOnStaysWithIt)
+{
+    SagaEditor::PackageStateCatalog catalog;
+    SagaEditor::ProjectReadinessSession readiness;
+    SagaEditor::PackagesPanelViewModel model;
+    std::string diagnostic;
+    const std::string report = R"({
+      "schemaVersion":1,"status":"Passed","offline":true,
+      "graphHash":"graph","generationId":"generation",
+      "modules":[
+        {"packageId":"com.saga.math","version":"1","module":"math.lowlevel","enabled":true,
+         "requiredBy":["com.saga.tween","com.saga.camera","com.saga.tween"],
+         "runtimeReadiness":"RuntimeBacked","artifactKinds":["apiSurface"],
+         "apiSurfaces":["math/low"],"blocksSurfaces":[],"capabilities":[],"license":"MPL-2.0",
+         "trust":"TrustedEngineDistribution","origin":"built-in","offline":true},
+        {"packageId":"com.saga.tween","version":"1","module":"tween.highlevel","enabled":true,
+         "dependsOn":["com.saga.math"],
+         "runtimeReadiness":"RuntimeBacked","artifactKinds":["apiSurface"],
+         "apiSurfaces":["tween/high"],"blocksSurfaces":[],"capabilities":[],"license":"MPL-2.0",
+         "trust":"TrustedEngineDistribution","origin":"built-in","offline":true}]
+    })";
+    ASSERT_TRUE(catalog.LoadInspection(report, diagnostic)) << diagnostic;
+    ASSERT_TRUE(model.Refresh(catalog, readiness));
+    ASSERT_EQ(model.Rows().size(), 2U);
+    const auto& math = model.Rows()[0];
+    EXPECT_EQ(math.requiredBy, (std::vector<std::string>{"com.saga.camera", "com.saga.tween"}));
+    EXPECT_TRUE(math.enabled);
+    EXPECT_FALSE(math.canDisable);
+    const auto& tween = model.Rows()[1];
+    EXPECT_EQ(tween.dependsOn, (std::vector<std::string>{"com.saga.math"}));
+    EXPECT_TRUE(tween.requiredBy.empty());
+    EXPECT_TRUE(tween.canDisable);
+}
+
 TEST(PackagesPanelViewModelTests, RequiresVerifiedLocalDataAndIdleReadiness)
 {
     SagaEditor::PackageStateCatalog catalog;

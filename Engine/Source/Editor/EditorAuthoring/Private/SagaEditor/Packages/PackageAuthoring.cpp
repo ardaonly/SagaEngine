@@ -389,6 +389,10 @@ bool PackageStateCatalog::LoadInspection(
             module.description = row.value("description", std::string{});
             module.example = row.value("example", std::string{});
             module.commands = row.value("commands", -1);
+            module.dependsOn = row.value("dependsOn", std::vector<std::string>{});
+            module.requiredBy = row.value("requiredBy", std::vector<std::string>{});
+            SortUnique(module.dependsOn);
+            SortUnique(module.requiredBy);
             module.previewBlockApiIds = row.value("previewBlockApiIds",
                 std::vector<std::string>{});
             SortUnique(module.previewBlockApiIds);

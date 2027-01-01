@@ -21,6 +21,14 @@ internal sealed record PackageModuleCatalogEntry
     // Discovery metadata only. Never publish disabled modules to the palette.
     public IReadOnlyList<string> PreviewBlockApiIds { get; init; } = [];
     public IReadOnlyList<string> Capabilities { get; init; } = [];
+    // The built-in packages this one builds on, and those that brought it
+    // into the project. Omitted when there are none.
+    [System.Text.Json.Serialization.JsonIgnore(Condition =
+        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? DependsOn { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition =
+        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? RequiredBy { get; init; }
     // Project code packages describe themselves. Built-in rows omit these.
     [System.Text.Json.Serialization.JsonIgnore(Condition =
         System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -112,10 +120,11 @@ internal static class PackageInspectionService
                     foreach (var module in manifest.Modules
                                  .OrderBy(item => item, StringComparer.Ordinal))
                     {
-                        var enabled = graph.Lock.Packages.Any(package =>
+                        var locked = graph.Lock.Packages.FirstOrDefault(package =>
                             package.PackageId == manifest.PackageId &&
-                            package.Version == manifest.Version &&
-                            package.Modules.Contains(module, StringComparer.Ordinal));
+                            package.Version == manifest.Version);
+                        var enabled = locked is not null &&
+                            locked.Modules.Contains(module, StringComparer.Ordinal);
                         var artifacts = manifest.Artifacts.Where(artifact =>
                             string.IsNullOrWhiteSpace(artifact.Module) ||
                             artifact.Module == module).ToArray();
@@ -183,6 +192,10 @@ internal static class PackageInspectionService
                             Commands = commands,
                             Capabilities = capabilities.OrderBy(item => item,
                                 StringComparer.Ordinal).ToArray(),
+                            DependsOn = manifest.Dependencies.Count == 0 ? null
+                                : manifest.Dependencies.Select(item => item.PackageId)
+                                    .Order(StringComparer.Ordinal).ToArray(),
+                            RequiredBy = enabled ? locked!.RequiredBy : null,
                             License = manifest.License,
                             Trust = manifest.Trust,
                             Origin = manifest.Origin,

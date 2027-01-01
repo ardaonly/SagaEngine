@@ -19,6 +19,15 @@ internal sealed record BuiltinPackageManifest
     public string Origin { get; init; } = "";
     public IReadOnlyList<string> Modules { get; init; } = [];
     public IReadOnlyList<BuiltinArtifact> Artifacts { get; init; } = [];
+    // Other built-in packages this one builds on. A project that adds this
+    // package gets them too, with at least the listed modules.
+    public IReadOnlyList<BuiltinDependency> Dependencies { get; init; } = [];
+}
+
+internal sealed record BuiltinDependency
+{
+    public string PackageId { get; init; } = "";
+    public IReadOnlyList<string> Modules { get; init; } = [];
 }
 
 internal sealed record BuiltinArtifact
@@ -52,6 +61,12 @@ internal sealed record LockedPackage
     public string Origin { get; init; } = "";
     public IReadOnlyList<string> Modules { get; init; } = [];
     public IReadOnlyList<LockedArtifact> Artifacts { get; init; } = [];
+    // The packages that brought this one into the project, in ordinal order.
+    // Omitted when the project asked for it alone, so existing locks stay
+    // byte-compatible.
+    [System.Text.Json.Serialization.JsonIgnore(Condition =
+        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? RequiredBy { get; init; }
 }
 
 internal sealed record SagaPackageLock
@@ -387,6 +402,7 @@ internal static class PackageResolutionService
         var localData = new List<LocalDataPackage>();
         var localCode = new List<LocalCodePackage>();
         var visited = new HashSet<string>(StringComparer.Ordinal);
+        var builtins = new List<ProjectDependency>();
         if (project.Manifest is not null)
         {
             foreach (var intent in project.Manifest.Dependencies.OrderBy(item => item.PackageId, StringComparer.Ordinal))
@@ -402,7 +418,7 @@ internal static class PackageResolutionService
                 }
                 if (intent.Source is null)
                 {
-                    ResolveDependency(intent, distributionRoot, runtimeBridge, packages, diagnostics);
+                    builtins.Add(intent);
                     continue;
                 }
                 try
@@ -432,6 +448,10 @@ internal static class PackageResolutionService
                 }
             }
         }
+        foreach (var (intent, requiredBy) in WithBuiltinDependencies(builtins, distributionRoot,
+                     localData.Select(item => item.Package.PackageId)
+                         .Concat(localCode.Select(item => item.Package.PackageId)), diagnostics))
+            ResolveDependency(intent, distributionRoot, runtimeBridge, packages, diagnostics, requiredBy);
         var orderedPackages = packages.OrderBy(item => item.PackageId, StringComparer.Ordinal)
             .ThenBy(item => item.Version, StringComparer.Ordinal).ToArray();
         foreach (var duplicate in orderedPackages.SelectMany(item => item.Artifacts)
@@ -688,9 +708,133 @@ internal static class PackageResolutionService
 
     private static bool IsHash(string value) => Regex.IsMatch(value, "^sha256:[0-9a-f]{64}$");
 
+    // Adds the built-in packages the requested ones build on, the way a
+    // Debian package brings its Depends. A required package gets at least
+    // the modules its dependents list, and remembers who required it.
+    // Dependency intent stays what the project wrote; the lock shows the rest.
+    private static List<(ProjectDependency Intent, IReadOnlyList<string>? RequiredBy)>
+        WithBuiltinDependencies(IReadOnlyList<ProjectDependency> requested, string distributionRoot,
+            IEnumerable<string> localPackageIds, List<ProjectDiagnostic> diagnostics)
+    {
+        var local = localPackageIds.ToHashSet(StringComparer.Ordinal);
+        var modules = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+        var requiredBy = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+        var intents = new Dictionary<string, ProjectDependency>(StringComparer.Ordinal);
+        var edges = new Dictionary<string, IReadOnlyList<BuiltinDependency>>(StringComparer.Ordinal);
+        var pending = new Queue<string>();
+        foreach (var intent in requested)
+        {
+            intents[intent.PackageId] = intent;
+            modules[intent.PackageId] = new SortedSet<string>(intent.Modules, StringComparer.Ordinal);
+            pending.Enqueue(intent.PackageId);
+        }
+        while (pending.Count != 0)
+        {
+            var packageId = pending.Dequeue();
+            if (edges.ContainsKey(packageId)) continue;
+            var dependencies = ReadBuiltinDependencies(distributionRoot, packageId, diagnostics);
+            edges[packageId] = dependencies;
+            foreach (var dependency in dependencies)
+            {
+                if (local.Contains(dependency.PackageId))
+                {
+                    diagnostics.Add(Error("Package.Resolve.DependencyShadowed", dependency.PackageId,
+                        $"{packageId} needs the built-in {dependency.PackageId}, but a project package has that id."));
+                    continue;
+                }
+                if (!modules.TryGetValue(dependency.PackageId, out var selected))
+                    modules[dependency.PackageId] = selected = new SortedSet<string>(StringComparer.Ordinal);
+                selected.UnionWith(dependency.Modules);
+                if (!requiredBy.TryGetValue(dependency.PackageId, out var owners))
+                    requiredBy[dependency.PackageId] = owners = new SortedSet<string>(StringComparer.Ordinal);
+                owners.Add(packageId);
+                pending.Enqueue(dependency.PackageId);
+            }
+        }
+        // A package may not build on itself through others: nothing could be
+        // removed first, and neither could be understood alone.
+        var state = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var packageId in edges.Keys.Order(StringComparer.Ordinal))
+            if (FindCycle(packageId, edges, state) is { } cycle)
+            {
+                diagnostics.Add(Error("Package.Resolve.DependencyCycle", cycle,
+                    $"Built-in packages depend on each other in a circle: {cycle}."));
+                break;
+            }
+        var result = new List<(ProjectDependency Intent, IReadOnlyList<string>? RequiredBy)>();
+        foreach (var (packageId, selected) in modules)
+        {
+            var intent = intents.TryGetValue(packageId, out var declared)
+                ? declared with { Modules = selected.ToArray() }
+                : new ProjectDependency { PackageId = packageId, Version = EngineVersion, Modules = selected.ToArray() };
+            result.Add((intent, requiredBy.TryGetValue(packageId, out var owners) ? owners.ToArray() : null));
+        }
+        return result;
+    }
+
+    // Depth first: a package seen again while still on the path closes a circle.
+    private static string? FindCycle(string packageId,
+        IReadOnlyDictionary<string, IReadOnlyList<BuiltinDependency>> edges, Dictionary<string, int> state,
+        List<string>? path = null)
+    {
+        path ??= [];
+        if (state.TryGetValue(packageId, out var seen))
+            return seen == 1
+                ? string.Join(" -> ", path.Skip(path.IndexOf(packageId)).Append(packageId))
+                : null;
+        state[packageId] = 1;
+        path.Add(packageId);
+        var dependencies = edges.TryGetValue(packageId, out var list) ? list : Array.Empty<BuiltinDependency>();
+        foreach (var dependency in dependencies)
+            if (FindCycle(dependency.PackageId, edges, state, path) is { } cycle)
+                return cycle;
+        path.RemoveAt(path.Count - 1);
+        state[packageId] = 2;
+        return null;
+    }
+
+    // Reads only what a package builds on. ResolveDependency checks the rest
+    // of the manifest, and reports a package that is missing.
+    private static IReadOnlyList<BuiltinDependency> ReadBuiltinDependencies(string distributionRoot,
+        string packageId, List<ProjectDiagnostic> diagnostics)
+    {
+        if (!Regex.IsMatch(packageId, "^[a-z0-9]+(?:[.-][a-z0-9]+)*$")) return [];
+        var manifestPath = Path.Combine(distributionRoot, "Packages", packageId, EngineVersion, "package.json");
+        if (!File.Exists(manifestPath)) return [];
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+            if (!document.RootElement.TryGetProperty("dependencies", out var value)) return [];
+            var dependencies = value.Deserialize<BuiltinDependency[]>(Options) ?? [];
+            var valid = new List<BuiltinDependency>();
+            foreach (var dependency in dependencies)
+            {
+                if (dependency is null || dependency.PackageId == packageId ||
+                    !Regex.IsMatch(dependency.PackageId, "^[a-z0-9]+(?:[.-][a-z0-9]+)*$") ||
+                    dependency.Modules is null || dependency.Modules.Count == 0 ||
+                    dependency.Modules.Any(string.IsNullOrWhiteSpace) ||
+                    dependency.Modules.Distinct(StringComparer.Ordinal).Count() != dependency.Modules.Count ||
+                    valid.Any(item => item.PackageId == dependency.PackageId))
+                {
+                    diagnostics.Add(Error("Package.Resolve.DependencyInvalid", manifestPath,
+                        "Each dependency names another built-in package once, with at least one module."));
+                    continue;
+                }
+                valid.Add(dependency);
+            }
+            return valid;
+        }
+        catch (JsonException exception)
+        {
+            diagnostics.Add(Error("Package.Resolve.DependencyInvalid", manifestPath, exception.Message));
+            return [];
+        }
+    }
+
     private static void ResolveDependency(ProjectDependency intent, string distributionRoot,
         VerifiedRuntimeBridge runtimeBridge,
-        List<LockedPackage> packages, List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
+        List<LockedPackage> packages, List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics,
+        IReadOnlyList<string>? requiredBy = null)
     {
         if (!Regex.IsMatch(intent.PackageId, "^[a-z0-9]+(?:[.-][a-z0-9]+)*$"))
         {
@@ -716,7 +860,8 @@ internal static class PackageResolutionService
         {
             using var document = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
             RejectUnknown(document.RootElement, manifestPath,
-                ["schemaVersion", "packageId", "version", "trust", "license", "origin", "modules", "artifacts"], diagnostics);
+                ["schemaVersion", "packageId", "version", "trust", "license", "origin", "modules", "artifacts",
+                 "dependencies"], diagnostics);
             manifest = document.RootElement.Deserialize<BuiltinPackageManifest>(Options);
         }
         catch (JsonException exception)
@@ -904,6 +1049,7 @@ internal static class PackageResolutionService
             Origin = manifest.Origin,
             Modules = intent.Modules.OrderBy(item => item, StringComparer.Ordinal).ToArray(),
             Artifacts = artifacts.ToArray(),
+            RequiredBy = requiredBy,
         });
     }
 

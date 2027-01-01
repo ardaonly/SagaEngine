@@ -67,6 +67,22 @@ The **Packages** panel lists what the project uses and lets you turn a
 module on or off. When the list changes, Saga writes `SagaPackage.lock` again
 by itself.
 
+Some of Saga's packages build on others, the way one library builds on
+another. A package lists them under `dependencies` in its `package.json`:
+
+```json
+"dependencies": [
+  { "packageId": "com.saga.math", "modules": ["math.lowlevel"] }
+]
+```
+
+Adding such a package brings the ones it builds on, with at least those
+modules, so your scripts can use them too. The project file keeps only what
+you added. `SagaPackage.lock` lists everything, and a package that came in
+this way has `requiredBy` with the packages that brought it. In Packages its
+page says which package it came with, and it leaves once nothing needs it.
+Two packages may not build on each other.
+
 ## What Saga generates
 
 Play and Export read the files you saved, never the editor's memory. They

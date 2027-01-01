@@ -34,6 +34,8 @@ bool PackagesPanelViewModel::Refresh(const PackageStateCatalog& catalog,
         row.trust = module.trust;
         row.enabled = module.enabled;
         row.origin = module.origin;
+        row.dependsOn = module.dependsOn;
+        row.requiredBy = module.requiredBy;
         row.previewBlockApiIds = module.previewBlockApiIds;
         row.required = std::find(module.artifactKinds.begin(), module.artifactKinds.end(),
             "managedReference") != module.artifactKinds.end();
@@ -46,7 +48,8 @@ bool PackagesPanelViewModel::Refresh(const PackageStateCatalog& catalog,
         row.commands = module.commands;
         const bool available = !busy && module.CanChange();
         row.canEnable = available && !module.enabled;
-        row.canDisable = available && module.enabled && !row.required;
+        // A package another one builds on leaves with that one, not alone.
+        row.canDisable = available && module.enabled && !row.required && row.requiredBy.empty();
         next.push_back(std::move(row));
     }
     // Catalogs often arrive in display order. Avoid sorting them again on idle polls.

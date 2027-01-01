@@ -2207,7 +2207,18 @@ struct PackagesPanel::Impl
         change->show();
         const bool localData = row->trust == "ProjectLocalData";
         const bool adds = !(localData && row->localSourceHash.empty()) && !row->enabled;
+        // The packages named by their card names, as "Tween and Camera".
+        const auto names = [](const std::vector<std::string>& ids) -> QString
+        {
+            QStringList list;
+            for (const auto& id : ids) list << LookOf(id).name;
+            if (list.size() < 2) return list.join(QString());
+            const auto last = list.takeLast();
+            return list.join(QStringLiteral(", ")) + QStringLiteral(" and ") + last;
+        };
+        const bool broughtIn = row->enabled && !row->requiredBy.empty();
         change->setText(localData && row->localSourceHash.empty() ? QStringLiteral("Project data")
+            : broughtIn ? QStringLiteral("Comes with ") + names(row->requiredBy)
             : row->required && row->enabled ? QStringLiteral("Required by project")
             : row->enabled ? QStringLiteral("Review removal") : QStringLiteral("Add to project"));
         // Adding is the page's one main action; removal waits behind a review.
@@ -2219,6 +2230,12 @@ struct PackagesPanel::Impl
                                          : QStringLiteral("\nAdds %1 commands.").arg(row->commands));
         if (!row->example.empty())
             about += QStringLiteral("\nTry it in C#: ") + QString::fromStdString(row->example);
+        // What it stands on, and why it is here when nobody added it.
+        if (!row->dependsOn.empty())
+            about += QStringLiteral("\nBuilds on %1, which comes with it.").arg(names(row->dependsOn));
+        if (broughtIn)
+            about += QStringLiteral("\n%1 brought it in. It leaves when nothing needs it.")
+                         .arg(names(row->requiredBy));
         description->setText(about);
         // A package Saga doesn't describe has only its id, which technical
         // details already show above.

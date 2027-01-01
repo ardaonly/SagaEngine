@@ -20,6 +20,7 @@ from pathlib import Path
 from visible_slice_suite import TESTS as VISIBLE_SLICE_TESTS
 from package_transaction_suite import run_tests as run_package_transaction_tests
 from code_package_suite import run_tests as run_code_package_tests
+from dependency_suite import run_tests as run_dependency_tests
 from profile_suite import check_profiles
 from quad_mesh_suite import check_quad_mesh
 from paint_suite import check_paint
@@ -1941,6 +1942,8 @@ def run_all() -> None:
         test_local_data_discovery_does_not_change_selection,
         test_local_data_rejects_invalid_sources_and_executable_metadata,
         lambda: run_code_package_tests(
+            run_cli, load, copy_starter, run_resolve, REPO_ROOT, RUNTIME_BRIDGE_ASSEMBLY),
+        lambda: run_dependency_tests(
             run_cli, load, copy_starter, run_resolve, REPO_ROOT, RUNTIME_BRIDGE_ASSEMBLY),
         test_resolution_failure_injection_preserves_complete_generation,
         test_duplicate_package_artifact_identity_is_rejected,
