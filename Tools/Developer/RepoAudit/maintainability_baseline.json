@@ -14,13 +14,6 @@
       "disposition": "follow-up-debt"
     },
     {
-      "path": "Engine/Source/Editor/EditorFramework/Tests/WorkspaceCustomizationTests.cpp",
-      "maximumPhysicalLines": 1098,
-      "reason": "Workspace customization scenarios share one fixture; split by layout and command behavior when modified.",
-      "owner": "EditorFramework",
-      "disposition": "follow-up-debt"
-    },
-    {
       "path": "Engine/Source/Runtime/RHI/Private/SagaEngine/Graphics/Backend/NullGraphicsBackend.cpp",
       "maximumPhysicalLines": 1464,
       "reason": "Null backend implements one complete backend contract; future work should separate resource families without duplicating backend state.",

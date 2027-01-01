@@ -128,4 +128,7 @@ saga_register_module_tests(EditorFramework
         Tests/EditorShellTests.cpp
         Tests/PlayAvailabilityTests.cpp
         Tests/WorkspaceCustomizationTests.cpp
+        Tests/WorkspaceCustomizationTestsSupport.h
+        Tests/WorkspaceCustomizationSessionTests.cpp
+        Tests/ShortcutCustomizationTests.cpp
 )
