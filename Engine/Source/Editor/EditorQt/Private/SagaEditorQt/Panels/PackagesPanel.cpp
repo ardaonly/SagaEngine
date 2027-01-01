@@ -91,6 +91,11 @@ PackageLook LookOf(const std::string& packageId)
             QStringLiteral("Fog, sky, light, colors, focus and a look of its own for each place in a 3D scene. "
                            "Also the quality and full screen choices of a settings menu."),
             EditorIcon::Light, QStringLiteral("Graphics"), QStringLiteral("Looks")};
+    if (packageId == "com.saga.math")
+        return {QStringLiteral("Math"),
+            QStringLiteral("Easing curves, smooth noise, random numbers from a seed and paths through points. "
+                           "Other packages build on it, and C# scripts can use it directly."),
+            EditorIcon::Package, QStringLiteral("Library")};
     if (packageId == "com.saga.json")
         return {QStringLiteral("JSON"),
             QStringLiteral("Build and read JSON objects and lists for inventories, dialogue and levels. "
@@ -174,6 +179,7 @@ QString AccessSentence(const std::string& capability)
         {"Gameplay.State.ReadWrite", "Keeps and changes the game's shared values."},
         {"Gameplay.SaveFiles", "Reads, writes and deletes this game's local save files."},
         {"Gameplay.Json", "Creates and reads JSON in memory."},
+        {"Gameplay.Math", "Works with numbers only and changes nothing in the game."},
         {"Runtime.Time", "Controls the game clock."},
         {"World.Audio.Mix", "Plays music and sounds and changes how loud they are."},
         {"World.Camera.Control", "Moves, turns, shakes and zooms the game's camera."},

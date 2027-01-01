@@ -91,6 +91,7 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
                              "foldlight.scene", "graphics.highlevel", "graphics.lowlevel", "gameplay.highlevel",
                              "net.highlevel", "net.lowlevel", "physics.highlevel", "physics.lowlevel",
                              "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel",
+                             "math.highlevel", "math.lowlevel",
                              "subscene.highlevel", "time.highlevel", "ui.highlevel", "ui.lowlevel"}
         subscene = rows["subscene.highlevel"]
         assert not subscene["enabled"] and subscene["capabilities"] == ["World.Subscene.Control"]
@@ -98,6 +99,13 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         clock = rows["time.highlevel"]
         assert not clock["enabled"] and clock["capabilities"] == ["Runtime.Time"]
         assert {"ScriptClock.Pause", "ScriptClock.Freeze", "ScriptClock.SetSpeed"} <= set(clock["previewBlockApiIds"])
+        for module in ("math.highlevel", "math.lowlevel"):
+            assert not rows[module]["enabled"]
+            assert rows[module]["runtimeReadiness"] == "RuntimeBacked"
+            assert rows[module]["capabilities"] == ["Gameplay.Math"]
+            # A library for C#: no blocks of its own.
+            assert rows[module]["previewBlockApiIds"] == []
+        assert rows["math.highlevel"]["commands"] > 40
         for module in ("json.highlevel", "json.lowlevel"):
             assert not rows[module]["enabled"]
             assert rows[module]["runtimeReadiness"] == "RuntimeBacked"

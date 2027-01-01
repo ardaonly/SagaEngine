@@ -1,0 +1,26 @@
+{
+  "artifacts": [
+    {
+      "artifactId": "com.saga.math.highlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "math.highlevel",
+      "path": "Packages/com.saga.math/0.0.11/api/math.highlevel.surface.json"
+    },
+    {
+      "artifactId": "com.saga.math.lowlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "math.lowlevel",
+      "path": "Packages/com.saga.math/0.0.11/api/math.lowlevel.surface.json"
+    }
+  ],
+  "license": "MPL-2.0",
+  "modules": [
+    "math.highlevel",
+    "math.lowlevel"
+  ],
+  "origin": "SagaEngine 0.0.11 built-in distribution",
+  "packageId": "com.saga.math",
+  "schemaVersion": 1,
+  "trust": "TrustedEngineDistribution",
+  "version": "0.0.11"
+}

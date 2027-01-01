@@ -12,6 +12,7 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- The Math package gives C# easing curves, smooth noise, random numbers from a seed and smooth paths through points. Other packages can build on it.
 - A built-in package can build on another one. Adding it brings the other package too, and the package page says which package it came with.
 - The Subscene package plays another scene inside the running one, with its
   own objects, physics, speed and game numbers, and steers it from outside

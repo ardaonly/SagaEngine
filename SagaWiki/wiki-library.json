@@ -300,6 +300,22 @@
       ]
     },
     {
+      "id": "math",
+      "source": "library/scripting/math.md",
+      "title": "Math",
+      "section": "Scripting",
+      "summary": "Easing curves, smooth noise, random numbers from a seed and paths through points for C#.",
+      "tags": [
+        "math",
+        "easing",
+        "noise",
+        "random",
+        "seed",
+        "spline",
+        "library"
+      ]
+    },
+    {
       "id": "subscene",
       "source": "library/scripting/subscene.md",
       "title": "Subscene",

@@ -1,0 +1,436 @@
+{
+  "apis": [
+    {
+      "apiId": "Ease",
+      "documentationId": "T:SagaEngine.Scripting.Ease",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.Linear",
+      "documentationId": "M:SagaEngine.Scripting.Ease.Linear(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.InQuad",
+      "documentationId": "M:SagaEngine.Scripting.Ease.InQuad(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.OutQuad",
+      "documentationId": "M:SagaEngine.Scripting.Ease.OutQuad(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.InOutQuad",
+      "documentationId": "M:SagaEngine.Scripting.Ease.InOutQuad(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.InCubic",
+      "documentationId": "M:SagaEngine.Scripting.Ease.InCubic(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.OutCubic",
+      "documentationId": "M:SagaEngine.Scripting.Ease.OutCubic(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.InOutCubic",
+      "documentationId": "M:SagaEngine.Scripting.Ease.InOutCubic(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.InSine",
+      "documentationId": "M:SagaEngine.Scripting.Ease.InSine(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.OutSine",
+      "documentationId": "M:SagaEngine.Scripting.Ease.OutSine(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.InOutSine",
+      "documentationId": "M:SagaEngine.Scripting.Ease.InOutSine(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.InBack",
+      "documentationId": "M:SagaEngine.Scripting.Ease.InBack(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.OutBack",
+      "documentationId": "M:SagaEngine.Scripting.Ease.OutBack(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.InOutBack",
+      "documentationId": "M:SagaEngine.Scripting.Ease.InOutBack(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.OutElastic",
+      "documentationId": "M:SagaEngine.Scripting.Ease.OutElastic(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.OutBounce",
+      "documentationId": "M:SagaEngine.Scripting.Ease.OutBounce(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Ease.SmoothStep",
+      "documentationId": "M:SagaEngine.Scripting.Ease.SmoothStep(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Numbers",
+      "documentationId": "T:SagaEngine.Scripting.Numbers",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Numbers.Lerp",
+      "documentationId": "M:SagaEngine.Scripting.Numbers.Lerp(System.Single,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Numbers.InverseLerp",
+      "documentationId": "M:SagaEngine.Scripting.Numbers.InverseLerp(System.Single,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Numbers.Remap",
+      "documentationId": "M:SagaEngine.Scripting.Numbers.Remap(System.Single,System.Single,System.Single,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Numbers.MoveTowards",
+      "documentationId": "M:SagaEngine.Scripting.Numbers.MoveTowards(System.Single,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Numbers.Approach",
+      "documentationId": "M:SagaEngine.Scripting.Numbers.Approach(System.Single,System.Single,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Numbers.Wrap",
+      "documentationId": "M:SagaEngine.Scripting.Numbers.Wrap(System.Single,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Numbers.PingPong",
+      "documentationId": "M:SagaEngine.Scripting.Numbers.PingPong(System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Numbers.Snap",
+      "documentationId": "M:SagaEngine.Scripting.Numbers.Snap(System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Numbers.NearlyEqual",
+      "documentationId": "M:SagaEngine.Scripting.Numbers.NearlyEqual(System.Single,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Angles",
+      "documentationId": "T:SagaEngine.Scripting.Angles",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Angles.Wrap",
+      "documentationId": "M:SagaEngine.Scripting.Angles.Wrap(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Angles.Delta",
+      "documentationId": "M:SagaEngine.Scripting.Angles.Delta(System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Angles.MoveTowards",
+      "documentationId": "M:SagaEngine.Scripting.Angles.MoveTowards(System.Single,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Angles.Lerp",
+      "documentationId": "M:SagaEngine.Scripting.Angles.Lerp(System.Single,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Angles.ToDirection",
+      "documentationId": "M:SagaEngine.Scripting.Angles.ToDirection(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Angles.FromDirection",
+      "documentationId": "M:SagaEngine.Scripting.Angles.FromDirection(SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream",
+      "documentationId": "T:SagaEngine.Scripting.RandomStream",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.New",
+      "documentationId": "M:SagaEngine.Scripting.RandomStream.#ctor(System.UInt64)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.NewSigned",
+      "documentationId": "M:SagaEngine.Scripting.RandomStream.#ctor(System.Int64)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.NewFromText",
+      "documentationId": "M:SagaEngine.Scripting.RandomStream.#ctor(System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.Value",
+      "documentationId": "P:SagaEngine.Scripting.RandomStream.Value",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.RangeWhole",
+      "documentationId": "M:SagaEngine.Scripting.RandomStream.Range(System.Int32,System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.Range",
+      "documentationId": "M:SagaEngine.Scripting.RandomStream.Range(System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.Chance",
+      "documentationId": "M:SagaEngine.Scripting.RandomStream.Chance(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.Pick",
+      "documentationId": "M:SagaEngine.Scripting.RandomStream.Pick``1(System.Collections.Generic.IReadOnlyList{``0})",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.PickWeighted",
+      "documentationId": "M:SagaEngine.Scripting.RandomStream.PickWeighted``1(System.Collections.Generic.IReadOnlyList{``0},System.Collections.Generic.IReadOnlyList{System.Single})",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.Shuffle",
+      "documentationId": "M:SagaEngine.Scripting.RandomStream.Shuffle``1(System.Collections.Generic.IList{``0})",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.InsideCircle",
+      "documentationId": "M:SagaEngine.Scripting.RandomStream.InsideCircle(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.OnSphere",
+      "documentationId": "M:SagaEngine.Scripting.RandomStream.OnSphere(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RandomStream.Fork",
+      "documentationId": "M:SagaEngine.Scripting.RandomStream.Fork(System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Noise",
+      "documentationId": "T:SagaEngine.Scripting.Noise",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Noise.Perlin1D",
+      "documentationId": "M:SagaEngine.Scripting.Noise.Perlin(System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Noise.Perlin",
+      "documentationId": "M:SagaEngine.Scripting.Noise.Perlin(System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Noise.Perlin3D",
+      "documentationId": "M:SagaEngine.Scripting.Noise.Perlin(System.Single,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Noise.Fractal",
+      "documentationId": "M:SagaEngine.Scripting.Noise.Fractal(System.Single,System.Single,System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Math",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MathHighLevel.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "math.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.Ease",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.math/math.highlevel"
+}
