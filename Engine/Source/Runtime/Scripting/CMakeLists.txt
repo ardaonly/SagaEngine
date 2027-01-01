@@ -13,6 +13,8 @@ saga_add_runtime_module(Scripting
         Private/SagaEngine/Scripting/BehaviorBackend.cpp
         Private/SagaEngine/Scripting/CSharpScriptHost.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostCallbacks.cpp
+        Private/SagaEngine/Scripting/CSharpScriptHostEntityCallbacks.cpp
+        Private/SagaEngine/Scripting/CSharpScriptHostStateCallbacks.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostNetCallbacks.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostPhysicsCallbacks.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostReplay.cpp
