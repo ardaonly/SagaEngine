@@ -133,6 +133,7 @@
     )
     set(SAGA_CSHARP_GAMEPLAY_PROOF_TEST_SOURCE
         "${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpGameplayProofTests.cpp"
+        "${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpGameplayWorldProofTests.cpp"
     )
     set(SAGA_ACTOR_OWNERSHIP_REGISTRY_TEST_SOURCE
         "${SAGA_ROOT}/Tests/Unit/Server/ActorOwnershipRegistryTests.cpp"
