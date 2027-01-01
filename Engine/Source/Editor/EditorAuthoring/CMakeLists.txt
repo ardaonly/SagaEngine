@@ -35,6 +35,8 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Kit/DrawingAppearance.cpp
         Private/SagaEditor/Kit/DrawingAssembly.cpp
         Private/SagaEditor/Kit/SagaAssets.cpp
+        Private/SagaEditor/Kit/SagaAssetsDetail.h
+        Private/SagaEditor/Kit/SagaAssetsModels.cpp
         Private/SagaEditor/Kit/PartPicture.cpp
         Private/SagaEditor/Kit/KitLibrary.cpp
         Private/SagaEditor/Kit/KitLibraryPlayerScripts.h
