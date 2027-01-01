@@ -139,6 +139,14 @@ saga_register_module_tests(EditorQt
         Tests/CanvasSimpleTests.cpp
         Tests/PanelStageTests.cpp
         Tests/QtAuthoringPanelsTests.cpp
+        Tests/QtAuthoringPanelsTestSupport.h
+        Tests/QtAuthoringCodeBoxTests.cpp
+        Tests/QtAuthoringViewportTests.cpp
+        Tests/QtAuthoringHierarchyTests.cpp
+        Tests/QtAuthoringInspectorTests.cpp
+        Tests/QtAuthoringBehaviorTests.cpp
+        Tests/QtAuthoringKitTests.cpp
+        Tests/QtAuthoringMyKitTests.cpp
         Tests/PathPlacementPanelTests.cpp
         Tests/ReplayTimelinePanelTests.cpp
         Tests/QtReadOnlyBlocksWorkflowTests.cpp
