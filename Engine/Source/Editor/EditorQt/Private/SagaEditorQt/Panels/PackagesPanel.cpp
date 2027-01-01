@@ -217,6 +217,7 @@ constexpr int kTintRole = Qt::UserRole + 4;   ///< The colour behind a card's pi
 constexpr int kActionRole = Qt::UserRole + 5; ///< 0 nothing, 1 can be added, 2 in the project.
 constexpr int kDeeperRole = Qt::UserRole + 6; ///< 0 no low level, 1 low level is there, 2 it is on.
 constexpr int kEntryRole = Qt::UserRole + 8;  ///< Index into the model's entries.
+constexpr int kArtRole = Qt::UserRole + 9;    ///< A built-in package's id, for its card's picture.
 
 /// What a card or row says about the package's low level, if it has one.
 QString DeeperTag(int deeper)
@@ -497,8 +498,11 @@ QColor TintOf(const QString& kind, const std::string& packageId = {})
 
 /// One package as a card in the library, as a creator meets it: a
 /// picture, its name, what it does and one button that adds it the easy
-/// way. A package with a low level says so in a corner of the picture;
-/// the low level itself opens beside the card. Pressing the button runs
+/// way. A built-in package's picture is its pixel art, drawn at twice its
+/// size without smoothing; any other package gets its icon on its colour.
+/// A package with a low level says so in a corner of the picture; the low
+/// level itself opens beside the card. Corners are square and nothing
+/// casts a shadow, as everywhere in Saga's theme. Pressing the button runs
 /// `add` with the face row.
 class PackageCardDelegate final : public QStyledItemDelegate
 {
@@ -530,58 +534,65 @@ public:
         const QColor tint = index.data(kTintRole).value<QColor>();
 
         QPainterPath shape;
-        shape.addRoundedRect(card, 12, 12);
-        if (hovered || selected)
-        {
-            // The card lifts a little under the pointer.
-            QPainterPath shadow;
-            shadow.addRoundedRect(card.translated(0, 3), 12, 12);
-            painter->fillPath(shadow, Mix(text, surface, 0.9));
-        }
+        shape.addRect(card);
         painter->fillPath(shape, surface);
 
-        // The picture: the package's icon in a round badge on its own
-        // colour, with a few blocks stacked behind it.
         const QRectF picture(card.left(), card.top(), card.width(), kPicture);
-        painter->save();
-        painter->setClipPath(shape);
-        QLinearGradient wash(picture.topLeft(), picture.bottomRight());
-        wash.setColorAt(0, Mix(tint, surface, 0.5));
-        wash.setColorAt(1, Mix(tint, surface, 0.72));
-        painter->fillRect(picture, wash);
-        // Two short stacks of the package's blocks, drawn as the Code Box
-        // draws them: a label with a thin line and its category's square.
-        const QColor blockLine = Mix(tint, Qt::black, 0.15);
-        const QColor blockMark = Mix(tint, Qt::black, 0.3);
-        const auto block = [&](qreal x, qreal y, qreal width)
+        const QString artId = index.data(kArtRole).toString();
+        const QImage art = artId.isEmpty() ? QImage()
+            : EditorPackageArt(artId.toStdString(), surface.lightness() < 128);
+        if (!art.isNull())
         {
-            const QRectF label(x + 0.5, y + 0.5, width, 20);
-            painter->fillRect(label, surface);
-            painter->setPen(QPen(blockLine, 1.0));
-            painter->drawRect(label);
-            painter->fillRect(QRectF(x + 8, y + 7.5, 6, 6), blockMark);
-            painter->fillRect(QRectF(x + 20, y + 9, width * 0.45, 3), Mix(text, surface, 0.75));
-        };
-        painter->setOpacity(hovered ? 0.85 : 0.7);
-        block(picture.left() + 14, picture.bottom() - 56, 62);
-        block(picture.left() + 14, picture.bottom() - 33, 86);
-        block(picture.right() - 90, picture.top() + 38, 74);
-        block(picture.right() - 90, picture.top() + 61, 54);
-        painter->setOpacity(1.0);
-        painter->restore();
-        const QPointF centre = picture.center() + QPointF(0, 4);
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(Mix(tint, Qt::black, 0.25));
-        painter->setOpacity(0.18);
-        painter->drawEllipse(centre + QPointF(0, 3), 35, 35);
-        painter->setOpacity(1.0);
-        painter->setBrush(surface);
-        painter->drawEllipse(centre, 34, 34);
-        painter->setPen(QPen(Mix(tint, surface, 0.35), 2.0));
-        painter->setBrush(Qt::NoBrush);
-        painter->drawEllipse(centre, 34, 34);
-        const auto icon = index.data(Qt::DecorationRole).value<QIcon>();
-        icon.paint(painter, QRect(int(centre.x()) - 20, int(centre.y()) - 20, 40, 40), Qt::AlignCenter);
+            // The package's pixel art, each of its pixels two screen pixels.
+            painter->save();
+            painter->setClipRect(picture);
+            painter->setRenderHint(QPainter::SmoothPixmapTransform, false);
+            const QSize size = art.size() * 2;
+            const QPoint at(int(picture.center().x()) - size.width() / 2, int(picture.top()));
+            painter->drawImage(QRect(at, size), art);
+            painter->restore();
+        }
+        else
+        {
+            // The picture: the package's icon in a round badge on its own
+            // colour, with a few blocks stacked behind it.
+            painter->save();
+            painter->setClipPath(shape);
+            painter->fillRect(picture, Mix(tint, surface, 0.6));
+            // Two short stacks of the package's blocks, drawn as the Code Box
+            // draws them: a label with a thin line and its category's square.
+            const QColor blockLine = Mix(tint, Qt::black, 0.15);
+            const QColor blockMark = Mix(tint, Qt::black, 0.3);
+            const auto block = [&](qreal x, qreal y, qreal width)
+            {
+                const QRectF label(x + 0.5, y + 0.5, width, 20);
+                painter->fillRect(label, surface);
+                painter->setPen(QPen(blockLine, 1.0));
+                painter->drawRect(label);
+                painter->fillRect(QRectF(x + 8, y + 7.5, 6, 6), blockMark);
+                painter->fillRect(QRectF(x + 20, y + 9, width * 0.45, 3), Mix(text, surface, 0.75));
+            };
+            painter->setOpacity(hovered ? 0.85 : 0.7);
+            block(picture.left() + 14, picture.bottom() - 56, 62);
+            block(picture.left() + 14, picture.bottom() - 33, 86);
+            block(picture.right() - 90, picture.top() + 38, 74);
+            block(picture.right() - 90, picture.top() + 61, 54);
+            painter->setOpacity(1.0);
+            painter->restore();
+            const QPointF centre = picture.center() + QPointF(0, 4);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(Mix(tint, Qt::black, 0.25));
+            painter->setOpacity(0.18);
+            painter->drawEllipse(centre + QPointF(0, 3), 35, 35);
+            painter->setOpacity(1.0);
+            painter->setBrush(surface);
+            painter->drawEllipse(centre, 34, 34);
+            painter->setPen(QPen(Mix(tint, surface, 0.35), 2.0));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawEllipse(centre, 34, 34);
+            const auto icon = index.data(Qt::DecorationRole).value<QIcon>();
+            icon.paint(painter, QRect(int(centre.x()) - 20, int(centre.y()) - 20, 40, 40), Qt::AlignCenter);
+        }
 
         // The low level, if the package has one, as a tag in the corner.
         const int deeper = index.data(kDeeperRole).toInt();
@@ -595,14 +606,14 @@ public:
             const QRectF pill(picture.right() - 12 - metrics.horizontalAdvance(tag) - 16, picture.top() + 12,
                               metrics.horizontalAdvance(tag) + 16, metrics.height() + 6);
             QPainterPath round;
-            round.addRoundedRect(pill, pill.height() / 2, pill.height() / 2);
+            round.addRect(pill);
             painter->fillPath(round, deeper == 2 ? Mix(tint, Qt::black, 0.15) : surface);
             painter->setFont(small);
             painter->setPen(deeper == 2 ? QColor(Qt::white) : muted);
             painter->drawText(pill, Qt::AlignCenter, tag);
         }
 
-        painter->setPen(QPen(selected ? accent : Mix(text, surface, 0.86), selected ? 2.0 : 1.0));
+        painter->setPen(QPen(selected ? accent : Mix(text, surface, hovered ? 0.6 : 0.86), selected ? 2.0 : 1.0));
         painter->setBrush(Qt::NoBrush);
         painter->drawPath(shape);
 
@@ -634,7 +645,7 @@ public:
             bold.setWeight(QFont::DemiBold);
             const QRectF pill = Pill(option, action);
             QPainterPath round;
-            round.addRoundedRect(pill, pill.height() / 2, pill.height() / 2);
+            round.addRect(pill);
             if (action == 1)
             {
                 painter->fillPath(round, accent);
@@ -2103,6 +2114,8 @@ struct PackagesPanel::Impl
                                                 : look.description);
             item->setData(kKindRole, KindOf(row, look));
             item->setData(kTintRole, TintOf(KindOf(row, look), row.packageId));
+            if (BuiltIn(row))
+                item->setData(kArtRole, QString::fromStdString(row.packageId));
             item->setData(kActionRole, row.enabled ? 2 : (row.canEnable ? 1 : 0));
             const bool lowLevel = std::any_of(entry.deeper.begin(), entry.deeper.end(),
                 [&](std::size_t deeperRow) { return PackagesPanelViewModel::IsLowLevel(data[deeperRow].module); });

@@ -10,8 +10,11 @@
 #pragma once
 
 #include <QIcon>
+#include <QImage>
 #include <QPainterPath>
 #include <QPixmap>
+
+#include <string>
 
 namespace SagaEditor
 {
@@ -122,6 +125,12 @@ enum class EditorIconColor
 /// The Saga logo ("interlocking cat") for a light or dark surface. Null
 /// when the logo files were not found.
 [[nodiscard]] QPixmap MakeSagaLogo(bool onDarkSurface, int pixelSize, qreal devicePixelRatio = 2.0);
+
+/// The picture a built-in package shows on its card in the Packages panel:
+/// pixel art of the package at work, PackageArt/<packageId>.png, or
+/// <packageId>.dark.png on a dark surface. Its pixels are meant to be drawn
+/// big, so scale it without smoothing. Null when the package has none.
+[[nodiscard]] QImage EditorPackageArt(const std::string& packageId, bool onDarkSurface);
 
 /// True when the current application palette is a dark theme.
 [[nodiscard]] bool IsDarkTheme();

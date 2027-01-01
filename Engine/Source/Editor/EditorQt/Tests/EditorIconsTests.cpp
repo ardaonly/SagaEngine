@@ -90,11 +90,42 @@ TEST_F(EditorIconsTest, LogoDrawsBothHalves)
     EXPECT_EQ(logo.pixelColor(19, 19).name(), QStringLiteral("#1f5eff"));
 }
 
+TEST_F(EditorIconsTest, EveryBuiltInPackageHasItsPictureInBothThemes)
+{
+    const auto packages = std::filesystem::path(SAGA_SOURCE_ROOT) / "Engine" / "Distribution" / "Packages";
+    int count = 0;
+    for (const auto& folder : std::filesystem::directory_iterator(packages))
+    {
+        if (!folder.is_directory())
+            continue;
+        const std::string id = folder.path().filename().string();
+        for (const bool dark : {false, true})
+        {
+            const QImage art = EditorPackageArt(id, dark);
+            ASSERT_FALSE(art.isNull()) << id << (dark ? " (dark)" : "");
+            // Pixel art drawn at twice its size fills the card's 126 px picture.
+            EXPECT_EQ(art.size(), QSize(110, 63)) << id;
+        }
+        EXPECT_NE(EditorPackageArt(id, false).pixelColor(0, 0), EditorPackageArt(id, true).pixelColor(0, 0)) << id;
+        ++count;
+    }
+    EXPECT_GT(count, 5);
+}
+
+TEST_F(EditorIconsTest, PackagePictureNamesOnlyAPackage)
+{
+    EXPECT_TRUE(EditorPackageArt("com.example.unknown", false).isNull());
+    EXPECT_TRUE(EditorPackageArt("../Icons/objects/light/world", false).isNull());
+    EXPECT_TRUE(EditorPackageArt(".hidden", false).isNull());
+    EXPECT_TRUE(EditorPackageArt("", true).isNull());
+}
+
 TEST_F(EditorIconsTest, MissingContentGivesEmptyIcons)
 {
     SetEditorContentRoot(std::filesystem::path(SAGA_SOURCE_ROOT) / "does-not-exist");
     EXPECT_TRUE(MakeEditorIcon(EditorIcon::Play).isNull());
     EXPECT_TRUE(MakeSagaLogo(true, 24).isNull());
+    EXPECT_TRUE(EditorPackageArt("com.saga.physics", false).isNull());
 }
 } // namespace
 } // namespace SagaEditor

@@ -13,6 +13,7 @@
 #include <QColor>
 #include <QFile>
 #include <QGuiApplication>
+#include <QImage>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
@@ -121,6 +122,7 @@ struct ContentState
     std::filesystem::path icons;
     std::filesystem::path brand;
     std::filesystem::path sagaAssets;
+    std::filesystem::path packageArt;
 };
 
 ContentState& Content()
@@ -497,6 +499,7 @@ void SetEditorContentRoot(const std::filesystem::path& contentRoot)
     state.icons = ChildDirectory(contentRoot, "icons", "Icons");
     state.brand = ChildDirectory(contentRoot, "brand", "Brand");
     state.sagaAssets = ChildDirectory(contentRoot, "sagaassets", "SagaAssets");
+    state.packageArt = ChildDirectory(contentRoot, "packageart", "PackageArt");
 }
 
 std::filesystem::path EditorSagaAssetsFolder()
@@ -564,6 +567,31 @@ QIcon MakeEditorIcon(EditorIcon icon, EditorIconSurface surface, EditorIconColor
     for (const qreal ratio : {1.0, 2.0})
         result.addPixmap(Render(*image, pixelSize, ratio, monoOnDark));
     return result;
+}
+
+QImage EditorPackageArt(const std::string& packageId, bool onDarkSurface)
+{
+    std::filesystem::path folder;
+    {
+        ContentState& state = Content();
+        std::lock_guard lock(state.mutex);
+        folder = state.packageArt;
+    }
+    // A package id names the file, so it may hold only what an id holds.
+    if (folder.empty() || packageId.empty() ||
+        packageId.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-_") != std::string::npos ||
+        packageId.front() == '.')
+        return {};
+    const auto file = folder / (packageId + (onDarkSurface ? ".dark.png" : ".png"));
+    static std::mutex mutex;
+    static std::unordered_map<std::string, QImage> cache;
+    const std::string key = file.generic_string();
+    std::lock_guard lock(mutex);
+    if (const auto found = cache.find(key); found != cache.end())
+        return found->second;
+    QImage image(QString::fromStdWString(file.wstring()), "PNG");
+    cache.emplace(key, image);
+    return image;
 }
 
 QPixmap MakeSagaLogo(bool onDarkSurface, int pixelSize, qreal devicePixelRatio)
