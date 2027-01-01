@@ -126,6 +126,9 @@ saga_register_module_tests(EditorQt
         Tests/QtTestEnvironment.cpp
         Tests/CanvasWorkflowTests.cpp
         Tests/BehaviorBlocksCanvasTests.cpp
+        Tests/BehaviorBlocksCanvasTestsSupport.h
+        Tests/BehaviorBlocksCanvasValueTests.cpp
+        Tests/BehaviorBlocksCanvasStackTests.cpp
         Tests/CodeMinimapTests.cpp
         Tests/DrawingDialogTests.cpp
         Tests/DrawingDialogTestsSupport.h
