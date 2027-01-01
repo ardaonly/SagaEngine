@@ -45,6 +45,8 @@ saga_add_program(SagaRuntime
         Private/RuntimeInputProfiles.cpp
         Private/RuntimeScriptSession.cpp
         Private/RuntimeScriptSession.h
+        Private/RuntimeScriptWorld.cpp
+        Private/RuntimeScriptPorts.cpp
         Private/RuntimeEvidenceSession.cpp
         Private/RuntimeEvidenceSession.h
         Private/RuntimeFrameLoop.cpp
