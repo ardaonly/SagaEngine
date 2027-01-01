@@ -14,6 +14,8 @@ saga_add_runtime_module(Simulation
         Private/SagaEngine/Physics/Physics2DWorldJoints.cpp
         Private/SagaEngine/Physics/Physics2DWorldQueries.cpp
         Private/SagaEngine/Physics/PhysicsWorld.cpp
+        Private/SagaEngine/Physics/PhysicsWorldDetail.h
+        Private/SagaEngine/Physics/PhysicsWorldStep.cpp
         Private/SagaEngine/Simulation/Authority.cpp
         Private/SagaEngine/Simulation/Deterministic.cpp
         Private/SagaEngine/Simulation/SimulationTick.cpp
