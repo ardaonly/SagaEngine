@@ -3,6 +3,7 @@
 #pragma once
 
 #include "SagaRuntime/Play/ContentPack.hpp"
+#include "SagaRuntime/Play/Foldlight.hpp"
 
 #include <array>
 #include <cstdint>
@@ -597,6 +598,7 @@ struct RuntimeSceneEntity
     std::array<double, 3> lightColor{1.0, 1.0, 1.0};
     double lightIntensity = 1.0;
     bool castsShadows = false;
+    std::optional<RuntimeFoldlight> foldlight;
 };
 
 struct RuntimeSceneArtifact

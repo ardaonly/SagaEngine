@@ -18,6 +18,8 @@ namespace SagaEditor
 {
 class SceneDocument;
 
+enum class SpriteFacing { Fixed, Upright, Screen };
+
 struct EditorRenderEntitySnapshot
 {
     std::string sceneEntityId;
@@ -31,6 +33,7 @@ struct EditorRenderEntitySnapshot
     std::array<float, 4> color{1.0f, 1.0f, 1.0f, 1.0f};
     std::int32_t sortLayer = 0;
     std::int32_t sortOrder = 0;
+    SpriteFacing facing = SpriteFacing::Fixed;
 };
 
 struct EditorDirectionalLightSnapshot

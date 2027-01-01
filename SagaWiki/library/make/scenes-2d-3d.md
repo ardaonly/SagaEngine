@@ -4,6 +4,9 @@ Every scene is 2D or 3D, and stays that way. A project can hold both kinds,
 and a game can walk from one into the other: a side-view meadow leads into a
 3D house and back out again.
 
+To use a model and a sprite together in the same scene, enable
+[Foldlight](models-and-pictures.md#foldlight).
+
 ![Two Worlds: a 2D meadow with a raised platform and a coin](../../assets/editor/two-worlds.png)
 
 ## Adding scenes

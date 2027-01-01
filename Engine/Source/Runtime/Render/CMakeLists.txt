@@ -54,6 +54,7 @@ saga_add_runtime_module(Render
         Public/SagaEngine/Render/Scene/RenderFrameSnapshot.h
         Public/SagaEngine/Render/Scene/RenderEnvironmentPresets.h
         Public/SagaEngine/Render/Scene/RenderView.h
+        Public/SagaEngine/Render/Scene/SpriteFacing.h
         Public/SagaEngine/Render/Shaders/ShaderPipelineContract.h
         Public/SagaEngine/Render/Shaders/ShaderVariantBudget.h
         Public/SagaEngine/Render/Streaming/RenderStreamingResidency.h

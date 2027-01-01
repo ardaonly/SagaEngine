@@ -35,6 +35,7 @@ struct SceneToolbarState
     ViewportMode view = ViewportMode::Perspective;
     bool hasScene = false;
     bool importingModel = false;
+    bool foldlight = false;
 };
 
 /// One tile under Paint's arrow.

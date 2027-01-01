@@ -56,6 +56,8 @@ public:
     [[nodiscard]] bool IsOpen() const noexcept;
     [[nodiscard]] const ProjectInfo* Project() const noexcept;
     [[nodiscard]] ProjectDocument* ProjectSource() const noexcept;
+    /// Read the project's current intent. Package resolution still verifies the lock before Play.
+    [[nodiscard]] bool FoldlightEnabled() const noexcept { return projectSource_ && foldlightEnabled_; }
     /// The scene the editor shows and Play starts: the project's first
     /// scene until another is picked.
     [[nodiscard]] SceneDocument* ActiveScene() const noexcept;
@@ -178,6 +180,7 @@ private:
     std::shared_ptr<IProjectToolClient> client_;
     std::unique_ptr<ProjectManager> manager_;
     std::unique_ptr<ProjectDocument> projectSource_;
+    bool foldlightEnabled_ = false;
     std::vector<std::unique_ptr<SceneDocument>> scenes_;
     std::size_t activeScene_ = 0;
     std::vector<std::unique_ptr<CSharpSourceDocument>> scripts_;

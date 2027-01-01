@@ -246,6 +246,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
                 renderEntity.sceneEntityId = entity.entityId;
                 renderEntity.inWorld = inWorld;
                 renderEntity.worldTransform = worldTransform;
+                if (entity.foldlight) renderEntity.worldTransform.position.z += entity.foldlight->depth;
                 renderEntity.meshArtifactId = ids.mesh;
                 renderEntity.materialArtifactId = ids.material;
                 if (renderEntity.meshArtifactId.empty() || renderEntity.materialArtifactId.empty())
@@ -278,6 +279,8 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
                     flip.scale = {look->flipX ? -1.0f : 1.0f, look->flipY ? -1.0f : 1.0f, 1.0f};
                     renderEntity.worldTransform = worldTransform.CombineWith(AffineTransform(flip));
                 }
+                if (entity.foldlight)
+                    renderEntity.facing = entity.foldlight->upright ? SpriteFacing::Upright : SpriteFacing::Screen;
                 renderEntity.meshArtifactId = look->asset + ".mesh";
                 renderEntity.materialArtifactId = look->asset + ".material";
                 renderEntity.color = look->color;

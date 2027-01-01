@@ -57,6 +57,11 @@ struct PackageLook final
 
 PackageLook LookOf(const std::string& packageId)
 {
+    if (packageId == "com.saga.foldlight")
+        return {QStringLiteral("Foldlight"),
+            QStringLiteral("Mix models and sprites in one scene. Add Foldlight in Properties "
+                           "to set model depth in 2D or face the camera in 3D."),
+            EditorIcon::Package, QStringLiteral("Graphics")};
     if (packageId == "com.saga.physics")
         return {QStringLiteral("Physics"),
             QStringLiteral("Make things jump, fall, get pushed and explode."),

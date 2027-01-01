@@ -12,6 +12,7 @@
 #include "SagaEngine/Render/Materials/Material.h"
 #include "SagaEngine/Render/Scene/RenderEnvironmentPresets.h"
 #include "SagaEngine/Render/Scene/RenderView.h"
+#include "SagaEngine/Render/Scene/SpriteFacing.h"
 
 #include <nlohmann/json.hpp>
 
@@ -182,6 +183,8 @@ struct QtRenderHost::Impl
             {
                 const auto local = instances[i].pickMesh.get().LocalBounds();
                 if (!local) continue; // No valid triangles.
+                // A camera-facing card can turn outside its authored box.
+                if (scene.entities[i].facing != SpriteFacing::Fixed) { fallback.push_back(i); continue; }
                 // A first query can arrive midway through a preview. Always index the bind pose.
                 const auto box = ViewportWorldBounds(*local, scene.entities[i].worldTransform);
                 if (box) items.push_back({*box, i});
@@ -267,6 +270,7 @@ struct QtRenderHost::Impl
     std::unordered_multimap<SelectableId, std::size_t> drawsBySelection;
     std::optional<SagaEngine::Render::Scene::RenderView> cachedView;
     std::optional<SagaEngine::Render::Scene::RenderView> gameView;
+    std::vector<std::size_t> editFacingDraws, gameFacingDraws;
     bool lastFrameWasGame = false;
     bool previewSun = true;
     CameraComposition composition;
@@ -395,6 +399,7 @@ struct QtRenderHost::Impl
     {
         std::size_t index;
         MeshSurfaceHit hit;
+        SagaEngine::Math::AffineTransform pose;
     };
 
     std::optional<MeshPick> TraceMesh(const ViewportRay& ray, const ViewportCamera& camera,
@@ -405,16 +410,24 @@ struct QtRenderHost::Impl
         const float minDistance = camera.nearPlane / depthRate;
         float maxDistance = camera.farPlane / depthRate;
         std::optional<MeshPick> nearest;
+        std::optional<SagaEngine::Render::Scene::Camera> lens;
         const auto test = [&](std::size_t index)
         {
             if (exclude && exclude->Affects(snapshot.entities[index].sceneEntityId)) return;
             const auto& entity = entities[index];
-            const auto hit = entity.pickMesh.get().Intersect(ray, entity.world, minDistance, maxDistance);
+            const auto facing = snapshot.entities[index].facing;
+            auto pose = entity.world;
+            if (facing != SpriteFacing::Fixed)
+            {
+                if (!lens) lens = Camera(camera);
+                pose = SagaEngine::Render::Scene::FaceSprite(pose, *lens, facing == SpriteFacing::Upright);
+            }
+            const auto hit = entity.pickMesh.get().Intersect(ray, pose, minDistance, maxDistance);
             if (!hit) return;
             // Tree order differs from scene order. Preserve the old first-wins tie.
             if (nearest && hit->distance == maxDistance && index >= nearest->index) return;
             maxDistance = hit->distance;
-            nearest = MeshPick{index, *hit};
+            nearest = MeshPick{index, *hit, pose};
         };
 
         // Avoid building a tree for small scenes or a single click between edits.
@@ -467,7 +480,7 @@ struct QtRenderHost::Impl
             const auto& old = snapshot.entities[i];
             const auto& now = next.entities[i];
             if (old.sceneEntityId != now.sceneEntityId || old.meshArtifactId != now.meshArtifactId ||
-                old.materialArtifactId != now.materialArtifactId) return false;
+                old.materialArtifactId != now.materialArtifactId || old.facing != now.facing) return false;
         }
         return true;
     }
@@ -597,14 +610,27 @@ struct QtRenderHost::Impl
     }
 
     // The camera and overlay are submitted separately. Draw order matches entities.
-    const SagaEngine::Render::Scene::RenderView& View(bool game = false)
+    const SagaEngine::Render::Scene::RenderView& View(const SagaEngine::Render::Scene::Camera& camera,
+                                                       bool game = false)
     {
         auto& view = game ? gameView : cachedView;
+        auto& facing = game ? gameFacingDraws : editFacingDraws;
         const bool cut = game != lastFrameWasGame || (game && !view);
         if (!view)
         {
-            view.emplace(BuildView(game));
+            facing.clear();
+            view.emplace(BuildView(game, facing));
             ++status.viewBuilds;
+        }
+        // Cameras move independently of the cached scene. Always start at
+        // the authored pose (or the live gizmo preview), never last frame.
+        for (const auto draw : facing)
+        {
+            auto& item = view->drawItems[draw];
+            const auto index = static_cast<std::size_t>(item.entity);
+            const auto& source = snapshot.entities[index];
+            item.model = SagaEngine::Math::Mat4::FromAffine(SagaEngine::Render::Scene::FaceSprite(
+                game ? source.worldTransform : entities[index].world, camera, source.facing == SpriteFacing::Upright));
         }
         // Discard temporal history when changing lenses in either direction.
         view->cameraCut = cut;
@@ -651,7 +677,7 @@ struct QtRenderHost::Impl
         highlighted = std::move(next);
     }
 
-    SagaEngine::Render::Scene::RenderView BuildView(bool game) const
+    SagaEngine::Render::Scene::RenderView BuildView(bool game, std::vector<std::size_t>& facing) const
     {
         SagaEngine::Render::Scene::RenderView view;
         view.drawItems.reserve(entities.size());
@@ -663,6 +689,7 @@ struct QtRenderHost::Impl
             const auto index = static_cast<std::size_t>(entity.renderId);
             const auto& source = snapshot.entities[index];
             if (game && !source.inWorld) continue;
+            if (source.facing != SpriteFacing::Fixed) facing.push_back(view.drawItems.size());
             item.material = !game && highlighted.contains(entity.selectionId) ?
                 highlightedMaterials.at(source.materialArtifactId) : entity.material;
             item.model = SagaEngine::Math::Mat4::FromAffine(game ? source.worldTransform : entity.world);
@@ -853,8 +880,8 @@ bool QtRenderHost::RequestFrame(const ViewportCamera& camera)
 {
     if (!impl_->backend || !impl_->status.backendReady ||
         impl_->status.state != QtRenderHostState::Attached) return false;
-    const auto& view = impl_->View();
     const auto renderCamera = impl_->Camera(camera);
+    const auto& view = impl_->View(renderCamera);
     impl_->backend->BeginFrame(); impl_->backend->Submit(renderCamera, view);
     impl_->SubmitOverlay(Impl::OverlayPass::Edit);
     impl_->backend->EndFrame();
@@ -881,8 +908,8 @@ bool QtRenderHost::RequestGameCameraFrame()
         impl_->status.state != QtRenderHostState::Attached ||
         !impl_->surface.width || !impl_->surface.height ||
         impl_->entities.size() != impl_->snapshot.entities.size()) return false;
-    const auto& view = impl_->View(true);
     const auto camera = impl_->GameCamera(*impl_->snapshot.gameCamera);
+    const auto& view = impl_->View(camera, true);
     impl_->backend->BeginFrame();
     impl_->backend->Submit(camera, view);
     impl_->SubmitOverlay(Impl::OverlayPass::GameCamera);
@@ -908,8 +935,8 @@ std::optional<QtRenderFrameEvidence> QtRenderHost::CaptureFrame(
 {
     if (!impl_->backend || !impl_->status.backendReady ||
         impl_->status.state != QtRenderHostState::Attached) return std::nullopt;
-    const auto& view = impl_->View();
     const auto renderCamera = impl_->Camera(camera);
+    const auto& view = impl_->View(renderCamera);
     impl_->backend->BeginFrame();
     impl_->backend->Submit(renderCamera, view);
     impl_->SubmitOverlay(Impl::OverlayPass::Capture);
@@ -942,7 +969,7 @@ std::optional<SelectionMeshHit> QtRenderHost::PickSnapTarget(
     const auto pick = impl_->TraceMesh(ray, camera, &drag);
     if (!pick) return {};
     const auto& entity = impl_->entities[pick->index];
-    const auto source = Impl::VertexSource(entity.pickMesh.get(), entity.world,
+    const auto source = Impl::VertexSource(entity.pickMesh.get(), pick->pose,
                                            static_cast<std::uint32_t>(pick->index));
     return SelectionMeshHit{source, pick->hit};
 }

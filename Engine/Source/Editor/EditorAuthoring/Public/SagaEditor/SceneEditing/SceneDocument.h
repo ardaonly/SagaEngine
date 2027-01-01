@@ -3,6 +3,7 @@
 #pragma once
 
 #include "SagaEditor/Documents/TextDocument.h"
+#include "SagaRuntime/Play/Foldlight.hpp"
 
 #include <array>
 #include <cstddef>
@@ -65,6 +66,7 @@ struct SceneEntityReadModel
     /// Where it lives: World, ServerStorage or PlayerTemplate. Always World
     /// before schema 3.
     std::string place = "World";
+    std::optional<SagaRuntime::Play::RuntimeFoldlight> foldlight;
 };
 
 /// How a scene is made and shown. A 2D scene lays its objects out on the

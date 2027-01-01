@@ -171,6 +171,7 @@
         "${SAGA_ROOT}/Tests/Unit/Render/MeshLodGeneratorTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/CullingPipelineTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/FrustumTests.cpp"
+        "${SAGA_ROOT}/Tests/Unit/Render/SpriteFacingTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsBindingValidationTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsCommandListTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsComputeTests.cpp"

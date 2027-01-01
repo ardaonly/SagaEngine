@@ -876,6 +876,12 @@ struct InspectorPanel::Impl
         return nullptr;
     }
 
+    const SceneDocument* FoldlightScene() const
+    {
+        const auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+        return scene && scene->HasPlaces() && workspace->FoldlightEnabled() ? scene : nullptr;
+    }
+
     /// Which components and properties the entity has, without their values:
     /// while it is unchanged, the editors stay and only their values update.
     /// What the form is built from. When it changes the form is built
@@ -884,6 +890,8 @@ struct InspectorPanel::Impl
     {
         // The kind row shows the kind, so another kind rebuilds the form.
         std::string signature = entity.kind + (entity.transform ? "|T|" : "|-|");
+        if (const auto* scene = FoldlightScene())
+            signature += scene->Dimension() == SceneDimension::TwoD ? "Foldlight2D|" : "Foldlight3D|";
         for (const auto& component : entity.components)
         {
             if (component.type == "Transform") continue;
@@ -1917,7 +1925,7 @@ struct InspectorPanel::Impl
         BindThemedIcon(add, [add](const QIcon& icon) { add->setIcon(icon); }, EditorIcon::Add,
                        EditorIconSurface::Theme, EditorIconColor::Mono);
         auto* menu = new QMenu(add);
-        for (const auto& preset : BuiltinComponentPresets())
+        const auto offer = [&](const SceneComponentPreset& preset)
         {
             const bool present = std::any_of(entity.components.begin(), entity.components.end(),
                 [&](const auto& component) { return component.type == preset.type; });
@@ -1930,6 +1938,15 @@ struct InspectorPanel::Impl
                 SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
                 (void)transaction.AddComponent(selectedEntityId, json);
             });
+        };
+        for (const auto& preset : BuiltinComponentPresets()) offer(preset);
+        if (const auto* scene = FoldlightScene())
+        {
+            const bool flat = scene->Dimension() == SceneDimension::TwoD;
+            if (std::any_of(entity.components.begin(), entity.components.end(), [flat](const auto& component)
+                { return component.type == (flat ? "MeshRenderer" : "Sprite"); }))
+                offer({"Foldlight", "Foldlight", flat ? R"({"type":"Foldlight","depth":-1})"
+                                                     : R"({"type":"Foldlight","upright":true})"});
         }
         menu->addSeparator();
         // An object may run several behaviors, so this stays on.

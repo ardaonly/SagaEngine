@@ -75,6 +75,7 @@ struct RuntimeEntityDefinition
     std::optional<std::array<double, 2>> parallax;
     /// Its 2D joints, made by the 2D physics once both ends have bodies.
     std::vector<SagaRuntime::Play::RuntimeJoint2D> joints2D;
+    std::optional<SagaRuntime::Play::RuntimeFoldlight> foldlight;
 };
 
 /// A copy made of a stored object: the object copied and the copy's

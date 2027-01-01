@@ -72,6 +72,7 @@ public:
         cameraCut = view.cameraCut;
         draws = view.DrawCount(); lighting = view.lighting; environment = view.environment;
         if (!view.drawItems.empty()) firstModelX = view.drawItems.front().model.TransformPoint({}).x;
+        if (!view.drawItems.empty()) lastModel = view.drawItems.back().model;
         drawMaterials.clear();
         for (const auto& item : view.drawItems) drawMaterials.push_back(item.material);
     }
@@ -83,6 +84,7 @@ public:
     SagaEngine::Render::Scene::Camera lastCamera{};
     bool cameraCut = false;
     float firstModelX = 0.f;
+    SagaEngine::Math::Mat4 lastModel{};
     std::vector<SagaEngine::Render::World::MaterialId> drawMaterials;
     SagaEngine::Render::Scene::RenderLightingData lighting{};
     SagaEngine::Render::Scene::RenderEnvironmentData environment{};
@@ -290,6 +292,60 @@ TEST(QtRenderHostTests, FrameEvidenceRequiresNonUniformRealColorData)
     EXPECT_FALSE(clear.HasMeaningfulPixels());
     clear.rgba8[4] = 11;
     EXPECT_TRUE(clear.HasMeaningfulPixels());
+}
+
+namespace
+{
+void CheckFoldlightView(const std::filesystem::path& contentRoot)
+{
+    using namespace SagaEditor;
+    RecordingBackend* backend = nullptr;
+    QtRenderHost host([&]
+    {
+        auto instance = std::make_unique<RecordingBackend>();
+        backend = instance.get();
+        return instance;
+    });
+    ASSERT_TRUE(host.Attach(Surface()));
+    EditorRenderSceneSnapshot scene;
+    scene.sceneId = "foldlight";
+    scene.gameCamera.emplace().worldTransform.position.z = 5.f;
+    EditorRenderEntitySnapshot card;
+    card.meshArtifactId = "saga.primitive.sprite-square.mesh";
+    card.materialArtifactId = "saga.primitive.sprite-square.material";
+    // Exercise the pick tree and a game view that omits stored objects.
+    for (int i = 0; i < 64; ++i)
+    {
+        card.sceneEntityId = "stored-" + std::to_string(i);
+        card.inWorld = false;
+        card.worldTransform.position.y = 10.f + i;
+        scene.entities.push_back(card);
+    }
+    card.sceneEntityId = "actor";
+    card.inWorld = true;
+    card.worldTransform.position.y = 0.f;
+    card.facing = SpriteFacing::Upright;
+    scene.entities.push_back(card);
+    ASSERT_TRUE(host.LoadScene(scene, contentRoot));
+    ViewportCamera camera;
+    ASSERT_TRUE(host.RequestFrame(camera));
+    EXPECT_EQ(host.Pick(320, 180, camera), "actor");
+    const auto builds = host.Status().viewBuilds;
+    camera.yawRadians = 1.5707963267948966;
+    ASSERT_TRUE(host.RequestFrame(camera));
+    EXPECT_EQ(host.Status().viewBuilds, builds);
+    EXPECT_NEAR(backend->lastModel.At(0, 2), 1.f, 1.e-5f);
+    EXPECT_EQ(host.Pick(336, 180, camera), "actor");
+    EXPECT_GT(host.Status().pickIndexBuilds, 0u);
+    ASSERT_TRUE(host.RequestGameCameraFrame());
+    EXPECT_EQ(backend->draws, 1u);
+    EXPECT_NEAR(backend->lastModel.At(2, 2), 1.f, 1.e-5f);
+    scene.entities.back().facing = SpriteFacing::Fixed;
+    ASSERT_TRUE(host.LoadScene(scene, contentRoot));
+    ASSERT_TRUE(host.RequestFrame(camera));
+    EXPECT_NEAR(backend->lastModel.At(0, 2), 0.f, 1.e-5f);
+    EXPECT_FALSE(host.Pick(336, 180, camera));
+}
 }
 
 TEST(QtRenderHostTests, ConsumesSagaPackagerCookedStarterArenaArtifacts)
@@ -554,6 +610,7 @@ TEST(QtRenderHostTests, ConsumesSagaPackagerCookedStarterArenaArtifacts)
     EXPECT_EQ(backend->nextMesh, 3u);
     EXPECT_EQ(backend->nextMaterial, 6u);
     host.Destroy();
+    CheckFoldlightView(contentRoot);
 
     std::error_code ignored;
     fs::remove_all(contentRoot, ignored);

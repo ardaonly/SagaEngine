@@ -18,6 +18,23 @@ namespace
 {
 using Json = nlohmann::json;
 
+bool UsesFoldlight(std::string_view project)
+{
+    const auto source = Json::parse(project, nullptr, false);
+    const auto dependencies = source.find("dependencies");
+    if (dependencies == source.end() || !dependencies->is_array()) return false;
+    for (const auto& item : *dependencies)
+    {
+        if (!item.is_object() || (item.contains("source") && !item["source"].is_null()) ||
+            !item.contains("packageId") || item["packageId"] != "com.saga.foldlight" ||
+            !item.contains("version") || item["version"] != SagaRuntime::Play::kContentContractVersion ||
+            !item.contains("modules") || !item["modules"].is_array()) continue;
+        for (const auto& module : item["modules"])
+            if (module == "foldlight.scene") return true;
+    }
+    return false;
+}
+
 /// "Level 2" -> "level-2": lower case letters and digits joined by dashes.
 std::string SceneSlug(const std::string& name)
 {
@@ -229,7 +246,12 @@ bool EditorDocumentWorkspace::OpenValidated(std::unique_ptr<ProjectManager> next
     inputs_ = std::move(nextInputs);
     listing_ = std::move(nextListing);
     packageRecovery_ = std::move(nextRecovery);
-    (void)projectSource_->SubscribeChanges([this] { MarkChanged(); });
+    foldlightEnabled_ = UsesFoldlight(projectSource_->Text());
+    (void)projectSource_->SubscribeChanges([this]
+    {
+        foldlightEnabled_ = UsesFoldlight(projectSource_->Text());
+        MarkChanged();
+    });
     for (const auto& scene : scenes_)
         (void)scene->SubscribeChanges([this] { MarkChanged(); });
     for (const auto& script : scripts_)

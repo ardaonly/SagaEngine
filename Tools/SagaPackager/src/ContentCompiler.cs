@@ -460,6 +460,9 @@ internal static partial class ContentCompiler
             diagnostics.Add(Error("Scene.Source.EntitiesMissing", path, "Scene entities must be an array."));
             return;
         }
+        var foldlight = load.Manifest!.Dependencies.Any(dependency =>
+            dependency.Source is null && dependency.PackageId == "com.saga.foldlight" &&
+            dependency.Version == PackageCompatibility.RuntimeVersion && dependency.Modules.Contains("foldlight.scene"));
         foreach (var entity in entityArray.EnumerateArray())
         {
             RejectUnknown(entity, path + "#entity", sceneSchema >= 3
@@ -789,6 +792,23 @@ internal static partial class ContentCompiler
                             components.Add(compiledSprite.Sprite);
                         }
                         break;
+                    case "Foldlight" when sceneSchema >= 3:
+                        if (!foldlight)
+                        {
+                            diagnostics.Add(Error("Scene.Component.FoldlightDisabled", entityId,
+                                "Enable Foldlight in Packages or remove the Foldlight component."));
+                            break;
+                        }
+                        var flat = sceneDimension == "2D";
+                        RejectUnknown(component, entityId + "#Foldlight",
+                            flat ? ["type", "depth"] : ["type", "upright"], diagnostics);
+                        if (flat ? !float.IsFinite((float)Number(component, "depth", entityId, diagnostics))
+                                 : !component.TryGetProperty("upright", out var upright) ||
+                                   upright.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                            diagnostics.Add(Error("Scene.Component.FoldlightInvalid", entityId,
+                                flat ? "Model depth must be finite." : "Upright must be a boolean."));
+                        else components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
+                        break;
                     case "Camera2D" when sceneSchema >= 2:
                         if (CheckCamera2D(component, entityId, diagnostics))
                             components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
@@ -893,6 +913,10 @@ internal static partial class ContentCompiler
                         break;
                 }
             }
+            if (componentTypes.Contains("Foldlight") &&
+                !componentTypes.Contains(sceneDimension == "2D" ? "MeshRenderer" : "Sprite"))
+                diagnostics.Add(Error("Scene.Component.FoldlightTarget", entityId,
+                    "Foldlight needs a MeshRenderer in 2D or a Sprite in 3D."));
             if (sceneSchema >= 3 && SceneObjectKinds.Contains(kind))
                 RequireKindComponents(kind, entityId, componentTypes, diagnostics);
             var compiled = new JsonObject

@@ -84,6 +84,20 @@ bool NumberArray(const Json& value, std::string_view name, std::array<double, N>
     return true;
 }
 
+std::optional<RuntimeFoldlight> ReadFoldlight(const Json& value, bool twoDimensional)
+{
+    if (!value.is_object() || value.size() != 2 || !value.contains("type") || value["type"] != "Foldlight")
+        return std::nullopt;
+    if (twoDimensional)
+    {
+        const double depth = FiniteNumberOr(value, "depth", std::numeric_limits<double>::quiet_NaN());
+        if (!(std::abs(depth) <= std::numeric_limits<float>::max())) return std::nullopt;
+        return RuntimeFoldlight{static_cast<float>(depth), false};
+    }
+    if (!value.contains("upright") || !value["upright"].is_boolean()) return std::nullopt;
+    return RuntimeFoldlight{0.0f, value["upright"].get<bool>()};
+}
+
 /// A Joint2D component, or nothing when it breaks a rule. `self` is its
 /// own object's id, which it may not join.
 std::optional<RuntimeJoint2D> ReadJoint2D(const Json& component, const std::string& self)
@@ -329,6 +343,11 @@ bool ValidateWrapper(const Json& root, std::string_view type,
     return true;
 }
 } // namespace
+
+std::optional<RuntimeFoldlight> ParseFoldlight(std::string_view json, bool twoDimensional)
+{
+    return ReadFoldlight(Json::parse(json, nullptr, false), twoDimensional);
+}
 
 bool IsSha256(std::string_view value) noexcept
 {
@@ -843,7 +862,7 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
         ? ExactFields(payload, {"entities", "sceneId", "schemaVersion"})
         : sceneSchema == 3 &&
           ExactFields(payload, {"dimension", "entities", "sceneId", "schemaVersion"}) &&
-          (payload["dimension"] == "2D" || payload["dimension"] == "3D");
+          OneOfString(payload, "dimension", {"2D", "3D"});
     if (!payloadFieldsValid || !NonEmptyString(payload, "sceneId") ||
         !payload.contains("entities") || !payload["entities"].is_array())
     {
@@ -1054,6 +1073,13 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     camera.pixelsPerUnit = pixels;
                     entity.camera2D = std::move(camera);
                 }
+            }
+            else if (type == "Foldlight" && sceneSchema >= 3)
+            {
+                entity.foldlight = ReadFoldlight(component, scene.twoDimensional);
+                if (!entity.foldlight)
+                    result.diagnostics.push_back(Error("Runtime.Scene.FoldlightInvalid",
+                        "Foldlight requires finite depth in 2D or a boolean upright in 3D.", entity.entityId));
             }
             else if (type == "Parallax" && sceneSchema >= 2)
             {
@@ -1427,6 +1453,10 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
             }
             else result.diagnostics.push_back(Error("Runtime.Scene.ComponentUnknown", "Unsupported runtime scene component.", type));
         }
+        // Sprites cook to both a Sprite and its MeshRenderer, regardless of component order.
+        if (entity.foldlight && (!entity.meshRenderer || scene.twoDimensional == entity.sprite.has_value()))
+            result.diagnostics.push_back(Error("Runtime.Scene.FoldlightTarget",
+                "Foldlight needs a model in 2D or a sprite in 3D.", entity.entityId));
         if (!componentTypes.contains("Transform")) result.diagnostics.push_back(Error(
             "Runtime.Scene.TransformMissing", "Every runtime entity requires Transform.", entity.entityId));
         scene.entities.push_back(std::move(entity));

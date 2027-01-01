@@ -815,11 +815,14 @@ public:
     static bool IsPicture(const QString& file)
     { return file.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive); }
 
-    /// A 3D scene takes models; a 2D scene takes PNG pictures, as sprites.
+    bool FoldlightEnabled() const
+    { return workspace && workspace->FoldlightEnabled(); }
+
     bool IsLocalModelFile(const QString& file) const
     {
-        const bool fits = TwoDimensionalScene() ? IsPicture(file)
-            : ModelFormatForFile(QFileInfo(file).fileName().toStdString()) || IsModelArchive(file);
+        const bool fits = IsPicture(file) ? TwoDimensionalScene() || FoldlightEnabled()
+            : (!TwoDimensionalScene() || FoldlightEnabled()) &&
+              (ModelFormatForFile(QFileInfo(file).fileName().toStdString()) || IsModelArchive(file));
         return fits && !QDir::fromNativeSeparators(file).startsWith(QStringLiteral("//")) &&
                QFileInfo(file).isAbsolute();
     }
@@ -893,7 +896,8 @@ public:
             }
             if (!IsLocalModelFile(file))
             {
-                QToolTip::showText(mapToGlobal(centre), TwoDimensionalScene()
+                QToolTip::showText(mapToGlobal(centre), FoldlightEnabled()
+                    ? tr("Choose one local PNG picture, model or model archive.") : TwoDimensionalScene()
                     ? tr("Choose one local PNG picture.") : tr("Choose one local model or model archive."), this);
                 return;
             }
@@ -905,6 +909,16 @@ public:
             }
             ImportModel(file, centre, *point);
         });
+        // Extend the scene's existing choices so other import types stay available.
+        if (FoldlightEnabled())
+        {
+            auto choices = dialog->nameFilters();
+            if (sprite) choices << ModelImportFilters();
+            else choices << tr("PNG pictures (*.png *.PNG)");
+            choices.prepend(tr("All files (*)"));
+            dialog->setWindowTitle(tr("Import"));
+            dialog->setNameFilters(choices);
+        }
         dialog->open();
     }
 
@@ -3148,6 +3162,7 @@ struct WorldViewportPanel::Impl
         state.hasScene = scene != nullptr;
         state.importingModel = surface->importingModel;
         state.twoDimensional = scene && scene->Dimension() == SceneDimension::TwoD;
+        state.foldlight = surface->FoldlightEnabled();
         state.snap = surface->snapAlways;
         state.snapStep = surface->SnapStep();
         state.view = surface->mode;

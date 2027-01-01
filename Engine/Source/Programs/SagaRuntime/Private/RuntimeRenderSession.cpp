@@ -25,6 +25,7 @@
 #include <SagaEngine/Render/Backend/RenderBackendFactory.h>
 #include <SagaEngine/Render/Scene/RenderEnvironmentPresets.h>
 #include <SagaEngine/Render/Scene/RenderView.h>
+#include <SagaEngine/Render/Scene/SpriteFacing.h>
 
 #include <nlohmann/json.hpp>
 
@@ -693,6 +694,8 @@ bool RuntimeRenderSession::RenderFrame(
     // Draws that move less than the world with the camera, as far away
     // things do, by their place in the view's draws.
     std::vector<std::pair<std::size_t, std::array<double, 2>>> parallaxDraws;
+    struct FacingDraw { std::size_t draw; SagaEngine::Math::AffineTransform pose; bool upright; };
+    std::vector<FacingDraw> facingDraws;
     const RuntimeEntityDefinition* cameraEntity = nullptr;
     std::size_t cameraIndex = 0;
     std::size_t lightIndex = 0;
@@ -730,7 +733,7 @@ bool RuntimeRenderSession::RenderFrame(
         }
         item.mesh = impl_->meshes.at(picture->mesh.logicalId);
         item.material = impl_->materials.at(picture->material.logicalId);
-        item.model = SagaEngine::Math::Mat4::FromAffine(transforms[index]);
+        auto pose = transforms[index];
         const auto tint = world.Tint(index);
         for (std::size_t channel = 0; channel < 4; ++channel)
             item.tint[channel] = tint[channel];
@@ -739,14 +742,20 @@ bool RuntimeRenderSession::RenderFrame(
             // A flipped sprite is its quad mirrored in place; the quad is
             // drawn from both sides.
             const bool flipX = sprite->flipX != faceLeft;
-            if (flipX || sprite->flipY)
-                item.model = item.model * SagaEngine::Math::Mat4::FromScale(
-                    {flipX ? -1.0f : 1.0f, sprite->flipY ? -1.0f : 1.0f, 1.0f});
+            if (flipX) pose.xAxis = -pose.xAxis;
+            if (sprite->flipY) pose.yAxis = -pose.yAxis;
             for (std::size_t channel = 0; channel < 4; ++channel)
                 item.tint[channel] *= static_cast<float>(sprite->color[channel]);
             item.sortLayer = sprite->layer;
             item.sortOrder = sprite->sortByY
                 ? OrderSeenFromAbove(transforms[index].position.y, sprite->order) : sprite->order;
+        }
+        if (entity.foldlight && entity.sprite)
+            facingDraws.push_back({view.drawItems.size(), pose, entity.foldlight->upright});
+        else
+        {
+            if (entity.foldlight) pose.position.z += entity.foldlight->depth;
+            item.model = SagaEngine::Math::Mat4::FromAffine(pose);
         }
         if (entity.parallax) parallaxDraws.emplace_back(view.drawItems.size(), *entity.parallax);
         view.drawItems.push_back(item);
@@ -801,13 +810,6 @@ bool RuntimeRenderSession::RenderFrame(
         camera.position.y = static_cast<float>(looked.y);
         halfHeight2D = looked.halfHeight;
     }
-    for (const auto& [draw, factor] : parallaxDraws)
-    {
-        auto& item = view.drawItems[draw];
-        item.model = SagaEngine::Math::Mat4::FromTranslation(
-            {camera.position.x * static_cast<float>(1.0 - factor[0]),
-             camera.position.y * static_cast<float>(1.0 - factor[1]), 0.0f}) * item.model;
-    }
     const auto forward = transform.rotation.Rotate({0.0f, 0.0f, -1.0f});
     const auto up = transform.rotation.Rotate({0.0f, 1.0f, 0.0f});
     camera.view = SagaEngine::Math::Mat4::LookAtRH(camera.position, camera.position + forward, up);
@@ -829,6 +831,16 @@ bool RuntimeRenderSession::RenderFrame(
             static_cast<float>(cameraEntity->nearClip), static_cast<float>(cameraEntity->farClip));
     camera.RecomputeViewProj();
     camera.RecomputeFrustum();
+    for (const auto& facing : facingDraws)
+        view.drawItems[facing.draw].model = SagaEngine::Math::Mat4::FromAffine(
+            SagaEngine::Render::Scene::FaceSprite(facing.pose, camera, facing.upright));
+    for (const auto& [draw, factor] : parallaxDraws)
+    {
+        auto& item = view.drawItems[draw];
+        item.model = SagaEngine::Math::Mat4::FromTranslation(
+            {camera.position.x * static_cast<float>(1.0 - factor[0]),
+             camera.position.y * static_cast<float>(1.0 - factor[1]), 0.0f}) * item.model;
+    }
     // Between scenes a color covers the view: a square just past the near
     // plane, a little larger than what the camera sees, over every other draw.
     if (const float covered = impl_->FadeAmount(now); covered > 0.0f)

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from cli_suite import test_foldlight
 from cli_suite.test_analysis import TESTS as ANALYSIS_TESTS
 from cli_suite.test_projection import TESTS as PROJECTION_TESTS
 from cli_suite.test_block_operations import TESTS as BLOCK_OPERATION_TESTS
@@ -19,6 +20,7 @@ from cli_suite.test_block_families import TESTS as BLOCK_FAMILY_TESTS
 from cli_suite.test_block_values import TESTS as BLOCK_VALUE_TESTS
 
 TESTS = (
+    test_foldlight.test_foldlight_mixed_scenes,
     *WORKER_PROTOCOL_TESTS,
     *MODULE_USAGE_TESTS,
     *LANGUAGE_SERVICE_TESTS,

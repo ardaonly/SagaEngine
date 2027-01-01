@@ -294,3 +294,52 @@ TEST(EditorRenderSceneSnapshotTests, SpritesDrawTheirPictureInTheirLayerWithThei
         R"({"type":"SpriteAnimation","playing":"idle","followMotion":false,"faceMovement":false,)"
         R"("clips":[{"name":"idle","frames":["saga.primitive.sprite-circle"],"framesPerSecond":8,"loop":true}]})"));
 }
+
+TEST(EditorRenderSceneSnapshotTests, FoldlightDepthOnlyMovesTheMeshAndFacingOnlyAppliesTo3DSprites)
+{
+    using namespace SagaEditor;
+    SceneDocument scene(TestSourceRoot() / "Samples/Empty2DProject/Scenes/Main.sagascene");
+    ASSERT_TRUE(scene.Load());
+    const auto model = scene.CreateEntity("Model", std::nullopt,
+        R"([{"type":"Transform","position":[2,3,0],"rotation":[0,0,0,1],"scale":[1,1,1]},)"
+        R"({"type":"MeshRenderer","meshAssetId":"saga.primitive.cube.mesh","materialAssetId":"saga.primitive.cube.material"}])",
+        "Part");
+    ASSERT_TRUE(model);
+    const auto sprite = scene.CreateEntity("Hero", *model,
+        R"([{"type":"Transform","position":[0,1,0],"rotation":[0,0,0,1],"scale":[1,1,1]},)"
+        R"({"type":"Sprite","spriteAssetId":"saga.primitive.sprite-square","color":[1,1,1,1],)"
+        R"("flipX":true,"flipY":false,"layer":"Middle","order":0}])", "Sprite");
+    ASSERT_TRUE(sprite);
+    constexpr auto depth = R"({"type":"Foldlight","depth":-2})";
+    constexpr auto facing = R"({"type":"Foldlight","upright":true})";
+    EXPECT_FALSE(scene.AddComponent(*sprite, depth));
+    EXPECT_FALSE(scene.AddComponent(*model, facing));
+    ASSERT_TRUE(scene.AddComponent(*model, depth));
+    const auto flat = BuildEditorRenderSceneSnapshot(scene);
+    ASSERT_TRUE(flat.Succeeded());
+    ASSERT_EQ(flat.snapshot.entities.size(), 2u);
+    for (const auto& draw : flat.snapshot.entities)
+    {
+        EXPECT_FLOAT_EQ(draw.worldTransform.position.z, draw.sceneEntityId == *model ? -2.f : 0.f);
+        EXPECT_EQ(draw.facing, SpriteFacing::Fixed);
+    }
+    EXPECT_DOUBLE_EQ(scene.FindEntity(*model)->transform->position[2], 0);
+    ASSERT_TRUE(scene.RemoveComponent(*model, "Foldlight"));
+    ASSERT_TRUE(scene.SetDimension(SceneDimension::ThreeD));
+    EXPECT_FALSE(scene.AddComponent(*model, facing));
+    ASSERT_TRUE(scene.AddComponent(*sprite, facing));
+    const auto check = [&](SpriteFacing expected)
+    {
+        const auto view = BuildEditorRenderSceneSnapshot(scene);
+        ASSERT_TRUE(view.Succeeded());
+        const auto& draws = view.snapshot.entities;
+        const auto found = std::find_if(draws.begin(), draws.end(),
+            [&](const auto& draw) { return draw.sceneEntityId == *sprite; });
+        ASSERT_NE(found, draws.end());
+        EXPECT_EQ(found->facing, expected);
+        EXPECT_LT(found->worldTransform.xAxis.x, 0.f);
+    };
+    check(SpriteFacing::Upright);
+    ASSERT_TRUE(scene.SetComponentProperty(*sprite, "Foldlight", "upright", "false"));
+    check(SpriteFacing::Screen);
+}

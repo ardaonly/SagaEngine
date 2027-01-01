@@ -232,7 +232,7 @@ TEST(RuntimeLaunchCompatibilityTests, TheContentVersionIsTheSameEverywhereItIsWr
     const std::string text((std::istreambuf_iterator<char>(kit)), std::istreambuf_iterator<char>());
     EXPECT_NE(text.find("RuntimeVersion = \"" + std::string(kContentContractVersion) + "\""), std::string::npos)
         << "PackageCompatibility.RuntimeVersion must be " << kContentContractVersion;
-    for (const auto* package : {"com.saga.gameplay.foundation", "com.saga.net", "com.saga.physics"})
+    for (const auto* package : {"com.saga.gameplay.foundation", "com.saga.net", "com.saga.physics", "com.saga.foldlight"})
         EXPECT_TRUE(std::filesystem::exists(root / "Engine" / "Distribution" / "Packages" / package /
             std::string(kContentContractVersion) / "package.json")) << package;
     // The packager has no copy of its own any more.
@@ -1171,6 +1171,50 @@ TEST(RuntimeSceneArtifactLoaderTests, RejectsMalformedPhysicsAndLightComponents)
     twoLights["entities"][0]["components"].push_back({{"color", {1, 1, 1}},
         {"intensity", 1}, {"range", 5}, {"type", "PointLight"}});
     EXPECT_TRUE(HasDiagnostic(load(twoLights), "Runtime.Scene.ComponentDuplicate"));
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+}
+
+TEST(RuntimeSceneArtifactLoaderTests, FoldlightUsesTheSceneDimensionAndTheCookedRenderer)
+{
+    const auto root = Temporary("scene-foldlight");
+    const auto path = root / "scene.json";
+    auto payload = PhysicsScenePayload();
+    const auto load = [&]
+    {
+        Write(path, ArtifactBytes("game.scene", "runtime.scene", payload));
+        return LoadRuntimeSceneArtifact(path);
+    };
+    payload["schemaVersion"] = 3;
+    payload["dimension"] = "2D";
+    auto& actor = payload["entities"][0];
+    actor["kind"] = "Character";
+    actor["place"] = "World";
+    auto& components = actor["components"];
+    components.push_back({{"type", "Foldlight"}, {"depth", -1.5}});
+    const auto at = components.size() - 1;
+    EXPECT_TRUE(HasDiagnostic(load(), "Runtime.Scene.FoldlightTarget"));
+    const auto hash = "sha256:" + std::string(64, 'b');
+    components.push_back({{"type", "MeshRenderer"}, {"meshAssetId", "actor.mesh"}, {"meshHash", hash},
+                          {"materialAssetId", "actor.material"}, {"materialHash", hash}});
+    const auto model = load();
+    ASSERT_TRUE(model.Succeeded() && model.value->entities.front().foldlight);
+    EXPECT_FLOAT_EQ(model.value->entities.front().foldlight->depth, -1.5f);
+    EXPECT_DOUBLE_EQ(model.value->entities.front().transform.position[2], 0);
+    components[at]["depth"] = 1.e60;
+    EXPECT_TRUE(HasDiagnostic(load(), "Runtime.Scene.FoldlightInvalid"));
+    components[at] = {{"type", "Foldlight"}, {"upright", true}};
+    EXPECT_TRUE(HasDiagnostic(load(), "Runtime.Scene.FoldlightInvalid"));
+    payload["dimension"] = "3D";
+    EXPECT_TRUE(HasDiagnostic(load(), "Runtime.Scene.FoldlightTarget"));
+    components.push_back({{"color", {1, 1, 1, 1}}, {"flipX", true}, {"flipY", false},
+                          {"layer", 1}, {"order", 0}, {"type", "Sprite"}});
+    const auto sprite = load();
+    ASSERT_TRUE(sprite.Succeeded() && sprite.value->entities.front().foldlight);
+    EXPECT_TRUE(sprite.value->entities.front().foldlight->upright);
+    EXPECT_TRUE(sprite.value->entities.front().collider);
+    components[at]["extra"] = false;
+    EXPECT_TRUE(HasDiagnostic(load(), "Runtime.Scene.FoldlightInvalid"));
     std::error_code ignored;
     std::filesystem::remove_all(root, ignored);
 }

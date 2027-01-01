@@ -41,7 +41,7 @@ namespace
             entity.triggerVolume, entity.eventBindings, entity.rigidBody, entity.collider,
             entity.primaryCamera, entity.verticalFovDegrees, entity.nearClip, entity.farClip,
             entity.orthographicSize, entity.kind, entity.place, entity.sprite,
-            entity.spriteAnimation, entity.camera2D, entity.parallax, entity.joints2D};
+            entity.spriteAnimation, entity.camera2D, entity.parallax, entity.joints2D, entity.foldlight};
 }
 
 /// "behavior://project/retro-raid.door" gives "door": the name a creator gave it.

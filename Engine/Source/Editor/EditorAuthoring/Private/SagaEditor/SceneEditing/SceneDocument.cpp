@@ -383,6 +383,12 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                         "2D camera needs who it follows, smoothing from 0 to 10, an offset, a dead zone of at least 0, "
                         "pixels per meter of at least 0 and, with bounds, a lowest corner below the highest."}};
             }
+            else if (type == "Foldlight" && kinds)
+            {
+                if (!SagaRuntime::Play::ParseFoldlight(component.dump(), twoD))
+                    return {{"Scene.FoldlightInvalid", ObjectLabel(entity) +
+                        (twoD ? "Foldlight needs a finite depth." : "Foldlight needs an Upright switch.")}};
+            }
             else if (type == "Parallax" && schemaVersion >= 2)
             {
                 if (!ContainsOnly(component, {"type", "factor"}) || !FiniteArrayAt(component, "factor", 2) ||
@@ -568,6 +574,9 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                 return {{"Scene.ComponentUnknown", ObjectLabel(entity) + "Saga does not know the component \"" + type +
                     "\". It may come from a package that is not turned on."}};
         }
+        if (componentTypes.contains("Foldlight") && !componentTypes.contains(twoD ? "MeshRenderer" : "Sprite"))
+            return {{"Scene.FoldlightTarget", ObjectLabel(entity) +
+                (twoD ? "Foldlight needs a Shape in 2D." : "Foldlight needs a Sprite in 3D.")}};
     }
     for (const auto& [id, parent] : parents)
         if (!ids.contains(parent))
@@ -978,6 +987,9 @@ bool SceneDocument::PublishReadModel(std::size_t unchangedPrefix)
         {
             const auto type = component["type"].get<std::string>();
             entity.components.push_back({type, component.dump()});
+            if (type == "Foldlight")
+                entity.foldlight = SagaRuntime::Play::ParseFoldlight(
+                    entity.components.back().canonicalProperties, Dimension() == SceneDimension::TwoD);
             if (type == "Transform")
             {
                 SceneTransformReadModel transform;

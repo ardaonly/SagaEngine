@@ -86,7 +86,8 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         assert inspection["status"] == "Passed" and inspection["offline"] is True
         rows = {row["module"]: row for row in inspection["modules"]}
         assert rows["gameplay.highlevel"]["enabled"] is True
-        assert set(rows) == {"gameplay.highlevel", "net.highlevel", "net.lowlevel",
+        assert not rows["foldlight.scene"]["enabled"]
+        assert set(rows) == {"foldlight.scene", "gameplay.highlevel", "net.highlevel", "net.lowlevel",
                              "physics.highlevel", "physics.lowlevel"}
         assert rows["physics.lowlevel"]["enabled"] is False
         assert rows["physics.lowlevel"]["license"] == "MPL-2.0"

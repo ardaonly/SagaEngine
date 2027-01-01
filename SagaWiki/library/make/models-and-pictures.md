@@ -1,8 +1,36 @@
 # Models and pictures
 
-A 3D scene shows models and a 2D scene shows pictures. You can take them from
-Saga Assets, bring in your own files, or make them in
-[Saga Canvas](canvas.md).
+Take models and pictures from Saga Assets, bring in your own files, or make
+them in [Saga Canvas](canvas.md). [Foldlight](#foldlight) lets you import
+both into one scene.
+
+## Foldlight
+
+Turn on **Foldlight** in **Packages**. Use **Import** or drop a local model
+or PNG on the scene. The scene keeps its camera and physics. Each object
+still has one visual, either a Shape or a Sprite.
+
+- **In 2D**, drop a static model beside a sprite. Choose a mesh in the
+  hierarchy and use **Properties > Add to Object > Foldlight**. **Depth**
+  offsets the mesh along world Z in meters. With the default camera, try
+  `-1` to put a one-meter cube behind a sprite at the same position or
+  `1` to bring it in front. This leaves its collider and children in place.
+  For a model with several surfaces, set Depth on each mesh or move the
+  whole model with its parent transform.
+- **In 3D**, drop a PNG or a horizontal strip of square frames. Add
+  **Foldlight** to the sprite. With **Upright** on, the picture turns toward
+  the camera around world Y. Turn it off to align with the screen, including
+  camera tilt and roll. Remove the component to keep a fixed orientation.
+  A Character can use a Sprite with its existing collider and Sprite animation.
+  For a character with a Shape, put the Sprite on a child or remove the Shape
+  first. The character keeps its 3D movement and collision rules.
+
+The component uses scene schema 3. A project selects
+`com.saga.foldlight` version `0.0.11` with module `foldlight.scene`.
+In a scene file, add `{"type":"Foldlight","depth":-1}` beside
+`MeshRenderer` in 2D or `{"type":"Foldlight","upright":true}` beside
+`Sprite` in 3D. Remove these components before disabling the package.
+Existing objects without Foldlight keep their appearance.
 
 ## Saga Assets
 
