@@ -149,6 +149,9 @@ void PanelStage::Show(Mode mode)
     }
     else
     {
+        // The screen bounds the stage. A wide header's minimum size must
+        // not resize a full-screen window back to a normal window.
+        layout->setSizeConstraint(QLayout::SetNoConstraint);
         stage->showFullScreen();
         stage->raise();
         stage->activateWindow();

@@ -1351,30 +1351,40 @@ TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
     const auto playRoot = envelope.parent_path().parent_path();
     EXPECT_FALSE(std::filesystem::exists(playRoot / "startup-ready-v1.json"));
     EXPECT_FALSE(std::filesystem::exists(playRoot / "stop-request-v1.json"));
-    const auto log = parent / "exported.log";
-    std::thread game([&]
-    {
+    // A GUI launcher started by cmd.exe may lose redirected handles.
+    // Pass real stdout/stderr pipes and supervise the entire process tree.
+    SagaEditor::ToolProcessRequest launch;
+    launch.executable = launcher;
+    launch.workingDirectory = parent;
+    launch.arguments = {"--headless"};
 #ifdef _WIN32
-        const auto command = "\"\"" + launcher.string() +
-            "\" --headless --console > \"" + log.string() + "\" 2>&1\"";
-#else
-        const auto command = "\"" + launcher.string() + "\" --headless > \"" +
-            log.string() + "\" 2>&1";
+    launch.arguments.push_back("--console");
 #endif
-        (void)std::system(command.c_str());
-    });
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (!std::filesystem::exists(playRoot / "startup-ready-v1.json") &&
-           std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    std::ofstream(playRoot / "stop-request-v1.json") << "{}\n";
-    game.join();
+    launch.superviseLauncher = true;
+    launch.timeout = std::chrono::seconds(65);
+    std::optional<std::chrono::steady_clock::time_point> ready;
+    bool stopSent = false;
+    launch.onPoll = [&]
+    {
+        if (stopSent) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (!ready && std::filesystem::is_regular_file(playRoot / "startup-ready-v1.json"))
+            ready = now;
+        if (ready && now - *ready >= std::chrono::milliseconds(500))
+        {
+            std::ofstream stop(playRoot / "stop-request-v1.json");
+            stop << "{}\n";
+            stop.close();
+            stopSent = stop.good();
+        }
+    };
+    const auto played = SagaEditor::ToolProcessRunner{}.Run(launch);
+    ASSERT_TRUE(played.Succeeded()) << played.diagnosticMessage << "\n" << played.standardError;
+    ASSERT_TRUE(ready.has_value());
+    EXPECT_TRUE(stopSent);
     ASSERT_TRUE(std::filesystem::exists(playRoot / "startup-ready-v1.json"));
-    std::ifstream logInput(log, std::ios::binary);
-    const std::string logText{std::istreambuf_iterator<char>(logInput), {}};
-    EXPECT_NE(logText.find("Spinner started"), std::string::npos) << logText;
-    EXPECT_NE(logText.find("cube turned"), std::string::npos) << logText;
+    EXPECT_NE(played.standardOutput.find("Spinner started"), std::string::npos) << played.standardOutput;
+    EXPECT_NE(played.standardOutput.find("cube turned"), std::string::npos) << played.standardOutput;
     std::error_code ignored;
     std::filesystem::remove_all(parent, ignored);
     std::filesystem::remove_all(exports, ignored);

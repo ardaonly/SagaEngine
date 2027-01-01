@@ -1234,7 +1234,9 @@ std::optional<std::string> SceneDocument::CreateEntityTree(
             !item["components"].is_array()) return std::nullopt;
         // An object lists its parent by its place in the tree, before it.
         std::optional<std::string> parent = parentEntityId;
-        if (item.contains("parent") && !item["parent"].is_null())
+        if (item.contains("parent") && item["parent"].is_null())
+            parent.reset();
+        else if (item.contains("parent"))
         {
             if (!item["parent"].is_number_unsigned() || item["parent"].get<std::size_t>() >= index)
                 return std::nullopt;

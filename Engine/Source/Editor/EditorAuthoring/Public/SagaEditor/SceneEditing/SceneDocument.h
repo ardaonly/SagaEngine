@@ -141,7 +141,8 @@ public:
     /// Adds several objects in one change, such as a ready-made part with
     /// children. `treeJson` is an array of {"name", "components", "parent"},
     /// where "parent" is the place of an earlier item, or absent for one
-    /// under `parentEntityId`. An item may say its "kind"; one that does
+    /// under `parentEntityId`. An explicit null keeps an object at the scene root.
+    /// An item may say its "kind"; one that does
     /// not gets the kind its components make it. A top item may say its
     /// "place", such as "PlayerTemplate"; a child goes where its parent is. "{entity}" in an
     /// attachmentId becomes that object's new id. Returns the first object's id.

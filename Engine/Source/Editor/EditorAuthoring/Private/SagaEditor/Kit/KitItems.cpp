@@ -539,6 +539,63 @@ std::string ControlsNoteFor(EditorDocumentWorkspace& workspace, const KitItem& i
     return " " + list + (phrases.size() == 1 && added.front() != "Move" ? " was" : " were") +
            " added to the project's controls.";
 }
+
+/// The game numbers the Kit's parts keep, and how the screen names them.
+struct ScreenNumber
+{
+    const char* key;
+    const char* label;
+};
+constexpr ScreenNumber kScreenNumbers[] = {
+    {"coins", "Coins"}, {"lives", "Lives"}, {"time.left", "Time"}, {"keys", "Keys"},
+};
+
+constexpr const char* kSaidKey = "saga.say";
+constexpr const char* kScreenScript = "GameScreen";
+
+std::string ScreenObjectId(const SceneDocument& scene, const std::string& behaviorId)
+{
+    const auto quoted = "\"" + behaviorId + "\"";
+    for (const auto& entity : scene.Entities())
+        for (const auto& component : entity.components)
+            if (component.type == "BehaviorAttachment" && component.canonicalProperties.find(quoted) != std::string::npos)
+                return entity.entityId;
+    return {};
+}
+
+struct ScreenContent
+{
+    bool says = false;
+    std::vector<const ScreenNumber*> numbers;
+    explicit operator bool() const { return says || !numbers.empty(); }
+};
+
+ScreenContent ScreenFor(const KitItem& item)
+{
+    if (item.section == KitSection::Mine) return {};
+    ScreenContent result;
+    result.says = item.key == kGameScreenKey;
+    for (const auto& script : item.scripts)
+    {
+        if (script.source.find("Say(") != std::string::npos) result.says = true;
+        for (const auto& number : kScreenNumbers)
+            if (script.source.find(std::string("\"") + number.key + "\"") != std::string::npos &&
+                std::find(result.numbers.begin(), result.numbers.end(), &number) == result.numbers.end())
+                result.numbers.push_back(&number);
+    }
+    return result;
+}
+
+const KitItem* ScreenPart()
+{
+    const auto& parts = KitLibraryParts();
+    const auto screen = std::find_if(parts.begin(), parts.end(),
+        [](const KitItem& part) { return part.key == kGameScreenKey; });
+    return screen == parts.end() ? nullptr : &*screen;
+}
+
+std::string ApplyScreenContent(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                               const ScreenContent& content, bool added, std::string* failure);
 } // namespace
 
 KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
@@ -596,6 +653,35 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
                 ? " The project has one scene: add another with New Scene, then set To Scene to its name."
                 : " It leads to " + leadsTo + "; change To Scene to lead elsewhere.";
     }
+    // Include the first automatic Screen in this scene edit. A single
+    // undo must remove it with the part, never a pre-existing Screen.
+    const auto content = item.key == kGameScreenKey ? ScreenContent{} : ScreenFor(item);
+    const auto screenId = BehaviorIdFromClassName(kScreenScript);
+    const KitItem* screen = nullptr;
+    if (content && ScreenObjectId(*scene, screenId).empty() &&
+        std::none_of(tree.begin(), tree.end(), [&](const Json& entry)
+        {
+            for (const auto& component : entry.at("components"))
+                if (component.is_object() && component.contains("behaviorModuleId") &&
+                    component["behaviorModuleId"] == screenId) return true;
+            return false;
+        }))
+    {
+        screen = ScreenPart();
+        if (!screen || screen->objects.size() != 1)
+        {
+            placement.failure = "The Kit has no Screen object.";
+            return placement;
+        }
+        const auto& object = screen->objects.front();
+        auto components = Json::parse(object.componentsJson, nullptr, false);
+        if (!components.is_array())
+        {
+            placement.failure = "The Kit's Screen object is damaged.";
+            return placement;
+        }
+        tree.push_back({{"name", object.name}, {"components", std::move(components)}, {"parent", nullptr}});
+    }
     const auto revision = scene->Snapshot().inMemoryRevision;
     placement.failure = BringModels(workspace, item, [&]() -> std::string
     {
@@ -603,6 +689,10 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
             if (!workspace.CreateOrOpenScript(script.fileName, script.source))
                 return "Couldn't make " + script.fileName +
                     " in the project's script folder, so nothing was added.";
+        if (screen)
+            for (const auto& script : screen->scripts)
+                if (!workspace.CreateOrOpenScript(script.fileName, script.source))
+                    return "Couldn't create the Screen script, so nothing was added.";
         // Registration can synchronously notify other panels.
         if (workspace.ActiveScene() != scene || scene->Snapshot().inMemoryRevision != revision)
             return "The scene changed. Add the part again.";
@@ -618,37 +708,16 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
                                               : item.displayName + ": " + item.description;
     placement.note += ControlsNote(workspace, item);
     placement.note += doorNote;
-    if (item.key != kGameScreenKey)
-        if (const auto shown = ShowOnGameScreen(workspace, journal, item); !shown.empty())
-            placement.note += " " + shown;
+    if (content)
+    {
+        const auto shown = ApplyScreenContent(workspace, journal, content, screen != nullptr, nullptr);
+        if (!shown.empty()) placement.note += " " + shown;
+    }
     return placement;
 }
 
 namespace
 {
-/// The game numbers the Kit's parts keep, and how the screen names them.
-struct ScreenNumber
-{
-    const char* key;
-    const char* label;
-};
-constexpr ScreenNumber kScreenNumbers[] = {
-    {"coins", "Coins"}, {"lives", "Lives"}, {"time.left", "Time"}, {"keys", "Keys"},
-};
-
-constexpr const char* kSaidKey = "saga.say";
-constexpr const char* kScreenScript = "GameScreen";
-
-std::string ScreenObjectId(const SceneDocument& scene, const std::string& behaviorId)
-{
-    const auto quoted = "\"" + behaviorId + "\"";
-    for (const auto& entity : scene.Entities())
-        for (const auto& component : entity.components)
-            if (component.type == "BehaviorAttachment" && component.canonicalProperties.find(quoted) != std::string::npos)
-                return entity.entityId;
-    return {};
-}
-
 CSharpSourceDocument* FindScript(EditorDocumentWorkspace& workspace, std::string_view stem)
 {
     for (const auto& script : workspace.Scripts())
@@ -683,41 +752,24 @@ bool AddNumberLine(CSharpSourceDocument& script, const std::string& key)
     next.insert(end + 1, indent + line + "\n");
     return script.ReplaceText(std::move(next)) && script.Save() == DocumentSaveStatus::Saved;
 }
-} // namespace
 
-std::string ShowOnGameScreen(EditorDocumentWorkspace& workspace, UndoRedoStack& journal, const KitItem& item,
-                             std::string* failure)
+std::string ApplyScreenContent(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                               const ScreenContent& content, bool added, std::string* failure)
 {
     const auto fail = [failure](std::string why)
     {
         if (failure) *failure = std::move(why);
         return std::string{};
     };
-    if (item.section == KitSection::Mine) return {};
-    const bool screenItself = item.key == kGameScreenKey;
-    bool says = screenItself;
-    std::vector<const ScreenNumber*> numbers;
-    for (const auto& script : item.scripts)
-    {
-        if (script.source.find("Say(") != std::string::npos) says = true;
-        for (const auto& number : kScreenNumbers)
-            if (script.source.find(std::string("\"") + number.key + "\"") != std::string::npos &&
-                std::find(numbers.begin(), numbers.end(), &number) == numbers.end())
-                numbers.push_back(&number);
-    }
-    if (!says && numbers.empty()) return {};
     auto* scene = workspace.ActiveScene();
     if (!scene || !workspace.Project()) return fail("Open a scene first.");
 
     const auto behaviorId = BehaviorIdFromClassName(kScreenScript);
     auto entityId = ScreenObjectId(*scene, behaviorId);
-    bool added = false;
     if (entityId.empty())
     {
-        const auto& parts = KitLibraryParts();
-        const auto screen = std::find_if(parts.begin(), parts.end(),
-            [](const KitItem& part) { return part.key == kGameScreenKey; });
-        if (screen == parts.end()) return fail("The Kit has no Screen object.");
+        const auto* screen = ScreenPart();
+        if (!screen) return fail("The Kit has no Screen object.");
         const auto placed = PlaceKitItem(workspace, journal, *screen, std::nullopt);
         if (!placed.entityId) return fail(placed.failure);
         entityId = *placed.entityId;
@@ -733,7 +785,7 @@ std::string ShowOnGameScreen(EditorDocumentWorkspace& workspace, UndoRedoStack& 
     if (auto why = WatchValue(root, {behaviorId, entityId, kSaidKey, "", "String", kValuesPanelSaying}, panel);
         !why.empty())
         problem = why;
-    for (const auto* number : numbers)
+    for (const auto* number : content.numbers)
     {
         if (!AddNumberLine(*script, number->key))
         {
@@ -768,6 +820,15 @@ std::string ShowOnGameScreen(EditorDocumentWorkspace& workspace, UndoRedoStack& 
     }
     if (added) note += std::string(note.empty() ? "" : " ") + "A Screen object was added for what the game shows.";
     return note;
+}
+} // namespace
+
+std::string ShowOnGameScreen(EditorDocumentWorkspace& workspace, UndoRedoStack& journal, const KitItem& item,
+                             std::string* failure)
+{
+    const auto content = ScreenFor(item);
+    if (!content) return {};
+    return ApplyScreenContent(workspace, journal, content, false, failure);
 }
 
 namespace

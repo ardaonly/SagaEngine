@@ -18,10 +18,14 @@ endif()
 file(REMOVE_RECURSE "${SAGA_INSTALL_PREFIX}" "${SAGA_DOWNSTREAM_BINARY_DIR}")
 file(MAKE_DIRECTORY "${SAGA_INSTALL_PREFIX}" "${SAGA_DOWNSTREAM_BINARY_DIR}")
 
+if(NOT SAGA_CONSUMER_CONFIG)
+    set(SAGA_CONSUMER_CONFIG RelWithDebInfo)
+endif()
+
 execute_process(
     COMMAND "${CMAKE_COMMAND}" --install "${SAGA_BUILD_DIR}"
             --prefix "${SAGA_INSTALL_PREFIX}"
-            --component SagaDevelopment
+            --config "${SAGA_CONSUMER_CONFIG}" --component SagaDevelopment
     RESULT_VARIABLE _install_result
 )
 if(NOT _install_result EQUAL 0)
@@ -128,20 +132,34 @@ if(NOT EXISTS "${_config}")
     message(FATAL_ERROR "Installed SagaEngineConfig.cmake was not found")
 endif()
 
+string(TOUPPER "${SAGA_CONSUMER_CONFIG}" _consumer_config_upper)
 set(_downstream_configure_args
     -S "${SAGA_DOWNSTREAM_SOURCE_DIR}"
     -B "${SAGA_DOWNSTREAM_BINARY_DIR}"
-    "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
+    "-DCMAKE_BUILD_TYPE=${SAGA_CONSUMER_CONFIG}"
+    "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_${_consumer_config_upper}:PATH=${SAGA_DOWNSTREAM_BINARY_DIR}"
     "-DCMAKE_C_COMPILER_LAUNCHER="
     "-DCMAKE_CXX_COMPILER_LAUNCHER="
     "-DCMAKE_PREFIX_PATH=${SAGA_INSTALL_PREFIX}"
     "-DSAGA_PUBLIC_SOURCE_INCLUDE_FORBIDDEN=${SAGA_SOURCE_ROOT}/Engine/Public"
     "-DSAGA_PRIVATE_SOURCE_INCLUDE_FORBIDDEN=${SAGA_SOURCE_ROOT}/Engine/Private"
 )
-set(_conan_toolchain "${SAGA_BUILD_DIR}/generators/conan_toolchain.cmake")
-if(EXISTS "${_conan_toolchain}")
+# Conan's generators directory varies with the platform, profile and
+# version. Use the actual toolchain and generator that installed the SDK.
+if(SAGA_CONSUMER_GENERATOR)
+    list(APPEND _downstream_configure_args -G "${SAGA_CONSUMER_GENERATOR}")
+endif()
+if(SAGA_CONSUMER_PLATFORM)
+    list(APPEND _downstream_configure_args -A "${SAGA_CONSUMER_PLATFORM}")
+endif()
+if(SAGA_CONSUMER_TOOLSET)
+    list(APPEND _downstream_configure_args -T "${SAGA_CONSUMER_TOOLSET}")
+endif()
+if(SAGA_CONSUMER_TOOLCHAIN)
+    list(APPEND _downstream_configure_args "-DCMAKE_TOOLCHAIN_FILE=${SAGA_CONSUMER_TOOLCHAIN}")
+elseif(EXISTS "${SAGA_BUILD_DIR}/generators/conan_toolchain.cmake")
     list(APPEND _downstream_configure_args
-        "-DCMAKE_TOOLCHAIN_FILE=${_conan_toolchain}")
+        "-DCMAKE_TOOLCHAIN_FILE=${SAGA_BUILD_DIR}/generators/conan_toolchain.cmake")
 endif()
 
 execute_process(
@@ -156,7 +174,7 @@ endif()
 
 execute_process(
     COMMAND "${CMAKE_COMMAND}" --build "${SAGA_DOWNSTREAM_BINARY_DIR}"
-            --target SagaGraphicsInstalledConsumer
+            --config "${SAGA_CONSUMER_CONFIG}" --target SagaGraphicsInstalledConsumer
     RESULT_VARIABLE _build_result
 )
 if(NOT _build_result EQUAL 0)
@@ -165,7 +183,7 @@ if(NOT _build_result EQUAL 0)
 endif()
 
 execute_process(
-    COMMAND "${SAGA_DOWNSTREAM_BINARY_DIR}/SagaGraphicsInstalledConsumer"
+    COMMAND "${SAGA_DOWNSTREAM_BINARY_DIR}/SagaGraphicsInstalledConsumer${SAGA_CONSUMER_SUFFIX}"
     RESULT_VARIABLE _run_result
 )
 if(NOT _run_result EQUAL 0)

@@ -177,8 +177,11 @@ TEST(SagaProductHostTest, RuntimeTargetLaunchesWhenNotPrepareOnly)
     ASSERT_EQ(launcherPtr->requests.size(), 1u);
     const SagaProcessLaunchRequest& request = launcherPtr->requests[0];
     EXPECT_EQ(request.target, SagaProductTargetKind::Runtime);
-    EXPECT_EQ(request.executablePath,
-              config.executablePath.parent_path() / "SagaRuntime");
+#ifdef _WIN32
+    EXPECT_EQ(request.executablePath, config.executablePath.parent_path() / "SagaRuntime.exe");
+#else
+    EXPECT_EQ(request.executablePath, config.executablePath.parent_path() / "SagaRuntime");
+#endif
     ASSERT_EQ(request.arguments.size(), 2u);
     EXPECT_EQ(request.arguments[0], "--package-manifest");
     EXPECT_EQ(request.arguments[1], "Packages/dev-client/package.json");

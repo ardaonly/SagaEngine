@@ -465,6 +465,9 @@ struct InspectorPanel::Impl
         editorLayout->addWidget(objectHeader);
 
         sceneGroup = new QGroupBox(editorHost);
+        // The scroll viewport sets the width. Native form controls can
+        // advertise a wider minimum even when WrapLongRows can fit them.
+        sceneGroup->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         // The header names the object; the sections below need no box.
         SetStyleRole(sceneGroup, "plainGroup");
         sceneForm = new QFormLayout(sceneGroup);
@@ -500,6 +503,7 @@ struct InspectorPanel::Impl
     void BuildObjectHeader()
     {
         objectHeader = new QWidget(editorHost);
+        objectHeader->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         objectHeader->setObjectName(QStringLiteral("SagaInspectorHeader"));
         auto* column = new QVBoxLayout(objectHeader);
         column->setContentsMargins(8, 8, 4, 0);
@@ -519,6 +523,8 @@ struct InspectorPanel::Impl
         names->addWidget(headerName);
         headerPath = new QLabel(objectHeader);
         headerPath->setObjectName(QStringLiteral("SagaInspectorPath"));
+        headerPath->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        headerPath->setWordWrap(true);
         SetStyleRole(headerPath, "muted");
         names->addWidget(headerPath);
         top->addLayout(names, 1);
@@ -1008,9 +1014,10 @@ struct InspectorPanel::Impl
         row->setObjectName(QStringLiteral("SagaInspectorBehaviorDepth"));
         auto* layout = new QHBoxLayout(row);
         layout->setContentsMargins(0, 2, 0, 4);
-        layout->setSpacing(14);
-        auto* label = MakeKickerLabel(QStringLiteral("How deep"), row);
-        layout->addWidget(label);
+        layout->setSpacing(6);
+        // Let WrapLongRows move the prompt above the buttons when the
+        // platform font is too wide to show both on one line.
+        auto* label = MakeKickerLabel(QStringLiteral("How deep"), sceneGroup);
         auto* group = new QButtonGroup(row);
         group->setExclusive(true);
         for (const auto& [id, text, tip] : {
@@ -1034,7 +1041,7 @@ struct InspectorPanel::Impl
             });
         }
         layout->addStretch(1);
-        sceneForm->addRow(row);
+        sceneForm->addRow(label, row);
     }
 
     QDoubleSpinBox* NumberEditor(QWidget* parent, const QString& name)
@@ -1651,8 +1658,9 @@ struct InspectorPanel::Impl
         line->setObjectName(QStringLiteral("SagaInspectorSourceLine"));
         line->setAutoRaise(true);
         SetButtonKind(line, "link");
-        layout->addWidget(file);
-        layout->addStretch(1);
+        file->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        file->setMinimumWidth(48);
+        layout->addWidget(file, 1);
         layout->addWidget(line);
         // The line follows the setting being worked on; the first one at first.
         std::map<QString, std::uint32_t> lines;
@@ -1734,6 +1742,7 @@ struct InspectorPanel::Impl
 
         auto* label = new QLabel(QString::fromStdString(declared.label), sceneGroup);
         label->setObjectName(objectName + QStringLiteral("Label"));
+        label->setWordWrap(true);
         label->setToolTip(declared.description.empty() ? key
             : QString::fromStdString(declared.description) + QStringLiteral(" (") + key + QLatin1Char(')'));
         auto* defaultLine = new QWidget(sceneGroup);
@@ -1741,6 +1750,7 @@ struct InspectorPanel::Impl
         defaultRow->setContentsMargins(0, 0, 0, 0);
         auto* defaultText = new QLabel(defaultLine);
         defaultText->setObjectName(objectName + QStringLiteral("Default"));
+        defaultText->setWordWrap(true);
         SetStyleRole(defaultText, "muted");
         defaultRow->addWidget(defaultText, 1);
         auto* resetButton = new QToolButton(defaultLine);
@@ -1851,6 +1861,7 @@ struct InspectorPanel::Impl
                                .pixmap(16, 16));
             row->addWidget(eye);
             auto* words = new QLabel(QStringLiteral("Show range in scene"), line);
+            words->setWordWrap(true);
             row->addWidget(words, 1);
             QCheckBox* toggle = new InspectorSwitch(line);
             toggle->setObjectName(objectName + QStringLiteral("Range"));

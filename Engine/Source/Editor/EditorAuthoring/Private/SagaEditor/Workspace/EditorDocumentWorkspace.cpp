@@ -929,7 +929,10 @@ CSharpSourceDocument* EditorDocumentWorkspace::CreateOrOpenScript(
     if (!document->Load()) return nullptr;
     (void)document->SubscribeChanges([this] { MarkChanged(); });
     auto* created = document.get();
-    const auto position = std::upper_bound(scripts_.begin(), scripts_.end(), path,
+    // The requested path may use a Windows short name or a different
+    // separator. Compare the same canonical keys for new and open scripts.
+    const auto position = std::upper_bound(scripts_.begin(), scripts_.end(),
+        created->Snapshot().canonicalSourcePath,
         [](const auto& candidate, const auto& script)
         { return candidate < script->Snapshot().canonicalSourcePath; });
     scripts_.insert(position, std::move(document));

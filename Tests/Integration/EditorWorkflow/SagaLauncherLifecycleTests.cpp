@@ -33,6 +33,19 @@ namespace
 {
 constexpr const char* kDockChromeTimerObjectName = "SagaEditorDockChromeTimer";
 
+// The scene can change before the next command-state refresh. Reacquire
+// the action after processing events in case the menu has been rebuilt.
+QAction* WaitForEnabledCommand(QWidget& window, const QString& id)
+{
+    QAction* action = nullptr;
+    const bool ready = WaitUntil([&]
+    {
+        action = FindCommand(&window, id);
+        return action && action->isEnabled();
+    }, 5000);
+    return ready ? action : nullptr;
+}
+
 /// A failed open shows a modal error box. Closes the next modal dialog that
 /// appears, so the test does not wait for a person to press OK. Returns a
 /// flag that turns true once a dialog was closed.
@@ -934,28 +947,28 @@ TEST(SagaHomeUiTest, AddMenuObjectsUndoRedoAndSave)
     ASSERT_TRUE(WaitUntil([&] { return HierarchyHas(window, "Ground"); }, 10000));
 
     auto* addCube = window.findChild<QAction*>("saga.hierarchy.create.cube");
-    auto* addLight = window.findChild<QAction*>("saga.hierarchy.create.light");
-    auto* undo = FindCommand(&window, "saga.command.edit.undo");
-    auto* redo = FindCommand(&window, "saga.command.edit.redo");
-    auto* save = FindCommand(&window, "saga.command.file.save");
     ASSERT_NE(addCube, nullptr) << "the Add menu offers a cube";
-    ASSERT_NE(addLight, nullptr) << "the Add menu offers a light";
-    ASSERT_NE(undo, nullptr);
-    ASSERT_NE(redo, nullptr);
-    ASSERT_NE(save, nullptr);
 
     addCube->trigger();
     ASSERT_TRUE(WaitUntil([&] { return HierarchyHas(window, "Cube"); }, 10000));
+    auto* addLight = window.findChild<QAction*>("saga.hierarchy.create.light");
+    ASSERT_NE(addLight, nullptr) << "the Add menu offers a light";
     addLight->trigger();
     ASSERT_TRUE(WaitUntil([&] { return HierarchyHas(window, "Light"); }, 10000));
     EXPECT_TRUE(WaitUntil([&] { return window.windowTitle() == "Saga — Roundtrip •"; }, 5000));
 
+    auto* undo = WaitForEnabledCommand(window, "saga.command.edit.undo");
+    ASSERT_NE(undo, nullptr) << StatusText(window);
     undo->trigger();
-    EXPECT_TRUE(WaitUntil([&] { return !HierarchyHas(window, "Light"); }, 5000)) << "Undo removes the light: " << StatusText(window);
+    ASSERT_TRUE(WaitUntil([&] { return !HierarchyHas(window, "Light"); }, 5000)) << "Undo removes the light: " << StatusText(window);
     EXPECT_TRUE(HierarchyHas(window, "Cube")) << "Undo takes back one step only";
+    auto* redo = WaitForEnabledCommand(window, "saga.command.edit.redo");
+    ASSERT_NE(redo, nullptr) << StatusText(window);
     redo->trigger();
     EXPECT_TRUE(WaitUntil([&] { return HierarchyHas(window, "Light"); }, 5000)) << "Redo brings it back";
 
+    auto* save = WaitForEnabledCommand(window, "saga.command.file.save");
+    ASSERT_NE(save, nullptr) << StatusText(window);
     save->trigger();
     ASSERT_TRUE(WaitUntil([&] { return window.windowTitle() == "Saga — Roundtrip"; }, 5000))
         << "save left the title " << window.windowTitle().toStdString() << ": " << StatusText(window);

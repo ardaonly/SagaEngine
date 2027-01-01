@@ -1079,6 +1079,10 @@ TEST_F(StandaloneBuildCoordinatorTests, ChecksCollectProblemsWithoutCreatingProf
     settings.options.createZip = false;
     settings.exportsRoot = root;
     settings.options.gameName = "project";
+    // "project" is reserved as a Windows launcher name. Keep the
+    // launcher valid so preflight reaches the source overlap check.
+    settings.options.launcherName = "Preview";
+    ASSERT_TRUE(CheckGameExportSettings(settings).empty());
     const auto overlaps = InspectGameExport(context, settings);
     EXPECT_TRUE(has(overlaps, "Output folder", GameExportSeverity::Error));
     EXPECT_FALSE(has(overlaps, "ZIP", GameExportSeverity::Error));

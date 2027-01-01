@@ -209,13 +209,26 @@ TEST_F(ProjectDrawingTest, KitPartsPutWhatTheyKeepOnTheGameScreen)
     const auto lives = std::find_if(library.begin(), library.end(), [](const auto& part) { return part.key == "saga/lives"; });
     ASSERT_NE(lives, library.end());
     SagaEditor::UndoRedoStack journal;
-    const auto coin = SagaEditor::PlaceKitItem(workspace, journal, find("saga/coin"), std::nullopt);
+    const auto coin = SagaEditor::PlaceKitItem(workspace, journal, find("saga/coin"), std::string("root"));
     ASSERT_TRUE(coin.entityId) << coin.failure;
+    const auto* child = workspace.ActiveScene()->FindEntity(*coin.entityId);
+    ASSERT_NE(child, nullptr);
+    EXPECT_EQ(child->parentEntityId, std::optional<std::string>("root"));
     EXPECT_NE(coin.note.find("The game screen shows its coins."), std::string::npos) << coin.note;
     EXPECT_NE(coin.note.find("Screen object was added"), std::string::npos) << coin.note;
     const auto* screen = Named(*workspace.ActiveScene(), "Screen");
     ASSERT_NE(screen, nullptr);
     EXPECT_NE(Component(*screen, "BehaviorAttachment").find("behavior://project/game-screen"), std::string::npos);
+
+    EXPECT_FALSE(screen->parentEntityId.has_value());
+    const auto screenId = screen->entityId;
+    journal.Undo();
+    EXPECT_FALSE(workspace.ActiveScene()->FindEntity(*coin.entityId));
+    EXPECT_FALSE(workspace.ActiveScene()->FindEntity(screenId));
+    EXPECT_FALSE(journal.CanUndo());
+    journal.Redo();
+    ASSERT_TRUE(workspace.ActiveScene()->FindEntity(*coin.entityId));
+    ASSERT_TRUE(workspace.ActiveScene()->FindEntity(screenId));
 
     // A second coin and the lives use the same Screen; each number shows once.
     ASSERT_TRUE(SagaEditor::PlaceKitItem(workspace, journal, find("saga/coin"), std::nullopt).entityId);

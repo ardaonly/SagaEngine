@@ -1090,15 +1090,30 @@ TEST_F(DrawingTest, AssemblyHandlesMoveTheSelectedPartOnceAndEscapeKeepsRedo)
     {
         const auto pixmap = view->grab();
         const auto image = pixmap.toImage();
-        QPointF point;
+        const auto isAxis = [&](int x, int y)
+        {
+            const auto color = image.pixelColor(x, y);
+            return color.red() > 220 && color.green() < 90 && color.blue() < 90;
+        };
+        // A round pen extends past the pickable tip. Aim inside the
+        // shaft, halfway between its red edges, in device-independent pixels.
+        const auto ratio = pixmap.devicePixelRatio();
+        int tip = -1;
+        for (int col = image.width() - 1; col >= 0 && tip < 0; --col)
+            for (int y = 0; y < image.height(); ++y)
+                if (isAxis(col, y)) { tip = col; break; }
+        if (tip < 0) return QPointF{};
+        const int col = tip - qRound(8 * ratio);
+        if (col < 0) return QPointF{};
+        int top = -1, bottom = -1;
         for (int y = 0; y < image.height(); ++y)
-            for (int col = 0; col < image.width(); ++col)
+            if (isAxis(col, y))
             {
-                const auto color = image.pixelColor(col, y);
-                if (color.red() > 220 && color.green() < 90 && color.blue() < 90 && col > point.x())
-                    point = QPointF(col, y);
+                if (top < 0) top = y;
+                bottom = y;
             }
-        return point / pixmap.devicePixelRatio();
+        if (top < 0) return QPointF{};
+        return QPointF(col + 0.5, (top + bottom + 1) * 0.5) / ratio;
     };
     const auto mouse = [&](QEvent::Type type, QPointF p)
     {

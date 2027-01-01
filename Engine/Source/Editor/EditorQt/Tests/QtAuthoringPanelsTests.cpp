@@ -415,7 +415,14 @@ TEST(QtAuthoringPanelsTests, TheCodeBoxFillsTheEditorOrTheScreenAndEscBringsItBa
     EXPECT_TRUE(holder->isAncestorOf(editor));
 
     fullScreen->click();
+    QElapsedTimer transition;
+    transition.start();
     QApplication::processEvents();
+    while (!editor->window()->isFullScreen() && transition.elapsed() < 2000)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        QApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
     EXPECT_TRUE(fullScreen->isChecked());
     ASSERT_NE(editor->window(), &window);
     EXPECT_TRUE(editor->window()->windowState().testFlag(Qt::WindowFullScreen));
@@ -3335,6 +3342,8 @@ TEST(QtAuthoringPanelsTests, TheKitFitsAColumnBesideTheScene)
     QApplication::processEvents();
     EXPECT_LE(widget->minimumSizeHint().width(), 320) << "the Kit fits a narrow side";
     EXPECT_GE(search->geometry().top(), sections->geometry().bottom()) << "the search gets a row of its own";
+    EXPECT_TRUE(widget->rect().contains(sections->geometry()));
+    EXPECT_TRUE(widget->rect().contains(packages->geometry()));
     EXPECT_EQ(packages->toolButtonStyle(), Qt::ToolButtonIconOnly);
     EXPECT_FALSE(caption->isVisible()) << "the sections already say what they hold";
     auto* cards = widget->findChild<QListWidget*>(QStringLiteral("SagaKitCards"));
@@ -4233,10 +4242,12 @@ TEST(QtAuthoringPanelsTests, OneClickOnAKitPartPlacesItWherePointedInTheScene)
     mouse(QEvent::MouseMove, Qt::NoButton, ground);
     mouse(QEvent::MouseButtonPress, Qt::LeftButton, ground);
     mouse(QEvent::MouseButtonRelease, Qt::LeftButton, ground);
-    ASSERT_EQ(scene->Entities().size(), count + 1);
+    ASSERT_EQ(scene->Entities().size(), count + 2);
+    EXPECT_EQ(scene->Entities()[count].name, "Coin");
+    EXPECT_EQ(scene->Entities()[count + 1].name, "Screen");
     EXPECT_FALSE(viewport.Placing());
     EXPECT_TRUE(kit.PlacingKey().empty());
-    const auto pointed = scene->Entities().back();
+    const auto pointed = scene->Entities()[count];
     EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", pointed.entityId));
     ASSERT_TRUE(pointed.transform);
 
@@ -4244,7 +4255,7 @@ TEST(QtAuthoringPanelsTests, OneClickOnAKitPartPlacesItWherePointedInTheScene)
     Q_EMIT cards->itemClicked(coin.front());
     Q_EMIT cards->itemActivated(coin.front());
     EXPECT_FALSE(viewport.Placing());
-    ASSERT_EQ(scene->Entities().size(), count + 2);
+    ASSERT_EQ(scene->Entities().size(), count + 3);
     const auto plain = scene->Entities().back();
     ASSERT_TRUE(plain.transform);
     EXPECT_NEAR(pointed.transform->position[1], plain.transform->position[1], 1e-6)
@@ -4253,6 +4264,8 @@ TEST(QtAuthoringPanelsTests, OneClickOnAKitPartPlacesItWherePointedInTheScene)
               std::abs(pointed.transform->position[2] - plain.transform->position[2]), 0.1);
     EXPECT_GT(std::abs(pointed.transform->rotation[1] - plain.transform->rotation[1]), 0.1) << "R turned it";
     journal.Undo();
+    ASSERT_EQ(scene->Entities().size(), count + 2);
+    EXPECT_EQ(scene->Entities().back().name, "Screen") << "the first coin still uses it";
     journal.Undo();
     EXPECT_EQ(scene->Entities().size(), count);
     kit.OnShutdown();
@@ -4310,12 +4323,14 @@ TEST(QtAuthoringPanelsTests, KitCardsDropIntoTheSceneAndGiveAnObjectTheirBehavio
 
     // A double click puts the part where the view looks.
     Q_EMIT cards->itemActivated(coin);
-    ASSERT_EQ(scene->Entities().size(), count + 1);
+    ASSERT_EQ(scene->Entities().size(), count + 2);
+    EXPECT_EQ(scene->Entities()[count].name, "Coin");
+    EXPECT_EQ(scene->Entities()[count + 1].name, "Screen");
     const auto centre = viewport.CentrePoint();
     ASSERT_TRUE(centre);
-    ASSERT_TRUE(scene->Entities().back().transform);
-    EXPECT_NEAR(scene->Entities().back().transform->position[0], (*centre)[0], 1e-3);
-    EXPECT_NEAR(scene->Entities().back().transform->position[2], (*centre)[2], 1e-3);
+    ASSERT_TRUE(scene->Entities()[count].transform);
+    EXPECT_NEAR(scene->Entities()[count].transform->position[0], (*centre)[0], 1e-3);
+    EXPECT_NEAR(scene->Entities()[count].transform->position[2], (*centre)[2], 1e-3);
 
     // Dragged from its card, the part follows the pointer and a drop places it.
     const QPointF ground(520, 470);
@@ -4331,7 +4346,7 @@ TEST(QtAuthoringPanelsTests, KitCardsDropIntoTheSceneAndGiveAnObjectTheirBehavio
     EXPECT_TRUE(move.isAccepted());
     QDropEvent drop(ground, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(surface, &drop);
-    ASSERT_EQ(scene->Entities().size(), count + 2);
+    ASSERT_EQ(scene->Entities().size(), count + 3);
     EXPECT_FALSE(viewport.Placing()) << "one drop, one part";
     EXPECT_TRUE(kit.PlacingKey().empty());
     ASSERT_TRUE(scene->Entities().back().transform);
@@ -4359,7 +4374,7 @@ TEST(QtAuthoringPanelsTests, KitCardsDropIntoTheSceneAndGiveAnObjectTheirBehavio
         return std::string{};
     };
     EXPECT_NE(look().find("kaykit.Barrel_A.mesh"), std::string::npos);
-    EXPECT_EQ(scene->Entities().size(), count + 2) << "nothing new: the door changed";
+    EXPECT_EQ(scene->Entities().size(), count + 3) << "nothing new: the door changed";
 
     // A part with a behavior gives the object its behavior and C# file.
     Q_EMIT cards->itemClicked(spinning);
@@ -4429,9 +4444,10 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     ASSERT_EQ(coin.size(), 1);
     EXPECT_FALSE(coin.front()->icon().isNull());
     Q_EMIT cards->itemActivated(coin.front());
-    ASSERT_EQ(scene->Entities().size(), count + 1);
-    const auto& added = scene->Entities().back();
-    EXPECT_EQ(added.name, "Coin");
+    ASSERT_EQ(scene->Entities().size(), count + 2);
+    EXPECT_EQ(scene->Entities()[count].name, "Coin");
+    EXPECT_EQ(scene->Entities()[count + 1].name, "Screen");
+    const auto& added = scene->Entities()[count];
     EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", added.entityId));
     // In a 3D scene the Coin wears the Star coin model, kept in the project.
     const auto coinLook = std::find_if(added.components.begin(), added.components.end(),
@@ -5282,8 +5298,8 @@ TEST(QtAuthoringPanelsTests, MyKitCarriesAPartsModelsCodeAndControlsToAnotherPro
     ASSERT_TRUE(fs::is_regular_file(saved / "item.json")) << notice->text().toStdString();
     EXPECT_TRUE(fs::is_regular_file(saved / "scripts" / "JumpingPlayer.cs"));
     EXPECT_TRUE(fs::is_regular_file(saved / "models" / "saga.pearl.asset.json"));
-    std::ifstream itemFile(saved / "item.json");
-    const auto item = nlohmann::json::parse(itemFile);
+    // Close the reader before moving the parent directory on Windows.
+    const auto item = nlohmann::json::parse(std::ifstream(saved / "item.json"));
     std::set<std::string> controls;
     for (const auto& action : item["controls"]) controls.insert(action["actionId"].get<std::string>());
     EXPECT_TRUE(controls.contains("Move") && controls.contains("Jump")) << item.dump();

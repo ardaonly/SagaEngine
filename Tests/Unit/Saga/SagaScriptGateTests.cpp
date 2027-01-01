@@ -9,22 +9,31 @@ namespace
 fs::path ManagedToolStage(const fs::path& root)
 {
     const auto stage = root / "ManagedToolRuntime";
-    const auto host = stage / "runtime/dotnet/dotnet";
+    fs::create_directories(stage);
+    SagaEditor::ManagedToolRuntimeOptions options;
+    options.testStage = stage;
+    const auto descriptor = SagaEditor::ManagedToolRuntime(options).Resolve(SagaEditor::ManagedToolId::Script);
+    const auto& host = descriptor.host;
+#ifdef _WIN32
+    WriteFile(host, "fixture\n"); // Only the fake runner invokes this host.
+#else
     WriteFile(host, "#!/bin/sh\nexit 0\n");
     fs::permissions(host, fs::perms::owner_read | fs::perms::owner_write |
         fs::perms::owner_exec, fs::perm_options::replace);
+#endif
     fs::create_directories(stage /
-        "runtime/dotnet/shared/Microsoft.NETCore.App/10.0.10");
-    fs::create_directories(stage / "runtime/dotnet/host/fxr/10.0.10");
-    WriteFile(stage / "managed-tool-runtime.json", R"({
-      "schemaVersion":1,"framework":"Microsoft.NETCore.App",
-      "targetFramework":"net10.0","minimumRuntimeVersion":"10.0.0",
-      "runtimeVersion":"10.0.10","rid":"linux-x64",
-      "tools":[
-        {"id":"ProjectKit","directory":"SagaProjectKit","assembly":"sagaproject"},
-        {"id":"Script","directory":"SagaScript","assembly":"sagascript"},
-        {"id":"Packager","directory":"SagaPackager","assembly":"sagapack"}
-      ]})");
+        "runtime/dotnet/shared/Microsoft.NETCore.App/" / descriptor.runtimeVersion);
+    fs::create_directories(stage / "runtime/dotnet/host/fxr/" / descriptor.runtimeVersion);
+    const nlohmann::json manifest{
+        {"schemaVersion", 1}, {"framework", "Microsoft.NETCore.App"},
+        {"targetFramework", "net10.0"}, {"minimumRuntimeVersion", "10.0.0"},
+        {"runtimeVersion", descriptor.runtimeVersion}, {"rid", descriptor.rid},
+        {"tools", nlohmann::json::array({
+            {{"id", "ProjectKit"}, {"directory", "SagaProjectKit"}, {"assembly", "sagaproject"}},
+            {{"id", "Script"}, {"directory", "SagaScript"}, {"assembly", "sagascript"}},
+            {{"id", "Packager"}, {"directory", "SagaPackager"}, {"assembly", "sagapack"}}
+        })}};
+    WriteFile(stage / "managed-tool-runtime.json", manifest.dump());
     const auto tool = stage / "tools/SagaScript/sagascript";
     WriteFile(tool.string() + ".dll", "fixture\n");
     WriteFile(tool.string() + ".deps.json", "{}\n");
@@ -113,15 +122,18 @@ TEST(SagaScriptGateTest, BuildsDirectManagedSagaScriptCommandForProjectPaths)
     const SagaScriptGateResult result =
         gate.ValidateProject(request, out, err);
 
-    ASSERT_TRUE(result.ok);
+    ASSERT_TRUE(result.ok) << err.str();
     ASSERT_EQ(runnerPtr->requests.size(), 1u);
     const SagaToolProcessRequest& process = runnerPtr->requests[0];
-    EXPECT_EQ(process.executablePath,
-              request.managedRuntime.testStage / "runtime/dotnet/dotnet");
+    const auto stage = fs::weakly_canonical(request.managedRuntime.testStage);
+#ifdef _WIN32
+    EXPECT_EQ(process.executablePath, stage / "runtime/dotnet/dotnet.exe");
+#else
+    EXPECT_EQ(process.executablePath, stage / "runtime/dotnet/dotnet");
+#endif
     EXPECT_EQ(process.workingDirectory, fs::weakly_canonical(projectRoot));
     const std::vector<std::string> expected = {
-        (request.managedRuntime.testStage /
-            "tools/SagaScript/sagascript.dll").string(),
+        (stage / "tools" / "SagaScript" / "sagascript.dll").string(),
         "compile",
         "--source",
         result.paths.sourceRoot.string(),
@@ -136,7 +148,7 @@ TEST(SagaScriptGateTest, BuildsDirectManagedSagaScriptCommandForProjectPaths)
     };
     EXPECT_EQ(process.arguments, expected);
     EXPECT_EQ(process.environment.at("DOTNET_ROOT"),
-              (request.managedRuntime.testStage / "runtime/dotnet").string());
+              (stage / "runtime/dotnet").string());
     EXPECT_EQ(process.environment.at("DOTNET_MULTILEVEL_LOOKUP"), "0");
     EXPECT_EQ(process.environment.at("SAGASCRIPT_RUNTIME_BRIDGE_ASSEMBLY"),
               request.runtimeBridge.string());

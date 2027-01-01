@@ -491,6 +491,9 @@ struct KitPanel::Impl
         sections->setObjectName("SagaKitSections");
         sections->setDocumentMode(true);
         sections->setExpanding(false);
+        // Native styles can prefer all four full labels even in a dock.
+        sections->setUsesScrollButtons(true);
+        sections->setElideMode(Qt::ElideRight);
         sections->setDrawBase(false);
         const auto addSection = [this](Section section, const char* title, const char* tip)
         {
@@ -517,8 +520,7 @@ struct KitPanel::Impl
         // The caption gives way first when the strip gets narrow.
         caption->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         caption->setMinimumWidth(0);
-        top->addWidget(caption);
-        top->addStretch(1);
+        top->addWidget(caption, 1);
         category = new QComboBox(widget);
         category->setObjectName("SagaKitCategory");
         category->setToolTip("Show one category, or the Library's first page");
@@ -684,6 +686,16 @@ struct KitPanel::Impl
                     QBoxLayout* row = !tall ? top : browsing ? browseRow : findRow;
                     row->addWidget(item, item == search || (tall && item == category) ? 1 : 0);
                 }
+                // In a column the tabs own their row and scroll inside
+                // it instead of making the dock as wide as all labels.
+                sections->setSizePolicy(tall ? QSizePolicy::Ignored : QSizePolicy::Preferred,
+                                        QSizePolicy::Fixed);
+                top->setStretchFactor(sections, tall ? 1 : 0);
+                category->setMinimumContentsLength(tall ? 5 : 9);
+                category->setSizePolicy(tall ? QSizePolicy::Ignored : QSizePolicy::Preferred,
+                                        QSizePolicy::Fixed);
+                category->setMinimumWidth(tall ? 68 : 0);
+                findRow->setSpacing(tall ? 4 : 8);
                 search->setMinimumWidth(tall ? 84 : 130);
                 search->setMaximumWidth(tall ? QWIDGETSIZE_MAX : 220);
                 column = tall;
