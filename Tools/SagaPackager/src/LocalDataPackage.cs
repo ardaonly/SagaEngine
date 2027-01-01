@@ -22,7 +22,7 @@ internal sealed record LocalDataPackage(LockedPackage Package,
     internal static LocalDataPackage Discover(string projectRoot, string id) =>
         Read(projectRoot, id, null);
 
-    private static LocalDataPackage Read(string projectRoot, string id, ProjectDependency? intent)
+    internal static void CheckIdentity(string id, ProjectDependency? intent)
     {
         if (string.IsNullOrEmpty(id) || id.Length > 100 ||
             !Regex.IsMatch(id, @"\A[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+\z") ||
@@ -30,6 +30,25 @@ internal sealed record LocalDataPackage(LockedPackage Package,
             Regex.IsMatch(id, @"\A(con|prn|aux|nul|com[0-9]|lpt[0-9])\.") ||
             (intent is not null && intent.Source != $"local:Packages/{id}"))
             throw new InvalidDataException("Expected local:Packages/<packageId> with a non-engine ID.");
+    }
+
+    // A local package is either a data library or a code package. Both share
+    // the folder rules; only the manifest's kind decides which reader runs.
+    internal static bool IsCode(string projectRoot, string id)
+    {
+        CheckIdentity(id, null);
+        using var document = JsonDocument.Parse(ReadManifest(projectRoot, id),
+            new JsonDocumentOptions { MaxDepth = 32 });
+        return document.RootElement.ValueKind == JsonValueKind.Object &&
+            document.RootElement.TryGetProperty("kind", out var kind) &&
+            kind.ValueKind == JsonValueKind.String && kind.GetString() == "code";
+    }
+
+    private static LocalDataPackage Read(string projectRoot, string id, ProjectDependency? intent)
+    {
+        CheckIdentity(id, intent);
+        if (intent?.Permissions is not null)
+            throw new InvalidDataException("A data library runs no code and takes no permissions.");
         var bytes = ReadManifest(projectRoot, id);
         using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32 });
         var root = document.RootElement;
@@ -77,7 +96,7 @@ internal sealed record LocalDataPackage(LockedPackage Package,
         }, selected, available);
     }
 
-    private static string Required(JsonElement root, string key)
+    internal static string Required(JsonElement root, string key)
     {
         if (!root.TryGetProperty(key, out var item) || item.ValueKind != JsonValueKind.String ||
             item.GetString() is not { } value || string.IsNullOrWhiteSpace(value) ||
@@ -86,7 +105,7 @@ internal sealed record LocalDataPackage(LockedPackage Package,
         return value;
     }
 
-    private static void CheckProperties(JsonElement node)
+    internal static void CheckProperties(JsonElement node)
     {
         if (node.ValueKind == JsonValueKind.Array)
         {
@@ -102,7 +121,7 @@ internal sealed record LocalDataPackage(LockedPackage Package,
         }
     }
 
-    private static byte[] ReadManifest(string projectRoot, string id)
+    internal static byte[] ReadManifest(string projectRoot, string id)
     {
         var path = projectRoot;
         foreach (var component in new[] { "Packages", id, "package.json" })

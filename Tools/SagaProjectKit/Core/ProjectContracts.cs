@@ -54,6 +54,12 @@ public sealed record ProjectDependency
     public string PackageId { get; init; } = "";
     public string Version { get; init; } = "";
     public IReadOnlyList<string> Modules { get; init; } = [];
+    // What the creator allowed a project code package to do beyond the
+    // restricted C# profile. Omitted when nothing was allowed, so existing
+    // dependency intent stays byte-compatible.
+    [System.Text.Json.Serialization.JsonIgnore(Condition =
+        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Permissions { get; init; }
 }
 
 public sealed record StatePolicy

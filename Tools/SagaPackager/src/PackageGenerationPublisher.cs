@@ -68,6 +68,12 @@ internal static class PackageGenerationPublisher
         files["api_ownership_v1.json"] = BuildApiOwnershipCatalog(graph);
         if (graph.LocalData.Count != 0)
             files[LocalDataPackage.Output] = LocalDataPackage.Serialize(graph);
+        if (graph.LocalCode.Count != 0)
+        {
+            files[LocalCodePackage.Output] = LocalCodePackage.Serialize(graph);
+            foreach (var (path, bytes) in LocalCodePackage.GenerationFiles(graph))
+                files[path] = bytes;
+        }
         // A project without built-in packages has no Saga reference, so its
         // scripts compile against the base library only.
         var bridge = artifacts.SingleOrDefault(item => item.Kind == "managedReference");
@@ -105,6 +111,7 @@ internal static class PackageGenerationPublisher
                 InjectFailure($"after-write-{++writeIndex}");
             }
             LocalDataPackage.CheckSources(graph);
+            LocalCodePackage.CheckSources(graph);
             InjectFailure("before-generation-publish");
             var finalGeneration = Path.Combine(root, "generations", GenerationPaths.DirectoryName(generationId));
             Directory.CreateDirectory(Path.GetDirectoryName(finalGeneration)!);

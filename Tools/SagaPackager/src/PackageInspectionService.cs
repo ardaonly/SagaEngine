@@ -21,6 +21,27 @@ internal sealed record PackageModuleCatalogEntry
     // Discovery metadata only. Never publish disabled modules to the palette.
     public IReadOnlyList<string> PreviewBlockApiIds { get; init; } = [];
     public IReadOnlyList<string> Capabilities { get; init; } = [];
+    // Project code packages describe themselves. Built-in rows omit these.
+    [System.Text.Json.Serialization.JsonIgnore(Condition =
+        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Level { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition =
+        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Namespace { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition =
+        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DisplayName { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition =
+        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition =
+        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Example { get; init; }
+    // How many public commands the module adds to scripts. Unknown for
+    // project code packages until their source is compiled.
+    [System.Text.Json.Serialization.JsonIgnore(Condition =
+        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? Commands { get; init; }
     public string License { get; init; } = "";
     public string Trust { get; init; } = "";
     public string Origin { get; init; } = "";
@@ -105,6 +126,7 @@ internal static class PackageInspectionService
                             StringComparer.Ordinal);
                         var readiness = new HashSet<string>(
                             StringComparer.Ordinal);
+                        var commands = 0;
                         foreach (var artifact in artifacts.Where(item =>
                                      item.Kind == "apiSurface"))
                         {
@@ -123,6 +145,11 @@ internal static class PackageInspectionService
                             {
                                 capabilities.Add(api.GetProperty("capability")
                                     .GetString() ?? "");
+                                if (api.TryGetProperty("visibility", out var shown) &&
+                                    shown.GetString() == "Public" &&
+                                    api.GetProperty("capability").GetString() is not ("Raw" or "Internal") &&
+                                    (api.GetProperty("apiId").GetString() ?? "").Contains('.'))
+                                    commands++;
                                 if (api.GetProperty("blockProjection").GetString() != "Supported")
                                     continue;
                                 if (enabled) blocks.Add(surface);
@@ -153,6 +180,7 @@ internal static class PackageInspectionService
                                 .OrderBy(item => item, StringComparer.Ordinal)
                                 .ToArray(),
                             PreviewBlockApiIds = preview.ToArray(),
+                            Commands = commands,
                             Capabilities = capabilities.OrderBy(item => item,
                                 StringComparer.Ordinal).ToArray(),
                             License = manifest.License,
@@ -262,7 +290,35 @@ internal static class PackageInspectionService
         // Pinned packages have already passed lock verification. Always show them,
         // even if enumeration fails. A removed dependency must still be
         // discoverable by the candidate inspector and by Undo.
+        void AppendCode(LocalCodePackage code)
+        {
+            var package = code.Package;
+            if (!seen.Add(package.PackageId)) return;
+            foreach (var module in code.Modules)
+                modules.Add(new PackageModuleCatalogEntry
+                {
+                    PackageId = package.PackageId, Version = package.Version, Module = module.Id,
+                    Enabled = package.Modules.Contains(module.Id, StringComparer.Ordinal),
+                    Trust = package.Trust, License = package.License, Origin = package.SourceIdentity,
+                    RuntimeReadiness = "SourceBacked", LocalSourceHash = package.SourceHash,
+                    ArtifactKinds = ["managedSource"], Capabilities = code.Permissions,
+                    Level = module.Level, Namespace = module.Namespace,
+                    DisplayName = code.DisplayName,
+                    Description = module.Description.Length > 0 ? module.Description : code.Description,
+                    Example = module.Example,
+                });
+        }
+
+        void AppendAny(string projectRoot, string id)
+        {
+            if (LocalDataPackage.IsCode(projectRoot, id))
+                AppendCode(LocalCodePackage.Discover(projectRoot, id));
+            else
+                Append(LocalDataPackage.Discover(projectRoot, id));
+        }
+
         foreach (var library in graph.LocalData) Append(library);
+        foreach (var code in graph.LocalCode) AppendCode(code);
         var root = graph.Project.ProjectRoot;
         var folder = new DirectoryInfo(Path.Combine(root, "Packages"));
         if (!folder.Exists) return;
@@ -286,7 +342,7 @@ internal static class PackageInspectionService
                         continue;
                     }
                     if (!File.Exists(Path.Combine(dir.FullName, "package.json"))) continue;
-                    Append(LocalDataPackage.Discover(root, dir.Name));
+                    AppendAny(root, dir.Name);
                 }
                 catch (Exception exception) when (exception is IOException or InvalidDataException or
                     JsonException or UnauthorizedAccessException or InvalidOperationException)

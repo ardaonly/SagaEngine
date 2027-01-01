@@ -86,6 +86,7 @@ internal sealed record VerifiedPackageGraph
     public ProjectLoadResult Project { get; init; } = new();
     public string DistributionRoot { get; init; } = "";
     public IReadOnlyList<LocalDataPackage> LocalData { get; init; } = [];
+    public IReadOnlyList<LocalCodePackage> LocalCode { get; init; } = [];
     public SagaPackageLock Lock { get; init; } = new();
     public VerifiedRuntimeBridge RuntimeBridge { get; init; } = new();
     public IReadOnlyList<SagaProjectKit.Core.ProjectDiagnostic> Diagnostics { get; init; } = [];
@@ -272,11 +273,11 @@ internal static class PackageResolutionService
                     "The project file changed since the lock was written; its dependencies did not."));
             }
             // Automatic engine relocking must never approve edited project data.
-            foreach (var local in graph.LocalData)
+            foreach (var entry in graph.LocalData.Select(item => item.Package)
+                         .Concat(graph.LocalCode.Select(item => item.Package)))
             {
-                var entry = local.Package;
                 if (!existing.Packages.Any(item => item.PackageId == entry.PackageId &&
-                    item.Version == entry.Version && item.Trust == LocalDataPackage.Trust &&
+                    item.Version == entry.Version && item.Trust == entry.Trust &&
                     item.SourceIdentity == entry.SourceIdentity && item.SourceHash == entry.SourceHash))
                     diagnostics.Add(Error("Package.Lock.LocalSourceChanged", entry.PackageId,
                         "Local package contents changed. Review and resolve the project explicitly."));
@@ -384,6 +385,7 @@ internal static class PackageResolutionService
         var distributionRoot = Path.GetFullPath(Path.Combine(ResolveEngineRoot(engineRoot), "Engine", "Distribution"));
         var packages = new List<LockedPackage>();
         var localData = new List<LocalDataPackage>();
+        var localCode = new List<LocalCodePackage>();
         var visited = new HashSet<string>(StringComparer.Ordinal);
         if (project.Manifest is not null)
         {
@@ -405,9 +407,22 @@ internal static class PackageResolutionService
                 }
                 try
                 {
-                    var library = LocalDataPackage.Load(project.ProjectRoot, intent);
-                    localData.Add(library);
-                    packages.Add(library.Package);
+                    if (LocalDataPackage.IsCode(project.ProjectRoot, intent.PackageId))
+                    {
+                        var code = LocalCodePackage.Load(project.ProjectRoot, intent);
+                        localCode.Add(code);
+                        packages.Add(code.Package);
+                    }
+                    else
+                    {
+                        var library = LocalDataPackage.Load(project.ProjectRoot, intent);
+                        localData.Add(library);
+                        packages.Add(library.Package);
+                    }
+                }
+                catch (PackageCodeException exception)
+                {
+                    diagnostics.Add(Error(exception.Code, intent.PackageId, exception.Message));
                 }
                 catch (Exception exception) when (exception is IOException or InvalidDataException or
                     JsonException or UnauthorizedAccessException or InvalidOperationException)
@@ -424,11 +439,27 @@ internal static class PackageResolutionService
             diagnostics.Add(Error("Package.Resolve.DuplicateArtifact", duplicate.Key,
                 "Package artifact identities must be unique across the complete resolved graph."));
         ValidateRuntimeBackedOwnership(orderedPackages, distributionRoot, diagnostics);
+        // Package code builds on Saga's always-on game basics.
+        if (localCode.Count != 0 && !orderedPackages.Any(item =>
+                item.PackageId == "com.saga.gameplay.foundation"))
+            diagnostics.Add(Error("Package.Code.FoundationRequired", localCode[0].Package.PackageId,
+                "Code packages need Game basics (com.saga.gameplay.foundation) in the project."));
+        // Two code packages must never claim the same C# names, or a script
+        // could not tell whose module it is using.
+        var namespaces = localCode.SelectMany(package => package.Modules.Select(module =>
+            (package.Package.PackageId, module.Namespace))).ToArray();
+        foreach (var (packageId, ns) in namespaces)
+            if (namespaces.Any(other => other.PackageId != packageId &&
+                    (other.Namespace == ns ||
+                     other.Namespace.StartsWith(ns + ".", StringComparison.Ordinal))))
+                diagnostics.Add(Error("Package.Code.NamespaceConflict", packageId,
+                    $"Namespace {ns} is also used by another code package in this project."));
         var intentPayload = project.Manifest?.Dependencies
             .OrderBy(item => item.PackageId, StringComparer.Ordinal)
             .Select(item => item with
             {
                 Modules = item.Modules.OrderBy(module => module, StringComparer.Ordinal).ToArray(),
+                Permissions = item.Permissions?.Order(StringComparer.Ordinal).ToArray(),
             }).ToArray() ?? [];
         var intentHash = CanonicalJson.Hash(CanonicalJson.Serialize(intentPayload));
         var graphHash = DependencyHash(intentHash, orderedPackages);
@@ -437,6 +468,7 @@ internal static class PackageResolutionService
             Project = project,
             DistributionRoot = Normalize(distributionRoot),
             LocalData = localData,
+            LocalCode = localCode,
             Lock = new SagaPackageLock
             {
                 ProjectId = project.Manifest?.ProjectId ?? "",
@@ -610,6 +642,15 @@ internal static class PackageResolutionService
             localFile?.Hash != CanonicalJson.Hash(LocalDataPackage.Serialize(graph)))
             diagnostics.Add(Error("Package.Generation.LocalDataMismatch", LocalDataPackage.Output,
                 "The selected data modules do not match the verified package graph."));
+        var hasCodeFile = entries.TryGetValue(LocalCodePackage.Output, out var codeFile);
+        if (graph.LocalCode.Count == 0 ? hasCodeFile :
+            codeFile?.Hash != CanonicalJson.Hash(LocalCodePackage.Serialize(graph)))
+            diagnostics.Add(Error("Package.Generation.PackageCodeMismatch", LocalCodePackage.Output,
+                "The package code in this generation does not match the verified package graph."));
+        foreach (var (path, bytes) in LocalCodePackage.GenerationFiles(graph))
+            if (!entries.TryGetValue(path, out var copy) || copy.Hash != CanonicalJson.Hash(bytes))
+                diagnostics.Add(Error("Package.Generation.PackageCodeMismatch", path,
+                    "A package source copy is missing or differs from the verified package graph."));
 
         if (trackedLock is null || !entries.ContainsKey("SagaPackage.lock")) return;
         var generationLockPath = Path.Combine(generationRoot, "SagaPackage.lock");
