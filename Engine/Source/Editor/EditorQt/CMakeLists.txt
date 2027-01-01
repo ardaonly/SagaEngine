@@ -79,6 +79,14 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/PerformanceTransitionPanel.cpp
         Private/SagaEditorQt/Panels/BehaviorBlocksCanvas.cpp
         Private/SagaEditorQt/Panels/BehaviorBlocksCanvas.h
+        Private/SagaEditorQt/Panels/BehaviorBlocksCanvasLook.h
+        Private/SagaEditorQt/Panels/BehaviorBlocksCanvasWidgets.h
+        Private/SagaEditorQt/Panels/BehaviorBlocksCanvasPalette.cpp
+        Private/SagaEditorQt/Panels/BehaviorBlocksCanvasTokens.cpp
+        Private/SagaEditorQt/Panels/BehaviorBlocksCanvasVariables.cpp
+        Private/SagaEditorQt/Panels/BehaviorBlocksCanvasStacks.cpp
+        Private/SagaEditorQt/Panels/BehaviorBlocksCanvasBlocks.cpp
+        Private/SagaEditorQt/Panels/BehaviorBlocksCanvasValues.cpp
         Private/SagaEditorQt/Panels/ReadOnlyBlocksWidget.cpp
         Private/SagaEditorQt/Panels/ReadOnlyBlocksWidget.h
         Private/SagaEditorQt/Panels/ProductionDashboardPanel.cpp
