@@ -212,6 +212,8 @@ saga_register_module_tests(EditorAuthoring
         Tests/ProjectCompatibilityTests.cpp
         Tests/SamplePackageGenerationEnvironment.cpp
         Tests/EditorAuthoringSpineTests.cpp
+        Tests/EditorAuthoringSpineTestsSupport.h
+        Tests/EditorAuthoringSpineArenaTests.cpp
         Tests/InspectorEditingTests.cpp
         Tests/StandaloneBuildCoordinatorTests.cpp
         Tests/StandaloneBuildCoordinatorTestsSupport.h

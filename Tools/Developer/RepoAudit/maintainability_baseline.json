@@ -7,13 +7,6 @@
   },
   "entries": [
     {
-      "path": "Engine/Source/Editor/EditorAuthoring/Tests/EditorAuthoringSpineTests.cpp",
-      "maximumPhysicalLines": 1076,
-      "reason": "Authoring-spine integration scenarios remain cohesive but should split by document family when next edited.",
-      "owner": "EditorAuthoring",
-      "disposition": "follow-up-debt"
-    },
-    {
       "path": "Engine/Source/Runtime/RHI/Private/SagaEngine/Graphics/Backend/NullGraphicsBackend.cpp",
       "maximumPhysicalLines": 1464,
       "reason": "Null backend implements one complete backend contract; future work should separate resource families without duplicating backend state.",
