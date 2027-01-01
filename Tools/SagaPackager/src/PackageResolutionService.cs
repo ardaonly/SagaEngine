@@ -784,19 +784,15 @@ internal static class PackageResolutionService
                             implementation.GetProperty("implementationType").GetString() ?? "";
                         var owner = implementation.GetProperty(
                             "managedReferenceArtifactId").GetString() ?? "";
-                        var expectedType = module switch
-                        {
-                            "net.highlevel" => "SagaEngine.Scripting.ScriptGame",
-                            "net.lowlevel" => "SagaEngine.Scripting.ScriptNet",
-                            "physics.highlevel" => "SagaEngine.Scripting.ScriptPhysics",
-                            "physics.lowlevel" => "SagaEngine.Scripting.ScriptBodies",
-                            _ => "",
-                        };
+                        // The implementing class is whatever public type of the
+                        // verified runtime bridge the surface names. Adding a
+                        // built-in package needs no change to this resolver.
                         if (owner !=
                                 "com.saga.gameplay.foundation.managed-reference" ||
-                            implementationType != expectedType)
+                            !RuntimeBridgeTypes.HasPublicType(
+                                runtimeBridge.Bytes, implementationType))
                             throw new InvalidOperationException(
-                                "RuntimeBacked API surface owner or implementation type is not allowlisted.");
+                                "RuntimeBacked API surface must name a public class of the verified runtime bridge.");
                     }
                     var identities = new HashSet<string>(StringComparer.Ordinal);
                     foreach (var api in root.GetProperty("apis").EnumerateArray())

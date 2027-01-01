@@ -77,18 +77,11 @@ internal static class ApiSurfaceAggregation
                             "managedReferenceArtifactId").GetString() ?? "";
                         var implementationType = implementation.GetProperty(
                             "implementationType").GetString() ?? "";
-                        var expectedType = module switch
-                        {
-                            "net.highlevel" => "SagaEngine.Scripting.ScriptGame",
-                            "net.lowlevel" => "SagaEngine.Scripting.ScriptNet",
-                            "physics.highlevel" => "SagaEngine.Scripting.ScriptPhysics",
-                            "physics.lowlevel" => "SagaEngine.Scripting.ScriptBodies",
-                            _ => "",
-                        };
                         if (!lockedManagedReferences.Contains(owner) ||
                             owner !=
                                 "com.saga.gameplay.foundation.managed-reference" ||
-                            implementationType != expectedType)
+                            !RuntimeBridgeTypes.HasPublicType(
+                                request.RuntimeBridge.AssemblyPath, implementationType))
                             throw new InvalidOperationException(
                                 "RuntimeBacked API surface lacks its locked allowlisted implementation owner.");
                     }
