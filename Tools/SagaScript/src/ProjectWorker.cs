@@ -827,12 +827,13 @@ internal static class ProjectWorker
                             if (target.Name is "ThirdPerson" or "FirstPerson" or "TurnWithInput" or "WalkWithInput")
                                 entityCapabilities.Add("World.Transform.ReadWrite");
                             if (target.Name == "WalkWithInput") entityCapabilities.Add("World.Physics.ReadWrite");
-                            if (target.Name == "LookAt")
+                            if (target.Name is "LookAt" or "KeepInView" or "StopKeepingInView" &&
+                                target.Parameters[0].Type.SpecialType == SpecialType.System_String)
                             {
                                 var other = ArgumentConstant(model, invocation, target, "target");
                                 if (string.IsNullOrWhiteSpace(other))
                                     diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", invocation,
-                                        "Saga needs to know which object Camera.LookAt shows before the game " +
+                                        $"Saga needs to know which object Camera.{target.Name} means before the game " +
                                         "starts. Write the object's id in quotes, such as \"boss\"."));
                                 else entityIds.Add(other);
                             }

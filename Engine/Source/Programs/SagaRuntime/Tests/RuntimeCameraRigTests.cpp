@@ -28,6 +28,7 @@ struct Stage
     float wall = std::numeric_limits<float>::infinity(); ///< Along z.
     std::uint32_t layers = 0;
     bool flat = false;
+    RuntimeCameraRig::Lens lens{0.0f, 0.5f, 2.0f, std::nullopt};
 
     bool Ask(Op op, RuntimeCameraRig::Entity entity = {}, float a = 0, float b = 0, float c = 0)
     { return rig.Command(op, entity, {a, b, c, 0.0f}, answer); }
@@ -39,7 +40,7 @@ struct Stage
     }
     void Step(const double seconds)
     {
-        rig.Advance(camera, flat, seconds,
+        rig.Advance(camera, flat, lens, seconds,
             [this](const auto entity) { return entity.value == kHero.value ? hero : boss; },
             [this](const Vec3& from, const Vec3& way, const float length, auto, const std::uint32_t mask)
                 -> std::optional<float>
@@ -258,6 +259,120 @@ TEST(RuntimeCameraRigTests, AFlatSceneFollowsOnItsPlaneAndSlidesToALook)
     stage.Run(0.8);
     EXPECT_NEAR(Apart(stage.rig.CurrentView().pose.position, {20, 0, 10}), 0.0f, 1e-2f);
     EXPECT_NEAR(stage.camera.position.x, 0.0f, 1e-3f);
+}
+
+TEST(RuntimeCameraRigTests, FollowingAnotherObjectKeepsTheDistance)
+{
+    Stage stage;
+    ASSERT_TRUE(stage.Ask(Op::Follow, kHero));
+    stage.Run(0.1);
+    // The hero is lost and the boss, 20 meters away, takes over.
+    stage.hero.reset();
+    stage.Run(0.1);
+    ASSERT_TRUE(stage.Ask(Op::Follow, kBoss));
+    stage.Step(1.0 / 60.0);
+    EXPECT_TRUE(stage.rig.CurrentView().cut);
+    EXPECT_NEAR(Apart(stage.camera.position, {20, 5, 10}), 0.0f, 1e-3f);
+}
+
+TEST(RuntimeCameraRigTests, KeepsTwoThingsInViewWithoutAJumpAndComesBack)
+{
+    Stage stage;
+    stage.camera.position = {0, 0, 10};
+    stage.hero = Vec3{};
+    ASSERT_TRUE(stage.Ask(Op::Follow, kHero));
+    stage.Run(0.1);
+    EXPECT_FALSE(stage.Ask(Op::Keep, {}, 1));
+    ASSERT_TRUE(stage.Ask(Op::Keep, kBoss, 1));
+    auto last = stage.camera.position;
+    for (int frame = 0; frame < 180; ++frame)
+    {
+        stage.Step(1.0 / 60.0);
+        EXPECT_LT(Apart(stage.camera.position, last), 1.5f) << frame;
+        EXPECT_FALSE(stage.rig.CurrentView().cut);
+        last = stage.camera.position;
+    }
+    // Both are 10 meters from the middle, and the view keeps a tenth free at
+    // each side: 10 / (0.5 * 2 * 0.8) back.
+    EXPECT_NEAR(Apart(stage.camera.position, {10, 0, 12.5f}), 0.0f, 0.05f);
+    EXPECT_FLOAT_EQ(stage.rig.CurrentView().zoom, 1.0f);
+
+    ASSERT_TRUE(stage.Ask(Op::Keep, kBoss, 0));
+    stage.Run(3.0);
+    EXPECT_NEAR(Apart(stage.camera.position, {0, 0, 10}), 0.0f, 1e-2f);
+    // Something that is gone is let go of by itself.
+    ASSERT_TRUE(stage.Ask(Op::Keep, kBoss, 1));
+    stage.Run(2.0);
+    stage.boss.reset();
+    stage.Run(3.0);
+    EXPECT_NEAR(Apart(stage.camera.position, {0, 0, 10}), 0.0f, 1e-2f);
+}
+
+TEST(RuntimeCameraRigTests, WhenNotEverythingFitsTheFollowedObjectStaysInView)
+{
+    Stage stage;
+    stage.camera.position = {0, 0, 10};
+    stage.boss = Vec3{500, 0, 0};
+    ASSERT_TRUE(stage.Set(Setting::Framing, 0.1f, 2));
+    ASSERT_TRUE(stage.Ask(Op::Follow, kHero));
+    ASSERT_TRUE(stage.Ask(Op::Keep, kBoss, 1));
+    stage.Run(3.0);
+    EXPECT_NEAR(stage.camera.position.z, 20.0f, 0.05f);
+    // 20 meters away the view reaches 20 to each side, 16 without the margin.
+    EXPECT_NEAR(stage.camera.position.x, 16.0f, 0.1f);
+}
+
+TEST(RuntimeCameraRigTests, AFlatSceneShowsMoreToKeepThingsInView)
+{
+    Stage stage;
+    stage.flat = true;
+    stage.lens.halfHeight = 5.0f;
+    stage.camera.position = {0, 0, 10};
+    ASSERT_TRUE(stage.Ask(Op::Follow, kHero));
+    ASSERT_TRUE(stage.Ask(Op::Keep, kBoss, 1));
+    stage.Run(3.0);
+    EXPECT_NEAR(Apart(stage.camera.position, {10, 0, 10}), 0.0f, 0.01f);
+    // 10 to each side, with the margin 12.5, in a view twice as wide as high.
+    EXPECT_NEAR(5.0f / stage.rig.CurrentView().zoom, 6.25f, 0.01f);
+    ASSERT_TRUE(stage.rig.FollowPoint());
+    EXPECT_NEAR(stage.rig.FollowPoint()->x, 10.0f, 0.01f);
+}
+
+TEST(RuntimeCameraRigTests, BoundsHoldTheCameraIn3DAndTheWholeViewIn2D)
+{
+    Stage stage;
+    EXPECT_FALSE(stage.Set(Setting::BoundsX, 5, -5));
+    EXPECT_FALSE(stage.rig.Bounds());
+    ASSERT_TRUE(stage.Set(Setting::BoundsX, -5, 5));
+    ASSERT_TRUE(stage.Ask(Op::Follow, kHero));
+    stage.Step(0.0);
+    stage.hero = Vec3{9, 0, 30};
+    stage.Run(3.0);
+    EXPECT_NEAR(Apart(stage.camera.position, {5, 5, 40}), 0.0f, 0.01f);
+
+    // They stop a third person camera like a wall, in line with the hero.
+    ASSERT_TRUE(stage.Set(Setting::BoundsZ, -5, 33));
+    ASSERT_TRUE(stage.Ask(Op::ThirdPerson, kHero, 5, 2, 0));
+    ASSERT_TRUE(stage.Ask(Op::Turn, {}, 0, 15));
+    stage.Step(0.0);
+    EXPECT_NEAR(Apart(stage.camera.position, {9, 2, 33}), 0.0f, 0.01f);
+
+    Stage flat;
+    flat.flat = true;
+    flat.lens.halfHeight = 5.0f;
+    flat.camera.position = {0, 0, 10};
+    ASSERT_TRUE(flat.Set(Setting::BoundsX, -30, 30));
+    ASSERT_TRUE(flat.Set(Setting::BoundsY, -2, 2));
+    ASSERT_TRUE(flat.Ask(Op::Follow, kHero));
+    flat.hero = Vec3{28, 1, 0};
+    flat.camera.position = {28, 1, 10};
+    flat.Step(0.0);
+    // The view is 20 wide, so its middle stops 10 before the edge, and it is
+    // higher than the bounds, so it sits in their middle.
+    EXPECT_NEAR(Apart(flat.camera.position, {20, 0, 10}), 0.0f, 1e-3f);
+    ASSERT_TRUE(flat.Set(Setting::NoBounds, 0));
+    flat.Step(0.0);
+    EXPECT_NEAR(Apart(flat.camera.position, {28, 1, 10}), 0.0f, 1e-3f);
 }
 
 TEST(RuntimeCameraRigTests, ANewSceneStartsFromItsOwnCamera)

@@ -13,6 +13,11 @@ internal enum CameraSetting
     PitchLimits = 3,
     Collision = 4,
     CollisionLayers = 5,
+    BoundsX = 6,
+    BoundsY = 7,
+    BoundsZ = 8,
+    NoBounds = 9,
+    Framing = 10,
 }
 
 /// <summary>
@@ -91,4 +96,34 @@ public sealed class ScriptCameraRig
         Description = "Only bodies on these layers bring the third person camera closer.")]
     public bool SetCollisionLayers(uint layers) =>
         Set(CameraSetting.CollisionLayers, layers & 0xFFFF, layers >> 16);
+
+    /// <summary>
+    /// Keeps the camera between two corners while it follows: a 3D camera
+    /// itself, and all of what a 2D camera shows, where z does not matter.
+    /// They take the place of a Camera 2D's own bounds. A first person camera
+    /// has none. Change them as the player goes from room to room.
+    /// </summary>
+    [SagaBlock("camera: stay between {lowest} and {highest}", Category = "Looks", Level = BlockLevel.Low,
+        Code = "CameraRig.SetBounds({lowest}, {highest});",
+        Description = "A 3D camera stays between these corners, and a 2D camera shows nothing past them.")]
+    public bool SetBounds(Vector3 lowest, Vector3 highest) =>
+        lowest.X <= highest.X && lowest.Y <= highest.Y && lowest.Z <= highest.Z &&
+        Set(CameraSetting.BoundsX, lowest.X, highest.X) && Set(CameraSetting.BoundsY, lowest.Y, highest.Y) &&
+        Set(CameraSetting.BoundsZ, lowest.Z, highest.Z);
+
+    /// <summary>Takes the bounds away; a Camera 2D goes back to its own.</summary>
+    [SagaBlock("camera: go anywhere again", Category = "Looks", Level = BlockLevel.Low,
+        Code = "CameraRig.ClearBounds();", Description = "Takes the camera's bounds away.")]
+    public bool ClearBounds() => Set(CameraSetting.NoBounds, 0);
+
+    /// <summary>
+    /// How objects are kept in view: <paramref name="margin"/> is the share of
+    /// the view left free at each side, 0 to 0.4, and the camera goes at most
+    /// <paramref name="farthest"/> times as far away. When not everything
+    /// fits, what it follows stays in view.
+    /// </summary>
+    [SagaBlock("camera: leave {margin} free at the sides and go up to {farthest} times as far", Category = "Looks",
+        Level = BlockLevel.Low, Code = "CameraRig.SetFraming({margin}, {farthest});",
+        Description = "How camera: keep in view makes room. 0.1 leaves a tenth of the view free at each side.")]
+    public bool SetFraming(float margin = 0.1f, float farthest = 3f) => Set(CameraSetting.Framing, margin, farthest);
 }

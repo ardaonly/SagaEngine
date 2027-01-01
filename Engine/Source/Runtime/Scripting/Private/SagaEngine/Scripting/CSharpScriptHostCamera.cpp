@@ -17,7 +17,7 @@ NativeCallbackStatus CSharpScriptHost::Impl::CameraFromManaged(const std::int64_
     auto* state = FindInstanceByContext(contextHandle);
     if (state == nullptr || values == nullptr || result == nullptr || entityHandle < 0 ||
         operation < static_cast<int>(ScriptCameraOperation::Follow) ||
-        operation > static_cast<int>(ScriptCameraOperation::Read))
+        operation > static_cast<int>(ScriptCameraOperation::Keep))
         return NativeCallbackStatus::InvalidArgument;
     std::array<float, 4> request{};
     for (std::size_t index = 0; index < request.size(); ++index)
@@ -32,7 +32,8 @@ NativeCallbackStatus CSharpScriptHost::Impl::CameraFromManaged(const std::int64_
     const auto kind = static_cast<ScriptCameraOperation>(operation);
     const ScriptEntityHandle entity{static_cast<std::uint64_t>(entityHandle)};
     const bool named = kind == ScriptCameraOperation::Follow || kind == ScriptCameraOperation::ThirdPerson ||
-        kind == ScriptCameraOperation::FirstPerson || kind == ScriptCameraOperation::LookAt;
+        kind == ScriptCameraOperation::FirstPerson || kind == ScriptCameraOperation::LookAt ||
+        kind == ScriptCameraOperation::Keep;
     if (named && (!entity.IsValid() || !options.world->Exists(entity))) return NativeCallbackStatus::InvalidEntity;
     if (options.cameraPort == nullptr) return NativeCallbackStatus::Ok;
     std::array<float, 4> answer{};

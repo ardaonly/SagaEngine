@@ -241,7 +241,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
                 "Script OnUpdate failed.", "ScriptLifecycleFailure"};
         }
         // After every behavior, so the camera is never a frame behind.
-        if (camera) AdvanceCamera(*camera, world, physics, elapsed);
+        if (camera) AdvanceCamera(*camera, world, physics, render.GameAspect(), elapsed);
         if (audio)
         {
             // Sounds follow the objects and the camera where this frame left them.

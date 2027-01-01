@@ -81,6 +81,46 @@
       "visibility": "Public"
     },
     {
+      "apiId": "ScriptCamera.LookAtObject",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.LookAt(SagaEngine.Scripting.GameObject,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.KeepInView",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.KeepInView(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.KeepInViewObject",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.KeepInView(SagaEngine.Scripting.GameObject)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.StopKeepingInView",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.StopKeepingInView(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.StopKeepingInViewObject",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.StopKeepingInView(SagaEngine.Scripting.GameObject)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
       "apiId": "SagaScript.Camera",
       "documentationId": "P:SagaEngine.Scripting.SagaScript.Camera",
       "blockProjection": "Unsupported",

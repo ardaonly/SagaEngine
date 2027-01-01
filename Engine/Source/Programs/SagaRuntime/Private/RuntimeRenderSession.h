@@ -75,6 +75,8 @@ public:
     [[nodiscard]] std::uint32_t Width() const noexcept;
     [[nodiscard]] std::uint32_t Height() const noexcept;
     [[nodiscard]] float PixelRatio() const noexcept;
+    /// The width of the game's picture, without black bars, over its height.
+    [[nodiscard]] float GameAspect() const noexcept;
     [[nodiscard]] bool RequestResize(std::uint32_t width, std::uint32_t height);
     /// Leaving a scene: the screen is `progress` of the way to the fade's
     /// color, from 0 to 1. The color stays on it until ArriveInScene.

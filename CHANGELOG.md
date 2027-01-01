@@ -14,7 +14,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 - The Camera package follows an object, stands behind it or looks through its
   eyes, and shakes, zooms and looks at things, with a block for each. A third
-  person camera comes closer when a wall is in the way.
+  person camera comes closer when a wall is in the way. It also keeps two
+  players or a boss on the screen together, and stays inside bounds.
 - Games have sound. Saga comes with ten short sounds of its own, such as
   saga.coin and saga.win, which the Kit's coins, players, hazards, doors and
   goals play, and a play the sound block plays any of them. Drop a .wav,

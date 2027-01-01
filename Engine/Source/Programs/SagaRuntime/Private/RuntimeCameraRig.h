@@ -12,7 +12,9 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
+#include <vector>
 
 namespace SagaRuntimeApp
 {
@@ -61,6 +63,25 @@ public:
         bool cut = false;
     };
 
+    /// How much the scene's camera sees, before the scripts change it.
+    struct Lens
+    {
+        /// Half the height a camera without perspective shows; 0 with perspective.
+        float halfHeight = 0.0f;
+        /// How far up a camera with perspective sees at one meter.
+        float tanHalfFov = 0.57735f;
+        float aspect = 16.0f / 9.0f;
+        /// Where a scene's own Camera 2D looks from what it follows.
+        std::optional<Vec3> offset;
+    };
+
+    /// Where a camera may stand on one axis, or what a 2D one may show.
+    struct Range
+    {
+        float low = -std::numeric_limits<float>::infinity();
+        float high = std::numeric_limits<float>::infinity();
+    };
+
     /// Where an object stands; nothing once it is gone.
     using Locate = std::function<std::optional<Vec3>(Entity)>;
     /// How far a ray gets before a solid collider on `layers` stops it.
@@ -77,7 +98,7 @@ public:
 
     /// Works out the next view. `camera` is where the camera object stands
     /// now and `flat` says the scene is 2D.
-    void Advance(const Pose& camera, bool flat, double seconds, const Locate& locate, const CastRay& cast);
+    void Advance(const Pose& camera, bool flat, const Lens& lens, double seconds, const Locate& locate, const CastRay& cast);
 
     /// Whether the scripts asked for anything; the scene's camera draws
     /// exactly as it is until then.
@@ -87,6 +108,8 @@ public:
     [[nodiscard]] const View& CurrentView() const noexcept { return view_; }
     /// What a scene's own Camera 2D has to follow instead, when a script chose.
     [[nodiscard]] std::optional<Vec3> FollowPoint() const noexcept;
+    /// The bounds a script chose for x, y and z; nothing keeps the scene's own.
+    [[nodiscard]] const std::optional<std::array<Range, 3>>& Bounds() const noexcept { return bounds_; }
     /// `from` moved toward what the camera looks at, as far as it got.
     [[nodiscard]] Vec3 TowardLook(const Vec3& from) const noexcept;
 
@@ -95,8 +118,16 @@ private:
     void Turn(float yaw, float pitch) noexcept;
     bool Tune(int setting, float value, float other) noexcept;
     void Begin(Mode mode, Entity entity) noexcept;
-    [[nodiscard]] Pose Place(const Pose& camera, bool flat, float seconds, const Locate& locate,
-                             const CastRay& cast);
+    bool Keep(Entity entity, bool wanted);
+    [[nodiscard]] Pose Place(const Pose& camera, bool flat, const Lens& lens, float seconds,
+                             const Locate& locate, const CastRay& cast);
+    [[nodiscard]] Vec3 Middle(const Vec3& target, bool flat, bool first, float seconds, const Locate& locate);
+    [[nodiscard]] Vec3 Framed(Vec3 position, const Quat& rotation, const Vec3& target, const Lens& lens,
+                              bool jumped, float seconds);
+    [[nodiscard]] Vec3 HoldTarget(const Vec3& position, const Quat& rotation, const Vec3& target,
+                                  const Lens& lens) const noexcept;
+    [[nodiscard]] float TanHalfFov(const Lens& lens) const noexcept;
+    [[nodiscard]] Vec3 Inside(Vec3 position, bool flat, const Lens& lens) const noexcept;
     [[nodiscard]] float FreeDistance(const Vec3& pivot, const Quat& rotation, const CastRay& cast) const;
     void AdvanceZoom(float seconds) noexcept;
     void AdvanceShake(bool flat, float seconds) noexcept;
@@ -111,6 +142,7 @@ private:
     Entity target_{};
     bool started_ = false; ///< Whether this mode placed the camera once already.
     std::optional<Vec3> targetPoint_;
+    Vec3 lastTarget_{};    ///< Where the target stood a frame ago.
     Vec3 anchor_{};        ///< The target, held back by the dead zone.
     Vec3 eased_{};         ///< Where the camera believes the target is.
     Vec3 offset_{};        ///< Follow: from the target to the camera.
@@ -120,6 +152,18 @@ private:
     float yaw_ = 0.0f;
     float pitch_ = 0.0f;
 
+    /// Something else the camera keeps in view while it follows.
+    struct Kept
+    {
+        Entity entity{};
+        Vec3 point{};        ///< Where it was last seen.
+        float weight = 0.0f; ///< How far the camera got with taking it in.
+        bool wanted = true;
+    };
+    std::vector<Kept> kept_;
+    float keptWeight_ = 0.0f; ///< The most any of them counts now.
+    float spread_ = 1.0f;     ///< How many times further out the view is for them.
+
     // Settings of the low level; negative smoothing is the mode's own.
     float smoothing_ = -1.0f;
     float deadZone_ = 0.0f;
@@ -128,6 +172,9 @@ private:
     float pitchMax_ = 80.0f;
     bool collide_ = true;
     std::uint32_t layers_ = ~0u;
+    std::optional<std::array<Range, 3>> bounds_;
+    float margin_ = 0.1f;
+    float farthest_ = 3.0f;
 
     float zoom_ = 1.0f;
     float zoomFrom_ = 1.0f;
@@ -148,6 +195,8 @@ private:
 
 /// Moves the game's camera on by `seconds`: reads the world, asks physics
 /// what stands in the way and puts the camera object where it belongs.
-void AdvanceCamera(RuntimeCameraRig& rig, RuntimeWorld& world, RuntimePhysicsSession& physics, double seconds);
+/// `aspect` is the width of the game's picture over its height.
+void AdvanceCamera(RuntimeCameraRig& rig, RuntimeWorld& world, RuntimePhysicsSession& physics, float aspect,
+                   double seconds);
 
 } // namespace SagaRuntimeApp

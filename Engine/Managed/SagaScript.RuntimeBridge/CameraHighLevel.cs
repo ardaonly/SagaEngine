@@ -25,6 +25,7 @@ internal enum CameraOperation
     Turn = 7,
     Set = 8,
     Read = 9,
+    Keep = 10,
 }
 
 /// <summary>The camera after a request: where it looks, how it follows and how close it is.</summary>
@@ -63,11 +64,38 @@ public sealed class ScriptCamera
     /// <summary>
     /// Follows this object smoothly and keeps the angle and distance the
     /// camera has in the scene. In a 2D scene with a Camera 2D, that
-    /// component's own smoothing, dead zone and bounds stay in use.
+    /// component's own smoothing, dead zone and bounds stay in use. When
+    /// another object follows later, such as a new copy of a lost player, the
+    /// camera goes over to it and keeps the same distance.
     /// </summary>
     [SagaBlock("camera: follow me", Category = "Looks",
         Description = "The camera follows this object and keeps the angle and distance it has in the scene.")]
     public void Follow() => Ask(CameraOperation.Follow, Self.EntityHandle);
+
+    /// <summary>
+    /// Also keeps the object with the scene id <paramref name="target"/> in
+    /// view while the camera follows with <see cref="Follow"/>: it looks at
+    /// the middle and backs away until everything fits. Up to 16 objects.
+    /// </summary>
+    [SagaBlock("camera: keep {target} in view too", Category = "Looks",
+        Description = "With camera: follow me, backs away until both fit. Good for two players or a boss.")]
+    public void KeepInView(string target) => KeepInView(script.Context.World.Find(target));
+
+    /// <summary>Also keeps <paramref name="other"/> in view, such as a copy made while the game runs.</summary>
+    public void KeepInView(GameObject other) => Keep(other, true);
+
+    /// <summary>Lets go of the object with the scene id <paramref name="target"/> again.</summary>
+    [SagaBlock("camera: stop keeping {target} in view", Category = "Looks",
+        Description = "The camera comes back to what it follows.")]
+    public void StopKeepingInView(string target) => StopKeepingInView(script.Context.World.Find(target));
+
+    /// <summary>Lets go of <paramref name="other"/> again.</summary>
+    public void StopKeepingInView(GameObject other) => Keep(other, false);
+
+    private void Keep(GameObject other, bool keep)
+    {
+        if (other.IsValid) Ask(CameraOperation.Keep, other.EntityHandle, keep ? 1 : 0);
+    }
 
     /// <summary>
     /// Follows this object from <paramref name="distance"/> meters behind and
@@ -160,9 +188,11 @@ public sealed class ScriptCamera
     /// </summary>
     [SagaBlock("camera: look at {target} for {seconds} seconds", Category = "Looks",
         Description = "Shows that object, then goes back to what the camera did before.")]
-    public void LookAt(string target, float seconds = 2f)
+    public void LookAt(string target, float seconds = 2f) => LookAt(script.Context.World.Find(target), seconds);
+
+    /// <summary>Looks at <paramref name="other"/> for <paramref name="seconds"/>.</summary>
+    public void LookAt(GameObject other, float seconds = 2f)
     {
-        var other = script.Context.World.Find(target);
         if (other.IsValid) Ask(CameraOperation.LookAt, other.EntityHandle, seconds);
     }
 }

@@ -26,6 +26,9 @@ constexpr float kRoom = 0.2f;
 constexpr float kClosest = 0.3f;
 /// How long a look takes to turn there, and to turn back.
 constexpr float kLookSeconds = 0.35f;
+/// How long the camera takes to take one more thing in, or to let go of it.
+constexpr float kKeepSeconds = 0.6f;
+constexpr std::size_t kMostKept = 16;
 
 /// The share of the way an easing of `time` seconds goes in `seconds`, the
 /// same at any frame rate.
@@ -77,9 +80,27 @@ void RuntimeCameraRig::Begin(const Mode mode, const Entity entity) noexcept
 {
     // A behavior may ask in every frame; only a change starts over.
     if (mode_ == mode && target_.value == entity.value) return;
+    // Following another object the same way goes over to it and keeps the
+    // distance, as when a new copy takes the place of a lost player.
+    started_ = started_ && mode_ == mode;
     mode_ = mode;
     target_ = entity;
-    started_ = false;
+}
+
+bool RuntimeCameraRig::Keep(const Entity entity, const bool wanted)
+{
+    if (!entity.IsValid()) return false;
+    const auto known = std::find_if(kept_.begin(), kept_.end(),
+        [entity](const Kept& kept) { return kept.entity.value == entity.value; });
+    if (known != kept_.end())
+    {
+        known->wanted = wanted;
+        return true;
+    }
+    if (!wanted) return true;
+    if (kept_.size() >= kMostKept) return false;
+    kept_.push_back({entity});
+    return true;
 }
 
 bool RuntimeCameraRig::Command(const Operation operation, const Entity entity,
@@ -131,6 +152,7 @@ bool RuntimeCameraRig::Command(const Operation operation, const Entity entity,
     case Operation::Turn: Turn(values[0], values[1]); break;
     case Operation::Set: done = Tune(static_cast<int>(values[0]), values[1], values[2]); break;
     case Operation::Read: break;
+    case Operation::Keep: done = Keep(entity, values[0] != 0.0f); break;
     }
     if (done) inUse_ = true;
     result = {yaw_, pitch_, static_cast<float>(mode_), zoom_};
@@ -175,6 +197,18 @@ bool RuntimeCameraRig::Tune(const int setting, const float value, const float ot
         if (value < 0.0f || value > 65535.0f || other < 0.0f || other > 65535.0f) return false;
         layers_ = static_cast<std::uint32_t>(value) | static_cast<std::uint32_t>(other) << 16u;
         return true;
+    case Setting::BoundsX:
+    case Setting::BoundsY:
+    case Setting::BoundsZ:
+        if (value > other) return false;
+        if (!bounds_) bounds_.emplace();
+        (*bounds_)[static_cast<std::size_t>(setting - static_cast<int>(Setting::BoundsX))] = {value, other};
+        return true;
+    case Setting::NoBounds: bounds_.reset(); return true;
+    case Setting::Framing:
+        margin_ = std::clamp(value, 0.0f, 0.4f);
+        farthest_ = std::clamp(other, 1.0f, 100.0f);
+        return true;
     }
     return false;
 }
@@ -197,7 +231,107 @@ float RuntimeCameraRig::FreeDistance(const Vec3& pivot, const Quat& rotation, co
     return std::max(free, std::min(kClosest, distance_));
 }
 
-RuntimeCameraRig::Pose RuntimeCameraRig::Place(const Pose& camera, const bool flat, const float seconds,
+float RuntimeCameraRig::TanHalfFov(const Lens& lens) const noexcept
+{
+    return (fieldOfView_ > 0.0f ? std::tan(fieldOfView_ * 0.5f * kDegrees) : lens.tanHalfFov) / zoom_;
+}
+
+/// The middle of everything the camera keeps in view. Something new joins
+/// in little by little, so the picture never jumps to make room for it.
+RuntimeCameraRig::Vec3 RuntimeCameraRig::Middle(const Vec3& target, const bool flat, const bool first,
+    const float seconds, const Locate& locate)
+{
+    keptWeight_ = 0.0f;
+    Vec3 low = target, high = target;
+    for (auto& kept : kept_)
+    {
+        const auto at = locate(kept.entity);
+        if (at) kept.point = *at;
+        // What is gone for good is let go like what a script let go of.
+        else kept.wanted = false;
+        kept.weight = !kept.wanted ? std::max(kept.weight - seconds / kKeepSeconds, 0.0f)
+            : first ? 1.0f : std::min(kept.weight + seconds / kKeepSeconds, 1.0f);
+        const float share = Smooth(kept.weight);
+        keptWeight_ = std::max(keptWeight_, share);
+        const auto point = Between(target, kept.point, share);
+        low = {std::min(low.x, point.x), std::min(low.y, point.y), std::min(low.z, point.z)};
+        high = {std::max(high.x, point.x), std::max(high.y, point.y), std::max(high.z, point.z)};
+    }
+    std::erase_if(kept_, [](const Kept& kept) { return !kept.wanted && kept.weight <= 0.0f; });
+    if (kept_.empty()) return target;
+    auto middle = Between(low, high, 0.5f);
+    if (flat) middle.z = target.z;
+    return middle;
+}
+
+/// Backs away from `position`, or shows more without perspective, until
+/// everything kept fits with the margin around it.
+RuntimeCameraRig::Vec3 RuntimeCameraRig::Framed(Vec3 position, const Quat& rotation, const Vec3& target,
+    const Lens& lens, const bool jumped, const float seconds)
+{
+    if (kept_.empty())
+    {
+        spread_ = 1.0f;
+        return position;
+    }
+    const auto right = rotation.Rotate({1.0f, 0.0f, 0.0f});
+    const auto up = rotation.Rotate({0.0f, 1.0f, 0.0f});
+    const auto ahead = rotation.Rotate({0.0f, 0.0f, -1.0f});
+    const float room = 1.0f - 2.0f * margin_;
+    const float tan = TanHalfFov(lens);
+    // How far in front of the camera what it follows is.
+    const float depth = std::max(-offset_.Dot(ahead), 0.1f);
+    float wanted = 1.0f;
+    const auto fit = [&](const Vec3& point)
+    {
+        const auto way = point - position;
+        // The share of half the view's height this point needs.
+        const float reach = std::max(std::abs(way.Dot(right)) / lens.aspect, std::abs(way.Dot(up))) / room;
+        wanted = std::max(wanted, lens.halfHeight > 0.0f ? reach * zoom_ / lens.halfHeight
+            : 1.0f + (reach / tan - way.Dot(ahead)) / depth);
+    };
+    fit(target);
+    for (const auto& kept : kept_) fit(Between(target, kept.point, Smooth(kept.weight)));
+    wanted = 1.0f + (std::min(wanted, farthest_) - 1.0f) * keptWeight_;
+    spread_ = jumped ? wanted : spread_ + (wanted - spread_) * Share(seconds, 0.1f);
+    if (lens.halfHeight <= 0.0f) position = position - ahead * ((spread_ - 1.0f) * depth);
+    return HoldTarget(position, rotation, target, lens);
+}
+
+/// When not everything fits, what the camera follows is what stays in view.
+RuntimeCameraRig::Vec3 RuntimeCameraRig::HoldTarget(const Vec3& position, const Quat& rotation,
+    const Vec3& target, const Lens& lens) const noexcept
+{
+    if (kept_.empty()) return position;
+    const auto right = rotation.Rotate({1.0f, 0.0f, 0.0f});
+    const auto up = rotation.Rotate({0.0f, 1.0f, 0.0f});
+    const auto way = target - position;
+    const float half = (1.0f - 2.0f * margin_) * (lens.halfHeight > 0.0f ? lens.halfHeight * spread_ / zoom_
+        : std::max(way.Dot(rotation.Rotate({0.0f, 0.0f, -1.0f})), 0.0f) * TanHalfFov(lens));
+    const float x = way.Dot(right), y = way.Dot(up);
+    return position + (right * (x - std::clamp(x, -half * lens.aspect, half * lens.aspect)) +
+        up * (y - std::clamp(y, -half, half))) * keptWeight_;
+}
+
+/// Inside the bounds: the camera itself in 3D, all of what it shows in 2D.
+RuntimeCameraRig::Vec3 RuntimeCameraRig::Inside(Vec3 position, const bool flat, const Lens& lens) const noexcept
+{
+    if (!bounds_) return position;
+    const auto within = [](const float value, const Range& range, const float half)
+    {
+        const float low = range.low + half, high = range.high - half;
+        // A view wider than the bounds sits in their middle.
+        return low > high ? (low + high) * 0.5f : std::clamp(value, low, high);
+    };
+    const float half = flat ? lens.halfHeight * spread_ / zoom_ : 0.0f;
+    position.x = within(position.x, (*bounds_)[0], half * lens.aspect);
+    position.y = within(position.y, (*bounds_)[1], half);
+    if (!flat) position.z = within(position.z, (*bounds_)[2], 0.0f);
+    return position;
+}
+
+RuntimeCameraRig::Pose RuntimeCameraRig::Place(const Pose& camera, const bool flat, const Lens& lens,
+    const float seconds,
     const Locate& locate, const CastRay& cast)
 {
     targetPoint_.reset();
@@ -211,22 +345,25 @@ RuntimeCameraRig::Pose RuntimeCameraRig::Place(const Pose& camera, const bool fl
     const auto target = locate(target_);
     // What it followed is gone: the camera waits where it is.
     if (!target) return camera;
-    targetPoint_ = target;
     const bool first = !started_;
-    const bool jumped = first || Length(*target - anchor_) > kTeleport + deadZone_;
+    const bool jumped = first || Length(*target - lastTarget_) > kTeleport;
+    lastTarget_ = *target;
+    // A 2D camera looks straight at its plane, so every way of following is the plain one.
+    const auto mode = flat ? Mode::Follow : mode_;
+    const auto middle = mode == Mode::Follow ? Middle(*target, flat, first, seconds, locate) : *target;
+    if (mode != Mode::Follow) spread_ = 1.0f;
+    targetPoint_ = middle;
     if (jumped)
     {
-        anchor_ = eased_ = *target;
+        anchor_ = eased_ = middle;
         view_.cut = !first;
     }
     else
     {
-        const auto away = *target - anchor_;
+        const auto away = middle - anchor_;
         const float distance = Length(away);
         if (distance > deadZone_) anchor_ = anchor_ + away * ((distance - deadZone_) / distance);
     }
-    // A 2D camera looks straight at its plane, so every way of following is the plain one.
-    const auto mode = flat ? Mode::Follow : mode_;
     const float smoothing = smoothing_ >= 0.0f ? smoothing_
         : mode == Mode::Follow ? 0.12f : mode == Mode::ThirdPerson ? 0.05f : 0.0f;
     eased_ = Between(eased_, anchor_, Share(seconds, smoothing));
@@ -236,7 +373,10 @@ RuntimeCameraRig::Pose RuntimeCameraRig::Place(const Pose& camera, const bool fl
     if (mode == Mode::Follow)
     {
         if (first) offset_ = camera.position - *target;
-        pose.position = eased_ + offset_;
+        if (lens.offset) offset_ = {lens.offset->x, lens.offset->y, offset_.z};
+        pose.position = Inside(Framed(eased_ + offset_, pose.rotation, *target, lens, jumped, seconds), flat, lens);
+        // A scene's own Camera 2D eases by itself, so it gets the middle as it is.
+        if (flat) targetPoint_ = HoldTarget(middle + offset_, pose.rotation, *target, lens) - offset_;
         return pose;
     }
     pose.rotation = Facing(yaw_, pitch_);
@@ -247,9 +387,22 @@ RuntimeCameraRig::Pose RuntimeCameraRig::Place(const Pose& camera, const bool fl
         return pose;
     }
     // In at once when something stands between, back out gently after it.
-    const float free = FreeDistance(pivot, pose.rotation, cast);
+    const auto back = pose.rotation.Rotate({0.0f, 0.0f, 1.0f});
+    float free = FreeDistance(pivot, pose.rotation, cast);
+    if (bounds_)
+    {
+        // The bounds stop it like walls do.
+        const std::array<float, 3> from{pivot.x, pivot.y, pivot.z}, way{back.x, back.y, back.z};
+        for (std::size_t axis = 0; axis < way.size(); ++axis)
+        {
+            const auto& range = (*bounds_)[axis];
+            if (std::abs(way[axis]) < 1e-4f || from[axis] < range.low || from[axis] > range.high) continue;
+            free = std::min(free, ((way[axis] > 0.0f ? range.high : range.low) - from[axis]) / way[axis]);
+        }
+        free = std::max(free, std::min(kClosest, distance_));
+    }
     reach_ = jumped || free < reach_ ? free : reach_ + (free - reach_) * Share(seconds, 0.25f);
-    pose.position = pivot + pose.rotation.Rotate({0.0f, 0.0f, 1.0f}) * reach_;
+    pose.position = pivot + back * reach_;
     return pose;
 }
 
@@ -309,20 +462,22 @@ void RuntimeCameraRig::AdvanceLook(const bool flat, const float seconds, const L
         view_.pose.rotation = view_.pose.rotation.Slerp(Toward(direction), Smooth(lookWeight_));
 }
 
-void RuntimeCameraRig::Advance(const Pose& camera, const bool flat, const double elapsed,
+void RuntimeCameraRig::Advance(const Pose& camera, const bool flat, const Lens& lens, const double elapsed,
     const Locate& locate, const CastRay& cast)
 {
     if (!inUse_) return;
     // A long stall, such as a window being dragged, is not one giant step.
     const float seconds = std::isfinite(elapsed) ? static_cast<float>(std::clamp(elapsed, 0.0, 0.25)) : 0.0f;
     view_.cut = false;
-    view_.pose = Place(camera, flat, seconds, locate, cast);
+    AdvanceZoom(seconds);
+    view_.pose = Place(camera, flat, lens, seconds, locate, cast);
     placed_.reset();
     if (targetPoint_) placed_ = view_.pose;
-    AdvanceZoom(seconds);
     AdvanceShake(flat, seconds);
     AdvanceLook(flat, seconds, locate);
-    view_.zoom = zoom_;
+    if (flat && targetPoint_) view_.pose.position = Inside(view_.pose.position, flat, lens);
+    // With perspective the camera backed away already.
+    view_.zoom = lens.halfHeight > 0.0f ? zoom_ / spread_ : zoom_;
     view_.fieldOfView = fieldOfView_;
 }
 
@@ -337,7 +492,7 @@ Vec3 RuntimeCameraRig::TowardLook(const Vec3& from) const noexcept
 }
 
 void AdvanceCamera(RuntimeCameraRig& rig, RuntimeWorld& world, RuntimePhysicsSession& physics,
-    const double seconds)
+    const float aspect, const double seconds)
 {
     if (!rig.InUse()) return;
     const auto& entities = world.Definitions();
@@ -347,7 +502,15 @@ void AdvanceCamera(RuntimeCameraRig& rig, RuntimeWorld& world, RuntimePhysicsSes
     if (index == 0) return;
     --index;
     const auto transforms = world.WorldTransforms();
-    rig.Advance({transforms[index].position, transforms[index].rotation}, world.TwoDimensional(), seconds,
+    const auto& drawn = entities[index];
+    RuntimeCameraRig::Lens lens;
+    lens.halfHeight = static_cast<float>(std::max(drawn.orthographicSize, 0.0));
+    lens.tanHalfFov = std::tan(static_cast<float>(drawn.verticalFovDegrees) * 0.5f * kDegrees);
+    if (std::isfinite(aspect) && aspect > 0.0f) lens.aspect = aspect;
+    if (drawn.camera2D && drawn.orthographicSize > 0.0)
+        lens.offset = Vec3{static_cast<float>(drawn.camera2D->offset[0]),
+            static_cast<float>(drawn.camera2D->offset[1]), 0.0f};
+    rig.Advance({transforms[index].position, transforms[index].rotation}, world.TwoDimensional(), lens, seconds,
         [&](const RuntimeCameraRig::Entity entity) -> std::optional<Vec3>
         {
             const auto at = world.IndexOf(entity);

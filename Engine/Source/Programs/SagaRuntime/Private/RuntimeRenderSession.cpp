@@ -666,6 +666,11 @@ void AddLocalLight(SagaEngine::Render::Scene::RenderView& view,
 }
 } // namespace
 
+float RuntimeRenderSession::GameAspect() const noexcept
+{
+    return static_cast<float>(FitGameScreen(Width(), Height(), impl_->screen ? &*impl_->screen : nullptr).gameAspect);
+}
+
 void RuntimeRenderSession::UseCameraRig(const RuntimeCameraRig* rig) noexcept { impl_->cameraRig = rig; }
 
 bool RuntimeRenderSession::RenderFrame(
@@ -809,7 +814,7 @@ bool RuntimeRenderSession::RenderFrame(
     double halfHeight2D = orthographicSize;
     if (!standIn && cameraEntity->camera2D && cameraEntity->orthographicSize > 0.0)
     {
-        const auto& settings = *cameraEntity->camera2D;
+        auto settings = *cameraEntity->camera2D;
         std::optional<std::array<double, 2>> target;
         if (!settings.followEntityId.empty())
             for (std::size_t index = 0; index < entities.size(); ++index)
@@ -827,6 +832,12 @@ bool RuntimeRenderSession::RenderFrame(
                 target ? static_cast<float>((*target)[0]) : transforms[cameraIndex].position.x,
                 target ? static_cast<float>((*target)[1]) : transforms[cameraIndex].position.y, 0.0f};
             if (const auto aimed = rig->TowardLook(from); aimed != from) target = {aimed.x, aimed.y};
+            if (const auto& bounds = rig->Bounds())
+            {
+                settings.bounded = true;
+                settings.boundsMin = {(*bounds)[0].low, (*bounds)[1].low};
+                settings.boundsMax = {(*bounds)[0].high, (*bounds)[1].high};
+            }
         }
         const auto looked = SagaRuntime::Play::AdvanceCamera2D(settings, impl_->cameras2D[cameraIndex], target,
             transform.position.x, transform.position.y, orthographicSize, fit.gameAspect,

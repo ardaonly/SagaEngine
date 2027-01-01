@@ -89,6 +89,30 @@
       "visibility": "Public"
     },
     {
+      "apiId": "ScriptCameraRig.SetBounds",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCameraRig.SetBounds(SagaEngine.Scripting.Vector3,SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCameraRig.ClearBounds",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCameraRig.ClearBounds",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCameraRig.SetFraming",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCameraRig.SetFraming(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
       "apiId": "SagaScript.CameraRig",
       "documentationId": "P:SagaEngine.Scripting.SagaScript.CameraRig",
       "blockProjection": "Unsupported",

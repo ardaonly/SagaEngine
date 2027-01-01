@@ -34,6 +34,8 @@ public sealed class Hero : SagaBehavior
 | camera: see through my eyes at 0.6 meters | `Camera.FirstPerson(0.6f);` | Looks from that height above the object's middle. |
 | camera: turn with the mouse at speed 0.15 | `Camera.TurnWithInput(0.15f);` | Turns a third or first person camera. Put it in Every frame. |
 | walk where the camera looks at 5 and jump 1.2 | `Camera.WalkWithInput(5, 1.2f);` | Walks with the move keys, up being away from the camera. Put it in Every frame. |
+| camera: keep "boss" in view too | `Camera.KeepInView("boss");` | While it follows, looks at the middle and backs away until both fit. |
+| camera: stop keeping "boss" in view | `Camera.StopKeepingInView("boss");` | Comes back to what it follows. |
 | camera: stop following | `Camera.StopFollowing();` | The camera stays where it is. |
 | camera: shake with strength 0.5 for 0.4 seconds | `Camera.Shake(0.5f, 0.4f);` | Shakes the view and fades out. Strength goes from 0 to 1. |
 | camera: zoom to 2 times in 0.3 seconds | `Camera.Zoom(2, 0.3f);` | 2 is twice as close and 1 is back to normal. |
@@ -45,6 +47,30 @@ the game starts". `TurnWithInput` reads an `Axis2D` input named `Look`, and
 [Game logic](game-logic.md#looking-with-the-mouse) shows how to add `Look`.
 Both take other names in C#, as in `Camera.TurnWithInput(0.15f, "Aim")`.
 
+When another object calls `Camera.Follow()`, such as a new copy of a lost
+player, the camera goes over to it and keeps the same distance.
+
+## Two players, or a boss
+
+`Camera.KeepInView` keeps more objects on the screen while the camera follows
+with `Camera.Follow()`, in 3D and in 2D. In third and first person it waits.
+
+```csharp
+public override void OnStart()
+{
+    Camera.Follow();
+    Camera.KeepInView("player-2");
+}
+```
+
+It takes up to 16 objects, moves over gently as they come and go, and lets go
+of an object that is removed from the game. In C#, `Camera.KeepInView(copy)`
+and `Camera.LookAt(copy, 2)` also take an object, such as a copy made while
+the game runs. The camera goes at most three times as far away. When not
+everything fits, what it follows stays in view;
+`CameraRig.SetFraming(0.1f, 3)` changes the free share at each side and how
+far it goes.
+
 The Kit's players move the camera themselves. To use this package with one,
 take the lines that set `view.Position` and `view.Rotation` out of its C#.
 
@@ -54,7 +80,8 @@ A 2D camera never turns, so third and first person follow like
 `Camera.Follow()`, and a look slides over to its target. When the scene's
 camera has a [Camera 2D](../make/scenes-2d-3d.md#the-2d-camera), its own
 smoothing, dead zone, bounds and sharp pixels stay in use; the package only
-chooses what it follows, and adds the shake and the zoom.
+chooses what it follows, and adds the shake and the zoom. Bounds set with
+`CameraRig.SetBounds` take the place of the component's.
 
 ## With several players
 
@@ -76,6 +103,9 @@ scene ends.
 | `CameraRig.SetPitchLimits(-60, 30);` | How far down and up the camera tilts. |
 | `CameraRig.SetCollision(false);` | Lets a third person camera pass through walls. |
 | `CameraRig.SetCollisionLayers(layers);` | Only bodies on these physics layers bring it closer. |
+| `CameraRig.SetBounds(lowest, highest);` | Keeps a 3D camera between two corners, and all of what a 2D camera shows. Change them from room to room. |
+| `CameraRig.ClearBounds();` | Takes the bounds away. |
+| `CameraRig.SetFraming(0.1f, 3);` | How `Camera.KeepInView` makes room: the free share at each side, and how many times as far it goes. |
 | `CameraRig.Turn(90, 0);` | Turns a third or first person camera by degrees. |
 | `CameraRig.Yaw`, `Pitch`, `CurrentZoom` | Where the camera looks and how close it is. |
 

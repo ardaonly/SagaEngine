@@ -634,6 +634,7 @@ enum class ScriptCameraOperation : std::int32_t
     Turn = 7,        ///< Degrees around, degrees up.
     Set = 8,         ///< ScriptCameraSetting, one or two values.
     Read = 9,        ///< Changes nothing.
+    Keep = 10,       ///< Entity; 1 to keep it in view while following, 0 to let go.
 };
 
 /// The camera's finer settings; matches the managed CameraSetting.
@@ -645,6 +646,11 @@ enum class ScriptCameraSetting : std::int32_t
     PitchLimits = 3,     ///< Lowest and highest tilt in degrees.
     Collision = 4,       ///< 0 lets a third person camera pass through walls.
     CollisionLayers = 5, ///< Low and high 16 bits of the layers that stop it.
+    BoundsX = 6,         ///< Lowest and highest x the camera goes to, or a 2D one shows.
+    BoundsY = 7,         ///< The same for y.
+    BoundsZ = 8,         ///< The same for z; a 2D camera has none.
+    NoBounds = 9,        ///< Back to the scene's own bounds.
+    Framing = 10,        ///< Share of the view left free at each side, most times further out.
 };
 
 /// Optional camera control supplied by a runtime that draws. Without it

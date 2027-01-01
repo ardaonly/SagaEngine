@@ -16,6 +16,8 @@ public sealed class CameraHero : SagaBehavior
         CameraRig.SetFieldOfView(75);
         Camera.ThirdPerson(5, 2);
         Camera.LookAt("Boss", 2);
+        Camera.KeepInView("Boss");
+        Camera.KeepInView(Self);
     }
     public override void OnUpdate(float dt)
     {
@@ -65,7 +67,7 @@ def test_camera_package_asks_for_what_it_uses() -> None:
         assert '"Look"' in json.dumps(hero) and '"Move"' in json.dumps(hero)
         assert '"Jump"' not in json.dumps(hero)
 
-        script.write_text(HERO.replace('"Boss"', "GetType().Name"), encoding="utf-8")
+        script.write_text(HERO.replace('KeepInView("Boss")', "KeepInView(GetType().Name)"), encoding="utf-8")
         code, report = work("camera-name", ["camera.highlevel", "camera.lowlevel"])
         assert code == 1 and any(item["code"] == "Script.Worker.EntityIdNotConstant"
                                  for item in report["diagnostics"]), report
@@ -79,7 +81,7 @@ def test_camera_package_blocks_read_in_both_levels() -> None:
         source = ("using SagaEngine.Scripting;\n"
                   "public sealed class Hero : SagaBehavior\n{\n"
                   "    public override void OnStart()\n    {\n"
-                  "        Camera.Follow();\n        Camera.Shake(1, 2);\n"
+                  "        Camera.Follow();\n        Camera.KeepInView(\"boss\");\n        Camera.Shake(1, 2);\n"
                   "        Camera.TurnWithInput(0.2f);\n        CameraRig.SetCollision(false);\n    }\n}\n")
         identity = {"documentId": "hero", "documentVersion": 1}
         responses, stderr, code = _run([
@@ -99,7 +101,8 @@ def test_camera_package_blocks_read_in_both_levels() -> None:
         assert {name.split(".")[1] for name in blocks} == {
             "Follow", "ThirdPerson", "FirstPerson", "StopFollowing", "TurnWithInput", "WalkWithInput", "Shake",
             "Zoom", "LookAt", "Turn", "SetSmoothing", "SetDeadZone", "SetFieldOfView", "SetPitchLimits",
-            "SetCollision", "SetCollisionLayers"}, sorted(blocks)
+            "SetCollision", "SetCollisionLayers", "KeepInView", "StopKeepingInView", "SetBounds", "ClearBounds",
+            "SetFraming"}, sorted(blocks)
         assert blocks["ScriptCamera.Follow"]["code"] == "Camera.Follow();"
         assert blocks["ScriptCamera.WalkWithInput"]["category"] == "Motion"
         assert blocks["ScriptCamera.Shake"]["category"] == "Looks"
