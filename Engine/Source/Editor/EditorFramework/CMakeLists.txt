@@ -34,6 +34,10 @@ saga_add_editor_module(EditorFramework
         Private/SagaEditor/Project/EditorProjectWorkflowController.cpp
         Private/SagaEditor/Shell/EditorWorkspaceSession.cpp
         Private/SagaEditor/Shell/EditorShell.cpp
+        Private/SagaEditor/Shell/EditorShellDetail.h
+        Private/SagaEditor/Shell/EditorShellDefaultPanels.cpp
+        Private/SagaEditor/Shell/EditorShellPlay.cpp
+        Private/SagaEditor/Shell/EditorShellLayout.cpp
         Private/SagaEditor/Shell/EditorShellPanelLifecycle.cpp
         Private/SagaEditor/Shell/ShellCommands.cpp
         Private/SagaEditor/Themes/BuiltinThemes.cpp
