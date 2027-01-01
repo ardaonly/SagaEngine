@@ -248,6 +248,8 @@ saga_register_module_tests(EditorAuthoring
         Tests/ViewportCameraTests.cpp
         Tests/EditorRenderSceneSnapshotTests.cpp
         Tests/GizmoPlacementTests.cpp
+        Tests/GizmoPlacementTestsSupport.h
+        Tests/SceneLayoutTests.cpp
         Tests/TransformGizmoTests.cpp
         Tests/KitPlacementTests.cpp
         Tests/RangeRingTests.cpp
