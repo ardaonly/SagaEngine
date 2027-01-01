@@ -161,6 +161,30 @@
                 -P ${SAGA_GRAPHICS_INSTALLED_CONSUMER_TEST_SCRIPT})
         set_tests_properties(SagaGraphicsInstalledConsumerTest PROPERTIES
             LABELS "link;graphics;public;install")
+
+        # The installed consumer starts a new Ninja build. CTest can run in
+        # a later CI step, outside the vcvars shell used to configure Saga.
+        # Keep Conan's runtime PATH and restore only the tool and SDK paths.
+        if(MSVC AND CMAKE_GENERATOR MATCHES "^Ninja")
+            block()
+                foreach(_name IN ITEMS PATH INCLUDE LIB LIBPATH)
+                    cmake_path(CONVERT "$ENV{${_name}}" TO_CMAKE_PATH_LIST _dirs)
+                    # Prepending in reverse keeps the selected MSVC version first.
+                    list(REVERSE _dirs)
+                    foreach(_dir IN LISTS _dirs)
+                        if(_name STREQUAL "PATH" AND NOT (
+                            EXISTS "${_dir}/cl.exe" OR EXISTS "${_dir}/rc.exe" OR
+                            EXISTS "${_dir}/mt.exe"))
+                            continue()
+                        endif()
+                        if(NOT _dir STREQUAL "")
+                            set_property(TEST SagaGraphicsInstalledConsumerTest APPEND PROPERTY
+                                ENVIRONMENT_MODIFICATION "${_name}=path_list_prepend:${_dir}")
+                        endif()
+                    endforeach()
+                endforeach()
+            endblock()
+        endif()
     endif()
 
     # --- Diagnostics foundation tests ---------------------------------------

@@ -37,6 +37,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QStackedLayout>
 #include <QTransform>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -1131,6 +1132,8 @@ struct AssemblyWorkspace::State
     QComboBox *models = nullptr, *reference = nullptr;
     QListWidget* list = nullptr;
     QLabel *status = nullptr, *count = nullptr, *size = nullptr;
+    QStackedLayout* partStatus = nullptr;
+    QLabel *dragHint = nullptr, *dragLimit = nullptr;
     QPushButton *back = nullptr, *forward = nullptr, *add = nullptr, *copy = nullptr, *remove = nullptr, *save = nullptr;
     QPushButton *draw = nullptr, *edit = nullptr, *up = nullptr, *down = nullptr;
     QPushButton* drop = nullptr;
@@ -1483,11 +1486,14 @@ struct AssemblyWorkspace::State
                     .arg(preview->selectionBox.height(), 0, 'f', 2);
             size->setText(dimensions);
         }
-        if (dragStart && !draft.layers)
+        if (partStatus)
         {
-            status->setText(blocked ? "Position limit reached. Move back toward the group."
-                                    : "Shift snaps the drag. Press Esc to restore the starting transform.");
-            return;
+            if (dragStart)
+            {
+                partStatus->setCurrentWidget(blocked ? dragLimit : dragHint);
+                return;
+            }
+            partStatus->setCurrentWidget(status);
         }
         if (dragStart && blocked)
         {
@@ -2383,11 +2389,28 @@ AssemblyWorkspace::AssemblyWorkspace(QDialog& host, DrawingAssembly draft, const
     side->addWidget(s.alignment);
 
     auto* bottom = new QHBoxLayout;
-    s.status = new QLabel(this);
+    const auto message = [this](const QString& text)
+    {
+        auto* label = new QLabel(text, this);
+        label->setTextFormat(Qt::PlainText);
+        label->setWordWrap(true);
+        return label;
+    };
+    s.status = message({});
     s.status->setObjectName("AssemblyStatus");
-    s.status->setTextFormat(Qt::PlainText);
-    s.status->setWordWrap(true);
-    bottom->addWidget(s.status, 1);
+    if (s.draft.layers) bottom->addWidget(s.status, 1);
+    else
+    {
+        // A wrapped hint must not resize the preview and cancel its own drag.
+        // The stack measures all three messages at the current width.
+        s.partStatus = new QStackedLayout;
+        s.dragHint = message("Shift snaps the drag. Press Esc to restore the starting transform.");
+        s.dragLimit = message("Position limit reached. Move back toward the group.");
+        s.partStatus->addWidget(s.status);
+        s.partStatus->addWidget(s.dragHint);
+        s.partStatus->addWidget(s.dragLimit);
+        bottom->addLayout(s.partStatus, 1);
+    }
     auto* close = button("Cancel", "Cancel");
     auto* actionsRow = embedded ? top : bottom;
     actionsRow->addWidget(close);

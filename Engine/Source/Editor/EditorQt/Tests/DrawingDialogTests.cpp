@@ -1084,6 +1084,9 @@ TEST_F(DrawingTest, AssemblyHandlesMoveTheSelectedPartOnceAndEscapeKeepsRedo)
         QThread::msleep(3);
     }
     ASSERT_TRUE(button("Save")->isEnabled());
+    // The model completion posts a layout request for the new status text.
+    // Let it settle before choosing a point in the fitted camera.
+    QApplication::processEvents();
     // Take the handle from the actual pixels. This also tests the off-axis
     // camera fit, frame margins and the mapping back from the widget to a ray.
     const auto arrow = [&]
@@ -1130,9 +1133,12 @@ TEST_F(DrawingTest, AssemblyHandlesMoveTheSelectedPartOnceAndEscapeKeepsRedo)
                       Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(view, &wheel);
     EXPECT_FALSE(button("Undo")->isEnabled());
+    const auto startSize = view->size();
     auto at = arrow();
     ASSERT_FALSE(at.isNull());
     mouse(QEvent::MouseButtonPress, at);
+    ASSERT_EQ(view->size(), startSize) << "The drag hint changed the camera frame";
+    ASSERT_FALSE(button("Save")->isEnabled()) << "The X handle did not start a drag";
     mouse(QEvent::MouseMove, at + QPointF(14, 0));
     EXPECT_FALSE(button("Save")->isEnabled());
     mouse(QEvent::MouseMove, at + QPointF(35, 0));
@@ -1144,6 +1150,7 @@ TEST_F(DrawingTest, AssemblyHandlesMoveTheSelectedPartOnceAndEscapeKeepsRedo)
     EXPECT_DOUBLE_EQ(x->value(), 0);
     EXPECT_FALSE(button("Undo")->isEnabled());
     at = arrow();
+    ASSERT_FALSE(at.isNull());
     mouse(QEvent::MouseButtonPress, at);
     mouse(QEvent::MouseMove, at + QPointF(45, 0));
     QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
@@ -1161,9 +1168,12 @@ TEST_F(DrawingTest, AssemblyHandlesMoveTheSelectedPartOnceAndEscapeKeepsRedo)
     EXPECT_FALSE(button("Drop")->isEnabled());
     const auto center = x->value();
     EXPECT_NEAR(center, moved / 2, 0.001);
+    QApplication::processEvents();
+    const auto groupSize = view->size();
     at = arrow();
     ASSERT_FALSE(at.isNull());
     mouse(QEvent::MouseButtonPress, at);
+    ASSERT_EQ(view->size(), groupSize) << "The group drag changed the camera frame";
     mouse(QEvent::MouseMove, at + QPointF(30, 0));
     ASSERT_GT(x->value(), center);
     Key(view, Qt::Key_Escape);
@@ -1171,6 +1181,7 @@ TEST_F(DrawingTest, AssemblyHandlesMoveTheSelectedPartOnceAndEscapeKeepsRedo)
     EXPECT_DOUBLE_EQ(x->value(), center);
     EXPECT_EQ(list->selectedItems().size(), 2);
     at = arrow();
+    ASSERT_FALSE(at.isNull());
     mouse(QEvent::MouseButtonPress, at);
     mouse(QEvent::MouseMove, at + QPointF(24, 0));
     mouse(QEvent::MouseButtonRelease, at + QPointF(44, 0));
