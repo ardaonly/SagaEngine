@@ -10,6 +10,9 @@ saga_add_runtime_module(Simulation
         Private/SagaEngine/Physics/PhysicsCollision.cpp
         Private/SagaEngine/Physics/PhysicsCollision.h
         Private/SagaEngine/Physics/Physics2DWorld.cpp
+        Private/SagaEngine/Physics/Physics2DWorldDetail.h
+        Private/SagaEngine/Physics/Physics2DWorldJoints.cpp
+        Private/SagaEngine/Physics/Physics2DWorldQueries.cpp
         Private/SagaEngine/Physics/PhysicsWorld.cpp
         Private/SagaEngine/Simulation/Authority.cpp
         Private/SagaEngine/Simulation/Deterministic.cpp
