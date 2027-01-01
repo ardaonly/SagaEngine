@@ -18,6 +18,8 @@ saga_register_module_tests(UI
     LABELS "unit;runtime;ui"
     SOURCES
         Tests/RuntimeUiBootstrapperTests.cpp
+        Tests/RuntimeUiBootstrapperTestsSupport.h
+        Tests/RuntimeMenuTests.cpp
         Tests/RmlUiRenderInterfaceTests.cpp
         Tests/UiViewportTests.cpp
         Tests/UiActionBindingTests.cpp
