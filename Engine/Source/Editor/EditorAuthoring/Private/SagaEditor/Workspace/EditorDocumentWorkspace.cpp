@@ -27,7 +27,8 @@ bool UsesFoldlight(std::string_view project)
     {
         if (!item.is_object() || (item.contains("source") && !item["source"].is_null()) ||
             !item.contains("packageId") || item["packageId"] != "com.saga.foldlight" ||
-            !item.contains("version") || item["version"] != SagaRuntime::Play::kContentContractVersion ||
+            !item.contains("version") || !item["version"].is_string() ||
+            item["version"].get_ref<const std::string&>() != SagaRuntime::Play::kContentContractVersion ||
             !item.contains("modules") || !item["modules"].is_array()) continue;
         for (const auto& module : item["modules"])
             if (module == "foldlight.scene") return true;

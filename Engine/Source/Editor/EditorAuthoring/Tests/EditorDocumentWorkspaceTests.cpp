@@ -99,6 +99,29 @@ TEST(EditorDocumentWorkspaceTests, OpensCanonicalDocumentsAndClassifiesTrackedLo
     fs::remove_all(root);
 }
 
+TEST(EditorDocumentWorkspaceTests, FoldlightRequiresTheCurrentContentVersionAsAString)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    ASSERT_TRUE(workspace.OpenProject(root));
+
+    const auto manifest = [](const std::string& version)
+    {
+        return R"({"dependencies":[{"packageId":"com.saga.foldlight","version":)" + version +
+            R"(,"modules":["foldlight.scene"]}]})";
+    };
+    const auto version = std::string(SagaRuntime::Play::kContentContractVersion);
+    ASSERT_TRUE(workspace.ProjectSource()->ReplaceText(manifest("\"" + version + "\"")));
+    EXPECT_TRUE(workspace.FoldlightEnabled());
+    ASSERT_TRUE(workspace.ProjectSource()->ReplaceText(manifest("1")));
+    EXPECT_FALSE(workspace.FoldlightEnabled());
+    ASSERT_TRUE(workspace.ProjectSource()->ReplaceText(manifest(R"("0.0.0")")));
+    EXPECT_FALSE(workspace.FoldlightEnabled());
+    fs::remove_all(root);
+}
+
 namespace
 {
 struct ProjectDrawingTest : testing::Test

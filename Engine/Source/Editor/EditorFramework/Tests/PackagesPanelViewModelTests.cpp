@@ -177,7 +177,7 @@ TEST(PackagesPanelViewModelTests, CodePackagesGroupByTheirLevelAndGameBasicsStay
             R"("blocksSurfaces":[],"capabilities":["files"],"license":"MIT","trust":"ProjectLocalCode",)"
             R"("origin":"local:Packages/org.example.dialog","offline":true,"localSourceHash":"sha256:)" +
             std::string(64, 'b') + R"(","level":")" + level + R"(","namespace":"Dialog","displayName":"Dialog",)"
-            R"("description":"Show conversations.","example":"Talk.Greet(\"Sam\")"})";
+            R"json("description":"Show conversations.","example":"Talk.Greet(\"Sam\")"})json";
     };
     const std::string foundation = R"({"packageId":"com.saga.gameplay.foundation","version":"0.0.11",)"
         R"("module":"gameplay.highlevel","enabled":true,"runtimeReadiness":"ContractOnly",)"

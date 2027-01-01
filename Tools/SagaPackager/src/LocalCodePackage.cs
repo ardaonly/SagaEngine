@@ -277,7 +277,7 @@ internal sealed record LocalCodePackage(LockedPackage Package, string DisplayNam
 }
 
 internal sealed class PackageCodeException(string code, string message)
-    : InvalidDataException(message)
+    : InvalidOperationException(message)
 {
     public string Code { get; } = code;
 }
