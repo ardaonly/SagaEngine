@@ -1,0 +1,100 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptCamera",
+      "documentationId": "T:SagaEngine.Scripting.ScriptCamera",
+      "blockProjection": "Unsupported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.Follow",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.Follow",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.ThirdPerson",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.ThirdPerson(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.FirstPerson",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.FirstPerson(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.StopFollowing",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.StopFollowing",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.TurnWithInput",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.TurnWithInput(System.Single,System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.WalkWithInput",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.WalkWithInput(System.Single,System.Single,System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.Shake",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.Shake(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.Zoom",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.Zoom(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCamera.LookAt",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCamera.LookAt(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Camera",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Camera",
+      "blockProjection": "Unsupported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraScript.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "camera.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptCamera",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.camera/camera.highlevel"
+}

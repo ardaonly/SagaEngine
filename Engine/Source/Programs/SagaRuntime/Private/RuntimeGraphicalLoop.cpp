@@ -4,6 +4,7 @@
 
 #include "RuntimeArtifactSession.h"
 #include "RuntimeAudioSession.h"
+#include "RuntimeCameraRig.h"
 #include "RuntimeEvidenceSession.h"
 #include "RuntimeLaunchSession.h"
 #include "RuntimeNetSession.h"
@@ -138,6 +139,8 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         return RuntimePlayError{diagnostics.back().code, diagnostics.back().message,
             "RendererFailure", false};
     }
+    render.UseCameraRig(camera);
+    if (camera) camera->SetReducedMotion(ReadingPreferences().reducedMotion);
     // The last scene's color clears off this one.
     if (!opening) render.ArriveInScene(SagaRuntime::Play::SceneFadeOf(artifacts.scene));
     // UI borrows the renderer's overlay. Reverse local destruction order releases
@@ -237,6 +240,8 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
             return RuntimePlayError{"Runtime.Script.UpdateFailed",
                 "Script OnUpdate failed.", "ScriptLifecycleFailure"};
         }
+        // After every behavior, so the camera is never a frame behind.
+        if (camera) AdvanceCamera(*camera, world, physics, elapsed);
         if (audio)
         {
             // Sounds follow the objects and the camera where this frame left them.

@@ -5,6 +5,7 @@
 
 #include "RuntimeArtifactSession.h"
 #include "RuntimeAudioSession.h"
+#include "RuntimeCameraRig.h"
 #include "RuntimeFrameExecution.h"
 #include "RuntimeGameplayResultWriter.h"
 #include "RuntimeLaunchSession.h"
@@ -198,6 +199,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     audio.SetWorld(world.get());
     RuntimeAnimationPort animations;
     animations.SetWorld(world.get());
+    RuntimeCameraRig camera;
     RuntimeControlPort controlPort;
     controlPort.SetScenes(SceneChoices(artifacts),
         smokeInteractions ? RuntimeSceneRule::EvidenceRun
@@ -289,7 +291,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 
     // Behaviors read the session to decide where they run (com.saga.net).
     RuntimeScriptSession scripts(envelope, artifacts, *world, stateStore, inputPort, controlPort,
-        net.Role() == RuntimeNetRole::Offline ? nullptr : &net, &audio, &animations);
+        net.Role() == RuntimeNetRole::Offline ? nullptr : &net, &audio, &animations, &camera);
     if (auto error = scripts.Start(envelope, artifacts, *world, contracts)) return fail(*error);
     RuntimeZoneInput zone(inputPort);
     if (inputOptions.localZone && !zone.Start(inputOptions.recording))
@@ -387,7 +389,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 
             RuntimeFrameExecution execution{envelope, artifacts, *world, stateStore, gameplay,
                 physics, dispatcher, binding, *proof, smokeInteractions, controlPort, net,
-                proof->sceneChanges == 0, graphicsOptions, &audio};
+                proof->sceneChanges == 0, graphicsOptions, &audio, &camera};
             const auto failure = headless
                 ? execution.RunHeadless()
                 : execution.RunGraphical(render, diagnostics, inputPort, eventDispatcher);
@@ -419,6 +421,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         if (render) (void)render->SetWorld(nullptr);
         audio.SetWorld(nullptr);
         animations.SetWorld(nullptr);
+        camera.Reset();
         if (auto error = scripts.BeginScene(nullptr)) return fail(*error);
         enterScene(*next);
         audio.SetWorld(world.get());

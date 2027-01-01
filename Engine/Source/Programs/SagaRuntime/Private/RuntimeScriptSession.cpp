@@ -72,7 +72,8 @@ Scripting::CSharpScriptHostOptions MakeHostOptions(
     RuntimeWorld& world, RuntimeStateStore& stateStore,
     RuntimeScriptInputPort& inputPort, RuntimeControlPort& controlPort,
     Scripting::ISagaScriptNetPort* netPort, Scripting::ISagaScriptSoundPort* soundPort,
-    Scripting::ISagaScriptAnimationPort* animationPort)
+    Scripting::ISagaScriptAnimationPort* animationPort,
+    Scripting::ISagaScriptCameraPort* cameraPort)
 {
     const auto& launch = artifacts.launch;
     const auto& nativeScriptLibrary = artifacts.nativeScriptLibrary;
@@ -89,6 +90,7 @@ Scripting::CSharpScriptHostOptions MakeHostOptions(
     hostOptions.netPort = netPort;
     hostOptions.soundPort = soundPort;
     hostOptions.animationPort = animationPort;
+    hostOptions.cameraPort = cameraPort;
     // A behavior that throws or misuses an object is reported, and the game
     // goes on, so one mistake doesn't end a whole play session.
     hostOptions.keepUpdatingAfterScriptErrors = true;
@@ -134,9 +136,10 @@ RuntimeScriptSession::RuntimeScriptSession(
     RuntimeWorld& world, RuntimeStateStore& stateStore,
     RuntimeScriptInputPort& inputPort, RuntimeControlPort& controlPort,
     Scripting::ISagaScriptNetPort* netPort, Scripting::ISagaScriptSoundPort* soundPort,
-    Scripting::ISagaScriptAnimationPort* animationPort)
+    Scripting::ISagaScriptAnimationPort* animationPort,
+    Scripting::ISagaScriptCameraPort* cameraPort)
     : host(MakeHostOptions(envelope, artifacts, world, stateStore, inputPort, controlPort, netPort,
-          soundPort, animationPort)),
+          soundPort, animationPort, cameraPort)),
       lifecycle(host)
 {
 }

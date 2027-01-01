@@ -67,6 +67,11 @@ PackageLook LookOf(const std::string& packageId)
         return {QStringLiteral("Physics"),
             QStringLiteral("Make things jump, fall, get pushed and explode."),
             EditorIcon::PackagePhysics, QStringLiteral("Physics")};
+    if (packageId == "com.saga.camera")
+        return {QStringLiteral("Camera"),
+            QStringLiteral("Follow the player, shake, zoom and look at things. "
+                           "Makes third and first person cameras that stay out of walls."),
+            EditorIcon::Camera, QStringLiteral("Graphics"), QStringLiteral("Looks")};
     if (packageId == "com.saga.net")
         return {QStringLiteral("Multiplayer"),
             QStringLiteral("Play with friends: players join, own things and "
@@ -138,6 +143,7 @@ QString AccessSentence(const std::string& capability)
 {
     static const std::pair<const char*, const char*> kSentences[] = {
         {"Gameplay.State.ReadWrite", "Keeps and changes the game's shared values."},
+        {"World.Camera.Control", "Moves, turns, shakes and zooms the game's camera."},
         {"World.Transform.ReadWrite", "Changes an object's position, rotation or scale."},
         {"Gameplay.Transform.Write", "Changes an object's position, rotation or scale."},
         {"Gameplay.Transform.Read", "Reads where objects are."},

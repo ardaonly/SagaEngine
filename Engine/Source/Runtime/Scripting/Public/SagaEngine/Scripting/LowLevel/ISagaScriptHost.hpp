@@ -7,6 +7,7 @@
 #include "SagaEngine/Scripting/Namespace.hpp"
 #include "SagaShared/Scripting/ScriptDiagnosticPayload.hpp"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -617,6 +618,46 @@ public:
     [[nodiscard]] virtual int Frame(ScriptEntityHandle entity) const = 0;
     /// True once each time the animation showed a frame with the event `name`.
     virtual bool TakeEvent(ScriptEntityHandle entity, const std::string& name) = 0;
+};
+
+/// What a script asks of the game's camera (com.saga.camera). Each takes up to
+/// four numbers; the ones not named are not read.
+enum class ScriptCameraOperation : std::int32_t
+{
+    Follow = 0,      ///< Entity to follow from where the camera stands now.
+    ThirdPerson = 1, ///< Entity; meters behind, meters above, yaw in degrees.
+    FirstPerson = 2, ///< Entity; unused, eye height in meters, yaw in degrees.
+    Stop = 3,        ///< Leaves the camera where it is.
+    Shake = 4,       ///< Strength from 0 to 1, seconds.
+    Zoom = 5,        ///< How many times closer, seconds to get there.
+    LookAt = 6,      ///< Entity; seconds.
+    Turn = 7,        ///< Degrees around, degrees up.
+    Set = 8,         ///< ScriptCameraSetting, one or two values.
+    Read = 9,        ///< Changes nothing.
+};
+
+/// The camera's finer settings; matches the managed CameraSetting.
+enum class ScriptCameraSetting : std::int32_t
+{
+    Smoothing = 0,       ///< Seconds the camera takes to catch up.
+    DeadZone = 1,        ///< Meters the target may move before it follows.
+    FieldOfView = 2,     ///< Degrees up and down; 0 for the scene's own.
+    PitchLimits = 3,     ///< Lowest and highest tilt in degrees.
+    Collision = 4,       ///< 0 lets a third person camera pass through walls.
+    CollisionLayers = 5, ///< Low and high 16 bits of the layers that stop it.
+};
+
+/// Optional camera control supplied by a runtime that draws. Without it
+/// every request is accepted and nothing moves, as on a headless server.
+class ISagaScriptCameraPort
+{
+public:
+    virtual ~ISagaScriptCameraPort() = default;
+    /// Takes one request. `result` gets the yaw, the pitch, the way of
+    /// following (0 none, 1 follow, 2 third person, 3 first person) and the
+    /// zoom after it. False for a request that makes no sense.
+    virtual bool Command(ScriptCameraOperation operation, ScriptEntityHandle entity,
+        const std::array<float, 4>& values, std::array<float, 4>& result) = 0;
 };
 
 /// Generic runtime control requests, intentionally free of game-specific policy.

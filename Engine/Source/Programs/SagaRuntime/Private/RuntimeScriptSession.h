@@ -413,7 +413,8 @@ public:
         RuntimeStateStore& stateStore, RuntimeScriptInputPort& inputPort, RuntimeControlPort& controlPort,
         SagaEngine::Scripting::ISagaScriptNetPort* netPort = nullptr,
         SagaEngine::Scripting::ISagaScriptSoundPort* soundPort = nullptr,
-        SagaEngine::Scripting::ISagaScriptAnimationPort* animationPort = nullptr);
+        SagaEngine::Scripting::ISagaScriptAnimationPort* animationPort = nullptr,
+        SagaEngine::Scripting::ISagaScriptCameraPort* cameraPort = nullptr);
     [[nodiscard]] std::optional<RuntimePlayError> Start(
         const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
         const RuntimePlayArtifacts& artifacts, RuntimeWorld& world,

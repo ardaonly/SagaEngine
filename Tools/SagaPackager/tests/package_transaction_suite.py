@@ -87,8 +87,13 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         rows = {row["module"]: row for row in inspection["modules"]}
         assert rows["gameplay.highlevel"]["enabled"] is True
         assert not rows["foldlight.scene"]["enabled"]
-        assert set(rows) == {"foldlight.scene", "gameplay.highlevel", "net.highlevel", "net.lowlevel",
-                             "physics.highlevel", "physics.lowlevel"}
+        assert set(rows) == {"camera.highlevel", "camera.lowlevel", "foldlight.scene", "gameplay.highlevel",
+                             "net.highlevel", "net.lowlevel", "physics.highlevel", "physics.lowlevel",
+                             "ui.highlevel"}
+        for module in ("camera.highlevel", "camera.lowlevel"):
+            assert not rows[module]["enabled"]
+            assert rows[module]["capabilities"] == ["World.Camera.Control"]
+        assert "ScriptCamera.Follow" in rows["camera.highlevel"]["previewBlockApiIds"]
         assert rows["physics.lowlevel"]["enabled"] is False
         assert rows["physics.lowlevel"]["license"] == "MPL-2.0"
         assert rows["physics.lowlevel"]["trust"] == "TrustedEngineDistribution"

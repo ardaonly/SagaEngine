@@ -602,6 +602,25 @@ internal static class ProjectWorker
                 if (touchMethods.Length > 0) entityCapabilities.Add("World.Physics.ReadWrite");
                 // Clicks are read from the player's input.
                 if (clickMethods.Length > 0) entityCapabilities.Add("Gameplay.Input.Read");
+                // Notes the inputs a call names in these parameters. A jump that
+                // is always zero high needs no jump action.
+                void ReadInput(SemanticModel model, InvocationExpressionSyntax invocation, IMethodSymbol target,
+                    (string Parameter, string Kind, string Type)[] reads)
+                {
+                    foreach (var (parameter, kind, type) in reads)
+                    {
+                        if (parameter == "jumpAction" &&
+                            ArgumentConstantValue(model, invocation, target, "jumpHeight") is { } height &&
+                            Convert.ToSingle(height, CultureInfo.InvariantCulture) <= 0f)
+                            continue;
+                        var key = ArgumentConstant(model, invocation, target, parameter);
+                        if (string.IsNullOrWhiteSpace(key))
+                            diagnostics.Add(Error("Script.Worker.InputActionNotConstant", invocation,
+                                $"Saga needs to know which input {target.Name} reads for {parameter} " +
+                                "before the game starts. Write the input's name in quotes, such as \"move\"."));
+                        else inputAccesses.Add((kind, type, key));
+                    }
+                }
                 void Visit(IMethodSymbol methodSymbol)
                 {
                     methodSymbol = methodSymbol.OriginalDefinition;
@@ -798,6 +817,32 @@ internal static class ProjectWorker
                             }
                             continue;
                         }
+                        // The Camera package asks the engine's camera. Following needs
+                        // to know which way the object faces, and walking where the
+                        // camera looks also turns it and moves it through physics.
+                        if (target.ContainingType.ToDisplayString() is
+                                "SagaEngine.Scripting.ScriptCamera" or "SagaEngine.Scripting.ScriptCameraRig")
+                        {
+                            entityCapabilities.Add("World.Camera.Control");
+                            if (target.Name is "ThirdPerson" or "FirstPerson" or "TurnWithInput" or "WalkWithInput")
+                                entityCapabilities.Add("World.Transform.ReadWrite");
+                            if (target.Name == "WalkWithInput") entityCapabilities.Add("World.Physics.ReadWrite");
+                            if (target.Name == "LookAt")
+                            {
+                                var other = ArgumentConstant(model, invocation, target, "target");
+                                if (string.IsNullOrWhiteSpace(other))
+                                    diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", invocation,
+                                        "Saga needs to know which object Camera.LookAt shows before the game " +
+                                        "starts. Write the object's id in quotes, such as \"boss\"."));
+                                else entityIds.Add(other);
+                            }
+                            if (target.Name == "TurnWithInput")
+                                ReadInput(model, invocation, target, [("lookAction", "GetVector", "Vector2")]);
+                            else if (target.Name == "WalkWithInput")
+                                ReadInput(model, invocation, target,
+                                    [("moveAction", "GetVector", "Vector2"), ("jumpAction", "Pressed", "Bool")]);
+                            continue;
+                        }
                         // Walking moves the object through physics; walking with
                         // input also reads a move vector and, unless the jump is
                         // always zero high, a jump press. A game without jumping
@@ -809,20 +854,8 @@ internal static class ProjectWorker
                             entityCapabilities.Add("World.Physics.ReadWrite");
                             if (target.Name == "WalkWithInput")
                             {
-                                foreach (var (parameter, kind, type) in new[]
-                                         { ("moveAction", "GetVector", "Vector2"), ("jumpAction", "Pressed", "Bool") })
-                                {
-                                    if (parameter == "jumpAction" &&
-                                        ArgumentConstantValue(model, invocation, target, "jumpHeight") is { } height &&
-                                        Convert.ToSingle(height, CultureInfo.InvariantCulture) <= 0f)
-                                        continue;
-                                    var key = ArgumentConstant(model, invocation, target, parameter);
-                                    if (string.IsNullOrWhiteSpace(key))
-                                        diagnostics.Add(Error("Script.Worker.InputActionNotConstant", invocation,
-                                            $"Saga needs to know which input {target.Name} reads for {parameter} " +
-                                            "before the game starts. Write the input's name in quotes, such as \"move\"."));
-                                    else inputAccesses.Add((kind, type, key));
-                                }
+                                ReadInput(model, invocation, target,
+                                    [("moveAction", "GetVector", "Vector2"), ("jumpAction", "Pressed", "Bool")]);
                             }
                             continue;
                         }

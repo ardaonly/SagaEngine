@@ -6,6 +6,7 @@
 #include "RuntimeLaunchSession.h"
 #include "RuntimePlayWarnings.h"
 #include "RuntimeCamera2D.h"
+#include "RuntimeCameraRig.h"
 #include "RuntimeScreenFit.h"
 #include "RuntimeScriptSession.h"
 #include "RuntimeSpriteAnimator.h"
@@ -125,6 +126,8 @@ struct RuntimeRenderSession::Impl
     /// Each entity's place in its sprite flipbook, by entity index.
     /// Where each 2D camera looks from, by entity index.
     std::vector<SagaRuntime::Play::RuntimeCamera2DState> cameras2D;
+    /// What the Camera package asks for, when the game uses it.
+    const RuntimeCameraRig* cameraRig = nullptr;
     /// The entity whose camera drew the previous frame: a switch to another
     /// one is a cut, so nothing of the old view lingers in the new one.
     std::optional<std::size_t> lastCamera;
@@ -663,6 +666,8 @@ void AddLocalLight(SagaEngine::Render::Scene::RenderView& view,
 }
 } // namespace
 
+void RuntimeRenderSession::UseCameraRig(const RuntimeCameraRig* rig) noexcept { impl_->cameraRig = rig; }
+
 bool RuntimeRenderSession::RenderFrame(
     RuntimeUiSession* ui, const RuntimeEvidenceCaptureRequest* evidence)
 {
@@ -781,7 +786,17 @@ bool RuntimeRenderSession::RenderFrame(
     }
     view.cameraCut = !standIn && impl_->lastCamera && *impl_->lastCamera != cameraIndex;
     if (!standIn) impl_->lastCamera = cameraIndex;
-    const auto& transform = standIn ? standInView : transforms[cameraIndex];
+    SagaEngine::Math::AffineTransform transform = standIn ? standInView : transforms[cameraIndex];
+    // The Camera package moves, turns and zooms the scene's camera.
+    const auto* rig = !standIn && impl_->cameraRig && impl_->cameraRig->InUse() ? impl_->cameraRig : nullptr;
+    const auto asked = rig ? rig->CurrentView() : RuntimeCameraRig::View{};
+    if (rig)
+    {
+        transform.position = asked.pose.position;
+        transform.rotation = asked.pose.rotation;
+        view.cameraCut = view.cameraCut || asked.cut;
+    }
+    const double orthographicSize = cameraEntity->orthographicSize / asked.zoom;
     SagaEngine::Render::Scene::Camera camera;
     camera.position = transform.position;
     // A game that keeps its shape frames it in the middle of the window, with
@@ -791,7 +806,7 @@ bool RuntimeRenderSession::RenderFrame(
     const float aspect = fit.aspect;
     // A 2D camera follows what it is told to, eases, stays in its bounds and
     // keeps pixel art sharp; its height may change for that.
-    double halfHeight2D = cameraEntity->orthographicSize;
+    double halfHeight2D = orthographicSize;
     if (!standIn && cameraEntity->camera2D && cameraEntity->orthographicSize > 0.0)
     {
         const auto& settings = *cameraEntity->camera2D;
@@ -803,20 +818,37 @@ bool RuntimeRenderSession::RenderFrame(
                     target = std::array<double, 2>{transforms[index].position.x, transforms[index].position.y};
                     break;
                 }
+        if (rig)
+        {
+            // What a script follows or looks at comes before the scene's choice,
+            // and the camera's own easing and bounds still hold.
+            if (const auto followed = rig->FollowPoint()) target = {followed->x, followed->y};
+            const SagaEngine::Math::Vec3 from{
+                target ? static_cast<float>((*target)[0]) : transforms[cameraIndex].position.x,
+                target ? static_cast<float>((*target)[1]) : transforms[cameraIndex].position.y, 0.0f};
+            if (const auto aimed = rig->TowardLook(from); aimed != from) target = {aimed.x, aimed.y};
+        }
         const auto looked = SagaRuntime::Play::AdvanceCamera2D(settings, impl_->cameras2D[cameraIndex], target,
-            transform.position.x, transform.position.y, cameraEntity->orthographicSize, fit.gameAspect,
+            transform.position.x, transform.position.y, orthographicSize, fit.gameAspect,
             static_cast<int>(fit.gameHeight), view.frameSeconds);
         camera.position.x = static_cast<float>(looked.x);
         camera.position.y = static_cast<float>(looked.y);
         halfHeight2D = looked.halfHeight;
+    }
+    if (rig)
+    {
+        transform.rotation = transform.rotation * asked.shakeTurn;
+        const float size = orthographicSize > 0.0 ? 2.0f * static_cast<float>(halfHeight2D) : 1.0f;
+        camera.position = camera.position + transform.rotation.Rotate(asked.shakeMove * size);
     }
     const auto forward = transform.rotation.Rotate({0.0f, 0.0f, -1.0f});
     const auto up = transform.rotation.Rotate({0.0f, 1.0f, 0.0f});
     camera.view = SagaEngine::Math::Mat4::LookAtRH(camera.position, camera.position + forward, up);
     constexpr float pi = 3.14159265358979323846f;
     // How far up the view reaches at one meter, or in meters for a 2D camera.
-    const float tanHalfFov = fit.grow *
-        std::tan(static_cast<float>(cameraEntity->verticalFovDegrees) * pi / 360.0f);
+    const float fieldOfView = asked.fieldOfView > 0.0f ? asked.fieldOfView
+        : static_cast<float>(cameraEntity->verticalFovDegrees);
+    const float tanHalfFov = fit.grow * std::tan(fieldOfView * pi / 360.0f) / asked.zoom;
     if (cameraEntity->orthographicSize > 0.0)
     {
         // A 2D camera shows a fixed height; the width follows the window.

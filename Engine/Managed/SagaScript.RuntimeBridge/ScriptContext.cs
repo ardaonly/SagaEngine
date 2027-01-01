@@ -1131,8 +1131,12 @@ public unsafe struct NativeCallbackTable
     // event name, speed, result).
     public delegate* unmanaged[Cdecl]<long, long, int, byte*, double, int*, int> Animation;
 
+    // Version 22: a request to the camera (entity or 0, operation, four
+    // numbers in, four out).
+    public delegate* unmanaged[Cdecl]<long, long, int, float*, float*, int> Camera;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 21;
+    public const int CurrentVersion = 22;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1703,6 +1707,19 @@ internal unsafe sealed class NativeScriptHost
                 return false;
         }
         result = value;
+        return true;
+    }
+
+    /// <summary>One request to the camera; false when the engine did not take it.</summary>
+    public bool Camera(CameraOperation operation, long entity, float a, float b, float c, out CameraAnswer answer)
+    {
+        answer = new CameraAnswer(0, 0, 0, 1);
+        if (Callbacks.Camera == null) return false;
+        var values = stackalloc float[4] { a, b, c, 0 };
+        var result = stackalloc float[4];
+        if (Callbacks.Camera(ContextHandle, entity, (int)operation, values, result) != NativeCallbackStatus.Ok)
+            return false;
+        answer = new CameraAnswer(result[0], result[1], result[2], result[3]);
         return true;
     }
 

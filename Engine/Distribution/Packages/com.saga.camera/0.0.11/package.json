@@ -1,0 +1,26 @@
+{
+  "artifacts": [
+    {
+      "artifactId": "com.saga.camera.highlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "camera.highlevel",
+      "path": "Packages/com.saga.camera/0.0.11/api/camera.highlevel.surface.json"
+    },
+    {
+      "artifactId": "com.saga.camera.lowlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "camera.lowlevel",
+      "path": "Packages/com.saga.camera/0.0.11/api/camera.lowlevel.surface.json"
+    }
+  ],
+  "license": "MPL-2.0",
+  "modules": [
+    "camera.highlevel",
+    "camera.lowlevel"
+  ],
+  "origin": "SagaEngine 0.0.11 built-in distribution",
+  "packageId": "com.saga.camera",
+  "schemaVersion": 1,
+  "trust": "TrustedEngineDistribution",
+  "version": "0.0.11"
+}

@@ -31,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 21;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 22;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -48,6 +48,7 @@ inline constexpr std::string_view kCapabilityLoadScene = "Gameplay.World.LoadSce
 inline constexpr std::string_view kCapabilityInteraction = "Gameplay.Interaction.Request";
 inline constexpr std::string_view kCapabilityPhysics = "World.Physics.ReadWrite";
 inline constexpr std::string_view kCapabilitySound = "World.Audio.Play";
+inline constexpr std::string_view kCapabilityCamera = "World.Camera.Control";
 
 /// Four-float entity properties reached through one callback pair.
 enum class EntityVectorProperty : int
@@ -251,6 +252,10 @@ struct NativeCallbackTable
     /// Entity, ScriptAnimationOperation, clip or event name, speed; writes
     /// 1/0, or the frame for Frame.
     int (*animation)(std::int64_t, std::int64_t, int, const char*, double, int*) = nullptr;
+
+    // ── Camera package (version 22) ──
+    /// Entity (0 for none), ScriptCameraOperation, four numbers in and four out.
+    int (*camera)(std::int64_t, std::int64_t, int, const float*, float*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -602,6 +607,9 @@ struct CSharpScriptHost::Impl
     static int SoundCallback(std::int64_t, const char*, int, std::int64_t, int, int*) noexcept;
     static int ClickedCallback(std::int64_t, std::int64_t*) noexcept;
     static int AnimationCallback(std::int64_t, std::int64_t, int, const char*, double, int*) noexcept;
+    [[nodiscard]] NativeCallbackStatus CameraFromManaged(
+        std::int64_t, std::int64_t, int, const float*, float*);
+    static int CameraCallback(std::int64_t, std::int64_t, int, const float*, float*) noexcept;
     static int SetEntityVectorCallback(
         std::int64_t, std::int64_t, int, float, float, float, float) noexcept;
     static int GetEntityVectorCallback(std::int64_t, std::int64_t, int, float*) noexcept;

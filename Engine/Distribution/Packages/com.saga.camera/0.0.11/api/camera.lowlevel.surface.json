@@ -1,0 +1,108 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptCameraRig",
+      "documentationId": "T:SagaEngine.Scripting.ScriptCameraRig",
+      "blockProjection": "Unsupported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCameraRig.Yaw",
+      "documentationId": "P:SagaEngine.Scripting.ScriptCameraRig.Yaw",
+      "blockProjection": "Unsupported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCameraRig.Pitch",
+      "documentationId": "P:SagaEngine.Scripting.ScriptCameraRig.Pitch",
+      "blockProjection": "Unsupported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCameraRig.CurrentZoom",
+      "documentationId": "P:SagaEngine.Scripting.ScriptCameraRig.CurrentZoom",
+      "blockProjection": "Unsupported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCameraRig.Turn",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCameraRig.Turn(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCameraRig.SetSmoothing",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCameraRig.SetSmoothing(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCameraRig.SetDeadZone",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCameraRig.SetDeadZone(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCameraRig.SetFieldOfView",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCameraRig.SetFieldOfView(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCameraRig.SetPitchLimits",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCameraRig.SetPitchLimits(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCameraRig.SetCollision",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCameraRig.SetCollision(System.Boolean)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptCameraRig.SetCollisionLayers",
+      "documentationId": "M:SagaEngine.Scripting.ScriptCameraRig.SetCollisionLayers(System.UInt32)",
+      "blockProjection": "Supported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.CameraRig",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.CameraRig",
+      "blockProjection": "Unsupported",
+      "capability": "World.Camera.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CameraScript.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "camera.lowlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptCameraRig",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.camera/camera.lowlevel"
+}

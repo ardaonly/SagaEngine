@@ -24,6 +24,7 @@ namespace SagaRuntimeApp
 class RuntimeWorld;
 class RuntimeScriptInputPort;
 class RuntimeUiSession;
+class RuntimeCameraRig;
 struct RuntimeEvidenceCaptureRequest;
 struct RuntimeEvidenceCaptureRecord;
 
@@ -83,6 +84,8 @@ public:
     /// fade. A scene with a fade arrives from its color even when the last
     /// one left at once.
     void ArriveInScene(const SagaRuntime::Play::RuntimeSceneFade* fade) noexcept;
+    /// What scripts ask of the camera, borrowed; null draws the scene's own.
+    void UseCameraRig(const RuntimeCameraRig* rig) noexcept;
     [[nodiscard]] bool RenderFrame(RuntimeUiSession* ui,
         const RuntimeEvidenceCaptureRequest* evidence = nullptr);
     [[nodiscard]] bool HasMeaningfulPixels() const noexcept;

@@ -238,6 +238,21 @@
       ]
     },
     {
+      "id": "camera",
+      "source": "library/scripting/camera.md",
+      "title": "Camera",
+      "section": "Scripting",
+      "summary": "Follow, third person, first person, shake, zoom and look with the Camera package.",
+      "tags": [
+        "camera",
+        "follow",
+        "third person",
+        "first person",
+        "shake",
+        "zoom"
+      ]
+    },
+    {
       "id": "input-maps",
       "source": "library/scripting/input-maps.md",
       "title": "Input maps",
