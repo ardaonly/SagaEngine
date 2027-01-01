@@ -773,6 +773,27 @@ internal static class ProjectWorker
                             }
                             continue;
                         }
+                        // The Physics package (Physics and Bodies) reads and changes
+                        // bodies, so it needs physics; its pushes and blasts also read
+                        // where bodies stand. Without the capability the engine refused
+                        // every call and the commands quietly did nothing.
+                        if (target.ContainingType.ToDisplayString() is
+                                "SagaEngine.Scripting.ScriptPhysics" or "SagaEngine.Scripting.ScriptBodies")
+                        {
+                            entityCapabilities.Add("World.Physics.ReadWrite");
+                            entityCapabilities.Add("World.Transform.ReadWrite");
+                            if (target.Name == "PushTowards")
+                            {
+                                entityCapabilities.Add("Gameplay.World.FindEntity");
+                                var other = ArgumentConstant(model, invocation, target, "target");
+                                if (string.IsNullOrWhiteSpace(other))
+                                    diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", invocation,
+                                        "Saga needs to know which object Physics.PushTowards pushes toward before " +
+                                        "the game starts. Write the object's id in quotes, such as \"goal\"."));
+                                else entityIds.Add(other);
+                            }
+                            continue;
+                        }
                         // Walking moves the object through physics; walking with
                         // input also reads a move vector and, unless the jump is
                         // always zero high, a jump press. A game without jumping
