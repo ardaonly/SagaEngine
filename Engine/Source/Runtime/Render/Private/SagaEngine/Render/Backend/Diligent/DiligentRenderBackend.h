@@ -227,6 +227,7 @@ public:
     void               Shutdown() override;
     void               OnResize(std::uint32_t width,
                                  std::uint32_t height) override;
+    void               SetVSync(bool vsync) override;
 
     // ── IRenderBackend: resource upload ───────────────────────────
     [[nodiscard]] World::MeshId     CreateMesh    (const MeshAsset&)       override;

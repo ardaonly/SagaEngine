@@ -88,7 +88,7 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         assert rows["gameplay.highlevel"]["enabled"] is True
         assert not rows["foldlight.scene"]["enabled"]
         assert set(rows) == {"audio.highlevel", "audio.lowlevel", "camera.highlevel", "camera.lowlevel",
-                             "foldlight.scene", "gameplay.highlevel",
+                             "foldlight.scene", "graphics.highlevel", "graphics.lowlevel", "gameplay.highlevel",
                              "net.highlevel", "net.lowlevel", "physics.highlevel", "physics.lowlevel",
                              "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel",
                              "time.highlevel", "ui.highlevel", "ui.lowlevel"}
@@ -107,6 +107,10 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
             assert rows[module]["capabilities"] == ["Gameplay.SaveFiles"]
         assert "ScriptSave.Commit" in rows["save.highlevel"]["previewBlockApiIds"]
         assert "ScriptSaveData.SetVersion" in rows["save.lowlevel"]["previewBlockApiIds"]
+        for module in ("graphics.highlevel", "graphics.lowlevel"):
+            assert not rows[module]["enabled"]
+            assert rows[module]["capabilities"] == ["World.Graphics.Control"]
+        assert "ScriptGraphics.SetFog" in rows["graphics.highlevel"]["previewBlockApiIds"]
         for module in ("audio.highlevel", "audio.lowlevel"):
             assert not rows[module]["enabled"]
             assert rows[module]["capabilities"] == ["World.Audio.Mix"]

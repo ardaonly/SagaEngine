@@ -170,6 +170,7 @@ std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
         &CSharpScriptHost::Impl::CameraCallback,
         &CSharpScriptHost::Impl::MixCallback,
         &CSharpScriptHost::Impl::ClockCallback,
+        &CSharpScriptHost::Impl::GraphicsCallback,
     };
 
     for (const auto& managedPackage : packageIterator->second.managedPackages)

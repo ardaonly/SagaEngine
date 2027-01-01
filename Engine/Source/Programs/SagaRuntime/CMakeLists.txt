@@ -31,6 +31,8 @@ saga_add_program(SagaRuntime
         Private/RuntimeCamera2D.h
         Private/RuntimeCameraRig.cpp
         Private/RuntimeCameraRig.h
+        Private/RuntimeGraphics.cpp
+        Private/RuntimeGraphics.h
         Private/RuntimeArtifactSession.h
         Private/RuntimeAudioSession.cpp
         Private/RuntimeAudioSession.h

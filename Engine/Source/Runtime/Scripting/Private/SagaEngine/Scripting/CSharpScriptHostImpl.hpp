@@ -31,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 24;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 25;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -51,6 +51,7 @@ inline constexpr std::string_view kCapabilityPhysics = "World.Physics.ReadWrite"
 inline constexpr std::string_view kCapabilitySound = "World.Audio.Play";
 inline constexpr std::string_view kCapabilityCamera = "World.Camera.Control";
 inline constexpr std::string_view kCapabilityMix = "World.Audio.Mix";
+inline constexpr std::string_view kCapabilityGraphics = "World.Graphics.Control";
 
 /// Four-float entity properties reached through one callback pair.
 enum class EntityVectorProperty : int
@@ -265,6 +266,12 @@ struct NativeCallbackTable
 
     // Game clock (version 24). Operation, argument and result.
     int (*clock)(std::int64_t, int, double, double*) = nullptr;
+
+    // ── Graphics package (version 25) ──
+    /// Entity (0 for none), ScriptGraphicsOperation, volume, four numbers, a
+    /// look's values and weights with how many there are, four numbers out.
+    int (*graphics)(std::int64_t, std::int64_t, int, int, const float*, const float*, const float*, int,
+                    float*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -623,6 +630,10 @@ struct CSharpScriptHost::Impl
     static int CameraCallback(std::int64_t, std::int64_t, int, const float*, float*) noexcept;
     [[nodiscard]] NativeCallbackStatus MixFromManaged(
         std::int64_t, std::int64_t, int, int, const char*, const float*, double*);
+    [[nodiscard]] NativeCallbackStatus GraphicsFromManaged(std::int64_t, std::int64_t, int, int,
+        const float*, const float*, const float*, int, float*);
+    static int GraphicsCallback(std::int64_t, std::int64_t, int, int,
+        const float*, const float*, const float*, int, float*) noexcept;
     static int MixCallback(std::int64_t, std::int64_t, int, int, const char*, const float*, double*) noexcept;
     static int SetEntityVectorCallback(
         std::int64_t, std::int64_t, int, float, float, float, float) noexcept;

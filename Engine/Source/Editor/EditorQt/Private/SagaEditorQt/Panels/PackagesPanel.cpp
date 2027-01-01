@@ -81,6 +81,11 @@ PackageLook LookOf(const std::string& packageId)
         return {QStringLiteral("Time"),
             QStringLiteral("Slow down, speed up, pause or freeze the game. Menus and sound keep working."),
             EditorIcon::Pause, QStringLiteral("Gameplay"), QStringLiteral("Control")};
+    if (packageId == "com.saga.graphics")
+        return {QStringLiteral("Graphics"),
+            QStringLiteral("Fog, sky, light, colors, focus and a look of its own for each place in a 3D scene. "
+                           "Also the quality and full screen choices of a settings menu."),
+            EditorIcon::Light, QStringLiteral("Graphics"), QStringLiteral("Looks")};
     if (packageId == "com.saga.json")
         return {QStringLiteral("JSON"),
             QStringLiteral("Build and read JSON objects and lists for inventories, dialogue and levels. "
@@ -167,6 +172,7 @@ QString AccessSentence(const std::string& capability)
         {"Runtime.Time", "Controls the game clock."},
         {"World.Audio.Mix", "Plays music and sounds and changes how loud they are."},
         {"World.Camera.Control", "Moves, turns, shakes and zooms the game's camera."},
+        {"World.Graphics.Control", "Changes how the scene looks and the player's graphics settings."},
         {"World.Transform.ReadWrite", "Changes an object's position, rotation or scale."},
         {"Gameplay.Transform.Write", "Changes an object's position, rotation or scale."},
         {"Gameplay.Transform.Read", "Reads where objects are."},

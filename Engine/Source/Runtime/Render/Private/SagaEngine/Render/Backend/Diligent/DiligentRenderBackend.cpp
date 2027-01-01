@@ -250,6 +250,11 @@ void DiligentRenderBackend::Shutdown()
     LOG_CAT_INFO(Render, "Shutdown complete");
 }
 
+void DiligentRenderBackend::SetVSync(const bool vsync)
+{
+    m_Impl->runtime->SetVSync(vsync);
+}
+
 void DiligentRenderBackend::OnResize(std::uint32_t width, std::uint32_t height)
 {
     if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->SwapChain())

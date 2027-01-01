@@ -206,6 +206,11 @@ void DiligentGraphicsRuntime::Resize(
     m_constants.Configure(newFrameSlotCount, m_constants.Alignment());
 }
 
+void DiligentGraphicsRuntime::SetVSync(const bool vsync) noexcept
+{
+    m_native->vsync = vsync;
+}
+
 void DiligentGraphicsRuntime::PresentActiveFrame()
 {
     if (!m_native->initialized || !m_native->swapChain ||

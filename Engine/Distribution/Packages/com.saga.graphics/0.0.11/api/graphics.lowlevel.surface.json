@@ -1,0 +1,92 @@
+{
+  "apis": [
+    {
+      "apiId": "SagaScript.Renderer",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Renderer",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsScript.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptRenderer",
+      "documentationId": "T:SagaEngine.Scripting.ScriptRenderer",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptRenderer.Change",
+      "documentationId": "M:SagaEngine.Scripting.ScriptRenderer.Change(SagaEngine.Scripting.GraphicsProfile,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptRenderer.RecommendedQuality",
+      "documentationId": "P:SagaEngine.Scripting.ScriptRenderer.RecommendedQuality",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptRenderer.SetVolumeWeight",
+      "documentationId": "M:SagaEngine.Scripting.ScriptRenderer.SetVolumeWeight(System.Int32,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptRenderer.SetFog",
+      "documentationId": "M:SagaEngine.Scripting.ScriptRenderer.SetFog(System.Single,System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptRenderer.SetSunDisk",
+      "documentationId": "M:SagaEngine.Scripting.ScriptRenderer.SetSunDisk(System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptRenderer.SetExposureRange",
+      "documentationId": "M:SagaEngine.Scripting.ScriptRenderer.SetExposureRange(System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptRenderer.FocusAt",
+      "documentationId": "M:SagaEngine.Scripting.ScriptRenderer.FocusAt(System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptRenderer.SetFilm",
+      "documentationId": "M:SagaEngine.Scripting.ScriptRenderer.SetFilm(System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsLowLevel.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "graphics.lowlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptRenderer",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.graphics/graphics.lowlevel"
+}

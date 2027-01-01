@@ -8,6 +8,7 @@
 #include "RuntimeCameraRig.h"
 #include "RuntimeFrameExecution.h"
 #include "RuntimeGameplayResultWriter.h"
+#include "RuntimeGraphics.h"
 #include "RuntimeLaunchSession.h"
 #include "RuntimeNetSession.h"
 #include "RuntimePhysicsSession.h"
@@ -200,6 +201,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     RuntimeAnimationPort animations;
     animations.SetWorld(world.get());
     RuntimeCameraRig camera;
+    RuntimeGraphics look;
     RuntimeControlPort controlPort;
     controlPort.SetScenes(SceneChoices(artifacts),
         smokeInteractions ? RuntimeSceneRule::EvidenceRun
@@ -292,7 +294,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 
     // Behaviors read the session to decide where they run (com.saga.net).
     RuntimeScriptSession scripts(envelope, artifacts, *world, stateStore, inputPort, controlPort,
-        net.Role() == RuntimeNetRole::Offline ? nullptr : &net, &audio, &animations, &camera);
+        net.Role() == RuntimeNetRole::Offline ? nullptr : &net, &audio, &animations, &camera, &look);
     if (auto error = scripts.Start(envelope, artifacts, *world, contracts)) return fail(*error);
     RuntimeZoneInput zone(inputPort);
     if (inputOptions.localZone && !zone.Start(inputOptions.recording))
@@ -392,7 +394,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 
             RuntimeFrameExecution execution{envelope, artifacts, *world, stateStore, gameplay,
                 physics, dispatcher, binding, *proof, smokeInteractions, controlPort, net,
-                proof->sceneChanges == 0, graphicsOptions, &audio, &camera};
+                proof->sceneChanges == 0, graphicsOptions, &audio, &camera, &look};
             const auto failure = headless
                 ? execution.RunHeadless()
                 : execution.RunGraphical(render, diagnostics, inputPort, eventDispatcher);
@@ -425,6 +427,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         audio.SetWorld(nullptr);
         animations.SetWorld(nullptr);
         camera.Reset();
+        look.Reset();
         if (auto error = scripts.BeginScene(nullptr)) return fail(*error);
         enterScene(*next);
         audio.SetWorld(world.get());

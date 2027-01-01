@@ -7,6 +7,7 @@
 #include "RuntimePlayWarnings.h"
 #include "RuntimeCamera2D.h"
 #include "RuntimeCameraRig.h"
+#include "RuntimeGraphics.h"
 #include "RuntimeScreenFit.h"
 #include "RuntimeScriptSession.h"
 #include "RuntimeSpriteAnimator.h"
@@ -39,6 +40,7 @@
 #include <optional>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 namespace SagaRuntimeApp
 {
@@ -128,6 +130,11 @@ struct RuntimeRenderSession::Impl
     std::vector<SagaRuntime::Play::RuntimeCamera2DState> cameras2D;
     /// What the Camera package asks for, when the game uses it.
     const RuntimeCameraRig* cameraRig = nullptr;
+    /// What the Graphics package asks for, when the game uses it.
+    RuntimeGraphics* look = nullptr;
+    /// When a script last changed the player's settings. They are saved once
+    /// they rest, so dragging a slider does not write a file every frame.
+    std::optional<std::chrono::steady_clock::time_point> settingsChanged;
     /// The entity whose camera drew the previous frame: a switch to another
     /// one is a cut, so nothing of the old view lingers in the new one.
     std::optional<std::size_t> lastCamera;
@@ -338,6 +345,33 @@ struct RuntimeRenderSession::Impl
         }
         return !meshes.empty() && !materials.empty();
     }
+
+    /// Takes over what a script's settings menu chose.
+    void FollowPlayerSettings()
+    {
+        using namespace std::chrono_literals;
+        if (look == nullptr) return;
+        if (const auto chosen = look->TakeSettings())
+        {
+            const auto before = graphics ? graphics->settings : RuntimeGraphicsSettings{};
+            if (backend->QualityReport().supported &&
+                (chosen->quality != before.quality || chosen->renderScale != before.renderScale))
+                backend->SetQualitySettings(ToRenderQuality(*chosen));
+            if (chosen->vsync != before.vsync) backend->SetVSync(chosen->vsync);
+            if (chosen->fullscreen != before.fullscreen) window->SetFullscreen(chosen->fullscreen);
+            graphics = RuntimeGraphicsChoice{*chosen, RuntimeQualitySource::Saved, false};
+            settingsChanged = std::chrono::steady_clock::now();
+        }
+        if (settingsChanged && std::chrono::steady_clock::now() - *settingsChanged > 1s) SaveChangedSettings();
+    }
+
+    void SaveChangedSettings()
+    {
+        if (!std::exchange(settingsChanged, std::nullopt) || !useGraphicsSettings || graphicsFile.empty() || !graphics)
+            return;
+        if (!SaveRuntimeGraphicsSettings(graphicsFile, graphics->settings))
+            std::printf("[graphics] Could not save the settings to %s\n", graphicsFile.string().c_str());
+    }
 };
 
 RuntimeRenderSession::RuntimeRenderSession(RuntimeWorld& world,
@@ -490,6 +524,7 @@ bool RuntimeRenderSession::SetWorld(RuntimeWorld* world)
 void RuntimeRenderSession::Shutdown()
 {
     if (!impl_) return;
+    impl_->SaveChangedSettings();
     if (impl_->window)
     {
         impl_->window->SetOnFocusChanged({});
@@ -644,6 +679,29 @@ bool RuntimeRenderSession::RequestResize(const std::uint32_t width, const std::u
 
 namespace
 {
+/// What an object fills, for a graphics volume: its collider, its trigger
+/// or, with neither, a box one meter wide before its scale.
+[[nodiscard]] RuntimeGraphics::Box FilledBox(const RuntimeEntityDefinition& entity,
+    const SagaEngine::Math::AffineTransform& transform)
+{
+    std::array<double, 3> size{1.0, 1.0, 1.0};
+    std::array<double, 3> center{};
+    if (entity.collider)
+    {
+        size = entity.collider->size;
+        center = entity.collider->center;
+    }
+    else if (entity.triggerVolume) size = entity.triggerVolume->bounds;
+    RuntimeGraphics::Box box;
+    box.center = transform.position + transform.TransformVector({static_cast<float>(center[0]),
+        static_cast<float>(center[1]), static_cast<float>(center[2])});
+    box.rotation = transform.rotation;
+    box.half = {0.5f * static_cast<float>(size[0]) * transform.xAxis.Length(),
+        0.5f * static_cast<float>(size[1]) * transform.yAxis.Length(),
+        0.5f * static_cast<float>(size[2]) * transform.zAxis.Length()};
+    return box;
+}
+
 // Spot lights shine along their local -Y, like the directional light.
 void AddLocalLight(SagaEngine::Render::Scene::RenderView& view,
     const SagaEngine::ECS::LocalLightComponent& source, const SagaEngine::Math::AffineTransform& transform)
@@ -673,6 +731,16 @@ float RuntimeRenderSession::GameAspect() const noexcept
 
 void RuntimeRenderSession::UseCameraRig(const RuntimeCameraRig* rig) noexcept { impl_->cameraRig = rig; }
 
+void RuntimeRenderSession::UseGraphics(RuntimeGraphics* graphics) noexcept
+{
+    impl_->look = graphics;
+    if (!graphics) return;
+    const auto report = impl_->backend ? impl_->backend->QualityReport()
+        : SagaEngine::Render::Quality::RenderQualityReport{};
+    graphics->ShowSettings(impl_->graphics ? impl_->graphics->settings : RuntimeGraphicsSettings{},
+        report.supported ? report.recommended : RuntimeQualityPreset::High);
+}
+
 bool RuntimeRenderSession::RenderFrame(
     RuntimeUiSession* ui, const RuntimeEvidenceCaptureRequest* evidence, const double gameSpeed)
 {
@@ -684,6 +752,7 @@ bool RuntimeRenderSession::RenderFrame(
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return true;
     }
+    impl_->FollowPlayerSettings();
     SagaEngine::Render::Scene::RenderView view;
     // A 2D scene shows its sprites in their own colors, sharp; a 3D one is
     // outdoors.
@@ -975,6 +1044,21 @@ bool RuntimeRenderSession::RenderFrame(
             directional->color[2]};
         view.lighting.directional.intensity = directional->intensity;
         view.lighting.ambient = {{1.0f, 1.0f, 1.0f}, 0.12f};
+    }
+    if (impl_->look && impl_->look->LookInUse())
+    {
+        if (world.TwoDimensional())
+            WarnPlay("graphics", "Runtime.Graphics.LookIn2D",
+                "The Graphics package changes the look of 3D scenes only. This 2D scene keeps its own, so its "
+                "pictures show their exact colors.");
+        else
+            impl_->look->ApplyLook(view.environment, camera.position, forward, view.frameSeconds,
+                [&](const SagaEngine::Scripting::ScriptEntityHandle entity) -> std::optional<RuntimeGraphics::Place>
+                {
+                    const auto index = world.IndexOf(entity);
+                    if (!index || *index >= entities.size() || world.IsDestroyed(*index)) return std::nullopt;
+                    return RuntimeGraphics::Place{FilledBox(entities[*index], transforms[*index]), states[*index].active};
+                });
     }
     impl_->backend->BeginFrame();
     impl_->backend->Submit(camera, view);

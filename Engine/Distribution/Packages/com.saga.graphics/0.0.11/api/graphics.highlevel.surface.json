@@ -1,0 +1,724 @@
+{
+  "apis": [
+    {
+      "apiId": "SagaScript.Graphics",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Graphics",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsScript.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsQuality",
+      "documentationId": "T:SagaEngine.Scripting.GraphicsQuality",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics",
+      "documentationId": "T:SagaEngine.Scripting.ScriptGraphics",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.Apply",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.Apply(SagaEngine.Scripting.GraphicsProfile,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.Clear",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.Clear(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.AddVolume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.AddVolume(SagaEngine.Scripting.GameObject,SagaEngine.Scripting.GraphicsProfile,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.RemoveVolume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.RemoveVolume(System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetFog",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetFog(SagaEngine.Scripting.Color,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.RemoveFog",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.RemoveFog(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetSky",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetSky(SagaEngine.Scripting.Color,SagaEngine.Scripting.Color,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetAmbientLight",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetAmbientLight(SagaEngine.Scripting.Color,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetExposure",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetExposure(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetTemperature",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetTemperature(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetSaturation",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetSaturation(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetContrast",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetContrast(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetBloom",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetBloom(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetVignette",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetVignette(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetMotionBlur",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetMotionBlur(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.FocusOn",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.FocusOn(System.String,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.FocusOn.GameObject",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.FocusOn(SagaEngine.Scripting.GameObject,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.StopFocus",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.StopFocus(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.Quality",
+      "documentationId": "P:SagaEngine.Scripting.ScriptGraphics.Quality",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.RenderScale",
+      "documentationId": "P:SagaEngine.Scripting.ScriptGraphics.RenderScale",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.VSync",
+      "documentationId": "P:SagaEngine.Scripting.ScriptGraphics.VSync",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.Fullscreen",
+      "documentationId": "P:SagaEngine.Scripting.ScriptGraphics.Fullscreen",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.UseLowQuality",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.UseLowQuality",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.UseMediumQuality",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.UseMediumQuality",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.UseHighQuality",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.UseHighQuality",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.UseUltraQuality",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.UseUltraQuality",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.UseRecommendedQuality",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.UseRecommendedQuality",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetRenderScale",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetRenderScale(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetVSync",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetVSync(System.Boolean)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGraphics.SetFullscreen",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGraphics.SetFullscreen(System.Boolean)",
+      "blockProjection": "Supported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsProfile",
+      "documentationId": "T:SagaEngine.Scripting.GraphicsProfile",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsProfile.Sky",
+      "documentationId": "P:SagaEngine.Scripting.GraphicsProfile.Sky",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsProfile.Ambient",
+      "documentationId": "P:SagaEngine.Scripting.GraphicsProfile.Ambient",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsProfile.Fog",
+      "documentationId": "P:SagaEngine.Scripting.GraphicsProfile.Fog",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsProfile.Exposure",
+      "documentationId": "P:SagaEngine.Scripting.GraphicsProfile.Exposure",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsProfile.Color",
+      "documentationId": "P:SagaEngine.Scripting.GraphicsProfile.Color",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsProfile.Bloom",
+      "documentationId": "P:SagaEngine.Scripting.GraphicsProfile.Bloom",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsProfile.Lens",
+      "documentationId": "P:SagaEngine.Scripting.GraphicsProfile.Lens",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsProfile.Focus",
+      "documentationId": "P:SagaEngine.Scripting.GraphicsProfile.Focus",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsProfile.Motion",
+      "documentationId": "P:SagaEngine.Scripting.GraphicsProfile.Motion",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsProfile.Copy",
+      "documentationId": "M:SagaEngine.Scripting.GraphicsProfile.Copy",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GraphicsProfile.Lerp",
+      "documentationId": "M:SagaEngine.Scripting.GraphicsProfile.Lerp(SagaEngine.Scripting.GraphicsProfile,SagaEngine.Scripting.GraphicsProfile,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SkyLook",
+      "documentationId": "T:SagaEngine.Scripting.SkyLook",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SkyLook.Top",
+      "documentationId": "P:SagaEngine.Scripting.SkyLook.Top",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SkyLook.Horizon",
+      "documentationId": "P:SagaEngine.Scripting.SkyLook.Horizon",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SkyLook.Ground",
+      "documentationId": "P:SagaEngine.Scripting.SkyLook.Ground",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SkyLook.SunSize",
+      "documentationId": "P:SagaEngine.Scripting.SkyLook.SunSize",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SkyLook.SunBrightness",
+      "documentationId": "P:SagaEngine.Scripting.SkyLook.SunBrightness",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "AmbientLook",
+      "documentationId": "T:SagaEngine.Scripting.AmbientLook",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "AmbientLook.Sky",
+      "documentationId": "P:SagaEngine.Scripting.AmbientLook.Sky",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "AmbientLook.Ground",
+      "documentationId": "P:SagaEngine.Scripting.AmbientLook.Ground",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "AmbientLook.Strength",
+      "documentationId": "P:SagaEngine.Scripting.AmbientLook.Strength",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "FogLook",
+      "documentationId": "T:SagaEngine.Scripting.FogLook",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "FogLook.Color",
+      "documentationId": "P:SagaEngine.Scripting.FogLook.Color",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "FogLook.Density",
+      "documentationId": "P:SagaEngine.Scripting.FogLook.Density",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "FogLook.HeightFalloff",
+      "documentationId": "P:SagaEngine.Scripting.FogLook.HeightFalloff",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "FogLook.Height",
+      "documentationId": "P:SagaEngine.Scripting.FogLook.Height",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "FogLook.StartDistance",
+      "documentationId": "P:SagaEngine.Scripting.FogLook.StartDistance",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "FogLook.MaxOpacity",
+      "documentationId": "P:SagaEngine.Scripting.FogLook.MaxOpacity",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "FogLook.SunGlow",
+      "documentationId": "P:SagaEngine.Scripting.FogLook.SunGlow",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ExposureLook",
+      "documentationId": "T:SagaEngine.Scripting.ExposureLook",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ExposureLook.Compensation",
+      "documentationId": "P:SagaEngine.Scripting.ExposureLook.Compensation",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ExposureLook.Automatic",
+      "documentationId": "P:SagaEngine.Scripting.ExposureLook.Automatic",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ExposureLook.Darkest",
+      "documentationId": "P:SagaEngine.Scripting.ExposureLook.Darkest",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ExposureLook.Brightest",
+      "documentationId": "P:SagaEngine.Scripting.ExposureLook.Brightest",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ExposureLook.SpeedToDark",
+      "documentationId": "P:SagaEngine.Scripting.ExposureLook.SpeedToDark",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ExposureLook.SpeedToBright",
+      "documentationId": "P:SagaEngine.Scripting.ExposureLook.SpeedToBright",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ColorLook",
+      "documentationId": "T:SagaEngine.Scripting.ColorLook",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ColorLook.Temperature",
+      "documentationId": "P:SagaEngine.Scripting.ColorLook.Temperature",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ColorLook.Tint",
+      "documentationId": "P:SagaEngine.Scripting.ColorLook.Tint",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ColorLook.Saturation",
+      "documentationId": "P:SagaEngine.Scripting.ColorLook.Saturation",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ColorLook.Contrast",
+      "documentationId": "P:SagaEngine.Scripting.ColorLook.Contrast",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ColorLook.Highlights",
+      "documentationId": "P:SagaEngine.Scripting.ColorLook.Highlights",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ColorLook.Midtones",
+      "documentationId": "P:SagaEngine.Scripting.ColorLook.Midtones",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ColorLook.Shadows",
+      "documentationId": "P:SagaEngine.Scripting.ColorLook.Shadows",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "BloomLook",
+      "documentationId": "T:SagaEngine.Scripting.BloomLook",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "BloomLook.Intensity",
+      "documentationId": "P:SagaEngine.Scripting.BloomLook.Intensity",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "LensLook",
+      "documentationId": "T:SagaEngine.Scripting.LensLook",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "LensLook.Vignette",
+      "documentationId": "P:SagaEngine.Scripting.LensLook.Vignette",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "LensLook.Grain",
+      "documentationId": "P:SagaEngine.Scripting.LensLook.Grain",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "LensLook.ColorFringe",
+      "documentationId": "P:SagaEngine.Scripting.LensLook.ColorFringe",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "FocusLook",
+      "documentationId": "T:SagaEngine.Scripting.FocusLook",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "FocusLook.Distance",
+      "documentationId": "P:SagaEngine.Scripting.FocusLook.Distance",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "FocusLook.FStop",
+      "documentationId": "P:SagaEngine.Scripting.FocusLook.FStop",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "MotionLook",
+      "documentationId": "T:SagaEngine.Scripting.MotionLook",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "MotionLook.Blur",
+      "documentationId": "P:SagaEngine.Scripting.MotionLook.Blur",
+      "blockProjection": "Unsupported",
+      "capability": "World.Graphics.Control",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/GraphicsProfile.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "graphics.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptGraphics",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.graphics/graphics.highlevel"
+}

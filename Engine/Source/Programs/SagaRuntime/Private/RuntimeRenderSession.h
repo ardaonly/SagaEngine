@@ -25,6 +25,7 @@ class RuntimeWorld;
 class RuntimeScriptInputPort;
 class RuntimeUiSession;
 class RuntimeCameraRig;
+class RuntimeGraphics;
 struct RuntimeEvidenceCaptureRequest;
 struct RuntimeEvidenceCaptureRecord;
 
@@ -88,6 +89,9 @@ public:
     void ArriveInScene(const SagaRuntime::Play::RuntimeSceneFade* fade) noexcept;
     /// What scripts ask of the camera, borrowed; null draws the scene's own.
     void UseCameraRig(const RuntimeCameraRig* rig) noexcept;
+    /// What scripts ask of the look and the player's settings, borrowed; null
+    /// draws the scene's own.
+    void UseGraphics(RuntimeGraphics* graphics) noexcept;
     [[nodiscard]] bool RenderFrame(RuntimeUiSession* ui,
         const RuntimeEvidenceCaptureRequest* evidence = nullptr, double gameSpeed = 1.0);
     [[nodiscard]] bool HasMeaningfulPixels() const noexcept;

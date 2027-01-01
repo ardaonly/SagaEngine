@@ -63,7 +63,7 @@ public:
     [[nodiscard]] bool SetSize(uint32_t width, uint32_t height) override;
 
     /// Set whether the window should be fullscreen.
-    void SetFullscreen(bool fullscreen);
+    void SetFullscreen(bool fullscreen) override;
 
     /// Set whether VSync is enabled.
     void SetVSync(bool vsync);

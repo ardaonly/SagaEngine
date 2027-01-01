@@ -1,0 +1,26 @@
+{
+  "artifacts": [
+    {
+      "artifactId": "com.saga.graphics.highlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "graphics.highlevel",
+      "path": "Packages/com.saga.graphics/0.0.11/api/graphics.highlevel.surface.json"
+    },
+    {
+      "artifactId": "com.saga.graphics.lowlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "graphics.lowlevel",
+      "path": "Packages/com.saga.graphics/0.0.11/api/graphics.lowlevel.surface.json"
+    }
+  ],
+  "license": "MPL-2.0",
+  "modules": [
+    "graphics.highlevel",
+    "graphics.lowlevel"
+  ],
+  "origin": "SagaEngine 0.0.11 built-in distribution",
+  "packageId": "com.saga.graphics",
+  "schemaVersion": 1,
+  "trust": "TrustedEngineDistribution",
+  "version": "0.0.11"
+}

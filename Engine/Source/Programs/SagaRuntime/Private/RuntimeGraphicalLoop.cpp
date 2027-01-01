@@ -140,6 +140,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
             "RendererFailure", false};
     }
     render.UseCameraRig(camera);
+    render.UseGraphics(look);
     if (camera) camera->SetReducedMotion(ReadingPreferences().reducedMotion);
     // The last scene's color clears off this one.
     if (!opening) render.ArriveInScene(SagaRuntime::Play::SceneFadeOf(artifacts.scene));

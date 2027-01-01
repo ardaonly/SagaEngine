@@ -14,6 +14,7 @@ from cli_suite.test_module_usage import TESTS as MODULE_USAGE_TESTS
 from cli_suite.test_physics_package import TESTS as PHYSICS_PACKAGE_TESTS
 from cli_suite.test_audio_package import TESTS as AUDIO_PACKAGE_TESTS
 from cli_suite.test_camera_package import TESTS as CAMERA_PACKAGE_TESTS
+from cli_suite.test_graphics_package import TESTS as GRAPHICS_PACKAGE_TESTS
 from cli_suite.test_save_package import TESTS as SAVE_PACKAGE_TESTS
 from cli_suite.test_json_package import TESTS as JSON_PACKAGE_TESTS
 from cli_suite.test_time_package import TESTS as TIME_PACKAGE_TESTS
@@ -33,6 +34,7 @@ TESTS = (
     *PHYSICS_PACKAGE_TESTS,
     *AUDIO_PACKAGE_TESTS,
     *CAMERA_PACKAGE_TESTS,
+    *GRAPHICS_PACKAGE_TESTS,
     *SAVE_PACKAGE_TESTS,
     *JSON_PACKAGE_TESTS,
     *TIME_PACKAGE_TESTS,

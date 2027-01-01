@@ -122,6 +122,8 @@ public:
         const RenderBackend::SwapchainDesc& swapchain);
     void Shutdown();
     void Resize(std::uint32_t width, std::uint32_t height);
+    /// Takes effect when the next frame is presented.
+    void SetVSync(bool vsync) noexcept;
     void PresentActiveFrame();
 
     [[nodiscard]] GraphicsFrameContext BeginFrame(

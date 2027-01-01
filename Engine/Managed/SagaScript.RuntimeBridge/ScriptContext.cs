@@ -1142,8 +1142,13 @@ public unsafe struct NativeCallbackTable
     // Version 24: change or read the scene clock.
     public delegate* unmanaged[Cdecl]<long, int, double, double*, int> Clock;
 
+    // Version 25: a request to the graphics (entity or 0, operation, volume,
+    // four numbers in, a look's values and weights with how many there are,
+    // four numbers out).
+    public delegate* unmanaged[Cdecl]<long, long, int, int, float*, float*, float*, int, float*, int> Graphics;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 24;
+    public const int CurrentVersion = 25;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1758,6 +1763,26 @@ internal unsafe sealed class NativeScriptHost
                 return false;
         }
         result = value;
+        return true;
+    }
+
+    /// <summary>One request to the graphics; false when the engine did not take it.</summary>
+    public bool Graphics(GraphicsOperation operation, long entity, int volume, GraphicsProfile? look,
+        ReadOnlySpan<float> numbers, out float answer)
+    {
+        answer = 0;
+        if (Callbacks.Graphics == null) return false;
+        var input = stackalloc float[4];
+        for (var index = 0; index < 4; index++) input[index] = index < numbers.Length ? numbers[index] : 0;
+        var output = stackalloc float[4];
+        fixed (float* values = look?.Values)
+        fixed (float* weights = look?.Weights)
+        {
+            if (Callbacks.Graphics(ContextHandle, entity, (int)operation, volume, input, values, weights,
+                    look is null ? 0 : GraphicsProfile.Settings, output) != NativeCallbackStatus.Ok)
+                return false;
+        }
+        answer = output[0];
         return true;
     }
 

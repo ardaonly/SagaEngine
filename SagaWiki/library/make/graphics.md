@@ -16,6 +16,9 @@ never black (**View > Preview Sun**). The game never adds that sun.
 2D scenes are drawn without tone mapping or fog, so sprites keep the exact
 colors of their pictures.
 
+To change the sky, fog, light and colors of a 3D scene, while the game runs or
+for one place in it, add the [Graphics package](../scripting/graphics.md).
+
 ## What the renderer does
 
 - Physically based materials: base color, metallic, roughness, normal maps
@@ -61,6 +64,9 @@ once, for example from a shortcut, and the game remembers them:
 ```sh
 "My game.exe" --quality medium --render-scale 85 --vsync off --fullscreen on
 ```
+
+A settings menu in the game changes the same settings with the
+[Graphics package](../scripting/graphics.md#a-settings-menu).
 
 `--quality auto` picks the recommended level again. The game's log names the
 settings in use and why, such as

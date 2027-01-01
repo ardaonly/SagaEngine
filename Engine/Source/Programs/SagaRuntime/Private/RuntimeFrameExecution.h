@@ -25,6 +25,7 @@ struct RuntimePlayEvidence;
 struct RuntimeUiBinding;
 class RuntimeAudioSession;
 class RuntimeCameraRig;
+class RuntimeGraphics;
 
 /// Both adapters borrow one simulation and run one scene: they return when
 /// the game ends or moves to another scene. No window or render resources in
@@ -50,6 +51,8 @@ struct RuntimeFrameExecution final
     RuntimeAudioSession* audio = nullptr;
     /// What scripts ask of the camera; none in tests.
     RuntimeCameraRig* camera = nullptr;
+    /// What scripts ask of the graphics; none in tests.
+    RuntimeGraphics* look = nullptr;
 
     [[nodiscard]] std::optional<RuntimePlayError> RunHeadless();
     /// Opens the window into an empty session; a later scene draws in it.

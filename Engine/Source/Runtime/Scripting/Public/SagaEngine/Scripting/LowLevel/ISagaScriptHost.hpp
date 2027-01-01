@@ -700,6 +700,94 @@ public:
 
 /// Clock commands from com.saga.time. Keep in step with ClockOperation in C#.
 enum class ScriptClockOperation : int { Speed, RealSeconds, SetSpeed, Resume, Freeze };
+/// What a script asks of the game's graphics (com.saga.graphics). Each takes
+/// up to four numbers; the ones not named are not read.
+enum class ScriptGraphicsOperation : std::int32_t
+{
+    Apply = 0,        ///< A look; seconds. Replaces the last one.
+    Change = 1,       ///< A look; seconds. Changes only what it names.
+    Clear = 2,        ///< Seconds. Back to the scene's own look.
+    AddVolume = 3,    ///< Entity, a look; meters it blends over, priority, weight. Answers its number.
+    WeighVolume = 4,  ///< Volume; weight. Answers 1 or 0.
+    RemoveVolume = 5, ///< Volume. Answers 1 or 0.
+    Focus = 6,        ///< Entity or none; f-stop, seconds, meters without an entity.
+    StopFocus = 7,    ///< Seconds. Answers 1 or 0.
+    SetPlayer = 8,    ///< ScriptPlayerGraphics, value.
+    GetPlayer = 9,    ///< ScriptPlayerGraphics. Answers its value.
+};
+
+/// The numbers of a look, in order; colors take three. Matches the managed
+/// LookSetting. Each comes with a weight from 0, not asked for, to 1.
+enum class ScriptLookSetting : std::int32_t
+{
+    SkyTop = 0,
+    SkyHorizon = 3,
+    SkyGround = 6,
+    SunSize = 9,        ///< Degrees across.
+    SunBrightness = 10,
+    AmbientSky = 11,
+    AmbientGround = 14,
+    AmbientStrength = 17,
+    FogColor = 18,      ///< The sky's horizon when not asked for.
+    FogDensity = 21,
+    FogHeightFalloff = 22,
+    FogHeight = 23,
+    FogStart = 24,
+    FogMaxOpacity = 25,
+    FogSunGlow = 26,
+    ExposureAutomatic = 27,
+    ExposureCompensation = 28, ///< Stops on top of the scene's own.
+    ExposureDarkest = 29,
+    ExposureBrightest = 30,
+    ExposureToDark = 31,
+    ExposureToBright = 32,
+    Temperature = 33,
+    Tint = 34,
+    Saturation = 35,
+    Contrast = 36,
+    Highlights = 37,
+    Shadows = 40,
+    Midtones = 43,
+    Bloom = 46,
+    Vignette = 47,
+    Grain = 48,
+    ColorFringe = 49,
+    FocusDistance = 50,
+    FocusFStop = 51,
+    MotionBlur = 52,
+};
+inline constexpr std::size_t kScriptLookSettings = 53;
+
+/// The player's own graphics settings; matches the managed PlayerGraphics.
+enum class ScriptPlayerGraphics : std::int32_t
+{
+    Quality = 0,     ///< 0 low to 3 ultra.
+    RenderScale = 1, ///< 50 to 100 percent.
+    VSync = 2,
+    Fullscreen = 3,
+    Recommended = 4, ///< The quality this computer is best at; only read.
+};
+
+struct ScriptGraphicsRequest
+{
+    ScriptGraphicsOperation operation{};
+    ScriptEntityHandle entity{};
+    std::int32_t volume = 0;
+    std::array<float, 4> numbers{};
+    /// kScriptLookSettings of each, or none where no look is taken.
+    std::span<const float> values;
+    std::span<const float> weights;
+};
+
+/// Optional graphics control supplied by a runtime that draws. Without it
+/// every request is accepted and nothing changes, as on a headless server.
+class ISagaScriptGraphicsPort
+{
+public:
+    virtual ~ISagaScriptGraphicsPort() = default;
+    /// Takes one request. False for one that makes no sense.
+    virtual bool Command(const ScriptGraphicsRequest& request, std::array<float, 4>& result) = 0;
+};
 
 /// Generic runtime control requests, intentionally free of game-specific policy.
 class ISagaScriptRuntimePort

@@ -861,6 +861,23 @@ internal static class ProjectWorker
                                     [("moveAction", "GetVector", "Vector2"), ("jumpAction", "Pressed", "Bool")]);
                             continue;
                         }
+                        // The Graphics package asks the engine's renderer.
+                        if (target.ContainingType.ToDisplayString() is
+                            "SagaEngine.Scripting.ScriptGraphics" or "SagaEngine.Scripting.ScriptRenderer")
+                        {
+                            entityCapabilities.Add("World.Graphics.Control");
+                            if (target.Name == "FocusOn" &&
+                                target.Parameters[0].Type.SpecialType == SpecialType.System_String)
+                            {
+                                var other = ArgumentConstant(model, invocation, target, "target");
+                                if (string.IsNullOrWhiteSpace(other))
+                                    diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", invocation,
+                                        "Saga needs to know which object Graphics.FocusOn means before the game " +
+                                        "starts. Write the object's id in quotes, such as \"boss\"."));
+                                else entityIds.Add(other);
+                            }
+                            continue;
+                        }
                         // The Audio package asks the engine's sound mix.
                         if (target.ContainingType.ToDisplayString() is
                             "SagaEngine.Scripting.ScriptAudio" or "SagaEngine.Scripting.ScriptMixer")
@@ -999,6 +1016,10 @@ internal static class ProjectWorker
                             entityCapabilities.Add("Runtime.Time");
                             continue;
                         }
+                        // Settings such as Graphics.Quality are read and written
+                        // without a call.
+                        if (symbol is IPropertySymbol && PackagePropertyCapability(symbol) is { } asked)
+                            entityCapabilities.Add(asked);
                         if (symbol is not (IPropertySymbol or IMethodSymbol) ||
                             symbol.ContainingType?.ToDisplayString() is not
                                 ("SagaEngine.Scripting.GameObject" or "SagaEngine.Scripting.EntityQuery"))
@@ -1425,6 +1446,15 @@ internal static class ProjectWorker
     private static bool IsSagaSetting(IFieldSymbol field) =>
         field.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() ==
             "SagaEngine.Scripting.SagaSettingAttribute");
+
+    /// <summary>The capability a package's property needs, or null for any other.</summary>
+    private static string? PackagePropertyCapability(ISymbol member) => member.ContainingType?.ToDisplayString() switch
+    {
+        "SagaEngine.Scripting.ScriptGraphics" or "SagaEngine.Scripting.ScriptRenderer" => "World.Graphics.Control",
+        "SagaEngine.Scripting.ScriptAudio" or "SagaEngine.Scripting.ScriptMixer" => "World.Audio.Mix",
+        "SagaEngine.Scripting.ScriptCameraRig" => "World.Camera.Control",
+        _ => null,
+    };
 
     /// <summary>The capability a GameObject member needs, or null when it needs none.</summary>
     private static string? EntityMemberCapability(string member) => member switch

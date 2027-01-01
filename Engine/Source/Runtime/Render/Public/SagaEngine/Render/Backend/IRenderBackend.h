@@ -106,6 +106,9 @@ public:
     /// Handle a window resize. Recreates swapchain surfaces.
     virtual void OnResize(std::uint32_t width, std::uint32_t height) = 0;
 
+    /// Waits for the screen between frames, or not, from the next frame on.
+    virtual void SetVSync(bool /*vsync*/) {}
+
     // ── Resource upload ──────────────────────────────────────────
 
     /// Upload a mesh asset and return the handle the render world will

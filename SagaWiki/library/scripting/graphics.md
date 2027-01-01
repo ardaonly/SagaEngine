@@ -1,0 +1,153 @@
+# Graphics
+
+The Graphics package changes how a 3D scene looks while the game runs: its sky,
+ambient light, fog, exposure, colors, glow, lens and focus. It can give each
+place a look of its own, and it holds the choices of a settings menu. Add
+**Graphics** from the Packages panel, then use its blocks or its C#.
+
+Every scene keeps [the look it has](../make/graphics.md#the-default-look) until
+something asks for a change, and only what was asked for changes. 2D scenes
+keep the exact colors of their pictures, so the look does nothing there; the
+player's settings work in both.
+
+## Blocks
+
+| Block | C# | What it does |
+| --- | --- | --- |
+| fill the scene with Gray fog, seeing 40 meters, over 1 seconds | `Graphics.SetFog(Color.Gray, 40, 1);` | Things further away disappear. |
+| clear the fog away over 1 seconds | `Graphics.RemoveFog(1);` | Also the light haze every scene has far away. |
+| color the sky Blue above and White at the horizon over 1 seconds | `Graphics.SetSky(Color.Blue, Color.White, 1);` | Fog without a color of its own takes the horizon's. |
+| light the shade in White at 100 percent over 1 seconds | `Graphics.SetAmbientLight(Color.White, 100, 1);` | The light that reaches everything. 0 leaves the shade black. |
+| make the picture 1 stops brighter over 1 seconds | `Graphics.SetExposure(1, 1);` | Each stop is twice as much light; below 0 is darker. |
+| set the color temperature to 6500 kelvin over 1 seconds | `Graphics.SetTemperature(6500, 1);` | More is warmer, less is cooler. |
+| set the color strength to 100 percent over 1 seconds | `Graphics.SetSaturation(100, 1);` | Also `SetContrast`, `SetBloom` (glow), `SetVignette` (dark corners) and `SetMotionBlur`. |
+| go back to the scene's own look over 1 seconds | `Graphics.Clear(1);` | Ends every change above. |
+| focus the camera on "boss" with the lens at f/2.8 over 0.5 seconds | `Graphics.FocusOn("boss", 2.8f, 0.5f);` | Blurs what is nearer or further away. A smaller f blurs more. |
+| stop focusing over 0.5 seconds | `Graphics.StopFocus(0.5f);` | Everything is sharp again. |
+| set the graphics quality to high | `Graphics.UseHighQuality();` | Also low, medium, ultra and what fits this computer. |
+| draw the scene at 100 percent of the screen's size | `Graphics.SetRenderScale(100);` | 50 to 100. Less is faster. |
+| wait for the screen between frames: on | `Graphics.SetVSync(true);` | On, the picture never tears. |
+| fill the whole screen: on | `Graphics.SetFullscreen(true);` | Off shows a window. |
+
+## Profiles
+
+A `GraphicsProfile` is a whole look in one value. Set what you need; the rest
+stays as the scene has it.
+
+```csharp
+using SagaEngine.Scripting;
+
+public sealed class DayAndNight : SagaBehavior
+{
+    private static readonly GraphicsProfile Day = new()
+    {
+        Sky = { Top = new Color(0.1f, 0.3f, 0.8f), Horizon = new Color(0.7f, 0.8f, 0.9f) },
+    };
+
+    private static readonly GraphicsProfile Night = new()
+    {
+        Sky = { Top = new Color(0.01f, 0.01f, 0.03f), Horizon = new Color(0.03f, 0.04f, 0.08f), SunSize = 0 },
+        Ambient = { Strength = 0.2f },
+        Exposure = { Compensation = -2 },
+        Color = { Temperature = 5000, Saturation = 0.7f },
+    };
+
+    private float hour = 12;
+
+    public override void OnUpdate(float deltaTime)
+    {
+        hour = (hour + deltaTime * 0.1f) % 24;
+        var night = (1 + MathF.Cos(hour / 24 * MathF.Tau)) / 2;
+        Graphics.Apply(GraphicsProfile.Lerp(Day, Night, night));
+    }
+}
+```
+
+`Graphics.Apply(profile, seconds)` replaces the profile before it.
+`Renderer.Change(profile, seconds)` adds to it instead, as the blocks do. A
+change that interrupts another goes on from where that one was.
+
+| Part | Settings |
+| --- | --- |
+| `Sky` | `Top`, `Horizon`, `Ground`, `SunSize` in degrees, `SunBrightness` |
+| `Ambient` | `Sky`, `Ground`, `Strength` |
+| `Fog` | `Color`, `Density` (0.008 is light haze, 0.1 thick), `StartDistance`, `Height`, `HeightFalloff`, `MaxOpacity`, `SunGlow` |
+| `Exposure` | `Compensation` in stops, `Automatic`, `Darkest`, `Brightest`, `SpeedToDark`, `SpeedToBright` |
+| `Color` | `Temperature`, `Tint`, `Saturation`, `Contrast`, `Highlights`, `Midtones`, `Shadows` |
+| `Bloom` | `Intensity` |
+| `Lens` | `Vignette`, `Grain`, `ColorFringe` |
+| `Focus` | `Distance`, `FStop` |
+| `Motion` | `Blur` |
+
+The sky and the sun's disk are only what one sees. To change the light that
+falls on things, change the scene's lights as well.
+
+## A look for a place
+
+A volume gives one place its own look. Put this on a part that fills the cave;
+the part can be invisible and a trigger.
+
+```csharp
+using SagaEngine.Scripting;
+
+public sealed class Cave : SagaBehavior
+{
+    private static readonly GraphicsProfile Look = new()
+    {
+        Fog = { Color = new Color(0.02f, 0.03f, 0.05f), Density = 0.06f, StartDistance = 0 },
+        Exposure = { Darkest = 1 },
+    };
+
+    public override void OnStart() => Graphics.AddVolume(Self, Look, blendDistance: 5, priority: 1);
+}
+```
+
+It counts while the camera is inside the object's collider, its trigger or,
+with neither, its box, and starts to show `blendDistance` meters outside. Where
+volumes overlap, the higher `priority` lies over the lower one. A volume sleeps
+while its object is switched off and goes when the object does.
+
+`AddVolume` returns the volume's number, for `Graphics.RemoveVolume(volume)`
+and `Renderer.SetVolumeWeight(volume, 0.5f)`.
+
+The order is always the same: the scene, the profile, the volumes, and the
+focus last. What the player's quality switches off is not drawn.
+
+## Focus
+
+`Graphics.FocusOn(enemy, fStop: 1.8f, seconds: 0.5f)` keeps an object sharp
+while it or the camera moves. Focusing on something else pulls the focus over,
+as in a film, and everything is sharp again when the object is gone.
+
+## A settings menu
+
+```csharp
+Graphics.Quality = GraphicsQuality.High;
+Graphics.RenderScale = 0.85f;
+Graphics.VSync = true;
+Graphics.Fullscreen = true;
+```
+
+Each can be read as well. They change at once and are
+[saved on the player's computer](../make/graphics.md#settings-for-players), so
+change them only when the player asks. `Renderer.RecommendedQuality` is what
+fits their graphics card.
+
+## More control
+
+| C# | What it does |
+| --- | --- |
+| `Renderer.Change(profile, 1);` | Changes only what the profile sets. |
+| `Renderer.SetFog(0.02f, 10, 0.1f, 1);` | Density, clear meters around the camera, and how fast it thins out with height. |
+| `Renderer.SetSunDisk(5, 20, 1);` | Degrees wide and how bright, in the sky only. |
+| `Renderer.SetExposureRange(0, 12, 1);` | The darkest and brightest place the picture gets used to, in EV. |
+| `Renderer.FocusAt(5, 2, 0.5f);` | A distance in place of an object. |
+| `Renderer.SetFilm(0.2f, 0.1f, 1);` | Film grain and colored edges. |
+| `Renderer.SetVolumeWeight(volume, 0.5f);` | How much of a volume shows. |
+
+## With several players
+
+Each player has their own screen, so a call counts only on the machine that
+runs the behavior. Mark a behavior [`[Client]`](../multiplayer/multiplayer.md)
+when every player should see it, such as the day and night above. A new scene
+starts from its own look; the player's settings stay.
