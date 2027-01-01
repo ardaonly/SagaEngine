@@ -63,13 +63,6 @@
       "disposition": "follow-up-debt"
     },
     {
-      "path": "Engine/Source/Runtime/ServerAuthority/Private/SagaEngine/ServerAuthority/ZoneServer.cpp",
-      "maximumPhysicalLines": 1302,
-      "reason": "Zone authority implementation mixes command and transfer paths that should be separated on the next server-authority change.",
-      "owner": "ServerAuthority",
-      "disposition": "follow-up-debt"
-    },
-    {
       "path": "Tools/Developer/RepoAudit/saga_repo_xray.py",
       "maximumPhysicalLines": 1287,
       "reason": "Scanning and finding classification remain together after deterministic report writers were extracted.",
