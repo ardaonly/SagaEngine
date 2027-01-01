@@ -175,6 +175,101 @@ TEST_F(PlaybackRuntime, MovingListenerReordersVoicesWithoutRestartingMusic)
     EXPECT_EQ(1u, engine.Stats().physical);
 }
 
+TEST_F(PlaybackRuntime, OptionsAndLiveChangesAreHeard)
+{
+    config.playback.physicalVoices = 4;
+    ASSERT_TRUE(engine.Initialize(config));
+    ASSERT_TRUE(engine.LoadBank(path.c_str())) << engine.LastPlaybackError();
+    const auto heard = [&](int blocks = 1) {
+        for (int i = 0; i < blocks; ++i) EXPECT_TRUE(engine.RenderOffline(block));
+        return std::abs(block.back());
+    };
+    PlaybackOptions quiet;
+    quiet.gain = 0.5f;
+    quiet.fadeInMs = 20;
+    const auto music = engine.Play("music", AudioObjectId::kInvalid, quiet);
+    ASSERT_NE(AudioPlayId::kInvalid, music);
+    const float full = 26000.f / 32768.f;
+    EXPECT_NEAR(heard(), full * 0.25f, 0.02f);
+    EXPECT_NEAR(heard(2), full * 0.5f, 0.01f);
+    ASSERT_TRUE(engine.SetGain(music, 0.2f, 20));
+    EXPECT_NEAR(heard(), full * 0.35f, 0.02f);
+    EXPECT_NEAR(heard(2), full * 0.2f, 0.01f);
+    ASSERT_TRUE(engine.FadeBus(AudioBus::Music, 0.5f, 0));
+    EXPECT_NEAR(heard(2), full * 0.1f, 0.01f);
+    ASSERT_TRUE(engine.FadeBus(AudioBus::Effects, 0.f, 0));
+    EXPECT_NEAR(heard(2), full * 0.1f, 0.01f);
+    ASSERT_TRUE(engine.SetPitch(music, 2.f));
+    VoiceInfo info;
+    ASSERT_TRUE(engine.GetVoiceInfo(music, info));
+    EXPECT_FLOAT_EQ(info.pitch, 2.f);
+    EXPECT_FALSE(engine.SetPitch(music, 0.f));
+    EXPECT_FALSE(engine.SetGain(music, -1.f));
+    quiet.pitch = 0;
+    EXPECT_EQ(AudioPlayId::kInvalid, engine.Play("music", AudioObjectId::kInvalid, quiet));
+    engine.Stop(music);
+    EXPECT_FALSE(engine.SetGain(music, 1.f));
+}
+
+TEST_F(PlaybackRuntime, ARangeMakesAnySoundComeFromItsObjectAndEnd)
+{
+    config.playback.physicalVoices = 4;
+    ASSERT_TRUE(engine.Initialize(config));
+    ASSERT_TRUE(engine.LoadBank(path.c_str()));
+    engine.SetListenerContext({});
+    const auto owner = AudioObjectId(7);
+    engine.RegisterObject(owner);
+    const auto loudAt = [&](float meters) {
+        AudioTransform place;
+        place.position = {0, 0, -meters};
+        engine.SetObjectTransform(owner, place);
+        PlaybackOptions options;
+        options.range = 20;
+        options.gain = 0.2f;
+        options.loop = true;
+        const auto play = engine.Play("hit", owner, options);
+        EXPECT_NE(AudioPlayId::kInvalid, play) << engine.LastPlaybackError();
+        for (int i = 0; i < 4; ++i)
+        {
+            engine.DispatchToBackend();
+            EXPECT_TRUE(engine.RenderOffline(block));
+        }
+        float loudest = 0;
+        for (const float v : block) loudest = std::max(loudest, std::abs(v));
+        engine.Stop(play);
+        EXPECT_TRUE(engine.RenderOffline(block));
+        return loudest;
+    };
+    const float near = loudAt(0.5f), middle = loudAt(10.5f), far = loudAt(21);
+    EXPECT_GT(near, 0.2f);
+    EXPECT_NEAR(middle / near, 0.5f, 0.05f);
+    EXPECT_LT(far, 0.001f);
+}
+
+TEST_F(PlaybackRuntime, PauseAllKeepsWhatTheGamePausedItself)
+{
+    config.playback.physicalVoices = 4;
+    ASSERT_TRUE(engine.Initialize(config));
+    ASSERT_TRUE(engine.LoadBank(path.c_str()));
+    PlaybackOptions menu;
+    menu.bus = AudioBus::UI;
+    menu.loop = true;
+    const auto music = engine.Play("music"), own = engine.Play("loop"), click = engine.Play("hit",
+        AudioObjectId::kInvalid, menu);
+    ASSERT_TRUE(engine.RenderOffline(block));
+    ASSERT_TRUE(engine.Pause(own));
+    engine.PauseAll();
+    EXPECT_EQ(PlaybackState::Paused, engine.State(music));
+    EXPECT_TRUE(engine.IsPlaying(click)) << "menu sounds go on";
+    engine.ResumeAll();
+    EXPECT_TRUE(engine.IsPlaying(music));
+    EXPECT_EQ(PlaybackState::Paused, engine.State(own));
+    engine.PauseAll();
+    ASSERT_TRUE(engine.Pause(music));
+    engine.ResumeAll();
+    EXPECT_EQ(PlaybackState::Paused, engine.State(music)) << "paused on its own meanwhile";
+}
+
 TEST(AudioWindow, AdmissionDoesNotResetWithEveryFrame)
 {
     for (int steps : {1, 2, 4})

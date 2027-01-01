@@ -69,7 +69,18 @@ public:
     bool LoadBank(const char* path);
     void UnloadBank(const char* path);
     [[nodiscard]] AudioPlayId Play(const char* event, AudioObjectId object = AudioObjectId::kInvalid);
+    /// Plays with changes to the event. Invalid for custom/silent backends.
+    [[nodiscard]] AudioPlayId Play(const char* event, AudioObjectId object, const PlaybackOptions& options);
     void Stop(AudioPlayId id);
+    // Live changes to one playback, on top of the event's own gain and pitch.
+    bool SetGain(AudioPlayId id, float gain, std::uint32_t milliseconds = 0);
+    bool SetPitch(AudioPlayId id, float pitch);
+    // A level of its own besides the named bus volumes, reached without a click.
+    bool FadeBus(AudioBus bus, float gain, std::uint32_t milliseconds);
+    /// Pauses what plays now, except the UI bus. Later sounds play as usual.
+    void PauseAll();
+    /// Goes on with what PauseAll paused, and with nothing else.
+    void ResumeAll();
     // Native playback controls; return false for custom/silent backends.
     bool FadeOut(AudioPlayId id, std::uint32_t milliseconds);
     [[nodiscard]] bool IsPlaying(AudioPlayId id) const;

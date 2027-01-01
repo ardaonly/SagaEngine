@@ -5,12 +5,15 @@
 
 #include "RuntimeScriptSession.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 namespace SagaRuntimeApp
 {
 namespace Audio = SagaEngine::Audio;
+namespace Scripting = SagaEngine::Scripting;
 using SagaEngine::Scripting::ScriptEntityHandle;
 
 namespace
@@ -29,6 +32,11 @@ namespace
     pose.forward = transform.rotation.Rotate({0.0f, 0.0f, -1.0f});
     pose.up = transform.rotation.Rotate({0.0f, 1.0f, 0.0f});
     return pose;
+}
+
+[[nodiscard]] std::uint32_t Milliseconds(const float seconds) noexcept
+{
+    return static_cast<std::uint32_t>(std::clamp(seconds, 0.0f, 600.0f) * 1000.0f);
 }
 } // namespace
 
@@ -88,6 +96,8 @@ void RuntimeAudioSession::SetWorld(RuntimeWorld* world)
     following_.clear();
     registered_.clear();
     world_ = world;
+    // A game paused in the last scene is not paused in this one.
+    if (ready_ && world_) engine_.ResumeAll();
 }
 
 void RuntimeAudioSession::Shutdown()
@@ -126,8 +136,7 @@ void RuntimeAudioSession::Update(const float deltaSeconds)
         for (const auto& [play, entity] : following_)
         {
             const auto index = world_->IndexOf(entity);
-            if (!engine_.IsPlaying(static_cast<Audio::AudioPlayId>(play)) || !index ||
-                world_->IsDestroyed(*index))
+            if (!Alive(play) || !index || world_->IsDestroyed(*index))
             {
                 ended.push_back(play);
                 continue;
@@ -136,6 +145,7 @@ void RuntimeAudioSession::Update(const float deltaSeconds)
         }
         for (const auto play : ended) Forget(play);
     }
+    DuckUnderSpeech();
     engine_.Update(deltaSeconds);
     engine_.DispatchToBackend();
 }
@@ -146,6 +156,12 @@ bool RuntimeAudioSession::RenderOffline(const std::span<float> interleavedStereo
 }
 
 std::uint32_t RuntimeAudioSession::Play(const std::string& event, const ScriptEntityHandle entity)
+{
+    return Begin(event, entity, nullptr);
+}
+
+std::uint32_t RuntimeAudioSession::Begin(const std::string& event, const ScriptEntityHandle entity,
+    const Audio::PlaybackOptions* options)
 {
     if (!ready_) return 0;
     if (!events_.contains(event))
@@ -165,7 +181,8 @@ std::uint32_t RuntimeAudioSession::Play(const std::string& event, const ScriptEn
         if (registered_[entity.value]++ == 0) engine_.RegisterObject(object);
         engine_.SetObjectTransform(object, *pose);
     }
-    const auto play = static_cast<std::uint32_t>(engine_.Play(event.c_str(), object));
+    const auto play = static_cast<std::uint32_t>(
+        options ? engine_.Play(event.c_str(), object, *options) : engine_.Play(event.c_str(), object));
     if (play == 0)
     {
         if (entity.IsValid() && --registered_[entity.value] == 0)
@@ -195,7 +212,7 @@ void RuntimeAudioSession::Forget(const std::uint32_t play)
 
 bool RuntimeAudioSession::Stop(const std::uint32_t play)
 {
-    if (!ready_ || play == 0 || !engine_.IsPlaying(static_cast<Audio::AudioPlayId>(play))) return false;
+    if (!ready_ || play == 0 || !Alive(play)) return false;
     engine_.Stop(static_cast<Audio::AudioPlayId>(play));
     Forget(play);
     return true;
@@ -204,6 +221,135 @@ bool RuntimeAudioSession::Stop(const std::uint32_t play)
 bool RuntimeAudioSession::IsPlaying(const std::uint32_t play) const
 {
     return ready_ && play != 0 && engine_.IsPlaying(static_cast<Audio::AudioPlayId>(play));
+}
+
+bool RuntimeAudioSession::Alive(const std::uint32_t play) const
+{
+    return play != 0 && engine_.State(static_cast<Audio::AudioPlayId>(play)) != Audio::PlaybackState::Finished;
+}
+
+void RuntimeAudioSession::ApplyVolume(const std::size_t bus, const std::uint32_t fadeMs)
+{
+    const auto kind = static_cast<Audio::AudioBus>(bus);
+    const float duck = ducked_ && kind == Audio::AudioBus::Music ? duckLevel_ : 1.0f;
+    (void)engine_.FadeBus(kind, volumes_[bus] * volumes_[kEverything] * duck, fadeMs);
+}
+
+void RuntimeAudioSession::DuckUnderSpeech()
+{
+    std::erase_if(speech_, [this](const std::uint32_t play) { return !Alive(play); });
+    const bool speaking = std::any_of(speech_.begin(), speech_.end(),
+        [this](const std::uint32_t play) { return IsPlaying(play); });
+    if (speaking == ducked_) return;
+    ducked_ = speaking;
+    ApplyVolume(static_cast<std::size_t>(Audio::AudioBus::Music), Milliseconds(duckSeconds_));
+}
+
+std::uint32_t RuntimeAudioSession::PlayMusic(const std::string& event, const std::uint32_t fadeMs)
+{
+    // The same music goes on, so every scene may ask for it.
+    if (Alive(music_) && musicEvent_ == event)
+    {
+        if (std::exchange(musicPaused_, false)) (void)engine_.Resume(static_cast<Audio::AudioPlayId>(music_));
+        return music_;
+    }
+    Audio::PlaybackOptions options;
+    options.bus = Audio::AudioBus::Music;
+    options.loop = true;
+    options.fadeInMs = fadeMs;
+    const auto next = Begin(event, {}, &options);
+    // A misspelled name leaves the old music on.
+    if (next == 0) return 0;
+    if (Alive(music_)) (void)engine_.FadeOut(static_cast<Audio::AudioPlayId>(music_), fadeMs);
+    music_ = next;
+    musicEvent_ = event;
+    musicPaused_ = false;
+    return next;
+}
+
+bool RuntimeAudioSession::Mix(const Scripting::ScriptMixOperation operation, const ScriptEntityHandle entity,
+    const std::uint32_t play, const std::string& event, const std::array<float, 8>& values, double& result)
+{
+    using Operation = Scripting::ScriptMixOperation;
+    const auto id = static_cast<Audio::AudioPlayId>(play);
+    const auto answer = [&result](const bool did) { result = did ? 1.0 : 0.0; return true; };
+    result = 0.0;
+    // Volumes are kept even where nothing can be heard, so a menu shows them.
+    if (operation == Operation::SetGroup || operation == Operation::GetGroup)
+    {
+        if (values[0] < 0.0f || values[0] > static_cast<float>(kEverything)) return false;
+        const auto group = static_cast<std::size_t>(values[0]);
+        if (operation == Operation::GetGroup)
+        {
+            result = volumes_[group];
+            return true;
+        }
+        if (values[1] < 0.0f) return false;
+        volumes_[group] = std::min(values[1], 4.0f);
+        if (ready_)
+            for (std::size_t bus = 0; bus < kEverything; ++bus)
+                if (group == bus || group == kEverything) ApplyVolume(bus, Milliseconds(values[2]));
+        return answer(true);
+    }
+    if (operation == Operation::Duck)
+    {
+        if (values[0] < 0.0f || values[0] > 1.0f) return false;
+        duckLevel_ = values[0];
+        duckSeconds_ = values[1];
+        if (ready_ && ducked_) ApplyVolume(static_cast<std::size_t>(Audio::AudioBus::Music), Milliseconds(duckSeconds_));
+        return answer(true);
+    }
+    if (!ready_) return true;
+    switch (operation)
+    {
+    case Operation::PlayMusic: result = PlayMusic(event, Milliseconds(values[0])); return true;
+    case Operation::StopMusic:
+    {
+        const bool playing = Alive(music_);
+        if (playing) (void)engine_.FadeOut(static_cast<Audio::AudioPlayId>(music_), Milliseconds(values[0]));
+        music_ = 0;
+        musicEvent_.clear();
+        musicPaused_ = false;
+        return answer(playing);
+    }
+    case Operation::PauseMusic:
+    {
+        const auto music = static_cast<Audio::AudioPlayId>(music_);
+        const bool pause = values[0] != 0.0f;
+        if (!Alive(music_) || pause == musicPaused_) return answer(false);
+        musicPaused_ = pause;
+        return answer(pause ? engine_.Pause(music) : engine_.Resume(music));
+    }
+    case Operation::MusicPlaying:
+        return answer(Alive(music_) && engine_.State(static_cast<Audio::AudioPlayId>(music_)) !=
+            Audio::PlaybackState::Paused && (event.empty() || event == musicEvent_));
+    case Operation::Play:
+    {
+        Audio::PlaybackOptions options;
+        options.gain = values[0];
+        options.pitch = values[1];
+        options.fadeInMs = Milliseconds(values[2]);
+        if (values[3] >= 0.0f) options.loop = values[3] != 0.0f;
+        if (values[4] >= static_cast<float>(kEverything)) return false;
+        if (values[4] >= 0.0f) options.bus = static_cast<Audio::AudioBus>(static_cast<int>(values[4]));
+        options.range = std::max(values[5], 0.0f);
+        if (options.range > 0.0f && !entity.IsValid()) return false;
+        const auto sound = Begin(event, entity, &options) & 0x7FFFFFFFu;
+        if (sound != 0 && options.bus == Audio::AudioBus::Voice) speech_.insert(sound);
+        result = sound;
+        return true;
+    }
+    case Operation::SetVolume: return answer(engine_.SetGain(id, values[0], Milliseconds(values[1])));
+    case Operation::SetPitch: return answer(engine_.SetPitch(id, values[0]));
+    case Operation::FadeOut: return answer(Alive(play) && engine_.FadeOut(id, Milliseconds(values[0])));
+    case Operation::Pause: return answer(engine_.Pause(id));
+    case Operation::Resume: return answer(engine_.Resume(id));
+    case Operation::PauseAll:
+        if (values[0] != 0.0f) engine_.PauseAll();
+        else engine_.ResumeAll();
+        return answer(true);
+    default: return false;
+    }
 }
 
 } // namespace SagaRuntimeApp

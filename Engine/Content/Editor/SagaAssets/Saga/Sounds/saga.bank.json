@@ -43,6 +43,7 @@
       "clips": [
         "music.wav"
       ],
+      "bus": "music",
       "gain": 0.45,
       "loop": true
     },

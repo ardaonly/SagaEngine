@@ -67,6 +67,11 @@ PackageLook LookOf(const std::string& packageId)
         return {QStringLiteral("Physics"),
             QStringLiteral("Make things jump, fall, get pushed and explode."),
             EditorIcon::PackagePhysics, QStringLiteral("Physics")};
+    if (packageId == "com.saga.audio")
+        return {QStringLiteral("Audio"),
+            QStringLiteral("Music that fades from one tune to the next, volumes for a settings menu, "
+                           "sounds heard from nearby and speech over quieter music."),
+            EditorIcon::Sound, QStringLiteral("Audio"), QStringLiteral("Looks")};
     if (packageId == "com.saga.camera")
         return {QStringLiteral("Camera"),
             QStringLiteral("Follow the player, shake, zoom and look at things. "
@@ -155,6 +160,7 @@ QString AccessSentence(const std::string& capability)
         {"Gameplay.State.ReadWrite", "Keeps and changes the game's shared values."},
         {"Gameplay.SaveFiles", "Reads, writes and deletes this game's local save files."},
         {"Gameplay.Json", "Creates and reads JSON in memory."},
+        {"World.Audio.Mix", "Plays music and sounds and changes how loud they are."},
         {"World.Camera.Control", "Moves, turns, shakes and zooms the game's camera."},
         {"World.Transform.ReadWrite", "Changes an object's position, rotation or scale."},
         {"Gameplay.Transform.Write", "Changes an object's position, rotation or scale."},

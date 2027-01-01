@@ -31,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 22;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 23;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -49,6 +49,7 @@ inline constexpr std::string_view kCapabilityInteraction = "Gameplay.Interaction
 inline constexpr std::string_view kCapabilityPhysics = "World.Physics.ReadWrite";
 inline constexpr std::string_view kCapabilitySound = "World.Audio.Play";
 inline constexpr std::string_view kCapabilityCamera = "World.Camera.Control";
+inline constexpr std::string_view kCapabilityMix = "World.Audio.Mix";
 
 /// Four-float entity properties reached through one callback pair.
 enum class EntityVectorProperty : int
@@ -256,6 +257,10 @@ struct NativeCallbackTable
     // ── Camera package (version 22) ──
     /// Entity (0 for none), ScriptCameraOperation, four numbers in and four out.
     int (*camera)(std::int64_t, std::int64_t, int, const float*, float*) = nullptr;
+
+    // ── Audio package (version 23) ──
+    /// Entity (0 for none), ScriptMixOperation, sound, event, eight numbers in and one out.
+    int (*mix)(std::int64_t, std::int64_t, int, int, const char*, const float*, double*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -610,6 +615,9 @@ struct CSharpScriptHost::Impl
     [[nodiscard]] NativeCallbackStatus CameraFromManaged(
         std::int64_t, std::int64_t, int, const float*, float*);
     static int CameraCallback(std::int64_t, std::int64_t, int, const float*, float*) noexcept;
+    [[nodiscard]] NativeCallbackStatus MixFromManaged(
+        std::int64_t, std::int64_t, int, int, const char*, const float*, double*);
+    static int MixCallback(std::int64_t, std::int64_t, int, int, const char*, const float*, double*) noexcept;
     static int SetEntityVectorCallback(
         std::int64_t, std::int64_t, int, float, float, float, float) noexcept;
     static int GetEntityVectorCallback(std::int64_t, std::int64_t, int, float*) noexcept;

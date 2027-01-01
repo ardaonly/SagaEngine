@@ -408,11 +408,14 @@ bool PlaysSagaSound(const std::string& source)
     // played with PlaySound(Music) or Sound.Play(Music).
     static constexpr const char* kNames[] = {"click", "coin", "hurt", "jump", "key", "lose",
                                              "music", "pop", "step", "whoosh", "win"};
-    if (source.find("PlaySound(") != std::string::npos || source.find("Sound.Play(") != std::string::npos)
+    static constexpr const char* kCalls[] = {"PlaySound(", "Sound.Play(", "Audio.PlayMusic(", "Audio.PlayHere(",
+                                             "Audio.PlayVaried(", "Audio.PlaySpeech(", "Mixer.Play("};
+    if (std::any_of(std::begin(kCalls), std::end(kCalls),
+            [&source](const char* call) { return source.find(call) != std::string::npos; }))
         for (const char* name : kNames)
             if (source.find(std::string("\"") + kSagaSoundPrefix + name + "\"") != std::string::npos) return true;
     // PlaySound("saga.coin"), or a choice of sounds in the same call.
-    for (const std::string call : {"PlaySound(", "Sound.Play("})
+    for (const std::string call : kCalls)
         for (auto at = source.find(call); at != std::string::npos; at = source.find(call, at + 1))
         {
             const auto end = source.find_first_of(";\n", at);

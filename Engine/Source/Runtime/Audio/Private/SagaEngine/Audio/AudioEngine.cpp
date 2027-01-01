@@ -116,6 +116,31 @@ AudioPlayId AudioEngine::Play(const char* event, AudioObjectId object)
 {
     return m_initialized && event ? m_backend->PostEvent(event, object) : AudioPlayId::kInvalid;
 }
+AudioPlayId AudioEngine::Play(const char* event, AudioObjectId object, const PlaybackOptions& options)
+{
+    return m_initialized && m_native && event
+        ? m_native->Submit(event, object, 0, -1, nullptr, &options) : AudioPlayId::kInvalid;
+}
+bool AudioEngine::SetGain(AudioPlayId id, float gain, std::uint32_t milliseconds)
+{
+    return m_initialized && m_native && m_native->SetGain(id, gain, milliseconds);
+}
+bool AudioEngine::SetPitch(AudioPlayId id, float pitch)
+{
+    return m_initialized && m_native && m_native->SetPitch(id, pitch);
+}
+bool AudioEngine::FadeBus(AudioBus bus, float gain, std::uint32_t milliseconds)
+{
+    return m_initialized && m_native && m_native->FadeBus(bus, gain, milliseconds);
+}
+void AudioEngine::PauseAll()
+{
+    if (m_initialized && m_native) m_native->PauseAll();
+}
+void AudioEngine::ResumeAll()
+{
+    if (m_initialized && m_native) m_native->ResumeAll();
+}
 void AudioEngine::Stop(AudioPlayId id)
 {
     if (m_initialized) m_backend->StopEvent(id);

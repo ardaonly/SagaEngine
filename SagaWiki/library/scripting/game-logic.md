@@ -431,6 +431,9 @@ turns. A misspelled event plays nothing and the log names it once; the game
 goes on. Without speakers, or with `--headless`, the game runs silent and
 `PlaySound` returns 0.
 
+For music that fades over, volumes and sounds heard from nearby, add the
+[Audio package](audio.md).
+
 ## Sprite animations
 
 A sprite with an Animation plays its clips by itself: with "Follows

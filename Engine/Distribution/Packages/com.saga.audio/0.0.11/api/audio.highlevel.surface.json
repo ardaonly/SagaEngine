@@ -1,0 +1,172 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptAudio",
+      "documentationId": "T:SagaEngine.Scripting.ScriptAudio",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.PlayMusic",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.PlayMusic(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.StopMusic",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.StopMusic(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.PauseMusic",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.PauseMusic",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.ResumeMusic",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.ResumeMusic",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.IsMusicPlaying",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.IsMusicPlaying(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.PlayHere",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.PlayHere(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.PlayVaried",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.PlayVaried(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.PlaySpeech",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.PlaySpeech(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.PauseAll",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.PauseAll",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.ResumeAll",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.ResumeAll",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.Volume",
+      "documentationId": "P:SagaEngine.Scripting.ScriptAudio.Volume",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.MusicVolume",
+      "documentationId": "P:SagaEngine.Scripting.ScriptAudio.MusicVolume",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.EffectsVolume",
+      "documentationId": "P:SagaEngine.Scripting.ScriptAudio.EffectsVolume",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.SpeechVolume",
+      "documentationId": "P:SagaEngine.Scripting.ScriptAudio.SpeechVolume",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.SetVolume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.SetVolume(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.SetMusicVolume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.SetMusicVolume(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.SetEffectsVolume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.SetEffectsVolume(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAudio.SetSpeechVolume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAudio.SetSpeechVolume(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Audio",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Audio",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioScript.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "audio.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptAudio",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.audio/audio.highlevel"
+}

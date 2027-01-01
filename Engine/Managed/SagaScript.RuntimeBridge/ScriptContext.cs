@@ -1135,8 +1135,12 @@ public unsafe struct NativeCallbackTable
     // numbers in, four out).
     public delegate* unmanaged[Cdecl]<long, long, int, float*, float*, int> Camera;
 
+    // Version 23: a request to the sound mix (entity or 0, operation, sound,
+    // event, eight numbers in, one out).
+    public delegate* unmanaged[Cdecl]<long, long, int, int, byte*, float*, double*, int> Mix;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 22;
+    public const int CurrentVersion = 23;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1720,6 +1724,28 @@ internal unsafe sealed class NativeScriptHost
         if (Callbacks.Camera(ContextHandle, entity, (int)operation, values, result) != NativeCallbackStatus.Ok)
             return false;
         answer = new CameraAnswer(result[0], result[1], result[2], result[3]);
+        return true;
+    }
+
+    /// <summary>One request to the sound mix; false when the engine did not take it.</summary>
+    public bool Mix(MixOperation operation, long entity, int sound, string soundEvent,
+        ReadOnlySpan<float> numbers, out double result)
+    {
+        result = 0;
+        if (Callbacks.Mix == null || soundEvent is null || soundEvent.Length > 256 || soundEvent.Contains('\0'))
+            return false;
+        var values = stackalloc float[8];
+        for (var index = 0; index < 8; index++) values[index] = index < numbers.Length ? numbers[index] : 0;
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(soundEvent, scratch);
+        double value = 0;
+        fixed (byte* pointer = argument.Bytes)
+        {
+            if (Callbacks.Mix(ContextHandle, entity, (int)operation, sound, pointer, values, &value) !=
+                NativeCallbackStatus.Ok)
+                return false;
+        }
+        result = value;
         return true;
     }
 

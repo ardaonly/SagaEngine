@@ -37,7 +37,12 @@ public:
         std::uint64_t phase;
     };
     AudioPlayId Submit(const char*, AudioObjectId, std::uint64_t, int priority,
-                       const Placement* placement = nullptr);
+                       const Placement* placement = nullptr, const PlaybackOptions* options = nullptr);
+    bool SetGain(AudioPlayId, float gain, std::uint32_t milliseconds);
+    bool SetPitch(AudioPlayId, float pitch);
+    bool FadeBus(AudioBus, float gain, std::uint32_t milliseconds);
+    void PauseAll();
+    void ResumeAll();
     bool MoveInstance(AudioPlayId id, Math::Vec3 position, float gain);
     bool LoadBank(const char*) override;
     void UnloadBank(const char*) override;

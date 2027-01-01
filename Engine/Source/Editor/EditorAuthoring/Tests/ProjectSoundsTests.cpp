@@ -134,6 +134,7 @@ TEST(ProjectSoundsTests, SagasOwnSoundsComeOnceAndAKitPartFindsThemInItsScript)
 
     EXPECT_TRUE(SagaEditor::PlaysSagaSound("    PlaySound(\"saga.coin\");"));
     EXPECT_TRUE(SagaEditor::PlaysSagaSound("Sound.Play(\"saga.win\");"));
+    EXPECT_TRUE(SagaEditor::PlaysSagaSound("Audio.PlayMusic(\"saga.music\", 1);"));
     EXPECT_FALSE(SagaEditor::PlaysSagaSound("PlaySound(\"boing\");"));
 }
 

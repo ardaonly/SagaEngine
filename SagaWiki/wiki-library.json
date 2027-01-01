@@ -238,6 +238,21 @@
       ]
     },
     {
+      "id": "audio",
+      "source": "library/scripting/audio.md",
+      "title": "Audio",
+      "section": "Scripting",
+      "summary": "Music that fades over, volumes, nearby sounds, speech and live changes with the Audio package.",
+      "tags": [
+        "audio",
+        "music",
+        "volume",
+        "sound",
+        "speech",
+        "fade"
+      ]
+    },
+    {
       "id": "camera",
       "source": "library/scripting/camera.md",
       "title": "Camera",

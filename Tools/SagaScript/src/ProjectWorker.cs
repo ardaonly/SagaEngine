@@ -844,6 +844,13 @@ internal static class ProjectWorker
                                     [("moveAction", "GetVector", "Vector2"), ("jumpAction", "Pressed", "Bool")]);
                             continue;
                         }
+                        // The Audio package asks the engine's sound mix.
+                        if (target.ContainingType.ToDisplayString() is
+                            "SagaEngine.Scripting.ScriptAudio" or "SagaEngine.Scripting.ScriptMixer")
+                        {
+                            entityCapabilities.Add("World.Audio.Mix");
+                            continue;
+                        }
                         // Walking moves the object through physics; walking with
                         // input also reads a move vector and, unless the jump is
                         // always zero high, a jump press. A game without jumping

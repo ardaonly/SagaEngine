@@ -1,0 +1,116 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptMixer",
+      "documentationId": "T:SagaEngine.Scripting.ScriptMixer",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "AudioGroup",
+      "documentationId": "T:SagaEngine.Scripting.AudioGroup",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SoundOptions",
+      "documentationId": "T:SagaEngine.Scripting.SoundOptions",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMixer.Play",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMixer.Play(System.String,SagaEngine.Scripting.SoundOptions)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMixer.SetVolume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMixer.SetVolume(System.Int32,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMixer.SetPitch",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMixer.SetPitch(System.Int32,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMixer.FadeOut",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMixer.FadeOut(System.Int32,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMixer.Pause",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMixer.Pause(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMixer.Resume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMixer.Resume(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMixer.SetGroupVolume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMixer.SetGroupVolume(SagaEngine.Scripting.AudioGroup,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMixer.GetGroupVolume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMixer.GetGroupVolume(SagaEngine.Scripting.AudioGroup)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMixer.SetMusicUnderSpeech",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMixer.SetMusicUnderSpeech(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Mixer",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Mixer",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Mix",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AudioScript.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "audio.lowlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptMixer",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.audio/audio.lowlevel"
+}

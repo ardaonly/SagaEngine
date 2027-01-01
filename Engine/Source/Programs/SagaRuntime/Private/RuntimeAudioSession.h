@@ -5,6 +5,7 @@
 #include <SagaEngine/Scripting/LowLevel/ISagaScriptHost.hpp>
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -56,8 +57,20 @@ public:
         SagaEngine::Scripting::ScriptEntityHandle entity) override;
     bool Stop(std::uint32_t play) override;
     [[nodiscard]] bool IsPlaying(std::uint32_t play) const override;
+    /// The Audio package: music, volumes and live changes to sounds. Volumes
+    /// and music stay when the scene changes.
+    bool Mix(SagaEngine::Scripting::ScriptMixOperation operation, SagaEngine::Scripting::ScriptEntityHandle entity,
+        std::uint32_t play, const std::string& event, const std::array<float, 8>& values, double& result) override;
 
 private:
+    /// All of them together, after the engine's own buses.
+    static constexpr std::size_t kEverything = 4;
+    [[nodiscard]] std::uint32_t Begin(const std::string& event, SagaEngine::Scripting::ScriptEntityHandle entity,
+        const SagaEngine::Audio::PlaybackOptions* options);
+    [[nodiscard]] std::uint32_t PlayMusic(const std::string& event, std::uint32_t fadeMs);
+    [[nodiscard]] bool Alive(std::uint32_t play) const;
+    void ApplyVolume(std::size_t bus, std::uint32_t fadeMs);
+    void DuckUnderSpeech();
     [[nodiscard]] std::optional<SagaEngine::Audio::AudioTransform> Pose(
         SagaEngine::Scripting::ScriptEntityHandle entity) const;
     void Forget(std::uint32_t play);
@@ -71,6 +84,15 @@ private:
     /// Sounds playing at an object, by play id, and the objects they follow.
     std::map<std::uint32_t, SagaEngine::Scripting::ScriptEntityHandle> following_;
     std::map<std::uint64_t, int> registered_;
+
+    std::uint32_t music_ = 0;
+    std::string musicEvent_;
+    bool musicPaused_ = false;
+    std::array<float, kEverything + 1> volumes_{1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    std::set<std::uint32_t> speech_;
+    bool ducked_ = false;
+    float duckLevel_ = 0.35f;
+    float duckSeconds_ = 0.3f;
 };
 
 } // namespace SagaRuntimeApp

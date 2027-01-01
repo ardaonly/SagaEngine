@@ -575,6 +575,29 @@ enum class ScriptSoundOperation : int
     IsPlaying = 3,
 };
 
+/// What a script asks of the game's mix (com.saga.audio). Each takes up to
+/// eight numbers; the ones not named are not read.
+enum class ScriptMixOperation : std::int32_t
+{
+    PlayMusic = 0,    ///< Event; seconds to fade over from the last music.
+    StopMusic = 1,    ///< Seconds to fade out.
+    PauseMusic = 2,   ///< 1 pauses it, 0 goes on.
+    MusicPlaying = 3, ///< Event, or none for any music. Answers 1 or 0.
+    /// Event, maybe an entity; volume, pitch, fade-in seconds, loop (1, 0 or
+    /// -1 for the event's own), group (-1 for the event's own) and, above 0,
+    /// how far away the entity's sound is heard. Answers the sound.
+    Play = 4,
+    SetVolume = 5,    ///< Sound; volume, seconds to get there.
+    SetPitch = 6,     ///< Sound; pitch.
+    FadeOut = 7,      ///< Sound; seconds.
+    Pause = 8,        ///< Sound.
+    Resume = 9,       ///< Sound.
+    SetGroup = 10,    ///< Group (0 effects, 1 music, 2 speech, 3 UI, 4 all); volume, seconds.
+    GetGroup = 11,    ///< Group. Answers its volume.
+    Duck = 12,        ///< How loud music is under speech, seconds to get there.
+    PauseAll = 13,    ///< 1 pauses what plays now, 0 goes on with it.
+};
+
 /// Optional sound engine supplied by the runtime. Events come from the
 /// project's sound banks; ids are never 0, and 0 means nothing played.
 class ISagaScriptSoundPort
@@ -587,6 +610,15 @@ public:
     /// Stops a sound; false when it had already ended.
     virtual bool Stop(std::uint32_t play) = 0;
     [[nodiscard]] virtual bool IsPlaying(std::uint32_t play) const = 0;
+    /// One request to the mix; `result` is 1 or 0 for whether it did
+    /// something, unless the operation answers a value. False for a request
+    /// that makes no sense.
+    virtual bool Mix(ScriptMixOperation, ScriptEntityHandle, std::uint32_t /*play*/, const std::string& /*event*/,
+                     const std::array<float, 8>& /*values*/, double& result)
+    {
+        result = 0.0;
+        return true;
+    }
 };
 
 /// What a script asks of an object's sprite animation.

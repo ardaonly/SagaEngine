@@ -22,7 +22,7 @@ namespace fs = std::filesystem;
 namespace
 {
 using Json = nlohmann::json;
-enum Bus { Effects, Music, Voice, UI, BusCount };
+enum Bus { Effects, Music, Voice, UI, BusCount }; // In AudioBus order.
 
 void Check(ma_result result, const std::string& operation)
 {
@@ -124,6 +124,11 @@ struct Playing
     Detail::Modulation modulation;
     double fraction{};
     bool spatial{}, loop{}, virtualize{};
+    // What the game asked of this voice, on top of its event.
+    float level = 1, rate = 1, range = 0;
+    ma_uint64 fadeIn{};
+    ma_uint64 settled{}; // When the last change of level arrives.
+    bool heldByAll{};    // PauseAll paused it, so ResumeAll goes on with it.
     PlaybackState state = PlaybackState::Playing;
     ma_uint64 start{}, cursor{}, since{}, end{};
     std::shared_ptr<Samples> samples;
@@ -175,6 +180,8 @@ struct MiniaudioPlayback::Impl
     ma_engine engine{};
     ma_sound_group buses[BusCount]{};
     unsigned busCount = 0;
+    float busLevels[BusCount]{1, 1, 1, 1};
+    ma_uint64 busSettled[BusCount]{};
     bool ready = false;
     std::atomic<std::uint64_t> memory{}, streams{};
     std::map<fs::path, Bank> banks;
@@ -361,6 +368,7 @@ struct MiniaudioPlayback::Impl
         v.modulation.Apply(v.info, v.baseGain, globals,
             v.placement || obj == objects.end() ? nullptr : &obj->second.parameters);
         if (v.placement) v.info.gain *= v.placement->gain;
+        v.info.pitch *= v.rate;
         if (v.node)
         {
             ma_sound_set_volume(&v.node->sound, v.info.gain);
@@ -382,15 +390,23 @@ struct MiniaudioPlayback::Impl
         }
     }
 
+    // Within this distance a voice with a range is at its loudest.
+    static float Near(const Playing& v) { return std::min(1.f, v.range * 0.5f); }
+
+    // A fade to silence still runs out before its loop may go virtual.
+    bool Settled(const Playing& v, ma_uint64 now) const { return now >= v.settled && now >= busSettled[v.bus]; }
+
     float Audibility(const Playing& v) const
     {
-        float gain = v.info.gain * ma_sound_group_get_volume(&buses[v.bus]);
+        float gain = v.info.gain * v.level * busLevels[v.bus] * ma_sound_group_get_volume(&buses[v.bus]);
         if (v.spatial)
         {
             const auto it = objects.find(v.owner);
             const auto p = v.placement ? v.placement->position :
                 (it == objects.end() ? AudioTransform{}.position : it->second.transform.position);
-            gain /= std::max(1.f, p.DistanceTo(listener.position));
+            const float distance = p.DistanceTo(listener.position);
+            if (v.range > 0) gain *= std::clamp((v.range - distance) / std::max(v.range - Near(v), 1e-3f), 0.f, 1.f);
+            else gain /= std::max(1.f, distance);
         }
         return gain;
     }
@@ -448,6 +464,14 @@ struct MiniaudioPlayback::Impl
         ma_sound_set_volume(sound, v.info.gain);
         ma_sound_set_pitch(sound, v.info.pitch);
         ma_sound_set_looping(sound, v.loop);
+        if (v.range > 0)
+        {
+            ma_sound_set_attenuation_model(sound, ma_attenuation_model_linear);
+            ma_sound_set_min_distance(sound, Near(v));
+            ma_sound_set_max_distance(sound, v.range);
+        }
+        if (v.fadeIn || v.level != 1)
+            ma_sound_set_fade_in_pcm_frames(sound, v.fadeIn ? 0 : v.level, v.level, v.fadeIn);
         if (v.placement)
         {
             const auto& p = v.placement->position;
@@ -467,7 +491,8 @@ struct MiniaudioPlayback::Impl
         {
             Advance(v, now);
             Check(ma_sound_seek_to_pcm_frame(sound, v.cursor), "Restore virtual cursor");
-            ma_sound_set_fade_in_pcm_frames(sound, 0, 1, 240);
+            ma_sound_set_fade_in_pcm_frames(sound, 0, v.level,
+                std::max<ma_uint64>(240, v.settled > now ? v.settled - now : 0));
             ++counters.promotions;
         }
         ma_sound_set_start_time_in_pcm_frames(sound, v.start);
@@ -523,7 +548,7 @@ struct MiniaudioPlayback::Impl
         {
             auto current = it++;
             const auto& v = current->second;
-            if (v.virtualize && v.state == PlaybackState::Playing && Audibility(v) < 0.001f)
+            if (v.virtualize && v.state == PlaybackState::Playing && Settled(v, now) && Audibility(v) < 0.001f)
                 Evict(current, now, false);
         }
         for (;;)
@@ -581,6 +606,8 @@ bool MiniaudioPlayback::Initialize()
         for (; m->busCount < BusCount; ++m->busCount)
             Check(ma_sound_group_init(&m->engine, MA_SOUND_FLAG_NO_SPATIALIZATION,
                     nullptr, &m->buses[m->busCount]), "Create mix bus");
+        std::fill(std::begin(m->busLevels), std::end(m->busLevels), 1.f);
+        std::fill(std::begin(m->busSettled), std::end(m->busSettled), 0);
         m->error.clear();
         return true;
     }
@@ -678,7 +705,7 @@ AudioPlayId MiniaudioPlayback::PlayAt(const char* name, std::uint64_t frame, Aud
     return Submit(name, owner, frame, -1);
 }
 AudioPlayId MiniaudioPlayback::Submit(const char* name, AudioObjectId owner, std::uint64_t frame, int priority,
-                                      const Placement* placement)
+                                      const Placement* placement, const PlaybackOptions* options)
 {
     std::lock_guard lock(m->mutex);
     if (!m->ready || !name) return AudioPlayId::kInvalid;
@@ -708,6 +735,25 @@ AudioPlayId MiniaudioPlayback::Submit(const char* name, AudioObjectId owner, std
         v.spatial = cue.spatial;
         v.virtualize = cue.virtualize;
         v.start = frame;
+        if (options)
+        {
+            if (!std::isfinite(options->gain) || options->gain < 0 || options->gain > 64 ||
+                !(options->pitch > 0 && options->pitch <= 16) || !std::isfinite(options->range))
+            {
+                ++m->counters.rejected;
+                m->error = std::string(name) + ": invalid gain, pitch or range";
+                return AudioPlayId::kInvalid;
+            }
+            v.level = options->gain;
+            v.rate = options->pitch;
+            v.fadeIn = ma_uint64(options->fadeInMs) * 48;
+            v.settled = m->Now() + v.fadeIn;
+            if (options->bus) v.bus = static_cast<Bus>(*options->bus);
+            if (options->loop) v.loop = *options->loop;
+            if (options->range > 0) { v.spatial = true; v.range = options->range; }
+            // The rule the bank itself follows: only effects that go round and round.
+            v.virtualize = cue.virtualize && v.loop && v.bus == Effects;
+        }
         auto object = m->objects.find(owner);
         auto index = cue.next;
         const std::string* value = nullptr;
@@ -761,7 +807,8 @@ AudioPlayId MiniaudioPlayback::Submit(const char* name, AudioObjectId owner, std
             if (v.state != PlaybackState::Virtual)
             {
                 if (v.samples) m->BuildNode(v);
-                else v.node = clip.primed ? std::move(clip.primed) : m->Stream(clip.file, cue.bus, cue.spatial);
+                else v.node = clip.primed && v.bus == cue.bus && v.spatial == cue.spatial
+                    ? std::move(clip.primed) : m->Stream(clip.file, v.bus, v.spatial);
                 m->Start(v, now);
             }
             m->voices.emplace(id, std::move(v));
@@ -835,6 +882,8 @@ bool MiniaudioPlayback::Pause(AudioPlayId id)
     auto& v = it->second;
     const auto now = m->Now();
     const auto state = m->Current(v, now);
+    // Paused with everything else: from now on it waits for its own Resume.
+    if (state == PlaybackState::Paused) return std::exchange(v.heldByAll, false);
     if (state == PlaybackState::Virtual)
         Impl::Advance(v, now);
     else if (state != PlaybackState::Playing || ma_sound_stop(&v.node->sound) != MA_SUCCESS) return false;
@@ -855,6 +904,7 @@ bool MiniaudioPlayback::Resume(AudioPlayId id)
     }
     if (ma_sound_start(&v.node->sound) != MA_SUCCESS) return false;
     v.state = PlaybackState::Playing;
+    v.heldByAll = false;
     return true;
 }
 bool MiniaudioPlayback::MoveInstance(AudioPlayId id, Math::Vec3 position, float gain)
@@ -872,6 +922,76 @@ bool MiniaudioPlayback::MoveInstance(AudioPlayId id, Math::Vec3 position, float 
         m->Modulate(voice);
     }
     return true;
+}
+
+bool MiniaudioPlayback::SetGain(AudioPlayId id, float gain, std::uint32_t ms)
+{
+    if (!(gain >= 0 && gain <= 64)) return false;
+    std::lock_guard lock(m->mutex);
+    auto it = m->voices.find(id);
+    if (it == m->voices.end()) return false;
+    auto& v = it->second;
+    const auto now = m->Now();
+    const auto state = m->Current(v, now);
+    if (state == PlaybackState::Finished || state == PlaybackState::FadingOut) return false;
+    v.level = gain;
+    // Even a change at once takes a moment, so it is never heard as a click.
+    const auto frames = std::max<ma_uint64>(ma_uint64(ms) * 48, 240);
+    v.settled = now + frames;
+    if (v.node) ma_sound_set_fade_in_pcm_frames(&v.node->sound, -1, gain, frames);
+    return true;
+}
+bool MiniaudioPlayback::SetPitch(AudioPlayId id, float pitch)
+{
+    if (!(pitch > 0 && pitch <= 16)) return false;
+    std::lock_guard lock(m->mutex);
+    auto it = m->voices.find(id);
+    if (it == m->voices.end()) return false;
+    auto& v = it->second;
+    const auto now = m->Now();
+    if (m->Current(v, now) == PlaybackState::Finished) return false;
+    if (v.state == PlaybackState::Virtual) Impl::Advance(v, now);
+    v.rate = pitch;
+    m->Modulate(v);
+    return true;
+}
+bool MiniaudioPlayback::FadeBus(AudioBus bus, float gain, std::uint32_t ms)
+{
+    const auto index = static_cast<unsigned>(bus);
+    if (index >= BusCount || !(gain >= 0 && gain <= 64)) return false;
+    std::lock_guard lock(m->mutex);
+    if (!m->ready) return false;
+    const auto frames = std::max<ma_uint64>(ma_uint64(ms) * 48, 240);
+    m->busLevels[index] = gain;
+    m->busSettled[index] = m->Now() + frames;
+    ma_sound_group_set_fade_in_pcm_frames(&m->buses[index], -1, gain, frames);
+    return true;
+}
+void MiniaudioPlayback::PauseAll()
+{
+    std::lock_guard lock(m->mutex);
+    if (!m->ready) return;
+    const auto now = m->Now();
+    for (auto& [_, v] : m->voices)
+    {
+        if (v.bus == UI) continue;
+        const auto state = m->Current(v, now);
+        if (state == PlaybackState::Virtual) Impl::Advance(v, now);
+        else if (state != PlaybackState::Playing || ma_sound_stop(&v.node->sound) != MA_SUCCESS) continue;
+        v.state = PlaybackState::Paused;
+        v.heldByAll = true;
+    }
+}
+void MiniaudioPlayback::ResumeAll()
+{
+    std::lock_guard lock(m->mutex);
+    if (!m->ready) return;
+    for (auto& [_, v] : m->voices)
+    {
+        if (!std::exchange(v.heldByAll, false) || v.state != PlaybackState::Paused) continue;
+        if (!v.node) { v.state = PlaybackState::Virtual; v.since = m->Now(); }
+        else if (ma_sound_start(&v.node->sound) == MA_SUCCESS) v.state = PlaybackState::Playing;
+    }
 }
 
 bool MiniaudioPlayback::FadeOut(AudioPlayId id, std::uint32_t ms)

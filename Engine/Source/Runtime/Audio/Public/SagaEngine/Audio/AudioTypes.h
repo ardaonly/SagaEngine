@@ -11,6 +11,7 @@
 #include "SagaEngine/Math/Vec3.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace SagaEngine::Audio
@@ -134,6 +135,22 @@ struct PlaybackConfig
     std::uint64_t residentBytes = 64ull * 1024 * 1024;
     float limiterCeiling = 0.95f;
     std::uint64_t variationSeed = 0x53616761;
+};
+
+/// The mixer's paths to the speakers; a bank event names its own with "bus".
+enum class AudioBus : std::uint8_t { Effects, Music, Voice, UI };
+
+/// What one playback changes about its event.
+struct PlaybackOptions
+{
+    float gain = 1; ///< Linear, on top of the event's own.
+    float pitch = 1; ///< Playback rate, on top of the event's own.
+    std::uint32_t fadeInMs = 0;
+    std::optional<bool> loop;
+    std::optional<AudioBus> bus;
+    /// Above 0 it comes from its object's place, even when the event does
+    /// not, and fades evenly to silence this far away.
+    float range = 0;
 };
 
 struct VoiceInfo

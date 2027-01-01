@@ -1,0 +1,26 @@
+{
+  "artifacts": [
+    {
+      "artifactId": "com.saga.audio.highlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "audio.highlevel",
+      "path": "Packages/com.saga.audio/0.0.11/api/audio.highlevel.surface.json"
+    },
+    {
+      "artifactId": "com.saga.audio.lowlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "audio.lowlevel",
+      "path": "Packages/com.saga.audio/0.0.11/api/audio.lowlevel.surface.json"
+    }
+  ],
+  "license": "MPL-2.0",
+  "modules": [
+    "audio.highlevel",
+    "audio.lowlevel"
+  ],
+  "origin": "SagaEngine 0.0.11 built-in distribution",
+  "packageId": "com.saga.audio",
+  "schemaVersion": 1,
+  "trust": "TrustedEngineDistribution",
+  "version": "0.0.11"
+}
