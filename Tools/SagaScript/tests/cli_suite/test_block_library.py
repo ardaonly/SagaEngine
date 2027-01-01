@@ -372,7 +372,8 @@ def test_physics_package_blocks_read_in_both_levels() -> None:
             item = palette[prefix + "ScriptBodies." + name]
             assert item["container"] is False and not item["code"].startswith("if ("), (name, item)
         torque = palette[prefix + "ScriptBodies.AddTorque(SagaEngine.Scripting.BodyList,SagaEngine.Scripting.Vector3)"]
-        assert torque["level"] == "Low" and torque["code"] == "Bodies.AddTorque({0}, {1});"
+        # Its label names the torque before the bodies, and the call takes the bodies first.
+        assert torque["level"] == "Low" and torque["code"] == "Bodies.AddTorque({1}, {0});"
         # The categories keep their order, with Physics after Variables.
         categories = [item["category"] for item in projection["palette"]]
         order = ["Events", "Control", "Motion", "Looks", "Detect", "Math", "Game", "Variables", "Lists", "Physics", "Code"]
@@ -450,7 +451,9 @@ def test_ui_package_shows_the_game_screen_as_blocks() -> None:
     """com.saga.ui: words, colors, bars, buttons, a menu, a countdown, a talk box and its low level."""
     with tempfile.TemporaryDirectory(prefix="sagascript-ui-") as temporary:
         root = Path(temporary).resolve()
-        payload, _ = _package_snapshot(root, extra_modules={"com.saga.ui": ["ui.highlevel", "ui.lowlevel"]})
+        # The blocks for one player's screen take a Player, which com.saga.net brings.
+        payload, _ = _package_snapshot(root, extra_modules={
+            "com.saga.ui": ["ui.highlevel", "ui.lowlevel"], "com.saga.net": ["net.highlevel"]})
         document = root / "Hud.cs"
         source = (
             "using SagaEngine.Scripting;\n"
