@@ -71,6 +71,10 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Packages/PackageWorkflowToolAdapter.cpp
         Private/SagaEditor/SceneEditing/SceneEditor.cpp
         Private/SagaEditor/SceneEditing/SceneDocument.cpp
+        Private/SagaEditor/SceneEditing/SceneDocumentDetail.h
+        Private/SagaEditor/SceneEditing/SceneDocumentValidation.cpp
+        Private/SagaEditor/SceneEditing/SceneDocumentObjects.cpp
+        Private/SagaEditor/SceneEditing/SceneDocumentComponents.cpp
         Private/SagaEditor/SceneEditing/SceneDocumentTransaction.cpp
         Private/SagaEditor/SceneEditing/PathPlacement.cpp
         Private/SagaEditor/SceneEditing/PropPlacement.cpp
