@@ -14,13 +14,6 @@
       "disposition": "follow-up-debt"
     },
     {
-      "path": "Engine/Source/Editor/EditorCollaboration/Private/SagaCollaboration/CollaborationModel.cpp",
-      "maximumPhysicalLines": 1179,
-      "reason": "Serialization and validation remain together after local metadata store ownership was extracted.",
-      "owner": "EditorCollaboration",
-      "disposition": "reduced-follow-up-debt"
-    },
-    {
       "path": "Engine/Source/Editor/EditorFramework/Tests/WorkspaceCustomizationTests.cpp",
       "maximumPhysicalLines": 1098,
       "reason": "Workspace customization scenarios share one fixture; split by layout and command behavior when modified.",

@@ -15,6 +15,9 @@ saga_add_editor_module(EditorCollaboration
     TARGET SagaCollaboration
     SOURCES
         Private/SagaCollaboration/CollaborationModel.cpp
+        Private/SagaCollaboration/CollaborationModelDetail.h
+        Private/SagaCollaboration/CollaborationModelWorkspace.cpp
+        Private/SagaCollaboration/CollaborationModelReviews.cpp
         Private/SagaCollaboration/LocalCollaborationMetadataStore.cpp
         Private/SagaCollaboration/CollaborationServices.cpp
         Private/SagaShared/CollaborationContracts.cpp
