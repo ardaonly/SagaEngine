@@ -156,6 +156,8 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackendSubmit.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentSceneConstants.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentSceneDraws.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentSceneDrawsDetail.h
+        Private/SagaEngine/Render/Backend/Diligent/DiligentSceneRecordDraws.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentScenePasses.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentScenePasses.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentSceneShaders.cpp
