@@ -53,6 +53,7 @@ struct PackageLook final
     QString description;
     EditorIcon icon = EditorIcon::Package;
     QString kind; ///< What it is about, on the right of its row: "Physics".
+    QString blocksIn; ///< The Code Box category its blocks show in, when not its kind.
 };
 
 PackageLook LookOf(const std::string& packageId)
@@ -70,7 +71,7 @@ PackageLook LookOf(const std::string& packageId)
         return {QStringLiteral("Multiplayer"),
             QStringLiteral("Play with friends: players join, own things and "
                            "send each other messages."),
-            EditorIcon::Client, QStringLiteral("Multiplayer")};
+            EditorIcon::Client, QStringLiteral("Multiplayer"), QStringLiteral("Game")};
     if (packageId == "com.saga.gameplay.foundation")
         return {QStringLiteral("Game basics"),
             QStringLiteral("Move, show, score and wait: the blocks every game "
@@ -2177,9 +2178,9 @@ struct PackagesPanel::Impl
         // Where a creator finds them, in their words: the Code Box, then C#.
         blocksNote->setText((apiIds.size() == 1 ? QStringLiteral("It shows up in the Code Box under %1. ")
                                                 : QStringLiteral("They show up in the Code Box under %1. "))
-                                .arg(kind) +
+                                .arg(look.blocksIn.isEmpty() ? kind : look.blocksIn) +
                             QStringLiteral("Scripts can call them in C# too."));
-        ShowBlocks(apiIds, kind);
+        ShowBlocks(apiIds, look.blocksIn.isEmpty() ? kind : look.blocksIn);
         afterBox->setVisible(technicalDetails && !apiIds.empty() && !localData);
         afterPath->setText(QStringLiteral("Blocks  /  ") + kind + QStringLiteral("  /  ") + look.name);
 

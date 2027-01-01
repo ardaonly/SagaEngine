@@ -32,6 +32,19 @@ game works alone without changes.
 `Game.IsServer`, `Game.IsClient` and `Game.IsMultiplayer` tell a behavior
 where it is running.
 
+The same questions are blocks, in Game:
+
+| Block | C# |
+| --- | --- |
+| if this is the server | `if (Game.OnServer()) { }` |
+| if this is a player's screen | `if (Game.OnPlayerScreen()) { }` |
+| if playing online | `if (Game.Online()) { }` |
+| if at least 2 players are here | `if (Game.HasPlayers(2)) { }` |
+| if this is mine | `if (IsMine()) { }` |
+
+**if this is mine** is true on the machine that moves the object, so a
+player's controls inside it move only their own character.
+
 ## Giving players a character
 
 `OnPlayerJoined` runs when someone joins, on the machines where the behavior

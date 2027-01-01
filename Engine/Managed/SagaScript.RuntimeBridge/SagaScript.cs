@@ -88,6 +88,14 @@ public abstract partial class SagaScript : IQueryTerm
     protected Player? Owner => Game.OwnerOf(Self);
 
     /// <summary>
+    /// True on the machine that moves this object. Put a player's controls
+    /// inside it, so each player moves only their own character.
+    /// </summary>
+    [SagaBlock("if this is mine", Category = "Game",
+        Description = "Runs the blocks inside only on the machine that moves this object, such as its player's.")]
+    protected bool IsMine() => IsOwner;
+
+    /// <summary>
     /// Hands the object named <paramref name="character"/> to the player, who then
     /// moves it from their own machine. Only the server and single player do this.
     /// </summary>

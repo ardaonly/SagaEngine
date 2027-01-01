@@ -121,6 +121,38 @@
       "visibility": "Public"
     },
     {
+      "apiId": "ScriptGame.OnServer",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGame.OnServer",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGame.OnPlayerScreen",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGame.OnPlayerScreen",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGame.Online",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGame.Online",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptGame.HasPlayers",
+      "documentationId": "M:SagaEngine.Scripting.ScriptGame.HasPlayers(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
       "apiId": "ClientAttribute",
       "documentationId": "T:SagaEngine.Scripting.ClientAttribute",
       "blockProjection": "Unsupported",
@@ -236,6 +268,14 @@
       "apiId": "SagaScript.Owner",
       "documentationId": "P:SagaEngine.Scripting.SagaScript.Owner",
       "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.IsMine",
+      "documentationId": "M:SagaEngine.Scripting.SagaScript.IsMine",
+      "blockProjection": "Supported",
       "capability": "Gameplay.State.ReadWrite",
       "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
       "visibility": "Public"

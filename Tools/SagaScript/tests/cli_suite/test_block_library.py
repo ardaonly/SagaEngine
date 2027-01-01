@@ -361,6 +361,54 @@ def test_physics_package_blocks_read_in_both_levels() -> None:
         assert "        if (Physics.IsOnGround())\n        {\n        }\n" in candidate["candidateText"]
 
 
+def test_multiplayer_package_asks_its_questions_as_blocks() -> None:
+    """com.saga.net: where the code runs and who is playing, as if blocks."""
+    with tempfile.TemporaryDirectory(prefix="sagascript-net-") as temporary:
+        root = Path(temporary).resolve()
+        payload, _ = _package_snapshot(root, extra_modules={"com.saga.net": ["net.highlevel"]})
+        document = root / "Round.cs"
+        source = (
+            "using SagaEngine.Scripting;\n"
+            "public sealed class Round : SagaBehavior\n"
+            "{\n"
+            "    public override void OnUpdate(float deltaTime)\n"
+            "    {\n"
+            "        if (Game.OnServer())\n"
+            "        {\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        identity = {"documentId": "round", "documentVersion": 1}
+        exact = {"sourceText": source, "sourceHash": _sha256_text(source)}
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root, payload=payload),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(document), "text": source}),
+            _request(4, "blocks/projection", root, **identity, payload=exact),
+            _request(5, "shutdown", root),
+        ]
+        responses, stderr, code = _run(messages)
+        assert code == 0, stderr
+        by_id = {item["requestId"]: item for item in responses
+                 if item["messageType"] != "notification"}
+        projection = by_id[4]["payload"]
+        assert projection["libraryDiagnostics"] == []
+        palette = {item["templateId"]: item for item in projection["palette"]}
+        prefix = "api:M:SagaEngine.Scripting."
+        for name, code in (("ScriptGame.OnServer", "Game.OnServer()"),
+                           ("ScriptGame.OnPlayerScreen", "Game.OnPlayerScreen()"),
+                           ("ScriptGame.Online", "Game.Online()"),
+                           ("ScriptGame.HasPlayers(System.Int32)", "Game.HasPlayers({0})"),
+                           ("SagaScript.IsMine", "IsMine()")):
+            item = palette[prefix + name]
+            assert item["category"] == "Game" and item["container"] is True, (name, item)
+            assert item["code"] == "if (" + code + ")\n{\n}", (name, item["code"])
+        blocks = projection["behaviors"][0]["events"][0]["blocks"]
+        assert [block["templateId"] for block in blocks] == [prefix + "ScriptGame.OnServer"]
+
+
 def test_physics_blocks_follow_module_changes_without_reopening_source() -> None:
     """The same unsaved C# buffer sees the original, enabled and restored graphs."""
     with tempfile.TemporaryDirectory(prefix="sagascript-block-visibility-") as temporary:
@@ -432,4 +480,5 @@ def test_physics_blocks_follow_module_changes_without_reopening_source() -> None
 TESTS = (test_blocks_from_libraries_functions_and_structure_edits,
          test_runtime_bridge_blocks_come_from_the_package_reference,
          test_physics_package_blocks_read_in_both_levels,
+    test_multiplayer_package_asks_its_questions_as_blocks,
          test_physics_blocks_follow_module_changes_without_reopening_source)

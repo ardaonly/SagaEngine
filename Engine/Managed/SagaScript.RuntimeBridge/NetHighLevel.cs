@@ -101,6 +101,29 @@ public sealed class ScriptGame
     /// <summary>The player who moves the object, or null when the server does.</summary>
     public Player? OwnerOf(GameObject target) =>
         NetHub.Instance.FindPlayer(NetHub.Instance.OwnerOf(target.EntityHandle));
+
+    // The same questions as blocks. A block asks with a method, so each one
+    // reads the property above and adds no behavior of its own.
+
+    /// <summary>True where the rules run: on the server, and offline.</summary>
+    [SagaBlock("if this is the server", Category = "Game",
+        Description = "Runs the blocks inside where the game's rules run: the server, or a game played alone.")]
+    public bool OnServer() => IsServer;
+
+    /// <summary>True on a player's own machine, and offline.</summary>
+    [SagaBlock("if this is a player's screen", Category = "Game",
+        Description = "Runs the blocks inside where someone plays and watches, such as for sounds and score text.")]
+    public bool OnPlayerScreen() => IsClient;
+
+    /// <summary>True when other machines take part in the game.</summary>
+    [SagaBlock("if playing online", Category = "Game",
+        Description = "Runs the blocks inside when the game has a server and players on other machines.")]
+    public bool Online() => IsMultiplayer;
+
+    /// <summary>True when at least <paramref name="count"/> people are playing.</summary>
+    [SagaBlock("if at least {count} players are here", Category = "Game",
+        Description = "Runs the blocks inside once enough players have joined, for example to start a round.")]
+    public bool HasPlayers(int count) => Players.Count >= count;
 }
 
 /// <summary>
