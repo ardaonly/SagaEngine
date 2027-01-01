@@ -16,6 +16,9 @@ saga_add_runtime_module(SagaRuntime
         Private/SagaRuntime/RuntimeStartupPreflight.cpp
         Private/SagaRuntime/RuntimeStartupSession.cpp
         Private/SagaRuntime/Play/RuntimePlayContracts.cpp
+        Private/SagaRuntime/Play/RuntimePlayContractsDetail.h
+        Private/SagaRuntime/Play/RuntimePlayContractsScene.cpp
+        Private/SagaRuntime/Play/RuntimePlayContractsArtifacts.cpp
         Private/SagaRuntime/Play/ContentPack.cpp
         Private/SagaRuntime/Play/CanonicalGameplayState.cpp
         Public/SagaEngine/Startup/RuntimeStartupGate.hpp
