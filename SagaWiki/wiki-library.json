@@ -253,6 +253,35 @@
       ]
     },
     {
+      "id": "json",
+      "source": "library/scripting/json.md",
+      "title": "JSON",
+      "section": "Scripting",
+      "summary": "Build objects and arrays, read JSON text and keep an inventory in a file with Save & Load.",
+      "tags": [
+        "json",
+        "data",
+        "array",
+        "inventory",
+        "utf8"
+      ]
+    },
+    {
+      "id": "saving-progress",
+      "source": "library/scripting/saving-progress.md",
+      "title": "Saving progress",
+      "section": "Scripting",
+      "summary": "Keep progress in slots and write text, binary and JSON files with Save & Load.",
+      "tags": [
+        "save",
+        "load",
+        "slots",
+        "files",
+        "autosave",
+        "backup"
+      ]
+    },
+    {
       "id": "input-maps",
       "source": "library/scripting/input-maps.md",
       "title": "Input maps",

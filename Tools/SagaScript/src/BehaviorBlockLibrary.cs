@@ -482,6 +482,7 @@ internal static class BehaviorBlockLibrary
             BlockSlotKind.Text => "",
             BlockSlotKind.Toggle => "true",
             BlockSlotKind.Color => "White",
+            _ when parameter.Type.ToDisplayString() == "SagaEngine.Scripting.ScriptJson" => "Json",
             _ => parameter.Type.GetMembers("Zero").OfType<IPropertySymbol>().Any(member => member.IsStatic)
                 ? parameter.Type.Name + ".Zero"
                 : "default",

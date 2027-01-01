@@ -122,6 +122,7 @@ internal static class ModuleUsageAnalysis
             diagnostics.Add("Script.ModuleUsage.StaleReferences: reference inventory hash changed.");
 
         var ownership = new Dictionary<string, Ownership>(StringComparer.Ordinal);
+        var otherPackageMethods = new HashSet<string>(StringComparer.Ordinal);
         if (diagnostics.Count == 0)
         {
             try
@@ -140,10 +141,12 @@ internal static class ModuleUsageAnalysis
                         "Ownership catalog identities are stale.");
                 foreach (var symbol in root.GetProperty("symbols").EnumerateArray())
                 {
-                    if (symbol.GetProperty("packageId").GetString() !=
-                            request.PackageId ||
-                        symbol.GetProperty("module").GetString() != request.Module)
+                    if (symbol.GetProperty("packageId").GetString() != request.PackageId)
+                    {
+                        otherPackageMethods.Add(symbol.GetProperty("documentationId").GetString() ?? "");
                         continue;
+                    }
+                    if (symbol.GetProperty("module").GetString() != request.Module) continue;
                     var item = new Ownership(
                         symbol.GetProperty("documentationId").GetString() ?? "",
                         symbol.GetProperty("apiId").GetString() ?? "",
@@ -213,9 +216,17 @@ internal static class ModuleUsageAnalysis
                     if (node.AncestorsAndSelf().OfType<UsingDirectiveSyntax>()
                         .Any()) continue;
                     if (node is InvocationExpressionSyntax)
-                        AddSymbol(model.GetSymbolInfo(node).Symbol, node,
+                    {
+                        var called = model.GetSymbolInfo(node).Symbol;
+                        AddSymbol(called, node,
                             source.Path, text, tree, model, ownership, seen,
                             usages, packageCode, codeModule);
+                        // Match the cross-package signatures checked by PackageVisibilityCatalog.
+                        if (called is IMethodSymbol method &&
+                            otherPackageMethods.Contains(method.OriginalDefinition.GetDocumentationCommentId() ?? ""))
+                            foreach (var dependency in PackageVisibilityCatalog.SignatureTypes(method))
+                                AddSymbol(dependency, node, source.Path, text, tree, model, ownership, seen, usages);
+                    }
                     else if (node is ObjectCreationExpressionSyntax)
                         AddSymbol(model.GetTypeInfo(node).Type, node,
                             source.Path, text, tree, model, ownership, seen,

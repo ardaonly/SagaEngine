@@ -89,7 +89,19 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         assert not rows["foldlight.scene"]["enabled"]
         assert set(rows) == {"camera.highlevel", "camera.lowlevel", "foldlight.scene", "gameplay.highlevel",
                              "net.highlevel", "net.lowlevel", "physics.highlevel", "physics.lowlevel",
-                             "ui.highlevel"}
+                             "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel", "ui.highlevel"}
+        for module in ("json.highlevel", "json.lowlevel"):
+            assert not rows[module]["enabled"]
+            assert rows[module]["runtimeReadiness"] == "RuntimeBacked"
+            assert rows[module]["capabilities"] == ["Gameplay.Json"]
+        assert "ScriptJson.SetNumber" in rows["json.highlevel"]["previewBlockApiIds"]
+        assert "ScriptJsonCodec.IsValid" in rows["json.lowlevel"]["previewBlockApiIds"]
+        for module in ("save.highlevel", "save.lowlevel"):
+            assert not rows[module]["enabled"]
+            assert rows[module]["runtimeReadiness"] == "RuntimeBacked"
+            assert rows[module]["capabilities"] == ["Gameplay.SaveFiles"]
+        assert "ScriptSave.Commit" in rows["save.highlevel"]["previewBlockApiIds"]
+        assert "ScriptSaveData.SetVersion" in rows["save.lowlevel"]["previewBlockApiIds"]
         for module in ("camera.highlevel", "camera.lowlevel"):
             assert not rows[module]["enabled"]
             assert rows[module]["capabilities"] == ["World.Camera.Control"]

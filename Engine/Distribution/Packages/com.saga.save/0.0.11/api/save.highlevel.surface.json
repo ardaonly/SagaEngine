@@ -1,0 +1,276 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptSave",
+      "documentationId": "T:SagaEngine.Scripting.ScriptSave",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.Slot",
+      "documentationId": "P:SagaEngine.Scripting.ScriptSave.Slot",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.Exists",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Exists(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.Load",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Load(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.SetNumber",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Set(System.String,System.Double)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.SetBool",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Set(System.String,System.Boolean)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.SetText",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Set(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.Has",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Has(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.GetInt",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Get(System.String,System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.GetDouble",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Get(System.String,System.Double)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.GetFloat",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Get(System.String,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.GetBool",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Get(System.String,System.Boolean)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.GetText",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Get(System.String,System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.StoreNumber",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.StoreNumber(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.RestoreNumber",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.RestoreNumber(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.Remove",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Remove(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.Commit",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Commit",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.CommitSlot",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Commit(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.Delete",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Delete(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.AutoSave",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.AutoSave(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.WriteText",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.WriteText(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveNamedFiles.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.ReadText",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.ReadText(System.String,System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveNamedFiles.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.WriteBytes",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.WriteBytes(System.String,System.Byte[])",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveNamedFiles.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.ReadBytes",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.ReadBytes(System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveNamedFiles.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.WriteJson",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.WriteJson(System.String,SagaEngine.Scripting.ScriptJson)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveNamedFiles.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.ReadJson",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.ReadJson(System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveNamedFiles.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.LoadJson",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.LoadJson(System.String,SagaEngine.Scripting.ScriptJson)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveNamedFiles.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.FileExists",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Exists(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveNamedFiles.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.ListFiles",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.ListFiles",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveNamedFiles.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.Copy",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Copy(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveNamedFiles.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.Rename",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Rename(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveNamedFiles.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSave.DeleteFile",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSave.Delete(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveNamedFiles.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Save",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Save",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "save.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptSave",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.save/save.highlevel"
+}

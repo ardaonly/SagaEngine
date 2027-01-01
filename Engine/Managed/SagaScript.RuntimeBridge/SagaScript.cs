@@ -56,6 +56,12 @@ public abstract partial class SagaScript : IQueryTerm
     /// <summary>Numbers every behavior in the game can read and change, such as a score.</summary>
     protected SharedValues Shared => Session.Values;
 
+    /// <summary>Keep progress between runs of this game (com.saga.save high level).</summary>
+    protected ScriptSave Save => Session.Save;
+
+    /// <summary>Versioned JSON values and background saves (com.saga.save low level).</summary>
+    protected ScriptSaveData SaveData => Session.Save.Data;
+
     /// <summary>The players and which machine this is (com.saga.net high level).</summary>
     protected ScriptGame Game => ScriptGame.Instance;
 
@@ -516,6 +522,7 @@ public abstract partial class SagaScript : IQueryTerm
             clicked != 0 && clicked == Self.EntityHandle)
             OnClick();
         OnUpdate(deltaTime);
+        Session.CheckAutoSave();
         // A command issued this update already placed its initial pose.
         if (replay is not null && replay.Version == replayVersion) replay.Advance(deltaTime);
         hub.AfterUpdate(this);

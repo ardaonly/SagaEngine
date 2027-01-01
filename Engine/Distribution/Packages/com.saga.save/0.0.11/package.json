@@ -1,0 +1,26 @@
+{
+  "artifacts": [
+    {
+      "artifactId": "com.saga.save.highlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "save.highlevel",
+      "path": "Packages/com.saga.save/0.0.11/api/save.highlevel.surface.json"
+    },
+    {
+      "artifactId": "com.saga.save.lowlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "save.lowlevel",
+      "path": "Packages/com.saga.save/0.0.11/api/save.lowlevel.surface.json"
+    }
+  ],
+  "license": "MPL-2.0",
+  "modules": [
+    "save.highlevel",
+    "save.lowlevel"
+  ],
+  "origin": "SagaEngine 0.0.11 built-in distribution",
+  "packageId": "com.saga.save",
+  "schemaVersion": 1,
+  "trust": "TrustedEngineDistribution",
+  "version": "0.0.11"
+}

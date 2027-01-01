@@ -33,7 +33,7 @@ public sealed class SharedValues
     // These scores travel with the other game numbers, including on late joins.
     // Only the server awards them. A client's ordinary Change/Set requests
     // must never be able to overwrite a player's earned score.
-    private const string ScorePrefix = "@saga/score/";
+    internal const string ScorePrefix = "@saga/score/";
     private static string ScoreKey(string name, uint id) => $"{ScorePrefix}{id}/{name}";
 
     /// <summary>One player's game number, including coins, available keys and falls.</summary>
@@ -282,8 +282,16 @@ internal sealed class MessageBoard
 }
 
 /// <summary>What the behaviors of one running game share: values and messages.</summary>
-internal sealed class GameSession
+internal sealed class GameSession(string? projectAssembly = null)
 {
+    // The worker names the script assembly after the project id. This survives
+    // exports, project moves and scene changes. Detached scripts have no store.
+    private ScriptSave? save;
+    internal ScriptSave Save => save ??= new ScriptSave(Values,
+        SaveFiles.ForGame(projectAssembly, NetHub.Instance.CurrentRole));
+    internal void CheckAutoSave() => save?.CheckAutoSave();
+    internal void FinishSaving() => save?.FinishSaving();
+
     public SharedValues Values { get; } = new();
     internal uint LastTiedCollector { get; set; }
     internal int LivesPerRun { get; set; }

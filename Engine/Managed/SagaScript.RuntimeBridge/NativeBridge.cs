@@ -465,7 +465,10 @@ public static unsafe class NativeBridge
         lock (Sync)
         {
             if (Packages.Remove(packageHandle, out var package))
+            {
+                package.Session.FinishSaving();
                 NetHub.Instance.ForgetSession(package.Session);
+            }
         }
 
         return BridgeStatus.Ok;
@@ -560,7 +563,7 @@ public static unsafe class NativeBridge
     private sealed record ScriptPackage(Assembly Assembly)
     {
         /// <summary>What the behaviors created from this package share while the game runs.</summary>
-        public GameSession Session { get; } = new();
+        public GameSession Session { get; } = new(Assembly.GetName().Name);
     }
 }
 

@@ -678,8 +678,11 @@ internal static partial class BehaviorBlocks
         StatementSyntax? body = null;
         if (statement is IfStatementSyntax { Else: null } branch && branch.Condition is InvocationExpressionSyntax condition)
         {
+            // Questions can be overloaded too, e.g. a slot number or a file name.
+            var called = CalledMethod(condition);
             template = AllTemplates.FirstOrDefault(item => item.Shape == BlockTemplateShape.IfCall &&
-                item.Target == Flat(condition.Expression) && item.Slots.Length == condition.ArgumentList.Arguments.Count);
+                item.Target == Flat(condition.Expression) && item.Slots.Length == condition.ArgumentList.Arguments.Count &&
+                (item.Library.Length == 0 || called is null || called == item.DocumentationId || item.DocumentationId.Length == 0));
             values = condition.ArgumentList.Arguments.Select(item => item.Expression).ToArray();
             body = branch.Statement;
         }

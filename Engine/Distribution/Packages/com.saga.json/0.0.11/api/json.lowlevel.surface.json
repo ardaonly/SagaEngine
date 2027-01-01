@@ -1,0 +1,84 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptJsonCodec",
+      "documentationId": "T:SagaEngine.Scripting.ScriptJsonCodec",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Json",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/JsonLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptJsonCodec.LastError",
+      "documentationId": "P:SagaEngine.Scripting.ScriptJsonCodec.LastError",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Json",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/JsonLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptJsonCodec.TryParse",
+      "documentationId": "M:SagaEngine.Scripting.ScriptJsonCodec.TryParse(System.String,SagaEngine.Scripting.ScriptJson@)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Json",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/JsonLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptJsonCodec.IsValid",
+      "documentationId": "M:SagaEngine.Scripting.ScriptJsonCodec.IsValid(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.Json",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/JsonLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptJsonCodec.ReadUtf8",
+      "documentationId": "M:SagaEngine.Scripting.ScriptJsonCodec.ReadUtf8(System.Byte[])",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Json",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/JsonLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptJsonCodec.ReadValue",
+      "documentationId": "M:SagaEngine.Scripting.ScriptJsonCodec.ReadValue(System.Text.Json.Utf8JsonReader@)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Json",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/JsonLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptJsonCodec.WriteValue",
+      "documentationId": "M:SagaEngine.Scripting.ScriptJsonCodec.WriteValue(System.Text.Json.Utf8JsonWriter,SagaEngine.Scripting.ScriptJson)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Json",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/JsonLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptJsonCodec.WriteUtf8",
+      "documentationId": "M:SagaEngine.Scripting.ScriptJsonCodec.WriteUtf8(SagaEngine.Scripting.ScriptJson,System.Boolean)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Json",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/JsonLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.JsonCodec",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.JsonCodec",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Json",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/JsonHighLevel.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "json.lowlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptJsonCodec",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.json/json.lowlevel"
+}

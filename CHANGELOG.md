@@ -12,6 +12,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- Build inventories, dialogue and level data as JSON objects and arrays in C# and Visual Blocks with the JSON package.
+- Save & Load keeps progress in slots with autosave and backup recovery. You can also write named text, binary and JSON files.
 - The Camera package follows an object, stands behind it or looks through its
   eyes, and shakes, zooms and looks at things, with a block for each. A third
   person camera comes closer when a wall is in the way. It also keeps two

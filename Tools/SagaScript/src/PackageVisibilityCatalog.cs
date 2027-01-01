@@ -78,14 +78,32 @@ internal sealed class PackageVisibilityCatalog
         }
     }
 
-    public bool IsDisabled(ISymbol? symbol) =>
-        TryOwner(symbol, out var owner) && !owner.Enabled;
+    public bool IsDisabled(ISymbol? symbol) => TryDisabledOwner(symbol, out _);
 
     public bool TryDisabledOwner(ISymbol? symbol, out Owner owner)
     {
-        if (TryOwner(symbol, out owner) && !owner.Enabled) return true;
+        if (TryOwner(symbol, out owner))
+        {
+            if (!owner.Enabled) return true;
+            // A call such as Save.ReadJson returns a document owned by a
+            // second package. Only the calls that use that type need both.
+            if (symbol is IMethodSymbol method)
+                foreach (var type in SignatureTypes(method))
+                    if (TryExactOwner(type, out var dependency) && !dependency.Enabled &&
+                        dependency.PackageId != owner.PackageId)
+                    {
+                        owner = dependency;
+                        return true;
+                    }
+        }
         owner = new Owner(true, "", "", "");
         return false;
+    }
+
+    internal static IEnumerable<ITypeSymbol> SignatureTypes(IMethodSymbol method)
+    {
+        yield return method.ReturnType;
+        foreach (var parameter in method.Parameters) yield return parameter.Type;
     }
 
     public async Task<IReadOnlyList<DisabledUsage>> FindDisabledUsagesAsync(

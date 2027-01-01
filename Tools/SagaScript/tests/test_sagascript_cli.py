@@ -13,6 +13,8 @@ from cli_suite.test_worker_protocol import TESTS as WORKER_PROTOCOL_TESTS
 from cli_suite.test_module_usage import TESTS as MODULE_USAGE_TESTS
 from cli_suite.test_physics_package import TESTS as PHYSICS_PACKAGE_TESTS
 from cli_suite.test_camera_package import TESTS as CAMERA_PACKAGE_TESTS
+from cli_suite.test_save_package import TESTS as SAVE_PACKAGE_TESTS
+from cli_suite.test_json_package import TESTS as JSON_PACKAGE_TESTS
 from cli_suite.test_package_code import TESTS as PACKAGE_CODE_TESTS
 from cli_suite.test_language_service import TESTS as LANGUAGE_SERVICE_TESTS
 from cli_suite.test_block_library import TESTS as BLOCK_LIBRARY_TESTS
@@ -28,6 +30,8 @@ TESTS = (
     *MODULE_USAGE_TESTS,
     *PHYSICS_PACKAGE_TESTS,
     *CAMERA_PACKAGE_TESTS,
+    *SAVE_PACKAGE_TESTS,
+    *JSON_PACKAGE_TESTS,
     *PACKAGE_CODE_TESTS,
     *LANGUAGE_SERVICE_TESTS,
     *BLOCK_LIBRARY_TESTS,

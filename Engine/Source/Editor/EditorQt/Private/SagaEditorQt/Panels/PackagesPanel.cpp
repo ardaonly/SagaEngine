@@ -72,6 +72,16 @@ PackageLook LookOf(const std::string& packageId)
             QStringLiteral("Follow the player, shake, zoom and look at things. "
                            "Makes third and first person cameras that stay out of walls."),
             EditorIcon::Camera, QStringLiteral("Graphics"), QStringLiteral("Looks")};
+    if (packageId == "com.saga.json")
+        return {QStringLiteral("JSON"),
+            QStringLiteral("Build and read JSON objects and lists for inventories, dialogue and levels. "
+                           "Add Save & Load to keep them in files."),
+            EditorIcon::Text, QStringLiteral("Data"), QStringLiteral("Variables")};
+    if (packageId == "com.saga.save")
+        return {QStringLiteral("Save & Load"),
+            QStringLiteral("Keep progress in slots or save files by name. Write text, bytes "
+                           "and, with the JSON package, whole JSON documents."),
+            EditorIcon::Save, QStringLiteral("Gameplay"), QStringLiteral("Game")};
     if (packageId == "com.saga.net")
         return {QStringLiteral("Multiplayer"),
             QStringLiteral("Play with friends: players join, own things and "
@@ -143,6 +153,8 @@ QString AccessSentence(const std::string& capability)
 {
     static const std::pair<const char*, const char*> kSentences[] = {
         {"Gameplay.State.ReadWrite", "Keeps and changes the game's shared values."},
+        {"Gameplay.SaveFiles", "Reads, writes and deletes this game's local save files."},
+        {"Gameplay.Json", "Creates and reads JSON in memory."},
         {"World.Camera.Control", "Moves, turns, shakes and zooms the game's camera."},
         {"World.Transform.ReadWrite", "Changes an object's position, rotation or scale."},
         {"Gameplay.Transform.Write", "Changes an object's position, rotation or scale."},

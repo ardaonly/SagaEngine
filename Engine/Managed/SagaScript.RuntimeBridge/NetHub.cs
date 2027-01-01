@@ -44,6 +44,11 @@ internal sealed class NetHub
 
     public NetRole Role { get; private set; }
 
+    internal NetRole CurrentRole
+    {
+        get { EnsureInfo(); return Role; }
+    }
+
     public uint LocalPlayerId { get; private set; }
 
     public long Tick { get; private set; }

@@ -1,0 +1,76 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptSaveData",
+      "documentationId": "T:SagaEngine.Scripting.ScriptSaveData",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSaveData.Version",
+      "documentationId": "P:SagaEngine.Scripting.ScriptSaveData.Version",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSaveData.WasRecovered",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSaveData.WasRecovered",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSaveData.SetVersion",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSaveData.SetVersion(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSaveData.SetJson",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSaveData.SetJson(System.String,System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSaveData.GetJson",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSaveData.GetJson(System.String,System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptSaveData.CommitAsync",
+      "documentationId": "M:SagaEngine.Scripting.ScriptSaveData.CommitAsync",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SaveLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.SaveData",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.SaveData",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.SaveFiles",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "save.lowlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptSaveData",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.save/save.lowlevel"
+}
