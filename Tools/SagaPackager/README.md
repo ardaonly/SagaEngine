@@ -129,6 +129,36 @@ in the directory are loaded. This format supplies data to tools reading the
 generation. It grants no managed references, executable code, block APIs or
 automatic gameplay behavior.
 
+## Project code packages
+
+A local package with `"schemaVersion": 2` and `"kind": "code"` brings its own
+C#. Each module names its `level` (`high` or `low`), its C# `namespace` and
+the `sources` folder of its `.cs` files. A package needs at least one high
+level module, and a project that selects a low level module selects a high
+level one too. `permissions` may list `files`, `network` and `reflection`;
+the project's dependency must carry exactly the same list under
+`permissions`. See SagaWiki's Code packages page for a complete example.
+
+`resolve` pins the manifest and every source file in one `sourceHash` with
+trust `ProjectLocalCode` and no artifacts. The selected generation holds a
+copy of each source under `package_code/<packageId>/` and an index,
+`package_code_v1.json`, listing modules, levels, namespaces, whether each is
+selected, permissions and file hashes. An edited source fails `lock-verify`
+with `Package.Lock.LocalSourceChanged` until it is resolved again. Code
+packages need `com.saga.gameplay.foundation` in the project and may not
+share namespaces (`Package.Code.NamespaceConflict`). SagaScript compiles the
+generation's copies with the project under the restricted package profile.
+
+`inspect` reports code modules with `runtimeReadiness` `SourceBacked`,
+`artifactKinds` `["managedSource"]`, the permissions as `capabilities`, and
+`level`, `namespace`, `displayName`, `description` and `example`. Built-in
+modules also report `commands`, the number of public commands they add.
+
+A RuntimeBacked built-in surface names its implementing class in
+`runtimeImplementation.implementationType`. The resolver accepts any public
+`SagaEngine.Scripting` class of the verified runtime bridge, so adding a
+built-in package needs no change to the tools.
+
 ## Publish checks
 
 `publish-check` accepts optional, precomputed governance reports. These reports

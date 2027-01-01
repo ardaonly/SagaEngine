@@ -253,6 +253,21 @@
       ]
     },
     {
+      "id": "code-packages",
+      "source": "library/scripting/code-packages.md",
+      "title": "Code packages",
+      "section": "Scripting",
+      "summary": "Make a package that brings its own C#: modules, levels, namespaces and the permissions it may ask for.",
+      "tags": [
+        "packages",
+        "code",
+        "modules",
+        "permissions",
+        "high level",
+        "low level"
+      ]
+    },
+    {
       "id": "multiplayer",
       "source": "library/multiplayer/multiplayer.md",
       "title": "Multiplayer games",
@@ -735,7 +750,8 @@
         "path": "Tools/SagaPackager",
         "pages": [
           "command-line",
-          "projects"
+          "projects",
+          "code-packages"
         ]
       },
       {
@@ -749,7 +765,8 @@
         "path": "Tools/SagaScript",
         "pages": [
           "command-line",
-          "visual-blocks"
+          "visual-blocks",
+          "code-packages"
         ]
       },
       {
