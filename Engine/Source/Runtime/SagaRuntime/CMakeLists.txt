@@ -56,4 +56,6 @@ saga_register_module_tests(SagaRuntime
         Tests/RuntimeStartupPreflightTests.cpp
         Tests/RuntimeStartupSessionTests.cpp
         Tests/RuntimePlayContractsTests.cpp
+        Tests/RuntimePlayContractsTestsSupport.h
+        Tests/RuntimeArtifactLoaderTests.cpp
 )
