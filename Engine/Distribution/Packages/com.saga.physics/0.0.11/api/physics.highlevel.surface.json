@@ -73,6 +73,46 @@
       "visibility": "Public"
     },
     {
+      "apiId": "ScriptPhysics.Launch",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.Launch(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.PushForward",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.PushForward(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.Spin",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.Spin(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.Stop",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.Stop",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptPhysics.IsFasterThan",
+      "documentationId": "M:SagaEngine.Scripting.ScriptPhysics.IsFasterThan(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
       "apiId": "SagaScript.Physics",
       "documentationId": "P:SagaEngine.Scripting.SagaScript.Physics",
       "blockProjection": "Unsupported",

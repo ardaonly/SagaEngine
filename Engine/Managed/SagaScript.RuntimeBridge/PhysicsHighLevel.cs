@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file PhysicsHighLevel.cs
-/// @brief com.saga.physics high level: jump, push, explode, ground, gravity, freeze.
+/// @brief com.saga.physics high level: jump, launch, push, spin, stop, explode, ground, speed, gravity, freeze.
 ///
 /// Each call reads like a sentence and does one whole thing: "jump 2 meters"
 /// works out the speed, checks the ground and works for a RigidBody and for a
@@ -29,6 +29,7 @@ public sealed class ScriptPhysics
     private float walkGravity = -1f;
     private long[] overlap = new long[32];
     private Vector3[] velocities = new Vector3[32];
+    private bool warnedNoBody;
 
     internal ScriptPhysics(SagaScript script)
     {
@@ -64,6 +65,60 @@ public sealed class ScriptPhysics
     }
 
     /// <summary>
+    /// Throws the object straight up at <paramref name="strength"/> meters per
+    /// second, on the ground or in the air, whatever it weighs.
+    /// </summary>
+    [SagaBlock("launch up with strength {strength}", Category = "Physics",
+        Description = "Throws this object upward, even in the air. Needs a RigidBody.",
+        Faster = "Bodies.SetVelocity")]
+    public void Launch(float strength)
+    {
+        if (!float.IsFinite(strength) || strength == 0f || !OwnedHere(Self) || !HasBody("Launch")) return;
+        var velocity = Self.Velocity;
+        Self.Velocity = velocity with { Y = velocity.Y + strength };
+    }
+
+    /// <summary>
+    /// Pushes the object the way it faces, adding <paramref name="strength"/>
+    /// meters per second of speed.
+    /// </summary>
+    [SagaBlock("push forward with strength {strength}", Category = "Physics",
+        Description = "Adds speed the way this object faces. Needs a RigidBody.", Faster = "Bodies.SetVelocity")]
+    public void PushForward(float strength)
+    {
+        if (!float.IsFinite(strength) || strength == 0f || !OwnedHere(Self) || !HasBody("PushForward")) return;
+        Self.Velocity += Self.Forward * strength;
+    }
+
+    /// <summary>
+    /// Sets the object turning around its up axis at <paramref name="degreesPerSecond"/>;
+    /// a negative value spins the other way and 0 stops the turn.
+    /// </summary>
+    [SagaBlock("spin at {degreesPerSecond} degrees a second", Category = "Physics",
+        Description = "Sets this object turning around its up axis. Needs a RigidBody.",
+        Faster = "Bodies.SetAngularVelocity")]
+    public void Spin(float degreesPerSecond)
+    {
+        if (!float.IsFinite(degreesPerSecond) || !OwnedHere(Self) || !HasBody("Spin")) return;
+        Self.AngularVelocity = Self.AngularVelocity with { Y = degreesPerSecond };
+    }
+
+    /// <summary>Stops the object moving and turning; gravity still pulls it afterwards.</summary>
+    [SagaBlock("stop moving", Category = "Physics",
+        Description = "Takes away all speed and spin. Unlike freeze, it can fall again at once.")]
+    public void Stop()
+    {
+        if (!OwnedHere(Self) || !HasBody("Stop")) return;
+        Self.Velocity = Vector3.Zero;
+        Self.AngularVelocity = Vector3.Zero;
+    }
+
+    /// <summary>True when the object moves faster than <paramref name="speed"/> meters per second.</summary>
+    [SagaBlock("if moving faster than {speed}", Category = "Physics",
+        Description = "Runs the blocks inside while this object is faster than that, in meters per second.")]
+    public bool IsFasterThan(float speed) => float.IsFinite(speed) && Self.Velocity.Length > speed;
+
+    /// <summary>
     /// Pushes the object toward the object named <paramref name="target"/>,
     /// adding <paramref name="strength"/> meters per second of speed whatever
     /// the object weighs.
@@ -72,7 +127,7 @@ public sealed class ScriptPhysics
         Description = "Adds speed toward another object. Needs a RigidBody.", Faster = "Bodies.SetVelocity")]
     public void PushTowards(string target, float strength)
     {
-        if (!float.IsFinite(strength) || strength == 0f || !OwnedHere(Self)) return;
+        if (!float.IsFinite(strength) || strength == 0f || !OwnedHere(Self) || !HasBody("PushTowards")) return;
         var other = script.Context.World.Find(target);
         if (!other.IsValid || other.Is(Self)) return;
         var direction = other.WorldPosition - Self.WorldPosition;
@@ -168,7 +223,7 @@ public sealed class ScriptPhysics
         Description = "Holds this object still until unfreeze.")]
     public void Freeze()
     {
-        if (OwnedHere(Self)) Host?.TrySetBodySetting(Self.EntityHandle, BodySetting.Frozen, 1.0);
+        if (OwnedHere(Self) && HasBody("Freeze")) Host?.TrySetBodySetting(Self.EntityHandle, BodySetting.Frozen, 1.0);
     }
 
     /// <summary>Lets a frozen object move and fall again.</summary>
@@ -176,7 +231,25 @@ public sealed class ScriptPhysics
         Description = "Lets a frozen object move and fall again.")]
     public void Unfreeze()
     {
-        if (OwnedHere(Self)) Host?.TrySetBodySetting(Self.EntityHandle, BodySetting.Frozen, 0.0);
+        if (OwnedHere(Self) && HasBody("Unfreeze")) Host?.TrySetBodySetting(Self.EntityHandle, BodySetting.Frozen, 0.0);
+    }
+
+    /// <summary>
+    /// True when the object has a RigidBody. Without one, physics has nothing
+    /// to move, so say so once in the console rather than doing nothing silently.
+    /// </summary>
+    private bool HasBody(string command)
+    {
+        var host = Host;
+        if (host is not null && host.TryGetBodySetting(Self.EntityHandle, BodySetting.GravityScale, out _))
+            return true;
+        if (!warnedNoBody)
+        {
+            warnedNoBody = true;
+            script.Context.Log.Warn($"Physics.{command} needs a RigidBody and a Collider on this object. " +
+                "Add them in Properties, or the command does nothing.");
+        }
+        return false;
     }
 
     /// <summary>Whether this machine runs the object, so a change to it is not made twice.</summary>

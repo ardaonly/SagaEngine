@@ -339,6 +339,16 @@ def test_physics_package_blocks_read_in_both_levels() -> None:
         # A question is an if block with a body.
         assert palette[ground]["container"] is True
         assert palette[ground]["code"] == "if (Physics.IsOnGround())\n{\n}"
+        # Launching, pushing forward, spinning and stopping are everyday blocks too.
+        for name, label in (("Launch(System.Single)", "launch up with strength {strength}"),
+                            ("PushForward(System.Single)", "push forward with strength {strength}"),
+                            ("Spin(System.Single)", "spin at {degreesPerSecond} degrees a second"),
+                            ("Stop", "stop moving")):
+            item = palette[prefix + "ScriptPhysics." + name]
+            assert item["label"] == label and item["level"] == "High" and item["category"] == "Physics"
+        faster = palette[prefix + "ScriptPhysics.IsFasterThan(System.Single)"]
+        assert faster["container"] is True
+        assert faster["code"] == "if (Physics.IsFasterThan({0}))\n{\n}"
         # The categories keep their order, with Physics after Variables.
         categories = [item["category"] for item in projection["palette"]]
         order = ["Events", "Control", "Motion", "Looks", "Detect", "Math", "Game", "Variables", "Lists", "Physics", "Code"]

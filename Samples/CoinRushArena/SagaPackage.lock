@@ -1,6 +1,6 @@
 {
   "engineVersion": "0.0.11",
-  "graphHash": "sha256:4acbe70c207a8e338c8af4dba335549dd6c2c305fd8709fb41b5faa05f8a461a",
+  "graphHash": "sha256:48e21b4a03c697462ba359b886996c678f433672accf33412e85211ee2c6c2d9",
   "intentHash": "sha256:19147503682f4812c00f4f4a7701604bbc49717a7820a49668624a4b77c2214c",
   "packages": [
     {
@@ -50,7 +50,7 @@
     {
       "artifacts": [
         {
-          "artifactHash": "sha256:fdd63ef29a8979c53a5d4ad6464edfa74376e9b35a14b423c316ed61a4a3f42b",
+          "artifactHash": "sha256:88797c21ebddee0a202e7adc8960816eafa54e3e607621c3a75c4ce2e9f604bf",
           "artifactId": "com.saga.net.highlevel-api-surface",
           "distributionPath": "Packages/com.saga.net/0.0.11/api/net.highlevel.surface.json",
           "kind": "apiSurface",

@@ -291,6 +291,14 @@ weighs:
 | if on the ground | `if (Physics.IsOnGround()) { }` | Whether the object stands on something. |
 | use gravity off | `Physics.UseGravity(false);` | Lets the object float where it is pushed. |
 | freeze me | `Physics.Freeze();` | Stops it where it is until `Physics.Unfreeze()`. |
+| launch up with strength 6 | `Physics.Launch(6);` | Throws it upward, in the air too. |
+| push forward with strength 4 | `Physics.PushForward(4);` | Adds speed the way it faces. |
+| spin at 90 degrees a second | `Physics.Spin(90);` | Sets it turning around its up axis; 0 stops the turn. |
+| stop moving | `Physics.Stop();` | Takes away all speed and spin; it can still fall. |
+| if moving faster than 3 | `if (Physics.IsFasterThan(3)) { }` | Whether it moves faster than that, in meters per second. |
+
+An object without a Body has nothing for these blocks to move. The first time
+one runs on such an object, the console says so and names the command.
 
 In C#, `Self.Velocity`, `Self.AddForce` and `Self.AddImpulse` give exact
 control, and `World.Raycast` finds what a ray hits. A 2D scene runs the same
