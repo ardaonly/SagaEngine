@@ -223,6 +223,9 @@ saga_register_module_tests(EditorAuthoring
         Tests/PackageAuthoringTests.cpp
         Tests/PackageWorkflowControllerTests.cpp
         Tests/RuntimeProcessControllerTests.cpp
+        Tests/RuntimeProcessControllerTestsSupport.h
+        Tests/RuntimeProcessGameTests.cpp
+        Tests/RuntimeProcessStartupTests.cpp
         Tests/MultiplayerPlayTests.cpp
         Tests/SceneDocumentTests.cpp
         Tests/EditorDocumentWorkspaceTests.cpp
