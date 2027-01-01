@@ -124,7 +124,7 @@ class PackageTests(unittest.TestCase):
         exporter = self.root / "SagaStandaloneBuild.exe"
         exporter.touch()
         with patch.object(package.standalone_smoke, "main", return_value=0) as run:
-            package.test_game(argparse.Namespace(package=self.root, exporter=exporter), work)
+            package.check_game_export(argparse.Namespace(package=self.root, exporter=exporter), work)
         calls = [call.args[0] for call in run.call_args_list]
         self.assertEqual([args[args.index("--export-mode") + 1] for args in calls],
                          ["Release", "Development"])

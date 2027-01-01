@@ -726,6 +726,7 @@ paths = [
   "conanfile.py",
   "export.sh",
   "global.json",
+  "pytest.ini",
   "shell.nix",
 ]
 required = true

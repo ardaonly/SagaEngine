@@ -358,7 +358,7 @@ TEST(PackageBrowserTests, TechnicalDetailsGroupPackagesAndSplitOneIntoPages)
     // Picking the low level on Modules opens it on the overview.
     auto* low = modules->topLevelItem(1);
     ASSERT_EQ(low->text(0), "physics.lowlevel");
-    emit modules->itemClicked(low, 0);
+    Q_EMIT modules->itemClicked(low, 0);
     EXPECT_EQ(pages->currentIndex(), 0);
     EXPECT_FALSE(widget->findChild<QWidget*>("PackageDeeperBody")->isHidden());
 

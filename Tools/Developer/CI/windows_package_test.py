@@ -169,7 +169,7 @@ def check_window(saga: Path, *, open_timeout: float = 90, stay: float = 8) -> No
             process.wait()
 
 
-def test_start(args: argparse.Namespace, work: Path) -> None:
+def check_start(args: argparse.Namespace, work: Path) -> None:
     saga = unpack(args.package, work)
     check_libraries(saga)
     check_commands(saga, args.version)
@@ -196,7 +196,7 @@ def shortcuts() -> list[Path]:
     return [place for place in places if place.exists()]
 
 
-def test_installer(args: argparse.Namespace, work: Path) -> None:
+def check_installer(args: argparse.Namespace, work: Path) -> None:
     setups = sorted(args.package.glob("SagaSetup-*.exe"))
     if len(setups) != 1:
         raise Failure(f"expected one SagaSetup-*.exe in {args.package}, found {len(setups)}")
@@ -233,7 +233,7 @@ def test_installer(args: argparse.Namespace, work: Path) -> None:
     print("Uninstalled; nothing is left behind.")
 
 
-def test_game(args: argparse.Namespace, work: Path) -> None:
+def check_game_export(args: argparse.Namespace, work: Path) -> None:
     saga = unpack(args.package, work)
     # The exporter is the editor's Export without its window. It is not
     # shipped; beside Saga.exe it finds the packaged tools as Saga does.
@@ -260,7 +260,7 @@ def test_game(args: argparse.Namespace, work: Path) -> None:
             raise Failure(f"{mode} export failed. " + "\n".join(failed))
 
 
-def test_play(args: argparse.Namespace, work: Path) -> None:
+def check_play(args: argparse.Namespace, work: Path) -> None:
     download = work / "Saga Download"
     download.mkdir()
     saga = unpack(args.package, download)
@@ -331,8 +331,8 @@ def main(argv: list[str] | None = None) -> int:
         stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    tests = {"start": test_start, "installer": test_installer, "game": test_game,
-             "play": test_play}
+    tests = {"start": check_start, "installer": check_installer, "game": check_game_export,
+             "play": check_play}
     parser.add_argument("test", choices=tests)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--exporter", type=Path, help="SagaStandaloneBuild.exe, for game")

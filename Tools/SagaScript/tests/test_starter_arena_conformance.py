@@ -9,10 +9,10 @@ import re
 import shutil
 import subprocess
 import tempfile
-import os
 from pathlib import Path
 
-import test_sagascript_cli as script_suite
+from cli_suite.support import environment as script_suite
+from cli_suite.support.worker import prepare_worker_request, sha256_file
 
 
 REPO_ROOT = script_suite.REPO_ROOT
@@ -120,7 +120,7 @@ def run_conformance(root: Path) -> dict[str, object]:
     assert lock_result.returncode == 0, lock_result.stderr + lock_result.stdout
 
     worker_output = root / "scripts"
-    request, result, progress, _ = script_suite.prepare_worker_request(
+    request, result, progress, _ = prepare_worker_request(
         root / "worker",
         project,
         worker_output,
@@ -165,7 +165,7 @@ def run_conformance(root: Path) -> dict[str, object]:
         assert "../" not in value and "..\\" not in value
     package_request = json.loads(request.read_text(encoding="utf-8"))
     return {
-        "projectHash": script_suite.sha256_file(manifest),
+        "projectHash": sha256_file(manifest),
         "lockGraphHash": json.loads(lock_report.read_text(encoding="utf-8"))["graphHash"],
         "resolvedLock": Path(package_request["packageLock"]["path"]).read_bytes(),
         "referenceManifest": Path(package_request["referenceManifest"]["path"]).read_bytes(),
@@ -194,7 +194,7 @@ def test_scene_and_input_structural_failures_are_deterministic() -> None:
         project = root / "StarterArena"
         shutil.copytree(STARTER_ROOT, project)
         worker_output = root / "scripts"
-        request, result, progress, _ = script_suite.prepare_worker_request(
+        request, result, progress, _ = prepare_worker_request(
             root / "worker", project, worker_output, "structural-evidence")
         worker = script_suite.run_cli("worker", "--request", str(request), "--result", str(result), "--progress", str(progress))
         assert worker.returncode == 0, worker.stderr + worker.stdout

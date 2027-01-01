@@ -566,6 +566,12 @@
       "priority": 100
     },
     {
+      "pattern": "pytest.ini",
+      "license": "MPL-2.0",
+      "domain_id": "repository-root-build",
+      "priority": 100
+    },
+    {
       "pattern": "scripts/**",
       "license": "MPL-2.0",
       "domain_id": "saga-scripts",
