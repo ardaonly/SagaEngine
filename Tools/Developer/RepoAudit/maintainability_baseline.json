@@ -21,13 +21,6 @@
       "disposition": "follow-up-debt"
     },
     {
-      "path": "Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostTests.cpp",
-      "maximumPhysicalLines": 1175,
-      "reason": "Host lifecycle and failure scenarios share an expensive runtime fixture; split only with fixture ownership preserved.",
-      "owner": "RuntimeScripting",
-      "disposition": "follow-up-debt"
-    },
-    {
       "path": "Engine/Source/Runtime/Scripting/Tests/ScriptLifecycleServiceTests.cpp",
       "maximumPhysicalLines": 1154,
       "reason": "Lifecycle state-machine cases share deterministic fixtures; scenario-family split remains follow-up debt.",

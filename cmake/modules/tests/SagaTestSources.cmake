@@ -128,6 +128,8 @@
     )
     set(SAGA_CSHARP_SCRIPT_HOST_TEST_SOURCE
         "${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostTests.cpp"
+        "${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostActionTests.cpp"
+        "${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostGenerationTests.cpp"
     )
     set(SAGA_CSHARP_GAMEPLAY_PROOF_TEST_SOURCE
         "${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpGameplayProofTests.cpp"
