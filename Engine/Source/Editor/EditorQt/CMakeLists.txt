@@ -87,6 +87,11 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/BehaviorBlocksCanvasStacks.cpp
         Private/SagaEditorQt/Panels/BehaviorBlocksCanvasBlocks.cpp
         Private/SagaEditorQt/Panels/BehaviorBlocksCanvasValues.cpp
+        Private/SagaEditorQt/Panels/BehaviorBlocksCanvasNames.cpp
+        Private/SagaEditorQt/Panels/BlockNamePicker.cpp
+        Private/SagaEditorQt/Panels/BlockNamePicker.h
+        Private/SagaEditorQt/Panels/SoundPreview.cpp
+        Private/SagaEditorQt/Panels/SoundPreview.h
         Private/SagaEditorQt/Panels/ReadOnlyBlocksWidget.cpp
         Private/SagaEditorQt/Panels/ReadOnlyBlocksWidget.h
         Private/SagaEditorQt/Panels/ProductionDashboardPanel.cpp
@@ -128,6 +133,7 @@ saga_register_module_tests(EditorQt
         Tests/BehaviorBlocksCanvasTests.cpp
         Tests/BehaviorBlocksCanvasTestsSupport.h
         Tests/BehaviorBlocksCanvasValueTests.cpp
+        Tests/BehaviorBlocksCanvasNameTests.cpp
         Tests/BehaviorBlocksCanvasStackTests.cpp
         Tests/CodeMinimapTests.cpp
         Tests/DrawingDialogTests.cpp

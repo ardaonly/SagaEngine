@@ -17,7 +17,6 @@
 #include <QCompleter>
 #include <QDrag>
 #include <QDragEnterEvent>
-#include <QDoubleSpinBox>
 #include <QDragLeaveEvent>
 #include <QDropEvent>
 #include <QCursor>
@@ -41,7 +40,6 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QShortcut>
-#include <QSlider>
 #include <QSplitter>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
@@ -331,13 +329,6 @@ QWidget* BehaviorBlocksCanvas::BuildChoice(const std::string& ownerId, const QSt
     return pick;
 }
 
-namespace
-{
-/// Whether a number measures something the value panel can show (defined below).
-bool HasMeasure(const BehaviorBlocksProjection& projection, const std::string& ownerId, int slot);
-
-} // namespace
-
 QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const BehaviorBlockSlot& slot, int index,
     int category, QWidget* parent)
 {
@@ -400,6 +391,7 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
     if (quoted) addQuote("\xE2\x80\x9C", "\"");
     ValueDropTarget* valueDrop = nullptr;
     QToolButton* keyPicker = nullptr;
+    QWidget* nameTools = nullptr;
     // A sentence says yes or no where C# says true or false.
     const auto shownValue = [this, &slot]
     {
@@ -508,6 +500,9 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
             line->setToolTip(
                 line->toolTip() + QStringLiteral("\nCan use: %1").arg(names.join(QStringLiteral(", "))));
         }
+        if (const auto names = owner ? BlockNameKindOf(owner->templateId, slot) : BlockNameKind::None;
+            names != BlockNameKind::None && nameSource_.names)
+            nameTools = BuildNameTools(names, NameKey(ownerId, index), line, colorStyle, box);
         const auto fit = [line]
         {
             const auto width = line->fontMetrics().horizontalAdvance(line->text().isEmpty() ? QStringLiteral("00")
@@ -516,13 +511,9 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
         };
         fit();
         QObject::connect(line, &QLineEdit::textChanged, line, fit);
-        // With the side list a number that measures something (a turn, a
-        // distance, a time) opens its value panel when it is chosen; x, y and z do not.
-        // Any box, chosen, also boxes its value in the C# beside the blocks.
+        // A chosen box also boxes its value in the C# beside the blocks.
         line->setProperty("sagaValueOwner", QString::fromStdString(ownerId));
         line->setProperty("sagaValueSlot", index);
-        line->setProperty("sagaValuePanel",
-            sideList_ && (slot.kind == "Number" || slot.kind == "Rate") && HasMeasure(projection_, ownerId, index));
         line->installEventFilter(this);
         QPointer<QLineEdit> guard(line);
         QObject::connect(line, &QLineEdit::editingFinished, this, [guard, commit, previous]
@@ -664,6 +655,10 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
                         { if (guard) guard->setText(QString::fromStdString(*previous)); });
                     });
                     row->addWidget(inner);
+                    if (const auto names = ValueNameKindOf(slot.valueBlock);
+                        owner && where.kind == "Text" && names != BlockNameKind::None && nameSource_.names)
+                        row->addWidget(BuildNameTools(names,
+                            NameKey(ownerId, index, static_cast<int>(part) - 1), inner, colorStyle, parts));
                 }
                 layout->addWidget(parts);
                 shownWidget = parts;
@@ -738,18 +733,10 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
     }
     if (quoted) addQuote("\xE2\x80\x9D", "\"");
     if (keyPicker) layout->addWidget(keyPicker);
+    if (nameTools) layout->addWidget(nameTools);
     if (valueDrop)
         for (auto* typing : box->findChildren<QLineEdit*>()) valueDrop->Watch(*typing);
     return box;
 }
-
-namespace
-{
-bool HasMeasure(const BehaviorBlocksProjection& projection, const std::string& ownerId, int slot)
-{
-    return SlotMeasure(projection, ownerId, slot).kind != Measure::None;
-}
-
-} // namespace
 
 } // namespace SagaEditor

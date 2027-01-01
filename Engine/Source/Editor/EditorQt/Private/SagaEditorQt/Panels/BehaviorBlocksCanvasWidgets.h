@@ -17,7 +17,6 @@
 #include <QCompleter>
 #include <QDrag>
 #include <QDragEnterEvent>
-#include <QDoubleSpinBox>
 #include <QDragLeaveEvent>
 #include <QDropEvent>
 #include <QCursor>
@@ -41,7 +40,6 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QShortcut>
-#include <QSlider>
 #include <QSplitter>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
@@ -736,64 +734,6 @@ inline void AddMarker(QHBoxLayout* row, QWidget* owner, const Look& look, int ca
 inline QColor PictureColor(const Look& look, const char* picture, bool code)
 {
     return look.glyph && picture && !code && look.marker.isValid() ? look.marker : look.text;
-}
-
-inline const QString& DegreeSign()
-{
-    static const QString sign = QString::fromUtf8("\xC2\xB0");
-    return sign;
-}
-
-/// What a number measures, read from its name. A number that names no
-/// measure, such as x, y, z, a value or a list position, has no panel.
-struct Measure
-{
-    enum Kind { None, Angle, Distance, Speed, Time, Percent, Amount, Count } kind = None;
-    QString label; ///< The field's name in the panel: Angle, Distance, ...
-    QString unit;
-};
-
-inline Measure MeasureOfName(QString name)
-{
-    name = name.toLower();
-    const auto has = [&name](std::initializer_list<const char*> words)
-    {
-        for (const char* word : words)
-            if (name.contains(QLatin1String(word))) return true;
-        return false;
-    };
-    if (has({"degree", "angle", "direction", "rotation", "turn", "heading"}))
-        return {Measure::Angle, QStringLiteral("Angle"), DegreeSign()};
-    if (has({"speed", "velocity"})) return {Measure::Speed, QStringLiteral("Speed"), QStringLiteral("m/s")};
-    if (has({"meter", "distance", "height", "range", "radius", "reach", "lift"}))
-        return {Measure::Distance, QStringLiteral("Distance"), QStringLiteral("m")};
-    if (has({"second", "time", "delay", "duration", "wait", "cooldown"}))
-        return {Measure::Time, QStringLiteral("Time"), QStringLiteral("s")};
-    if (has({"percent"})) return {Measure::Percent, QStringLiteral("Size"), QStringLiteral("%")};
-    if (name == QLatin1String("amount")) return {Measure::Amount, QStringLiteral("Amount"), {}};
-    if (name == QLatin1String("times")) return {Measure::Count, QStringLiteral("Times"), QStringLiteral("times")};
-    return {};
-}
-
-/// The measure of a block's input, or of a variable's starting value.
-inline Measure SlotMeasure(const BehaviorBlocksProjection& projection, const std::string& ownerId, int slot)
-{
-    if (const auto* block = FindBehaviorBlock(projection, ownerId))
-    {
-        if (slot < 0 || slot >= static_cast<int>(block->inputs.size())) return {};
-        const auto& input = block->inputs[slot];
-        if (input.kind != "Number" && input.kind != "Rate") return {};
-        return MeasureOfName(QString::fromStdString(input.name));
-    }
-    for (const auto& type : projection.behaviors)
-        for (const auto& variable : type.variables)
-            if (variable.id == ownerId)
-            {
-                const bool numeric = slot >= 0 && slot < static_cast<int>(variable.inputs.size()) &&
-                    (variable.inputs[slot].kind == "Number" || variable.inputs[slot].kind == "Rate");
-                return numeric ? MeasureOfName(QString::fromStdString(variable.name)) : Measure{};
-            }
-    return {};
 }
 
 } // namespace SagaEditor::BehaviorBlocksCanvasDetail

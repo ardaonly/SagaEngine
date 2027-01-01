@@ -112,10 +112,9 @@ public:
     /// Adds the blocks' C# at the end of the event in the script's behavior,
     /// adding the event when it has none. Empty on success, otherwise why not.
     std::string CopyBlocksInto(CSharpSourceDocument& script, const std::string& event, const std::string& code);
-    /// Whether a chosen turn, distance or time in the blocks opens its panel.
-    void SetBlockValuePanel(bool shown);
-    /// The open scene is 2D: a turn is drawn as on the screen, not from above.
-    void SetSceneTwoDimensional(bool twoDimensional);
+    /// Called with the scene id of the object a block's list of objects is
+    /// on, and with an empty one when the list closes, so the scene marks it.
+    void SetOnPointAtObject(std::function<void(const std::string& entityId)> pointAt);
 
 private:
     struct Impl;

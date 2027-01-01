@@ -18,7 +18,6 @@
 #include <QCompleter>
 #include <QDrag>
 #include <QDragEnterEvent>
-#include <QDoubleSpinBox>
 #include <QDragLeaveEvent>
 #include <QDropEvent>
 #include <QCursor>
@@ -42,7 +41,6 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QShortcut>
-#include <QSlider>
 #include <QSplitter>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
@@ -127,13 +125,21 @@ void BehaviorBlocksCanvas::Rebuild()
     Print(around, static_cast<long long>(codePlacement_));
     Print(around, static_cast<long long>(std::lround(zoom_ * 1000)));
     Print(around, sideList_);
-    Print(around, valuePanelEnabled_);
-    Print(around, twoD_);
     Print(around, static_cast<bool>(stackLetGoOutside_));
     Print(around, static_cast<bool>(watch_));
     for (const auto& key : watched_) Print(around, key);
     Print(around, "|numbers");
     for (const auto& name : gameNumbers_) Print(around, name);
+    // A stack with a wrong name in it is drawn with what was meant.
+    const auto printNames = [this](std::string& print, const std::string& id)
+    {
+        for (const auto& [key, problem] : nameProblems_)
+            if (key.starts_with(id + "/"))
+            {
+                Print(print, key);
+                Print(print, problem.suggestion);
+            }
+    };
     const auto stack = [&](const QString& name, const std::string& print, const std::string& id,
                            const std::function<QWidget*()>& build)
     {
@@ -180,6 +186,7 @@ void BehaviorBlocksCanvas::Rebuild()
         {
             auto print = around;
             Print(print, event);
+            printNames(print, event.id);
             stack(QString::fromStdString("saga.blocks.event." + event.id), print, event.id,
                 [&] { return BuildEvent(event); });
         }
@@ -195,6 +202,7 @@ void BehaviorBlocksCanvas::Rebuild()
         {
             auto print = events;
             Print(print, loose);
+            printNames(print, loose.id);
             stack(QString::fromStdString("saga.blocks.loose." + loose.id), print, loose.id,
                 [&] { return BuildLoose(type, loose); });
         }
@@ -313,15 +321,6 @@ void BehaviorBlocksCanvas::Rebuild()
         }
         // Painted once, with the blocks in place and the view where it was.
         if (--frozen_ == 0) setUpdatesEnabled(true);
-        // The value panel follows its number into the new blocks, or closes.
-        if (valuePanel_ && valuePanel_->isVisible())
-        {
-            const bool editing = valuePanel_->findChild<QDoubleSpinBox*>()->hasFocus() ||
-                valuePanel_->findChild<QSlider*>()->isSliderDown();
-            if (!sideList_) HideValuePanel();
-            else if (editing) PlaceValuePanel();
-            else ShowValuePanel(valueOwner_, valueSlot_);
-        }
     });
 }
 

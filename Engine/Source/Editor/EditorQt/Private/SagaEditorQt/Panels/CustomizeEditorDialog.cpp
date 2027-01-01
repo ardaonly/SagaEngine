@@ -131,7 +131,6 @@ struct CustomizeEditorDialog::Impl
     QComboBox* textSize = nullptr;
     QComboBox* density = nullptr;
     QComboBox* blockLook = nullptr;
-    QCheckBox* blockValuePanel = nullptr;
 
     // Code and blocks
     QButtonGroup* codeBoxViews = nullptr;
@@ -197,10 +196,6 @@ struct CustomizeEditorDialog::Impl
             const int index = blockLook->findData(
                 QString::fromStdString(host.GetEditorPreferences().BlockLook()));
             blockLook->setCurrentIndex(index < 0 ? 0 : index);
-        }
-        {
-            const QSignalBlocker block(blockValuePanel);
-            blockValuePanel->setChecked(host.GetEditorPreferences().BlockValuePanel());
         }
     }
 
@@ -373,17 +368,7 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
             "How behavior blocks look in the Code Box. Saga Day draws labels on a light "
             "theme, Saga Night draws code lines on a dark one."),
             "faint", page));
-        column->addSpacing(8);
-        d.blockValuePanel = new QCheckBox(QStringLiteral("Open a dial or slider for turns, distances and times"), page);
-        d.blockValuePanel->setObjectName(QStringLiteral("SagaCustomizeBlockValuePanel"));
-        column->addWidget(d.blockValuePanel, 0, Qt::AlignLeft);
-        column->addWidget(Note(QStringLiteral(
-            "In the blocks, choosing such a number opens a panel beside it. "
-            "Off, every number is typed where it stands."),
-            "faint", page));
         column->addStretch(1);
-        QObject::connect(d.blockValuePanel, &QCheckBox::toggled, this, [this](bool shown)
-        { (void)m_impl->host.GetEditorPreferences().SetBlockValuePanel(shown); });
         QObject::connect(d.blockLook, &QComboBox::currentIndexChanged, this, [this](int)
         {
             (void)m_impl->host.GetEditorPreferences().SetBlockLook(

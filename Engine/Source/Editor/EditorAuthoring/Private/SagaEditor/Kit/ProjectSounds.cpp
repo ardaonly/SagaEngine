@@ -23,7 +23,7 @@ namespace
 using Json = nlohmann::ordered_json;
 namespace fs = std::filesystem;
 
-constexpr const char* kSagaBankFile = "saga.bank.json";
+constexpr const char* kSagaBankFile = kSagaSoundBankFile;
 constexpr std::uintmax_t kLargestSound = 64U * 1024U * 1024U;
 
 std::optional<std::string> ReadText(const fs::path& path)
@@ -185,12 +185,18 @@ bool IdTaken(const Json& manifest, const std::string& id)
     return false;
 }
 
+std::set<std::string> NamesInBank(const fs::path& path)
+{
+    std::set<std::string> names;
+    if (const auto bank = ReadJson(path); bank && bank->contains("events") && (*bank)["events"].is_object())
+        for (const auto& [name, event] : (*bank)["events"].items()) names.insert(name);
+    return names;
+}
+
 std::set<std::string> SoundNamesIn(const fs::path& root, const Json& manifest)
 {
     std::set<std::string> names;
-    for (const auto& path : BankPaths(manifest))
-        if (const auto bank = ReadJson(root / path); bank && bank->contains("events") && (*bank)["events"].is_object())
-            for (const auto& [name, event] : (*bank)["events"].items()) names.insert(name);
+    for (const auto& path : BankPaths(manifest)) names.merge(NamesInBank(root / path));
     return names;
 }
 
@@ -218,6 +224,23 @@ std::vector<std::string> ProjectSoundNames(const fs::path& projectRoot)
     if (!manifest) return {};
     const auto names = SoundNamesIn(projectRoot, *manifest);
     return {names.begin(), names.end()};
+}
+
+std::vector<std::string> SoundNamesOfBank(const fs::path& bank)
+{
+    const auto names = NamesInBank(bank);
+    return {names.begin(), names.end()};
+}
+
+std::optional<fs::path> ProjectSoundBankWith(const fs::path& projectRoot, const std::string& name)
+{
+    const auto manifestPath = ProjectFile(projectRoot);
+    if (!manifestPath) return std::nullopt;
+    const auto manifest = ReadJson(*manifestPath);
+    if (!manifest) return std::nullopt;
+    for (const auto& path : BankPaths(*manifest))
+        if (NamesInBank(projectRoot / path).contains(name)) return projectRoot / path;
+    return std::nullopt;
 }
 
 SoundAdded AddSoundFile(const fs::path& projectRoot, const fs::path& file)

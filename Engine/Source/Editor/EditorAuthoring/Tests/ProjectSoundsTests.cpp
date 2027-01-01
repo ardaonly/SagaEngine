@@ -184,3 +184,18 @@ TEST(ProjectSoundsTests, AnOlderCopyOfSagasSoundsGetsTheNewOnesAndKeepsTheCreato
     EXPECT_EQ(ReadText(folder / "coin.wav"), "my own coin");
     EXPECT_EQ(ReadJson(project.root / "MyGame.sagaproj")["audioBanks"].size(), 1u);
 }
+
+TEST(ProjectSoundsTests, ASoundIsFoundInTheBankThatHoldsIt)
+{
+    Project project;
+    WriteText(project.outside / "Door Creak.wav", "RIFF");
+    const auto added = SagaEditor::AddSoundFile(project.root, project.outside / "Door Creak.wav");
+    ASSERT_EQ(added.failure, "");
+    const auto bank = SagaEditor::ProjectSoundBankWith(project.root, added.name);
+    ASSERT_TRUE(bank);
+    EXPECT_EQ(bank->generic_string(), (project.root / "Content/Audio/sounds.bank.json").generic_string());
+    EXPECT_FALSE(SagaEditor::ProjectSoundBankWith(project.root, "saga.coin"));
+    EXPECT_EQ(SagaEditor::SoundNamesOfBank(project.root / "Content/Audio/sounds.bank.json"),
+              std::vector<std::string>{added.name});
+    EXPECT_TRUE(SagaEditor::SoundNamesOfBank(project.root / "missing.json").empty());
+}

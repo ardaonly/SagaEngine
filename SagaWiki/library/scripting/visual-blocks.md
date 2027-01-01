@@ -27,6 +27,8 @@ Everything you do with a block is one C# edit and one step to undo:
 
 - Change a value in a block's box. A box takes any C# value, such as
   `speed * deltaTime`, and offers the variables it can read while you type.
+- Pick a name from its list. A box that names a scene, a sound, an object or
+  an animation has a <kbd>▾</kbd> beside it, described below.
 - Add a block from the palette. With nothing selected it goes to the end of
   the first event; with a block selected it goes right after it, or inside it.
 - Drag, delete, duplicate (<kbd>Ctrl</kbd> <kbd>D</kbd>), copy and paste
@@ -46,6 +48,27 @@ behavior.
 A block let go on empty canvas starts a stack of its own, marked "Not run: no
 event on top". It is kept as comment lines at the end of the class, so the
 game builds without it. Drag it under an event to make it run.
+
+### Names and their lists
+
+The <kbd>▾</kbd> beside a box lists what the project has, with a search:
+
+| The box names | The list offers | Before you pick |
+|---|---|---|
+| a scene | the project's scenes | |
+| a sound | your sounds and Saga's own | the play button beside a sound plays it |
+| an object | the open scene's objects, by the name you gave them | corners mark the object in the scene |
+| an animation | the selected object's sprite animations, or every one in the scene when it has none | the animation plays in the list |
+
+Names can still be typed, and in C# they stay plain text. A name the project
+does not have turns red, with the one you most likely meant beside it: click
+**Level2?** to write it. An object is looked for by its scene id, so
+"Player" is marked when the scene has `player`. A script can also make
+objects while the game runs, so a name that is like no object in the project
+is left as it is.
+
+Blocks from packages get the same lists. A text parameter called `scene`,
+`sound`, `music`, `target`, `character`, `ghost` or `clip` is one of these names.
 
 To give another object the same blocks, drag an event's top block onto that
 object in Objects. The blocks are added to the same event in the first script

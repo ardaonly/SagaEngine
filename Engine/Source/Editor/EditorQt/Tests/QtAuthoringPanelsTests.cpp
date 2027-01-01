@@ -563,13 +563,6 @@ TEST(QtAuthoringPanelsTests, StudioOpensAsOneEditorAndTechnicalDetailsAddTheCode
         ASSERT_NE(canvasLook, nullptr);
         EXPECT_FALSE(canvasLook->isVisibleTo(codeDock)) << "no look chooser over the blocks";
         EXPECT_EQ(canvasLook->currentIndex(), 2) << "the Code Box draws the chosen look";
-        auto* valuePanel = dialog.findChild<QCheckBox*>(QStringLiteral("SagaCustomizeBlockValuePanel"));
-        ASSERT_NE(valuePanel, nullptr) << "the dial and slider for measures can be turned off";
-        EXPECT_TRUE(valuePanel->isChecked());
-        valuePanel->click();
-        EXPECT_FALSE(host.GetEditorPreferences().BlockValuePanel());
-        valuePanel->click();
-        EXPECT_TRUE(host.GetEditorPreferences().BlockValuePanel());
         details->click();
         QApplication::processEvents();
         EXPECT_FALSE(host.GetEditorPreferences().Effective(SagaEditor::SagaStudioLayout()).technicalDetails)

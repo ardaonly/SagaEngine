@@ -27,6 +27,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Gizmos/TransformGizmo.cpp
         Private/SagaEditor/Gizmos/PlacementMarker.cpp
         Private/SagaEditor/Gizmos/RangeRing.cpp
+        Private/SagaEditor/Gizmos/ObjectPointer.cpp
         Private/SagaEditor/SceneEditing/SceneTransformSelection.cpp
         Private/SagaEditor/Kit/KitItems.cpp
         Private/SagaEditor/Kit/KitItemsDetail.h
@@ -95,6 +96,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Scripting/ScriptProjectionSession.cpp
         Private/SagaEditor/Scripting/SagaScriptLanguageServiceSession.cpp
         Private/SagaEditor/VisualBlocks/BehaviorBlocksController.cpp
+        Private/SagaEditor/VisualBlocks/BlockNames.cpp
         Private/SagaEditor/VisualBlocks/ValuesPanel.cpp
         Private/SagaEditor/VisualBlocks/ControlledBlockEditController.cpp
         Private/SagaEditor/Workspace/EditorDocumentWorkspace.cpp
@@ -128,6 +130,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Gizmos/TransformGizmo.h
         Public/SagaEditor/Gizmos/PlacementMarker.h
         Public/SagaEditor/Gizmos/RangeRing.h
+        Public/SagaEditor/Gizmos/ObjectPointer.h
         Public/SagaEditor/Importers/AssetEvaluationImporter.h
         Public/SagaEditor/Importers/BlockGraphImporter.h
         Public/SagaEditor/Importers/GraphImportAdapter.h
@@ -183,6 +186,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Scripting/ScriptProjectionSession.h
         Public/SagaEditor/Scripting/SagaScriptLanguageServiceSession.h
         Public/SagaEditor/VisualBlocks/BehaviorBlocksController.h
+        Public/SagaEditor/VisualBlocks/BlockNames.h
         Public/SagaEditor/VisualBlocks/ValuesPanel.h
         Public/SagaEditor/VisualBlocks/ControlledBlockEditController.h
         Public/SagaEditor/SceneEditing/SceneHierarchyAdapter.h
@@ -253,6 +257,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/ScriptProjectionSessionTests.cpp
         Tests/ControlledBlockEditControllerTests.cpp
         Tests/BehaviorBlocksControllerTests.cpp
+        Tests/BlockNamesTests.cpp
         Tests/ValuesPanelTests.cpp
         Tests/ProjectSoundsTests.cpp
         Tests/ViewportCameraTests.cpp
@@ -263,6 +268,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/TransformGizmoTests.cpp
         Tests/KitPlacementTests.cpp
         Tests/RangeRingTests.cpp
+        Tests/ObjectPointerTests.cpp
         Tests/ViewportRayTests.cpp
         Tests/ViewportContentBuildCoordinatorTests.cpp
 )

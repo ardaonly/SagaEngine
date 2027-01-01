@@ -12,6 +12,10 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- Blocks list the names they ask for: scenes, sounds, objects and sprite
+  animations. Listen to a sound, see the object marked in the scene or watch the
+  animation before you pick it. A name the project does not have turns red, with
+  the one you most likely meant one click away.
 - The Math package gives C# easing curves, smooth noise, random numbers from a seed and smooth paths through points. Other packages can build on it.
 - A built-in package can build on another one. Adding it brings the other package too, and the package page says which package it came with.
 - The Subscene package plays another scene inside the running one, with its
@@ -53,6 +57,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Changed
 
+- A number in a block is typed in its box, as large or small as you like. The
+  panel with a slider or a dial no longer opens over the blocks, and its switch
+  is gone from Customize Editor.
 - Package cards have square corners and no shadow, like the rest of the editor.
 - Starting the same scene again, with R, after a game over or when time is
   up, is a new try: the coins and other game numbers go back to how the scene

@@ -97,23 +97,6 @@ bool EditorPreferencesService::SetBlockLook(const std::string& look)
     return true;
 }
 
-bool EditorPreferencesService::BlockValuePanel() const
-{
-    return !settings_ || settings_->GetString(BlockValuePanelSettingKey, {}) != "off";
-}
-
-bool EditorPreferencesService::SetBlockValuePanel(bool shown)
-{
-    if (!settings_)
-        return false;
-    // Only the change from the default is kept.
-    if (shown) settings_->Remove(BlockValuePanelSettingKey);
-    else settings_->SetString(BlockValuePanelSettingKey, "off");
-    settings_->Flush();
-    Notify();
-    return true;
-}
-
 bool EditorPreferencesService::IsBlockLook(const std::string& look)
 {
     return look == "swiss" || look == "code" || look == "puzzle";
@@ -228,7 +211,7 @@ void EditorPreferencesService::ResetAll()
         return;
     for (const char* key : {CodeBoxViewSettingKey, BlockDepthSettingKey,
              TechnicalDetailsSettingKey, ToolbarSettingKey, NetworkCostSettingKey,
-             TextScaleSettingKey, BlockLookSettingKey, BlockValuePanelSettingKey})
+             TextScaleSettingKey, BlockLookSettingKey})
         settings_->Remove(key);
     textScale_ = DefaultTextScale;
     settings_->Flush();
@@ -244,7 +227,6 @@ EffectivePresentation EditorPreferencesService::Effective(const StudioLayout& la
     result.technicalDetails = own.technicalDetails.value_or(layout.technicalDetails);
     result.toolbarCommands = own.toolbarCommands.value_or(layout.toolbarCommands);
     result.blockLook = BlockLook();
-    result.blockValuePanel = BlockValuePanel();
     result.networkCost = !own.networkCost.empty() ? own.networkCost
         : (result.technicalDetails ? "always" : "expensive");
     return result;

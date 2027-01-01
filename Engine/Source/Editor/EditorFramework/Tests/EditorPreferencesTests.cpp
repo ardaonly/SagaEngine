@@ -122,21 +122,6 @@ TEST(EditorPreferencesTests, BlockLookStaysThroughACodeReset)
     EXPECT_EQ(reloaded.BlockLook(), "");
 }
 
-TEST(EditorPreferencesTests, TheBlockValuePanelIsOnUntilTurnedOff)
-{
-    Fixture fixture;
-    EXPECT_TRUE(fixture.preferences.BlockValuePanel());
-    ASSERT_TRUE(fixture.preferences.SetBlockValuePanel(false));
-    EditorPreferencesService reloaded;
-    reloaded.Init(fixture.settings);
-    EXPECT_FALSE(reloaded.BlockValuePanel());
-    EXPECT_FALSE(reloaded.Effective(fixture.studio).blockValuePanel);
-    reloaded.ResetCodeAndBlocks();
-    EXPECT_FALSE(reloaded.BlockValuePanel()) << "a code reset keeps it";
-    reloaded.ResetAll();
-    EXPECT_TRUE(reloaded.BlockValuePanel());
-}
-
 TEST(EditorPreferencesTests, NetworkCostFollowsTechnicalDetailsUntilChosen)
 {
     Fixture fixture;

@@ -75,6 +75,10 @@ public:
     void ShowRange(const std::string& sceneEntityId, std::optional<float> meters);
     [[nodiscard]] std::string RangeEntity() const;
     [[nodiscard]] float RangeMeters() const noexcept;
+    /// Draws corners around an object of the open scene, as while its name is
+    /// being picked in the blocks. An empty id takes them away.
+    void PointAt(const std::string& sceneEntityId);
+    [[nodiscard]] std::string PointedEntity() const;
 
     /// Places a part by pointing: a mark follows the pointer on the scene's
     /// surfaces, or on the ground (the screen's plane in 2D), turned with R

@@ -15,7 +15,6 @@
 #include <QCompleter>
 #include <QDrag>
 #include <QDragEnterEvent>
-#include <QDoubleSpinBox>
 #include <QDragLeaveEvent>
 #include <QDropEvent>
 #include <QCursor>
@@ -39,7 +38,6 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QShortcut>
-#include <QSlider>
 #include <QSplitter>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
@@ -437,9 +435,6 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     QObject::connect(zoomOut, &QToolButton::clicked, this, [this] { SetZoom(zoom_ - kZoomStep); });
     QObject::connect(zoomLabel_, &QToolButton::clicked, this, [this] { SetZoom(1.0); });
     QObject::connect(zoomIn, &QToolButton::clicked, this, [this] { SetZoom(zoom_ + kZoomStep); });
-    // The value panel stays beside its number as the blocks scroll or the page resizes.
-    for (auto* bar : {eventsScroll_->verticalScrollBar(), eventsScroll_->horizontalScrollBar()})
-        QObject::connect(bar, &QScrollBar::valueChanged, this, [this] { PlaceValuePanel(); });
     eventsScroll_->viewport()->installEventFilter(this);
     auto* paletteRow = new QHBoxLayout;
     paletteRow->setContentsMargins(0, 0, 0, 0);
@@ -549,10 +544,12 @@ void BehaviorBlocksCanvas::Present(BehaviorBlocksProjection projection)
     if (shownPrint_ && *shownPrint_ == shown)
     {
         ShowCodeLines();
+        RefreshNames();
         return;
     }
     shownPrint_ = std::move(shown);
     libraryPrint_ = LibraryPrint(projection_);
+    nameProblems_ = NameProblems();
     Rebuild();
 }
 
@@ -707,7 +704,6 @@ void BehaviorBlocksCanvas::SetOpenPackages(std::function<void()> open)
 
 void BehaviorBlocksCanvas::Select(const std::string& blockId)
 {
-    if (blockId.empty()) HideValuePanel();
     if (blockId != codeSlotOwner_)
     {
         codeSlotOwner_.clear();

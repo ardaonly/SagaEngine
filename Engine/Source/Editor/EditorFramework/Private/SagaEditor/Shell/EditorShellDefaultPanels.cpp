@@ -185,11 +185,14 @@ void EditorShell::RegisterDefaultPanels()
         if (auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")))
             viewport->ShowRange(entityId, meters);
     });
+    // The object a block's list is on is marked in the scene.
+    codeBoxPanel->SetOnPointAtObject([this](const std::string& entityId)
+    {
+        if (auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")))
+            viewport->PointAt(entityId);
+    });
     inspectorPanel->SetOpenScriptHandler([this, codeBoxPanel](CSharpSourceDocument& script)
     {
-        // Blocks offer what fits the scene they move things in.
-        const auto* scene = m_host->GetDocumentWorkspace().ActiveScene();
-        codeBoxPanel->SetSceneTwoDimensional(scene && scene->Dimension() == SceneDimension::TwoD);
         codeBoxPanel->OpenScript(script);
         if (!m_window) return;
         m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);

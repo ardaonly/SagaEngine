@@ -6,6 +6,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,7 @@ inline constexpr const char* kProjectSoundBank = "Content/Audio/sounds.bank.json
 /// Where Saga's own sounds are kept in a project, and the bank's id there.
 inline constexpr const char* kSagaSoundFolder = "Content/Audio/Saga";
 inline constexpr const char* kSagaSoundBankId = "saga.sounds";
+inline constexpr const char* kSagaSoundBankFile = "saga.bank.json";
 /// The start of every Saga sound's name: "saga.coin", "saga.win".
 inline constexpr const char* kSagaSoundPrefix = "saga.";
 
@@ -27,6 +29,13 @@ inline constexpr const char* kSagaSoundPrefix = "saga.";
 /// The names of the sounds the project's banks hold, in order, so a block
 /// or a script can play them by name.
 [[nodiscard]] std::vector<std::string> ProjectSoundNames(const std::filesystem::path& projectRoot);
+
+/// The names of the sounds one bank file holds; none when it can't be read.
+[[nodiscard]] std::vector<std::string> SoundNamesOfBank(const std::filesystem::path& bank);
+
+/// The project's bank file that holds the sound `name`.
+[[nodiscard]] std::optional<std::filesystem::path> ProjectSoundBankWith(const std::filesystem::path& projectRoot,
+                                                                        const std::string& name);
 
 /// What adding a sound file did.
 struct SoundAdded

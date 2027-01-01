@@ -3,12 +3,15 @@
 #pragma once
 
 #include "SagaEditor/VisualBlocks/BehaviorBlocksController.h"
+#include "SagaEditor/VisualBlocks/BlockNames.h"
 
+#include <QPixmap>
 #include <QPoint>
 #include <QPointF>
 #include <QWidget>
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
@@ -46,6 +49,20 @@ enum class BlockCodePlacement : std::uint8_t { Hidden, Below, Beside };
 /// that show the exact engine call wait under "More control". Mixed: both,
 /// in category order. Low: the exact engine calls first in each category.
 enum class BlockDepth : std::uint8_t { High, Mixed, Low };
+
+/// Where a box that names a scene, a sound, an object or an animation gets
+/// its list, and what shows a name before it is picked. A part left empty
+/// has no preview; without `names` such a box is typed in only.
+struct BlockNameSource
+{
+    std::function<std::vector<BlockName>(BlockNameKind)> names;
+    /// The bank file that holds a sound.
+    std::function<std::optional<std::filesystem::path>(const std::string& sound)> soundBank;
+    /// Marks an object in the scene; an empty id takes the mark away.
+    std::function<void(const std::string& objectId)> pointAt;
+    /// One of an animation's pictures, no larger than `size` pixels.
+    std::function<QPixmap(const std::string& frame, int size)> picture;
+};
 
 /// The block canvas of one C# document: category chips, a palette, each
 /// behavior's variables and events with their blocks, and the C# the blocks
@@ -166,10 +183,13 @@ public:
     /// creator; empty when nothing took the stack. The stack stays put.
     void SetStackLetGoOutside(
         std::function<std::string(QPoint global, const std::string& event, const std::string& code)> copy);
-    /// Whether a chosen measure in the side list opens its value panel.
-    void SetValuePanelEnabled(bool enabled);
-    /// A 2D scene: the angle dial is drawn as on the screen, not from above.
-    void SetSceneTwoDimensional(bool twoDimensional);
+
+    /// Where boxes that name something get their lists. Set it before Present.
+    void SetNameSource(BlockNameSource source);
+    /// Looks again whether the names in the boxes are in the project, as
+    /// after an object or a scene was renamed. Only blocks whose answer
+    /// changed are drawn again.
+    void RefreshNames();
 
     /// Where the creator dragged each event's stack of blocks on the canvas,
     /// by event id. Events without a place stay in the column on the left.
@@ -192,11 +212,6 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    /// The value panel beside a chosen number: what it is, its value
-    /// with its unit, and a slider across a usual range.
-    void ShowValuePanel(const std::string& ownerId, int slot);
-    void PlaceValuePanel();
-    void HideValuePanel();
     void Rebuild();
     /// Zooms so the canvas point at `at` (in the view) stays where it is.
     void ZoomAt(double zoom, QPoint at);
@@ -218,6 +233,13 @@ private:
     QWidget* BuildChoice(const std::string& ownerId, const QString& text, int category, bool hat, bool editable,
         QWidget* parent, int mark = 0);
     QWidget* BuildSlot(const std::string& ownerId, const BehaviorBlockSlot& slot, int index, int category,
+        QWidget* parent);
+    /// The boxes whose name the project does not have, by NameKey.
+    [[nodiscard]] std::map<std::string, BlockNameProblem> NameProblems() const;
+    [[nodiscard]] static std::string NameKey(const std::string& ownerId, int slot, int part = -1);
+    /// What follows the box of a name: its list, and when the name is wrong
+    /// the one that was most likely meant.
+    QWidget* BuildNameTools(BlockNameKind kind, const std::string& key, QLineEdit* line, const QString& colorStyle,
         QWidget* parent);
     /// A small picture before a block's words, such as a flag; none in C#.
     void AddIcon(QLayout* row, QWidget* owner, const char* path, const QColor& color);
@@ -258,6 +280,8 @@ private:
     std::function<std::string(std::size_t)> removeObjectScript_;
     std::function<std::string(const std::string&)> makeGameNumber_;
     std::vector<std::string> gameNumbers_;
+    BlockNameSource nameSource_;
+    std::map<std::string, BlockNameProblem> nameProblems_;
     std::function<std::string(const Watch&)> watch_;
     std::vector<std::string> watched_;
     QToolButton* WatchButton(QWidget* parent, const std::string& type, const std::string& name, bool gameNumber,
@@ -271,14 +295,8 @@ private:
     QVBoxLayout* categoryListLayout_ = nullptr;
     QToolButton* addPackage_ = nullptr;
     QWidget* chipsRule_ = nullptr;
-    QFrame* valuePanel_ = nullptr;
-    QWidget* valueLink_ = nullptr;
-    std::string valueOwner_;
-    int valueSlot_ = -1;
     std::string codeSlotOwner_; ///< The block whose value box was last typed in.
     int codeSlotIndex_ = -1;
-    bool twoD_ = false;
-    bool valuePanelEnabled_ = true;
     std::string paletteCategory_;
     QString paletteFilter_;
     QLineEdit* paletteSearch_ = nullptr;

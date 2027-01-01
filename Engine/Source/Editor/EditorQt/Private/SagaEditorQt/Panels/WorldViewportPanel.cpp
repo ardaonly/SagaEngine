@@ -20,6 +20,7 @@
 #include <QToolTip>
 
 #include "SagaEditor/Gizmos/PlacementMarker.h"
+#include "SagaEditor/Gizmos/ObjectPointer.h"
 #include "SagaEditor/Gizmos/RangeRing.h"
 #include "SagaEditor/Gizmos/TransformGizmo.h"
 #include "SagaEditor/Processes/ToolProcessRunner.h"
@@ -639,6 +640,15 @@ public:
         if (entity == rangeEntity && size == rangeMeters) return;
         rangeEntity = entity;
         rangeMeters = size;
+        RequestFrame();
+    }
+
+    /// The object whose name is being picked elsewhere.
+    std::string pointedEntity;
+    void PointAt(const std::string& entityId)
+    {
+        if (entityId == pointedEntity) return;
+        pointedEntity = entityId;
         RequestFrame();
     }
 
@@ -2460,14 +2470,14 @@ private:
         }
         if (placing || modelPoint)
         {
-            auto lines = RangeLines();
+            auto lines = MarkLines();
             const auto marker = PlacingLines();
             lines.insert(lines.end(), marker.begin(), marker.end());
             host.SetOverlayLines(std::move(lines));
             return;
         }
         const auto frame = GizmoFrame();
-        if (!frame) { host.SetOverlayLines(RangeLines()); return; }
+        if (!frame) { host.SetOverlayLines(MarkLines()); return; }
         const auto height = static_cast<float>(PhysicalHeight());
         auto lines = gizmo.Draw(camera, frame->pivot,
             TransformGizmo::ConfigFor(camera, frame->pivot, height),
@@ -2501,10 +2511,30 @@ private:
                 lines[i].thickness += 2.5f;
             }
         }
-        // The range ring lies under the handles.
-        auto all = RangeLines();
+        // The range ring and the corners of a pointed object lie under the handles.
+        auto all = MarkLines();
         all.insert(all.end(), lines.begin(), lines.end());
         host.SetOverlayLines(std::move(all));
+    }
+
+    /// What is drawn around objects besides the handles.
+    std::vector<TransformGizmoLine> MarkLines() const
+    {
+        auto lines = RangeLines();
+        if (pointedEntity.empty() || !observedScene) return lines;
+        for (const auto& entity : host.LayoutEntities())
+            if (entity.sceneEntityId == pointedEntity)
+            {
+                // Half the diagonal of a one meter shape at this object's size.
+                const auto& at = entity.worldTransform;
+                const float size = at.xAxis.Dot(at.xAxis) + at.yAxis.Dot(at.yAxis) + at.zAxis.Dot(at.zAxis);
+                const auto corners = ObjectPointerOverlay(camera, at.position, 0.5f * std::sqrt(size),
+                    static_cast<float>(PhysicalWidth()), static_cast<float>(PhysicalHeight()),
+                    static_cast<float>(devicePixelRatioF()));
+                lines.insert(lines.end(), corners.begin(), corners.end());
+                break;
+            }
+        return lines;
     }
 
     /// The ring of the distance setting the Inspector shows in the scene,
@@ -3396,6 +3426,8 @@ void WorldViewportPanel::ShowRange(const std::string& sceneEntityId, std::option
 {
     m_impl->surface->ShowRange(sceneEntityId, meters);
 }
+void WorldViewportPanel::PointAt(const std::string& sceneEntityId) { m_impl->surface->PointAt(sceneEntityId); }
+std::string WorldViewportPanel::PointedEntity() const { return m_impl->surface->pointedEntity; }
 std::string WorldViewportPanel::RangeEntity() const { return m_impl->surface->rangeEntity; }
 void WorldViewportPanel::BeginPlacing(std::function<bool(const std::array<float, 3>&, float)> place,
                                       std::function<void()> ended, float footprint,

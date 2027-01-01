@@ -266,7 +266,6 @@ void EditorShell::ApplyPresentation()
                                  presentation.blockDepth,
                                  presentation.technicalDetails);
         codeBox->SetBlockLook(presentation.blockLook);
-        codeBox->SetBlockValuePanel(presentation.blockValuePanel);
     }
     if (auto* problems = dynamic_cast<ProblemsPanel*>(FindPanel("saga.panel.problems")))
         problems->SetTechnicalDetails(presentation.technicalDetails);

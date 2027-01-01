@@ -7,6 +7,7 @@
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Kit/KitLibrary.h"
+#include "SagaEditor/Kit/PartPicture.h"
 #include "SagaEditor/Kit/ProjectSounds.h"
 #include "SagaEditor/Documents/SourceDocumentTransaction.h"
 #include "SagaEditor/Scripting/CSharpOutline.h"
@@ -22,6 +23,7 @@
 #include "SagaEditorQt/EditorStyle.h"
 #include "SagaEditorQt/Panels/BehaviorBlocksCanvas.h"
 #include "SagaEditorQt/Panels/CodeMinimap.h"
+#include "SagaEditorQt/Panels/ModelPng.h"
 #include "SagaEditorQt/Panels/PanelStage.h"
 #include "SagaEditorQt/Panels/ReadOnlyBlocksWidget.h"
 
@@ -597,11 +599,50 @@ struct CodeBoxPanel::Impl
         (void)ShowOnGameScreen(*workspace, *journal, saying, &failure);
     }
 
+    /// What the boxes that name a scene, a sound, an object or an animation
+    /// offer, and how each is shown before it is picked.
+    BlockNameSource NameSource()
+    {
+        BlockNameSource source;
+        source.names = [this](BlockNameKind kind) -> std::vector<BlockName>
+        {
+            if (!workspace || !workspace->Project()) return {};
+            // A drawing may have changed since its pictures were read.
+            if (kind == BlockNameKind::Animation) pictures.reset();
+            return ProjectBlockNames(*workspace, kind, selectedObject, SagaSoundsFolder());
+        };
+        source.soundBank = [this](const std::string& sound) -> std::optional<std::filesystem::path>
+        {
+            if (!workspace || !workspace->Project()) return std::nullopt;
+            if (auto bank = ProjectSoundBankWith(workspace->Project()->rootPath, sound)) return bank;
+            // Saga's own sounds come into the project once a block plays one.
+            return SagaSoundsFolder() / kSagaSoundBankFile;
+        };
+        source.pointAt = [this](const std::string& id) { if (pointAtObject) pointAtObject(id); };
+        source.picture = [this](const std::string& frame, int size) -> QPixmap
+        {
+            if (!workspace || !workspace->Project()) return {};
+            if (!pictures)
+                pictures = std::make_unique<PictureMeshes>(nullptr, workspace->Project()->rootPath, DecodeModelPng);
+            const auto picture = RenderModelPicture(frame, *pictures, size);
+            if (!picture) return {};
+            const QImage image(picture->rgba8.data(), static_cast<int>(picture->width),
+                static_cast<int>(picture->height), static_cast<int>(picture->width) * 4, QImage::Format_RGBA8888);
+            return QPixmap::fromImage(image.copy());
+        };
+        return source;
+    }
+    std::function<void(const std::string&)> pointAtObject;
+    std::unique_ptr<PictureMeshes> pictures; ///< The pictures of the animations last listed.
+    QPointer<QTimer> namesRest;              ///< Looks at the names again once the project rests.
+
+    static std::filesystem::path SagaSoundsFolder() { return EditorSagaAssetsFolder() / "Saga" / "Sounds"; }
+
     /// A block that plays one of Saga's own sounds brings them into the project.
     void BringSagaSounds()
     {
         if (!workspace || !workspace->Project() || !document || !PlaysSagaSound(document->Text())) return;
-        if (AddSagaSounds(workspace->Project()->rootPath, EditorSagaAssetsFolder() / "Saga" / "Sounds").empty())
+        if (AddSagaSounds(workspace->Project()->rootPath, SagaSoundsFolder()).empty())
             if (auto* project = workspace->ProjectSource(); project && !project->Snapshot().dirty)
                 (void)project->Reload();
     }
@@ -960,6 +1001,11 @@ struct CodeBoxPanel::Impl
         });
         blockCanvas->SetGameNumberMaker([this](const std::string& name) { return MakeGameNumber(name); });
         blockCanvas->SetWatcher([this](const BehaviorBlocksCanvas::Watch& watch) { return Watch(watch); });
+        blockCanvas->SetNameSource(NameSource());
+        namesRest = new QTimer(blockCanvas);
+        namesRest->setSingleShot(true);
+        namesRest->setInterval(300);
+        QObject::connect(namesRest, &QTimer::timeout, blockCanvas, [this] { blockCanvas->RefreshNames(); });
         blockCanvas->SetStackPositionsChanged([this](const std::map<std::string, QPoint>& positions)
         { SaveStackPositions(blocksLayoutPath, positions); });
         blockCanvas->SetLineActivated([this](std::uint32_t line)
@@ -2146,6 +2192,8 @@ struct CodeBoxPanel::Impl
 
     void RefreshWorkspace()
     {
+        // An object, a scene or a sound may have another name now.
+        if (namesRest) namesRest->start();
         std::vector<const CSharpSourceDocument*> scripts;
         if (workspace)
             for (const auto& script : workspace->Scripts()) scripts.push_back(script.get());
@@ -2623,11 +2671,9 @@ void CodeBoxPanel::SetOnBlockDepthChosen(std::function<void(const std::string&)>
     impl_->depthChosen = std::move(chosen);
 }
 
-void CodeBoxPanel::SetBlockValuePanel(bool shown) { impl_->blockCanvas->SetValuePanelEnabled(shown); }
-
-void CodeBoxPanel::SetSceneTwoDimensional(bool twoDimensional)
+void CodeBoxPanel::SetOnPointAtObject(std::function<void(const std::string&)> pointAt)
 {
-    impl_->blockCanvas->SetSceneTwoDimensional(twoDimensional);
+    impl_->pointAtObject = std::move(pointAt);
 }
 
 void CodeBoxPanel::RequestDefinition() { impl_->StartLanguageRequest("definition", true); }
