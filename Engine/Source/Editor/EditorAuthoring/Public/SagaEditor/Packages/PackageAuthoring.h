@@ -44,7 +44,8 @@ public:
         std::string_view manifestBytes, std::string_view packageId,
         std::string_view moduleId, PackageModuleOperation operation,
         std::string_view catalogVersion = {},
-        std::string_view catalogSource = {});
+        std::string_view catalogSource = {},
+        const std::vector<std::string>& permissions = {});
 };
 
 struct PackageCatalogModule final
@@ -65,8 +66,21 @@ struct PackageCatalogModule final
     // Discovery only. Active block surfaces are still supplied by the graph.
     std::vector<std::string> previewBlockApiIds;
     std::string localSourceHash;
+    // A project code package describes itself: its level (high or low), the
+    // C# namespace scripts use, and a one-line example.
+    std::string level;
+    std::string codeNamespace;
+    std::string displayName;
+    std::string description;
+    std::string example;
+    /// Public commands the module adds, or -1 when the catalog cannot tell.
+    int commands = -1;
 
     [[nodiscard]] bool IsLocalData() const;
+    /// A package from the project's Packages folder that brings its own C#.
+    /// Its capabilities are the permissions it asks for.
+    [[nodiscard]] bool IsLocalCode() const;
+    [[nodiscard]] bool IsLocal() const { return IsLocalData() || IsLocalCode(); }
     [[nodiscard]] bool CanChange() const;
 
     bool operator==(const PackageCatalogModule&) const = default;

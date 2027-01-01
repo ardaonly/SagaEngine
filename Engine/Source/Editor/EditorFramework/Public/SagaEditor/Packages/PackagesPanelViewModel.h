@@ -28,6 +28,15 @@ struct PackagesPanelRow final
     std::string origin;
     std::vector<std::string> previewBlockApiIds;
     std::string localSourceHash;
+    /// "high" or "low" for a project code package; empty for built-ins,
+    /// whose level is in their module name.
+    std::string level;
+    std::string displayName;
+    std::string description;
+    std::string example;
+    std::string codeNamespace;
+    /// Public commands the module adds, or -1 when unknown.
+    int commands = -1;
 
     bool operator==(const PackagesPanelRow&) const = default;
 };
@@ -60,6 +69,11 @@ public:
     { return busyOrUnavailable_; }
     /// True for a module named "<name>.lowlevel".
     [[nodiscard]] static bool IsLowLevel(const std::string& module);
+    /// True for a low level row: a code package says so, a built-in is named so.
+    [[nodiscard]] static bool IsLowLevel(const PackagesPanelRow& row);
+    /// Game basics is not a package to add or remove: every game has it, so
+    /// the library leaves it out.
+    [[nodiscard]] static bool IsCore(const std::string& packageId);
 
 private:
     void Group();

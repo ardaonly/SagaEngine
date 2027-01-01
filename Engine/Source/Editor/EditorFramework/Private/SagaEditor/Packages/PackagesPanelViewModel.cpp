@@ -38,6 +38,12 @@ bool PackagesPanelViewModel::Refresh(const PackageStateCatalog& catalog,
         row.required = std::find(module.artifactKinds.begin(), module.artifactKinds.end(),
             "managedReference") != module.artifactKinds.end();
         row.localSourceHash = module.localSourceHash;
+        row.level = module.level;
+        row.displayName = module.displayName;
+        row.description = module.description;
+        row.example = module.example;
+        row.codeNamespace = module.codeNamespace;
+        row.commands = module.commands;
         const bool available = !busy && module.CanChange();
         row.canEnable = available && !module.enabled;
         row.canDisable = available && module.enabled && !row.required;
@@ -65,12 +71,24 @@ bool PackagesPanelViewModel::IsLowLevel(const std::string& module)
         (module.size() > suffix.size() && module.compare(module.size() - suffix.size(), suffix.size(), suffix) == 0);
 }
 
+bool PackagesPanelViewModel::IsLowLevel(const PackagesPanelRow& row)
+{
+    return row.level.empty() ? IsLowLevel(row.module) : row.level == "low";
+}
+
+bool PackagesPanelViewModel::IsCore(const std::string& packageId)
+{
+    return packageId == "com.saga.gameplay.foundation";
+}
+
 void PackagesPanelViewModel::Group()
 {
     entries_.clear();
     constexpr std::string_view high = ".highlevel";
-    const auto isHigh = [&](const std::string& module)
+    const auto isHigh = [&](const PackagesPanelRow& row)
     {
+        if (!row.level.empty()) return row.level == "high";
+        const auto& module = row.module;
         return module.size() > high.size() &&
             module.compare(module.size() - high.size(), high.size(), high) == 0;
     };
@@ -78,6 +96,11 @@ void PackagesPanelViewModel::Group()
     {
         std::size_t end = first + 1;
         while (end < rows_.size() && rows_[end].packageId == rows_[first].packageId) ++end;
+        if (IsCore(rows_[first].packageId))
+        {
+            first = end;
+            continue;
+        }
         if (rows_[first].trust == "ProjectLocalData")
         {
             for (auto i = first; i < end; ++i) entries_.push_back({rows_[i].packageId, i, {}});
@@ -88,15 +111,15 @@ void PackagesPanelViewModel::Group()
         // is not low level, else whatever the package has.
         std::size_t face = end;
         for (auto i = first; i < end && face == end; ++i)
-            if (isHigh(rows_[i].module)) face = i;
+            if (isHigh(rows_[i])) face = i;
         for (auto i = first; i < end && face == end; ++i)
-            if (!IsLowLevel(rows_[i].module)) face = i;
+            if (!IsLowLevel(rows_[i])) face = i;
         if (face == end) face = first;
         PackagesPanelEntry entry{rows_[first].packageId, face, {}};
         for (auto i = first; i < end; ++i)
-            if (i != face && IsLowLevel(rows_[i].module)) entry.deeper.push_back(i);
+            if (i != face && IsLowLevel(rows_[i])) entry.deeper.push_back(i);
         for (auto i = first; i < end; ++i)
-            if (i != face && !IsLowLevel(rows_[i].module)) entry.deeper.push_back(i);
+            if (i != face && !IsLowLevel(rows_[i])) entry.deeper.push_back(i);
         entries_.push_back(std::move(entry));
         first = end;
     }

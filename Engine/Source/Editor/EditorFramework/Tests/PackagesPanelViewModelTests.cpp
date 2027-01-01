@@ -164,3 +164,49 @@ TEST(PackagesPanelViewModelTests, GroupsEachPackageUnderItsEasyModuleWithLowLeve
     EXPECT_FALSE(SagaEditor::PackagesPanelViewModel::IsLowLevel("net.highlevel"));
     EXPECT_FALSE(SagaEditor::PackagesPanelViewModel::IsLowLevel("slowlevel"));
 }
+
+TEST(PackagesPanelViewModelTests, CodePackagesGroupByTheirLevelAndGameBasicsStaysOut)
+{
+    SagaEditor::PackageStateCatalog catalog;
+    std::string diagnostic;
+    const auto code = [](const char* name, const char* level, bool enabled)
+    {
+        return std::string(R"({"packageId":"org.example.dialog","version":"1.0.0","module":")") + name +
+            R"(","enabled":)" + (enabled ? "true" : "false") +
+            R"(,"runtimeReadiness":"SourceBacked","artifactKinds":["managedSource"],"apiSurfaces":[],)"
+            R"("blocksSurfaces":[],"capabilities":["files"],"license":"MIT","trust":"ProjectLocalCode",)"
+            R"("origin":"local:Packages/org.example.dialog","offline":true,"localSourceHash":"sha256:)" +
+            std::string(64, 'b') + R"(","level":")" + level + R"(","namespace":"Dialog","displayName":"Dialog",)"
+            R"("description":"Show conversations.","example":"Talk.Greet(\"Sam\")"})";
+    };
+    const std::string foundation = R"({"packageId":"com.saga.gameplay.foundation","version":"0.0.11",)"
+        R"("module":"gameplay.highlevel","enabled":true,"runtimeReadiness":"ContractOnly",)"
+        R"("artifactKinds":["apiSurface","managedReference"],"apiSurfaces":[],"blocksSurfaces":[],)"
+        R"("capabilities":[],"license":"MPL-2.0","trust":"TrustedEngineDistribution","origin":"built-in",)"
+        R"("offline":true,"commands":57})";
+    // A code package may name its modules freely; its level decides the face.
+    const std::string bytes = R"({"schemaVersion":1,"status":"Passed","offline":true,"graphHash":"sha256:g",
+        "generationId":"g","modules":[)" + code("dialog.core", "high", true) + "," +
+        code("dialog.buffers", "low", false) + "," + foundation + "]}";
+    ASSERT_TRUE(catalog.LoadInspection(bytes, diagnostic)) << diagnostic;
+    const auto* row = catalog.Find("org.example.dialog", "dialog.buffers");
+    ASSERT_NE(row, nullptr);
+    EXPECT_TRUE(row->IsLocalCode());
+    EXPECT_FALSE(row->IsLocalData());
+    EXPECT_TRUE(row->CanChange());
+    EXPECT_EQ(row->example, "Talk.Greet(\"Sam\")");
+    SagaEditor::ProjectReadinessSession readiness;
+    SagaEditor::PackagesPanelViewModel model;
+    ASSERT_TRUE(model.Refresh(catalog, readiness));
+    const auto& entries = model.Entries();
+    ASSERT_EQ(entries.size(), 1U) << "Game basics is not listed as a package";
+    EXPECT_EQ(model.Rows()[entries[0].face].module, "dialog.core");
+    ASSERT_EQ(entries[0].deeper.size(), 1U);
+    EXPECT_EQ(model.Rows()[entries[0].deeper[0]].module, "dialog.buffers");
+    EXPECT_EQ(model.Rows()[entries[0].face].capabilities, "files");
+    EXPECT_TRUE(SagaEditor::PackagesPanelViewModel::IsCore("com.saga.gameplay.foundation"));
+
+    std::string unknown = bytes;
+    unknown.replace(unknown.find(R"("capabilities":["files"])"), 24, R"("capabilities":["admin"])");
+    EXPECT_FALSE(catalog.LoadInspection(unknown, diagnostic)) << "only known permissions load";
+}

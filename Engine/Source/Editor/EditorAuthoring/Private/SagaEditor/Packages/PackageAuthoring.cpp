@@ -144,7 +144,8 @@ bool MatchLocalInputs(const std::vector<PackageCatalogModule>& inputs,
     for (const auto& input : inputs)
     {
         const auto* current = catalog.Find(input.packageId, input.module);
-        if (!input.IsLocalData() || !current || !current->IsLocalData() ||
+        if (!input.IsLocal() || !current || current->IsLocalData() != input.IsLocalData() ||
+            current->IsLocalCode() != input.IsLocalCode() ||
             !current->offline || current->version != input.version ||
             current->localSourceHash != input.localSourceHash)
             return false;
@@ -156,7 +157,8 @@ bool MatchLocalInputs(const std::vector<PackageCatalogModule>& inputs,
 DependencyIntentEditResult DependencyIntentEditor::Edit(
     std::string_view manifestBytes, std::string_view packageId,
     std::string_view moduleId, PackageModuleOperation operation,
-    std::string_view catalogVersion, std::string_view catalogSource)
+    std::string_view catalogVersion, std::string_view catalogSource,
+    const std::vector<std::string>& permissions)
 {
     if (!catalogSource.empty() && (catalogVersion.empty() ||
         catalogSource != "local:Packages/" + std::string(packageId)))
@@ -191,6 +193,8 @@ DependencyIntentEditResult DependencyIntentEditor::Edit(
         Json dependency = {{"modules", Json::array({std::string(moduleId)})},
             {"packageId", std::string(packageId)}, {"version", std::string(catalogVersion)}};
         if (!catalogSource.empty()) dependency["source"] = std::string(catalogSource);
+        // The person saw these permissions in the review before confirming.
+        if (!permissions.empty()) dependency["permissions"] = permissions;
         std::string addition = needsComma ? "," : "";
         if (newArray) addition += "\"dependencies\":[";
         addition += dependency.dump();
@@ -323,10 +327,26 @@ bool PackageCatalogModule::IsLocalData() const
         capabilities.empty();
 }
 
+bool PackageCatalogModule::IsLocalCode() const
+{
+    const bool knownPermissions = std::all_of(capabilities.begin(), capabilities.end(),
+        [](const std::string& permission)
+        { return permission == "files" || permission == "network" || permission == "reflection"; });
+    return trust == "ProjectLocalCode" && runtimeReadiness == "SourceBacked" &&
+        (level == "high" || level == "low") && !codeNamespace.empty() &&
+        !packageId.empty() && packageId != "com.saga" && !packageId.starts_with("com.saga.") &&
+        origin == "local:Packages/" + packageId &&
+        localSourceHash.size() == 71 && localSourceHash.starts_with("sha256:") &&
+        localSourceHash.find_first_not_of("0123456789abcdef", 7) == std::string::npos &&
+        artifactKinds.size() == 1 && artifactKinds.front() == "managedSource" &&
+        apiSurfaces.empty() && blocksSurfaces.empty() && previewBlockApiIds.empty() &&
+        knownPermissions;
+}
+
 bool PackageCatalogModule::CanChange() const
 {
     return offline && !version.empty() && !module.empty() &&
-        ((trust == "TrustedEngineDistribution" && localSourceHash.empty()) || IsLocalData());
+        ((trust == "TrustedEngineDistribution" && localSourceHash.empty()) || IsLocal());
 }
 
 bool PackageStateCatalog::LoadInspection(
@@ -363,6 +383,12 @@ bool PackageStateCatalog::LoadInspection(
             module.origin = row.at("origin").get<std::string>();
             module.offline = row.at("offline").get<bool>();
             module.localSourceHash = row.value("localSourceHash", std::string{});
+            module.level = row.value("level", std::string{});
+            module.codeNamespace = row.value("namespace", std::string{});
+            module.displayName = row.value("displayName", std::string{});
+            module.description = row.value("description", std::string{});
+            module.example = row.value("example", std::string{});
+            module.commands = row.value("commands", -1);
             module.previewBlockApiIds = row.value("previewBlockApiIds",
                 std::vector<std::string>{});
             SortUnique(module.previewBlockApiIds);
@@ -370,8 +396,8 @@ bool PackageStateCatalog::LoadInspection(
             SortUnique(module.apiSurfaces);
             SortUnique(module.blocksSurfaces);
             SortUnique(module.capabilities);
-            if (!module.localSourceHash.empty() && !module.IsLocalData())
-                throw std::runtime_error("Local data metadata cannot declare code or API surfaces.");
+            if (!module.localSourceHash.empty() && !module.IsLocal())
+                throw std::runtime_error("A project package must be a data library or a code package.");
             candidate.push_back(std::move(module));
         }
         std::sort(candidate.begin(), candidate.end(),
@@ -534,10 +560,12 @@ PackageWorkflowResult PackageModuleWorkflow::Prepare(
             "Project.PackageTransaction.RequiredReference",
             "This module supplies the project's managed runtime reference.", {}};
     const std::string version = selected ? selected->version : std::string{};
-    const bool local = selected && selected->IsLocalData();
+    const bool local = selected && selected->IsLocal();
+    const bool code = selected && selected->IsLocalCode();
     const auto edit = DependencyIntentEditor::Edit(request.capture.manifestBytes,
         request.packageId, request.module, request.operation, version,
-        local ? std::string_view(selected->origin) : std::string_view{});
+        local ? std::string_view(selected->origin) : std::string_view{},
+        code ? selected->capabilities : std::vector<std::string>{});
     if (edit.status == DependencyIntentEditStatus::NoChanges)
         return {PackageWorkflowStatus::NoChanges, {}, {}, {}};
     if (edit.status != DependencyIntentEditStatus::Changed)
@@ -551,7 +579,8 @@ PackageWorkflowResult PackageModuleWorkflow::Prepare(
     auto active = std::make_unique<ActiveReview>();
     active->base = request.capture;
     for (const auto& input : catalog_.Modules())
-        if (input.trust == "ProjectLocalData" && (input.enabled || &input == selected))
+        if ((input.trust == "ProjectLocalData" || input.trust == "ProjectLocalCode") &&
+            (input.enabled || &input == selected))
             active->localInputs.push_back(input);
     active->candidateManifest = edit.candidateBytes;
     active->historyIntent = request.historyIntent;
@@ -632,7 +661,7 @@ PackageWorkflowResult PackageModuleWorkflow::Prepare(
     }
     const auto* row = candidateCatalog.Find(request.packageId, request.module);
     if (candidateCatalog.GraphHash() != resolved.candidateGraphHash || !row ||
-        !row->CanChange() || row->IsLocalData() != local ||
+        !row->CanChange() || row->IsLocal() != local || row->IsLocalCode() != code ||
         !MatchLocalInputs(active->localInputs, candidateCatalog) ||
         (!version.empty() && row->version != version) ||
         row->enabled != (request.operation == PackageModuleOperation::Enable))
