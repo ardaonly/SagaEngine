@@ -14,6 +14,13 @@
     <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/rows.rcss" LogicalName="Saga.UI.rows.rcss" />
     <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/values.rml" LogicalName="Saga.UI.values.rml" />
     <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/values.rcss" LogicalName="Saga.UI.values.rcss" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui.rml" LogicalName="Saga.UI.ui.rml" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui-menu.rml" LogicalName="Saga.UI.ui-menu.rml" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui-button-1.rml" LogicalName="Saga.UI.ui-button-1.rml" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui-button-2.rml" LogicalName="Saga.UI.ui-button-2.rml" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui-button-3.rml" LogicalName="Saga.UI.ui-button-3.rml" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui-button-4.rml" LogicalName="Saga.UI.ui-button-4.rml" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/ui.rcss" LogicalName="Saga.UI.ui.rcss" />
     <EmbeddedResource Include="../../Engine/Content/Runtime/UI/ThirdParty/DejaVu/DejaVuSans.ttf" LogicalName="Saga.UI.DejaVuSans.ttf" />
   </ItemGroup>
 </Project>

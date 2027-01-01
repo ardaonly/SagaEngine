@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -149,4 +151,33 @@ TEST(ValuesPanelTests, WhatTheGameSaysShowsAloneInTheMiddleAndTakesNoLine)
     const SagaEditor::WatchedValue other{"behavior://project/door", "door", "note", "", "String",
                                          SagaEditor::kValuesPanelSaying};
     EXPECT_NE(SagaEditor::WatchValue(project.root, other, kPanel), "");
+}
+
+TEST(ValuesPanelTests, TheUiPackageScreenGetsItsDocumentsAndAButtonPerControl)
+{
+    Project project;
+    const SagaEditor::UiScreenRequest request{"behavior://project/game-screen", "screen", {"Jump", "Use"}};
+    ASSERT_EQ(SagaEditor::ShowUiScreen(project.root, request), "");
+    const auto config = ReadJson(project.root / "Content/UI/runtime.ui.json");
+    std::vector<std::string> documents;
+    for (const auto& document : config["documents"]) documents.push_back(document["documentId"].get<std::string>());
+    EXPECT_EQ(documents, (std::vector<std::string>{"saga.ui", "saga.ui.menu", "saga.ui.button-1", "saga.ui.button-2"}));
+    EXPECT_EQ(config["documents"][0]["path"], "@saga/ui.rml");
+    EXPECT_EQ(config["documents"][0]["visibility"]["stateKey"], SagaEditor::kUiShownKey);
+    EXPECT_EQ(config["documents"][2]["visibility"]["stateKey"], "saga.ui.button.Jump");
+    EXPECT_EQ(config["stylesheets"][0]["path"], "@saga/ui.rcss");
+    EXPECT_EQ(config["textBindings"].size(), 10u) << "nine pieces of the screen and the menu's title";
+    ASSERT_EQ(config["inputLabelBindings"].size(), 2u);
+    EXPECT_EQ(config["inputLabelBindings"][1]["actionId"], "Use");
+    EXPECT_EQ(config["inputLabelBindings"][1]["documentId"], "saga.ui.button-2");
+    EXPECT_EQ(config["inputLabelBindings"][1]["activateOnClick"], true);
+
+    // The same controls again change nothing; a fifth button has no room.
+    const SagaEditor::UiScreenRequest more{"behavior://project/game-screen", "screen",
+                                           {"Jump", "Restart", "Pause", "Quit"}};
+    EXPECT_NE(SagaEditor::ShowUiScreen(project.root, more).find("Quit"), std::string::npos);
+    const auto again = ReadJson(project.root / "Content/UI/runtime.ui.json");
+    EXPECT_EQ(again["documents"].size(), 6u);
+    EXPECT_EQ(again["inputLabelBindings"].size(), 4u);
+    EXPECT_EQ(again["textBindings"].size(), 10u);
 }

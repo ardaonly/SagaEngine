@@ -208,11 +208,17 @@ inline constexpr const char* kTitleScreenKey = "saga/title-screen";
 
 /// Makes sure the open scene has the Kit's Screen object, which shows what
 /// the game says with Say on the game screen, and shows there the numbers
-/// the part keeps, such as its coins, lives or time. A part with nothing to
+/// the part keeps, such as its coins, lives or time, and the UI package's
+/// screen when the part's C# uses its blocks. A part with nothing to
 /// show changes nothing. Empty when nothing was added; otherwise a short note
 /// on what now shows; `failure` says why not when the screen could not be set up.
 [[nodiscard]] std::string ShowOnGameScreen(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                                            const KitItem& item, std::string* failure = nullptr);
+
+/// What in a behavior's C# the game screen shows, as ShowOnGameScreen reads
+/// it from a part's scripts: a say, the UI package's blocks and the controls
+/// they show a button for. Empty when there is nothing to show.
+[[nodiscard]] std::string GameScreenCalls(const std::string& source);
 
 /// Gets the project ready for `item` without adding it: the models it
 /// carries and its C# files. Empty on success, otherwise why not.

@@ -72,6 +72,11 @@ PackageLook LookOf(const std::string& packageId)
             QStringLiteral("Play with friends: players join, own things and "
                            "send each other messages."),
             EditorIcon::Client, QStringLiteral("Multiplayer"), QStringLiteral("Game")};
+    if (packageId == "com.saga.ui")
+        return {QStringLiteral("UI"),
+            QStringLiteral("Show titles, scores, bars, buttons and a menu on the game "
+                           "screen without making a UI file."),
+            EditorIcon::UserInterface, QStringLiteral("UI"), QStringLiteral("Looks")};
     if (packageId == "com.saga.gameplay.foundation")
         return {QStringLiteral("Game basics"),
             QStringLiteral("Move, show, score and wait: the blocks every game "

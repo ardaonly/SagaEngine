@@ -713,3 +713,63 @@ def test_the_engine_values_panel_needs_no_project_ui_files() -> None:
         refused = run_cli("compile-ui", "--project", str(manifest), "--out", str(root / "refused"))
         assert refused.returncode != 0
         assert "UI.Source.ComponentInvalid" in refused.stdout + refused.stderr
+
+
+def test_the_ui_package_screen_needs_no_project_ui_files() -> None:
+    """The UI package's screen, menu and buttons are engine files, like the values panel."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "CoinRushArena"
+        shutil.copytree(REPO_ROOT / "Samples/CoinRushArena", project, ignore=shutil.ignore_patterns("Build"))
+        screen = "behavior://project/game-screen"
+
+        def shown_by(key: str) -> dict[str, object]:
+            return {"behaviorId": screen, "entityId": "screen", "stateKey": key,
+                    "valueType": "String", "equalsAny": ["shown"]}
+
+        def text(document: str, element: str, key: str) -> dict[str, str]:
+            return {"behaviorId": screen, "documentId": document, "elementId": element, "entityId": "screen",
+                    "format": "{value}", "stateKey": key, "valueType": "String"}
+
+        pieces = ["title", "subtitle", "top-left", "top-right", "bottom-left", "bottom-right",
+                  "bar-1", "bar-2", "bar-3"]
+        config = project / "Content/UI/runtime.ui.json"
+        write_json(config, {
+            "documents": [
+                {"documentId": "saga.ui", "path": "@saga/ui.rml", "visibility": shown_by("saga.ui")},
+                {"documentId": "saga.ui.menu", "path": "@saga/ui-menu.rml", "visibility": shown_by("saga.ui.menu")},
+                {"documentId": "saga.ui.button-1", "path": "@saga/ui-button-1.rml",
+                 "visibility": shown_by("saga.ui.button.Jump")},
+            ],
+            "fonts": [{"family": "DejaVu Sans", "path": "@saga/DejaVuSans.ttf"}],
+            "inputLabelBindings": [{"actionId": "Jump", "activateOnClick": True, "documentId": "saga.ui.button-1",
+                                    "elementId": "saga-ui-button", "format": "{label}: Jump"}],
+            "schemaVersion": 2,
+            "screenId": "coin-rush-arena.ui",
+            "stylesheets": [{"path": "@saga/ui.rcss"}],
+            "textBindings": [text("saga.ui", "saga-ui-" + piece, "saga.ui." + piece) for piece in pieces] +
+                            [text("saga.ui.menu", "saga-ui-menu-title", "saga.ui.menu.title")],
+        })
+        manifest = project / "CoinRushArena.sagaproj"
+        data = load(manifest)
+        data["uiDocuments"] = [item for item in data["uiDocuments"] if item["kind"] == "ui-config"]
+        write_json(manifest, data)
+        out = root / "cooked"
+        result = run_cli("compile-ui", "--project", str(manifest), "--out", str(out))
+        assert result.returncode == 0, result.stdout + result.stderr
+        payload = artifact(out, "coin-rush-arena.ui")["payload"]
+        assert [item["documentId"] for item in payload["documents"]] == ["saga.ui", "saga.ui.menu", "saga.ui.button-1"]
+        [label] = payload["inputLabelBindings"]
+        assert label["documentId"] == "saga.ui.button-1" and label["activateOnClick"] is True
+
+        # A shared document keeps its own documentId, so its screen state has one name.
+        source = load(config)
+        source["documents"][2]["documentId"] = "my.button"
+        source["inputLabelBindings"][0]["documentId"] = "my.button"
+        write_json(config, source)
+        refused = run_cli("compile-ui", "--project", str(manifest), "--out", str(root / "refused"))
+        assert refused.returncode != 0
+        assert "UI.Source.ComponentInvalid" in refused.stdout + refused.stderr
+
+
+TESTS = TESTS + (test_the_ui_package_screen_needs_no_project_ui_files,)

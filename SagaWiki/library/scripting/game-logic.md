@@ -80,6 +80,36 @@ Round Timer call `EndRound()`, and from then on lava, spikes and enemies leave
 the players alone until the scene starts again. `IsRoundOver` says whether it
 has ended.
 
+### The UI package
+
+Add the **UI** package in Packages for more on the screen without making a
+UI file. Its blocks are in Looks:
+
+| Block | C# | What it does |
+| --- | --- | --- |
+| show "Go!" on screen for 2 seconds | `Ui.Message("Go!", 2);` | Big words in the middle, like say. |
+| show the title "Level 1" | `Ui.ShowTitle("Level 1");` | Big words near the top until **hide the title**. |
+| show the subtitle "Find the key" | `Ui.ShowSubtitle("Find the key");` | Smaller words under the title. |
+| show "Ready" at the top left | `Ui.ShowTopLeft("Ready");` | A line in a corner; pick which one on the block. |
+| show "Coins" 5 at the top right | `Ui.ShowValueTopRight("Coins", 5);` | "Coins: 5" in a corner. |
+| show the bar "Health" at 80 percent | `Ui.ShowBar("Health", 80);` | A bar of ten blocks; three bars at most. |
+| show the button "Jump" | `Ui.ShowButton("Jump");` | A button for a control; clicking it presses the control. |
+| open the menu "Paused" | `Ui.OpenMenu("Paused");` | Dims the game behind a card; buttons sit on it. |
+| if the menu is open | `if (Ui.IsMenuOpen()) { }` | Whether the menu shows. |
+| clear the screen | `Ui.Clear();` | Takes all of the above away. |
+
+A button shows a control of the project, so "when Jump is pressed" runs
+when it is clicked. The controls need a button by that name with a key; the
+button shows the key too, such as "Space: Jump". The screen has room for
+four buttons.
+
+The first time a behavior uses these blocks, Saga adds the Screen object if
+the scene has none, puts the UI package's screen in the project's screen
+file and adds `Ui.ShowHere();` to `GameScreen.cs`: that line draws what the
+blocks asked for. What they show is for the screen of the machine they run
+on; from the server, **say on every screen** in the Multiplayer package
+reaches every player.
+
 ## Game numbers
 
 A game number and a screen value are kept apart. A game number (`Shared`) is

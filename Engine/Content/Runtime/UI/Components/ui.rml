@@ -1,0 +1,24 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!--
+  The UI package's screen: a title and a line under it in the middle, a line
+  in each corner, and up to three bars at the bottom. Each piece stays empty
+  until a block of the UI package shows something there. The Screen object
+  writes what the blocks asked for, once a frame.
+-->
+<rml>
+<head>
+  <title>Screen</title>
+  <link type="text/rcss" href="ui.rcss"/>
+</head>
+<body class="saga-ui">
+  <div id="saga-ui-title" class="saga-ui-title"></div>
+  <div id="saga-ui-subtitle" class="saga-ui-subtitle"></div>
+  <div id="saga-ui-top-left" class="saga-ui-corner saga-ui-top saga-ui-left"></div>
+  <div id="saga-ui-top-right" class="saga-ui-corner saga-ui-top saga-ui-right"></div>
+  <div id="saga-ui-bottom-left" class="saga-ui-corner saga-ui-bottom saga-ui-left"></div>
+  <div id="saga-ui-bottom-right" class="saga-ui-corner saga-ui-bottom saga-ui-right"></div>
+  <div id="saga-ui-bar-1" class="saga-ui-bar saga-ui-bar-1"></div>
+  <div id="saga-ui-bar-2" class="saga-ui-bar saga-ui-bar-2"></div>
+  <div id="saga-ui-bar-3" class="saga-ui-bar saga-ui-bar-3"></div>
+</body>
+</rml>

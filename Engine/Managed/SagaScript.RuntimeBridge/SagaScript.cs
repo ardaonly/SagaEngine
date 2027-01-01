@@ -67,6 +67,9 @@ public abstract partial class SagaScript : IQueryTerm
 
     /// <summary>Many bodies in one engine call, layers and sleep (com.saga.physics low level).</summary>
     protected ScriptBodies Bodies => bodies ??= new ScriptBodies(this);
+
+    /// <summary>Titles, corner lines, values, bars, buttons and a menu on the game screen (com.saga.ui).</summary>
+    protected ScriptUi Ui => ui ??= new ScriptUi(this);
     /// <summary>Record this object's motion and present it on a separate scene object.</summary>
     protected ScriptReplay Replay => replay ??= new ScriptReplay(Context);
     internal void ReleaseReplay() => replay?.Stop();
@@ -608,6 +611,7 @@ public abstract partial class SagaScript : IQueryTerm
     private ScriptNet? net;
     private ScriptPhysics? physics;
     private ScriptBodies? bodies;
+    private ScriptUi? ui;
     private ScriptReplay? replay;
     private static readonly ConcurrentDictionary<Type, bool> touchTypes = new();
     private static readonly ConcurrentDictionary<Type, bool> clickTypes = new();

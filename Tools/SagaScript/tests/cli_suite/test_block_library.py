@@ -446,6 +446,75 @@ def test_multiplayer_package_asks_its_questions_as_blocks() -> None:
         assert [block["templateId"] for block in blocks] == [prefix + "ScriptGame.OnServer"]
 
 
+def test_ui_package_shows_the_game_screen_as_blocks() -> None:
+    """com.saga.ui: titles, corners, values, bars, buttons and a menu, in Looks."""
+    with tempfile.TemporaryDirectory(prefix="sagascript-ui-") as temporary:
+        root = Path(temporary).resolve()
+        payload, _ = _package_snapshot(root, extra_modules={"com.saga.ui": ["ui.highlevel"]})
+        document = root / "Hud.cs"
+        source = (
+            "using SagaEngine.Scripting;\n"
+            "public sealed class Hud : SagaBehavior\n"
+            "{\n"
+            "    public override void OnUpdate(float deltaTime)\n"
+            "    {\n"
+            "        Ui.ShowValueTopLeft(\"Coins\", 5);\n"
+            "        if (Ui.IsMenuOpen())\n"
+            "        {\n"
+            "            Ui.ShowButton(\"Jump\");\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        identity = {"documentId": "hud", "documentVersion": 1}
+        exact = {"sourceText": source, "sourceHash": _sha256_text(source)}
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root, payload=payload),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(document), "text": source}),
+            _request(4, "blocks/projection", root, **identity, payload=exact),
+            _request(5, "shutdown", root),
+        ]
+        responses, stderr, code = _run(messages)
+        assert code == 0, stderr
+        by_id = {item["requestId"]: item for item in responses
+                 if item["messageType"] != "notification"}
+        projection = by_id[4]["payload"]
+        assert projection["libraryDiagnostics"] == []
+        palette = {item["templateId"]: item for item in projection["palette"]}
+        prefix = "api:M:SagaEngine.Scripting.ScriptUi."
+        for name, label, code in (
+                ("Message(System.String,System.Single)", "show {text} on screen for {seconds} seconds",
+                 "Ui.Message({0}, {1});"),
+                ("ShowTitle(System.String)", "show the title {text}", "Ui.ShowTitle({0});"),
+                ("HideTitle", "hide the title", "Ui.HideTitle();"),
+                ("ShowBar(System.String,System.Single)", "show the bar {name} at {percent} percent",
+                 "Ui.ShowBar({0}, {1});"),
+                ("OpenMenu(System.String)", "open the menu {title}", "Ui.OpenMenu({0});"),
+                ("Clear", "clear the screen", "Ui.Clear();")):
+            item = palette[prefix + name]
+            assert item["category"] == "Looks" and item["container"] is False, (name, item)
+            assert (item["label"], item["code"]) == (label, code), (name, item)
+        # A corner, a value in a corner and a button are one block each, with the place or the act to pick.
+        corner = prefix + "ShowTopLeft(System.String)"
+        for name, where in (("ShowTopLeft", "top left"), ("ShowTopRight", "top right"),
+                            ("ShowBottomLeft", "bottom left"), ("ShowBottomRight", "bottom right")):
+            assert (palette[prefix + name + "(System.String)"]["family"],
+                    palette[prefix + name + "(System.String)"]["choice"]) == (corner, where)
+        value = prefix + "ShowValueTopLeft(System.String,System.Single)"
+        assert palette[prefix + "ShowValueBottomRight(System.String,System.Single)"]["family"] == value
+        button, hide = prefix + "ShowButton(System.String)", prefix + "HideButton(System.String)"
+        assert (palette[hide]["family"], palette[hide]["choice"]) == (button, "hide")
+        menu = palette[prefix + "IsMenuOpen"]
+        assert menu["container"] is True and menu["code"] == "if (Ui.IsMenuOpen())\n{\n}"
+        # What the Screen object calls to draw them is no block.
+        assert prefix + "ShowHere" not in palette
+        blocks = projection["behaviors"][0]["events"][0]["blocks"]
+        assert [block["templateId"] for block in blocks] == [value, prefix + "IsMenuOpen"]
+        assert blocks[1]["bodies"][0]["blocks"][0]["templateId"] == button
+
+
 def test_physics_blocks_follow_module_changes_without_reopening_source() -> None:
     """The same unsaved C# buffer sees the original, enabled and restored graphs."""
     with tempfile.TemporaryDirectory(prefix="sagascript-block-visibility-") as temporary:
@@ -517,5 +586,6 @@ def test_physics_blocks_follow_module_changes_without_reopening_source() -> None
 TESTS = (test_blocks_from_libraries_functions_and_structure_edits,
          test_runtime_bridge_blocks_come_from_the_package_reference,
          test_physics_package_blocks_read_in_both_levels,
-    test_multiplayer_package_asks_its_questions_as_blocks,
-         test_physics_blocks_follow_module_changes_without_reopening_source)
+         test_multiplayer_package_asks_its_questions_as_blocks,
+         test_physics_blocks_follow_module_changes_without_reopening_source,
+         test_ui_package_shows_the_game_screen_as_blocks)

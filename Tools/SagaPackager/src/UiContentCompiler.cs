@@ -180,8 +180,9 @@ internal static partial class UiContentCompiler
 
     /// <summary>
     /// The UI files the engine brings, written as "@saga/…": the mark
-    /// template, the shared rows, and the values panel with its font, which
-    /// shows the values a creator chose to watch while playing.
+    /// template, the shared rows, the values panel with its font, which
+    /// shows the values a creator chose to watch while playing, and the UI
+    /// package's screen, menu and buttons.
     /// </summary>
     private static readonly HashSet<(string Property, string Path)> SharedComponents =
     [
@@ -190,9 +191,26 @@ internal static partial class UiContentCompiler
         ("documents", "@saga/values.rml"),
         ("stylesheets", "@saga/values.rcss"),
         ("fonts", "@saga/DejaVuSans.ttf"),
+        ("documents", "@saga/ui.rml"),
+        ("documents", "@saga/ui-menu.rml"),
+        ("documents", "@saga/ui-button-1.rml"),
+        ("documents", "@saga/ui-button-2.rml"),
+        ("documents", "@saga/ui-button-3.rml"),
+        ("documents", "@saga/ui-button-4.rml"),
+        ("stylesheets", "@saga/ui.rcss"),
     ];
 
-    private const string SharedValuesDocument = "saga.values";
+    /// <summary>The documentId each shared document must have, so its screen state has one name.</summary>
+    private static readonly Dictionary<string, string> SharedDocuments = new(StringComparer.Ordinal)
+    {
+        ["@saga/values.rml"] = "saga.values",
+        ["@saga/ui.rml"] = "saga.ui",
+        ["@saga/ui-menu.rml"] = "saga.ui.menu",
+        ["@saga/ui-button-1.rml"] = "saga.ui.button-1",
+        ["@saga/ui-button-2.rml"] = "saga.ui.button-2",
+        ["@saga/ui-button-3.rml"] = "saga.ui.button-3",
+        ["@saga/ui-button-4.rml"] = "saga.ui.button-4",
+    };
 
     private sealed record Resource(JsonObject Record, string SourcePath,
         string ProjectRelativePath, string Extension, string Hash, byte[]? Cooked = null);
@@ -233,9 +251,9 @@ internal static partial class UiContentCompiler
                 var shared = new JsonObject { ["sourceId"] = "saga." + name, ["hash"] = componentHash };
                 foreach (var field in allowed.Where(field => field != "path"))
                     shared[field] = RequiredString(item, field, configPath + "#" + property, diagnostics);
-                if (property == "documents" && shared["documentId"]?.GetValue<string>() != SharedValuesDocument)
+                if (property == "documents" && shared["documentId"]?.GetValue<string>() != SharedDocuments[relative])
                     diagnostics.Add(Error("UI.Source.ComponentInvalid", relative,
-                        "The values panel's documentId is " + SharedValuesDocument + "."));
+                        "The documentId of " + relative + " is " + SharedDocuments[relative] + "."));
                 result.Add(new Resource(shared,
                     sourcePath, Path.GetRelativePath(projectRoot, sourcePath).Replace('\\', '/'),
                     Path.GetExtension(name), componentHash, bytes));

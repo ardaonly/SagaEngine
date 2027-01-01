@@ -8,6 +8,7 @@
 #include <optional>
 #include <sstream>
 #include <system_error>
+#include <utility>
 #include <variant>
 
 namespace SagaEditor
@@ -268,8 +269,11 @@ std::string UnwatchValue(const fs::path& projectRoot, const WatchedValue& value)
             fs::remove(screen.configPath, error);
             return {};
         }
+        // The UI package's screen keeps the font when it is still there.
+        const bool uiScreen = std::any_of(documents.begin(), documents.end(), [](const Json& item)
+        { return item.is_object() && item.value("path", std::string{}).rfind("@saga/ui", 0) == 0; });
         auto& fonts = ArrayIn(*config, "fonts");
-        for (auto item = fonts.begin(); item != fonts.end();)
+        for (auto item = fonts.begin(); !uiScreen && item != fonts.end();)
             item = item->is_object() && item->value("path", std::string{}) == kFontPath ? fonts.erase(item) : item + 1;
     }
     return Write(screen.configPath, *config) ? std::string{} : "The project's screen file could not be written.";
@@ -289,6 +293,133 @@ std::vector<std::string> WatchedKeys(const fs::path& projectRoot, const std::str
             item.value("behaviorId", std::string{}) == behaviorId && item.value("entityId", std::string{}) == entityId)
             keys.push_back(item.value("stateKey", std::string{}));
     return keys;
+}
+
+std::string ShowUiScreen(const fs::path& projectRoot, const UiScreenRequest& request)
+{
+    if (request.behaviorId.empty() || request.entityId.empty()) return "The UI package's screen needs the Screen object.";
+    auto found = FindScreen(projectRoot);
+    if (auto* failure = std::get_if<std::string>(&found)) return *failure;
+    auto& screen = std::get<Screen>(found);
+
+    Json config;
+    if (screen.named)
+    {
+        auto read = Read(screen.configPath);
+        if (!read) return "The project's screen file could not be read.";
+        config = std::move(*read);
+        if (config.value("schemaVersion", 0) != 2)
+            return "The project's screen file uses the first format; the UI package's screen needs the second.";
+    }
+    else
+    {
+        std::error_code error;
+        if (fs::exists(screen.configPath, error))
+            return "Content/UI/runtime.ui.json is there, but the project does not name it.";
+        config = Json{{"documents", Json::array()}, {"fonts", Json::array()},
+                      {"inputLabelBindings", Json::array()}, {"schemaVersion", 2},
+                      {"screenId", screen.screenId}, {"stylesheets", Json::array()},
+                      {"textBindings", Json::array()}};
+    }
+
+    // Each piece shows while the Screen object writes "shown" under its key.
+    const auto shownBy = [&](const std::string& stateKey)
+    {
+        return Json{{"behaviorId", request.behaviorId}, {"entityId", request.entityId},
+                    {"equalsAny", Json::array({"shown"})}, {"stateKey", stateKey}, {"valueType", "String"}};
+    };
+    auto& documents = ArrayIn(config, "documents");
+    const auto findDocument = [&](const std::string& documentId)
+    {
+        return std::find_if(documents.begin(), documents.end(), [&](const Json& item)
+        { return item.is_object() && item.value("documentId", std::string{}) == documentId; });
+    };
+    const auto placeDocument = [&](const std::string& documentId, const std::string& path, const std::string& stateKey)
+    {
+        const Json document{{"documentId", documentId}, {"path", path}, {"visibility", shownBy(stateKey)}};
+        if (auto item = findDocument(documentId); item != documents.end()) *item = document;
+        else documents.push_back(document);
+    };
+    placeDocument(kUiDocumentId, "@saga/ui.rml", kUiShownKey);
+    placeDocument(kUiMenuDocumentId, "@saga/ui-menu.rml", "saga.ui.menu");
+
+    auto& styles = ArrayIn(config, "stylesheets");
+    if (std::none_of(styles.begin(), styles.end(), [](const Json& item)
+            { return item.is_object() && item.value("path", std::string{}) == "@saga/ui.rcss"; }))
+        styles.push_back(Json{{"path", "@saga/ui.rcss"}});
+    auto& fonts = ArrayIn(config, "fonts");
+    if (std::none_of(fonts.begin(), fonts.end(), [](const Json& item)
+            { return item.is_object() && item.value("family", std::string{}) == kFontFamily; }))
+        fonts.push_back(Json{{"family", kFontFamily}, {"path", kFontPath}});
+
+    auto& bindings = ArrayIn(config, "textBindings");
+    const auto showText = [&](const std::string& documentId, const std::string& elementId, const std::string& stateKey)
+    {
+        if (std::any_of(bindings.begin(), bindings.end(), [&](const Json& item)
+            { return item.is_object() && item.value("documentId", std::string{}) == documentId &&
+                     item.value("elementId", std::string{}) == elementId; }))
+            return;
+        bindings.push_back(Json{{"behaviorId", request.behaviorId}, {"documentId", documentId},
+                                {"elementId", elementId}, {"entityId", request.entityId}, {"format", "{value}"},
+                                {"stateKey", stateKey}, {"valueType", "String"}});
+    };
+    static constexpr std::pair<const char*, const char*> kPieces[] = {
+        {"saga-ui-title", "saga.ui.title"},           {"saga-ui-subtitle", "saga.ui.subtitle"},
+        {"saga-ui-top-left", "saga.ui.top-left"},     {"saga-ui-top-right", "saga.ui.top-right"},
+        {"saga-ui-bottom-left", "saga.ui.bottom-left"}, {"saga-ui-bottom-right", "saga.ui.bottom-right"},
+        {"saga-ui-bar-1", "saga.ui.bar-1"},           {"saga-ui-bar-2", "saga.ui.bar-2"},
+        {"saga-ui-bar-3", "saga.ui.bar-3"},
+    };
+    for (const auto& [element, key] : kPieces) showText(kUiDocumentId, element, key);
+    showText(kUiMenuDocumentId, "saga-ui-menu-title", "saga.ui.menu.title");
+
+    // A button is a document of its own, so it shows and hides by itself;
+    // clicking it presses the control it is for.
+    auto& labels = ArrayIn(config, "inputLabelBindings");
+    std::vector<std::string> left;
+    for (const auto& control : request.buttons)
+    {
+        if (control.empty()) continue;
+        const auto stateKey = kUiButtonKeyPrefix + control;
+        const bool placed = std::any_of(documents.begin(), documents.end(), [&](const Json& item)
+        {
+            return item.is_object() && item.value("documentId", std::string{}).rfind(kUiButtonDocumentPrefix, 0) == 0 &&
+                item.contains("visibility") && item["visibility"].is_object() &&
+                item["visibility"].value("stateKey", std::string{}) == stateKey;
+        });
+        if (placed) continue;
+        int slot = 1;
+        while (slot <= kUiButtons && findDocument(kUiButtonDocumentPrefix + std::to_string(slot)) != documents.end())
+            ++slot;
+        if (slot > kUiButtons)
+        {
+            left.push_back(control);
+            continue;
+        }
+        const auto documentId = kUiButtonDocumentPrefix + std::to_string(slot);
+        placeDocument(documentId, "@saga/ui-button-" + std::to_string(slot) + ".rml", stateKey);
+        labels.push_back(Json{{"actionId", control}, {"activateOnClick", true}, {"documentId", documentId},
+                              {"elementId", "saga-ui-button"}, {"format", "{label}: " + control}});
+    }
+
+    if (!Write(screen.configPath, config)) return "The project's screen file could not be written.";
+    if (!screen.named)
+    {
+        auto& references = ArrayIn(screen.manifest, "uiDocuments");
+        references.push_back(Json{{"id", screen.screenId}, {"kind", "ui-config"}, {"path", kNewConfigPath}});
+        if (!Write(screen.manifestPath, screen.manifest))
+        {
+            std::error_code error;
+            fs::remove(screen.configPath, error);
+            return "The project file could not be written.";
+        }
+    }
+    if (left.empty()) return {};
+    std::string names;
+    for (std::size_t index = 0; index < left.size(); ++index)
+        names += (index == 0 ? "" : index + 1 == left.size() ? " and " : ", ") + left[index];
+    return "The screen has room for " + std::to_string(kUiButtons) + " buttons, so " + names +
+        " got none. Take a button off the screen file to make room.";
 }
 
 } // namespace SagaEditor

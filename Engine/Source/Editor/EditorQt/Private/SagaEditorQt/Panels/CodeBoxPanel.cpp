@@ -583,14 +583,16 @@ struct CodeBoxPanel::Impl
         return rules;
     }
 
-    /// The say block shows its words on the game screen: the scene gets the
-    /// Kit's Screen object the first time a behavior says something.
+    /// The say block and the UI package's blocks show on the game screen:
+    /// the scene gets the Kit's Screen object the first time a behavior uses one.
     void ShowSayingOnScreen()
     {
-        if (!workspace || !journal || !document || document->Text().find("Say(") == std::string::npos) return;
+        if (!workspace || !journal || !document) return;
+        auto calls = GameScreenCalls(document->Text());
+        if (calls.empty()) return;
         KitItem saying;
         saying.key = "saga/say-block";
-        saying.scripts.push_back({"Say.cs", "Say("});
+        saying.scripts.push_back({"Say.cs", std::move(calls)});
         std::string failure;
         (void)ShowOnGameScreen(*workspace, *journal, saying, &failure);
     }

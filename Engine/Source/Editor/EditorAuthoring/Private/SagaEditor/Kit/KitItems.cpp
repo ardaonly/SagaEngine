@@ -563,11 +563,28 @@ std::string ScreenObjectId(const SceneDocument& scene, const std::string& behavi
     return {};
 }
 
+/// A behavior's calls to the UI package: Ui.Something( with no name part before Ui.
+const std::regex& UiCall()
+{
+    static const std::regex call(R"re((^|[^A-Za-z0-9_.])Ui\.[A-Za-z]+\()re");
+    return call;
+}
+
+/// The controls a behavior shows a button for, as Ui.ShowButton("Jump") names them.
+const std::regex& UiButtonCall()
+{
+    static const std::regex call(R"re((^|[^A-Za-z0-9_.])Ui\.ShowButton\(\s*"([A-Za-z0-9_.\- ]+)"\s*\))re");
+    return call;
+}
+
 struct ScreenContent
 {
     bool says = false;
     std::vector<const ScreenNumber*> numbers;
-    explicit operator bool() const { return says || !numbers.empty(); }
+    /// The UI package's blocks show on its own screen, drawn by the Screen object.
+    bool ui = false;
+    std::vector<std::string> buttons; ///< Controls a behavior shows a button for.
+    explicit operator bool() const { return says || !numbers.empty() || ui; }
 };
 
 ScreenContent ScreenFor(const KitItem& item)
@@ -582,7 +599,15 @@ ScreenContent ScreenFor(const KitItem& item)
             if (script.source.find(std::string("\"") + number.key + "\"") != std::string::npos &&
                 std::find(result.numbers.begin(), result.numbers.end(), &number) == result.numbers.end())
                 result.numbers.push_back(&number);
+        if (!std::regex_search(script.source, UiCall())) continue;
+        result.ui = true;
+        for (std::sregex_iterator match(script.source.begin(), script.source.end(), UiButtonCall()), end;
+             match != end; ++match)
+            if (std::find(result.buttons.begin(), result.buttons.end(), (*match)[2].str()) == result.buttons.end())
+                result.buttons.push_back((*match)[2].str());
     }
+    // The UI package's message shows where say does.
+    if (result.ui) result.says = true;
     return result;
 }
 
@@ -753,6 +778,44 @@ bool AddNumberLine(CSharpSourceDocument& script, const std::string& key)
     return script.ReplaceText(std::move(next)) && script.Save() == DocumentSaveStatus::Saved;
 }
 
+/// The line the Screen draws the UI package's blocks with, every frame.
+constexpr const char* kUiLine = "Ui.ShowHere();";
+
+/// Adds the UI package's line under the Screen's numbers. False when the
+/// script no longer has the line that writes what the game says.
+bool AddUiLine(CSharpSourceDocument& script)
+{
+    const auto& text = script.Text();
+    if (text.find(kUiLine) != std::string::npos) return true;
+    const std::string said = std::string("Screen.Text(\"") + kSaidKey + "\", Said);";
+    const auto at = text.find(said);
+    if (at == std::string::npos) return false;
+    const auto lineStart = text.rfind('\n', at) + 1;
+    const auto indent = text.substr(lineStart, at - lineStart);
+    auto end = text.find('\n', at);
+    while (end != std::string::npos && text.compare(end + 1, indent.size() + 14, indent + "Screen.Number(") == 0)
+        end = text.find('\n', end + 1);
+    if (end == std::string::npos) return false;
+    auto next = text;
+    next.insert(end + 1, indent + kUiLine + "\n");
+    return script.ReplaceText(std::move(next)) && script.Save() == DocumentSaveStatus::Saved;
+}
+
+/// True when the project's controls have a button by that name with a key,
+/// which the screen's button shows, such as "Space: Jump".
+bool IsButtonControl(EditorDocumentWorkspace& workspace, const std::string& control)
+{
+    const auto& maps = workspace.InputMaps();
+    if (maps.empty()) return false;
+    const auto map = Json::parse(maps.front()->Text(), nullptr, false);
+    if (!map.is_object() || !map.contains("actions") || !map["actions"].is_array()) return false;
+    for (const auto& action : map["actions"])
+        if (action.is_object() && action.value("actionId", std::string{}) == control)
+            return action.value("valueType", std::string{"Button"}) == "Button" && action.contains("bindings") &&
+                action["bindings"].is_array() && !action["bindings"].empty();
+    return false;
+}
+
 std::string ApplyScreenContent(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
                                const ScreenContent& content, bool added, std::string* failure)
 {
@@ -800,6 +863,24 @@ std::string ApplyScreenContent(EditorDocumentWorkspace& workspace, UndoRedoStack
         }
         shown.push_back(number->label);
     }
+    bool uiShown = false;
+    if (content.ui)
+    {
+        if (!AddUiLine(*script)) problem = "GameScreen.cs was changed by hand, so Saga left it as it is.";
+        else
+        {
+            std::vector<std::string> kept;
+            for (const auto& control : content.buttons)
+            {
+                if (IsButtonControl(workspace, control)) kept.push_back(control);
+                else
+                    problem = "The project's controls have no button named \"" + control +
+                        "\" with a key, so it has no button on the screen. Add it to the controls first.";
+            }
+            if (auto why = ShowUiScreen(root, {behaviorId, entityId, kept}); !why.empty()) problem = why;
+            else uiShown = true;
+        }
+    }
     // The screen file and the project file were written beside the editor:
     // read the project file again, or a later change to it would drop them.
     if (auto* project = workspace.ProjectSource(); project && !project->Snapshot().dirty) (void)project->Reload();
@@ -818,6 +899,7 @@ std::string ApplyScreenContent(EditorDocumentWorkspace& workspace, UndoRedoStack
         }
         note += ".";
     }
+    if (uiShown) note += std::string(note.empty() ? "" : " ") + "The UI package's blocks show on the game screen.";
     if (added) note += std::string(note.empty() ? "" : " ") + "A Screen object was added for what the game shows.";
     return note;
 }
@@ -829,6 +911,17 @@ std::string ShowOnGameScreen(EditorDocumentWorkspace& workspace, UndoRedoStack& 
     const auto content = ScreenFor(item);
     if (!content) return {};
     return ApplyScreenContent(workspace, journal, content, false, failure);
+}
+
+std::string GameScreenCalls(const std::string& source)
+{
+    std::string calls;
+    if (source.find("Say(") != std::string::npos) calls += "Say(\n";
+    if (!std::regex_search(source, UiCall())) return calls;
+    calls += "Ui.Message(\n";
+    for (std::sregex_iterator match(source.begin(), source.end(), UiButtonCall()), end; match != end; ++match)
+        calls += "Ui.ShowButton(\"" + (*match)[2].str() + "\")\n";
+    return calls;
 }
 
 namespace

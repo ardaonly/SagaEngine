@@ -289,6 +289,9 @@ internal sealed class GameSession
     internal int LivesPerRun { get; set; }
     public MessageBoard Messages { get; } = new();
 
+    /// <summary>What the UI package's blocks asked the game screen to show.</summary>
+    internal ScreenBoard Board { get; } = new();
+
     /// <summary>The frame whose game number changes the network hub already sent.</summary>
     public long ValuesSentBatch { get; set; } = -1;
 

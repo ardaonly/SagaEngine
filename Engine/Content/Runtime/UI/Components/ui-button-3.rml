@@ -1,0 +1,14 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!--
+  Button 3 of the UI package. Clicking it presses the control it shows, so
+  "when ... is pressed" runs as it does for the key.
+-->
+<rml>
+<head>
+  <title>Button 3</title>
+  <link type="text/rcss" href="ui.rcss"/>
+</head>
+<body class="saga-ui-buttons saga-ui-slot-3">
+  <button id="saga-ui-button" class="saga-ui-button"></button>
+</body>
+</rml>
