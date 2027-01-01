@@ -84,11 +84,24 @@ PackageLook LookOf(const std::string& packageId)
     return {name, QString::fromStdString(packageId), EditorIcon::Package, {}};
 }
 
+/// A code package names and describes itself; a built-in uses Saga's words.
+PackageLook LookOf(const PackagesPanelRow& row)
+{
+    auto look = LookOf(row.packageId);
+    if (row.trust == "ProjectLocalCode" && !row.displayName.empty())
+    {
+        look.name = QString::fromStdString(row.displayName);
+        if (!row.description.empty()) look.description = QString::fromStdString(row.description);
+    }
+    return look;
+}
+
 /// The kind a row shows when the package has none of its own.
 QString KindOf(const PackagesPanelRow& row, const PackageLook& look)
 {
     if (!look.kind.isEmpty()) return look.kind;
     if (row.trust == "ProjectLocalData") return QStringLiteral("Data");
+    if (row.trust == "ProjectLocalCode") return QStringLiteral("Code");
     return QStringLiteral("Package");
 }
 
@@ -138,6 +151,10 @@ QString AccessSentence(const std::string& capability)
         {"Gameplay.Inventory.Write", "Gives and takes the player's items."},
         {"Gameplay.Configuration.Read", "Reads the game's settings."},
         {"Net.Session", "Sends messages between players over the network."},
+        // What a project code package may ask for beyond Saga's safe C# rules.
+        {"files", "Reads and writes files on this computer."},
+        {"network", "Talks to other computers over the network."},
+        {"reflection", "Looks inside other code while the game runs."},
     };
     for (const auto& [id, sentence] : kSentences)
         if (capability == id) return QString::fromLatin1(sentence);
@@ -148,7 +165,8 @@ QString AccessSentence(const std::string& capability)
 bool ReachesOut(const std::string& capability)
 {
     return capability.rfind("Net", 0) == 0 || capability.find("Network") != std::string::npos ||
-           capability.find("File") != std::string::npos;
+           capability.find("File") != std::string::npos || capability == "files" ||
+           capability == "network";
 }
 
 constexpr int kDescriptionRole = Qt::UserRole + 1;
@@ -685,7 +703,25 @@ public:
             "Declared capabilities\n%1\nLicense\n%2\nSource trust\n%3\n")
             .arg(Lines(review.capabilities), QString::fromStdString(review.license),
                  QString::fromStdString(review.trust));
-        if (!review.localSourceHash.empty())
+        if (!review.localSourceHash.empty() && review.trust == "ProjectLocalCode")
+        {
+            // Adding the package is the person's answer to what it asks for.
+            summary += QStringLiteral("\nProject code\nPackages/%1\n%2\n\n"
+                                      "Its C# is built with your scripts under Saga's safe rules.%3")
+                .arg(QString::fromStdString(review.packageId),
+                     QString::fromStdString(review.localSourceHash),
+                     review.capabilities.empty()
+                         ? QStringLiteral(" It asks for no extra permissions.")
+                         : QStringLiteral(" Adding it allows what it asks for: %1.")
+                               .arg(QString::fromStdString([&]
+                                   {
+                                       std::string joined;
+                                       for (const auto& item : review.capabilities)
+                                           joined += (joined.empty() ? "" : ", ") + item;
+                                       return joined;
+                                   }())));
+        }
+        else if (!review.localSourceHash.empty())
         {
             summary += QStringLiteral("\nProject data\nPackages/%1/package.json\n%2\n\n"
                                       "Only selected JSON modules are exported. "
@@ -2002,7 +2038,7 @@ struct PackagesPanel::Impl
         {
             const auto& entry = entries[shown[n]];
             const auto& row = data[entry.face];
-            const auto look = LookOf(row.packageId);
+            const auto look = LookOf(row);
             if (technicalDetails && (n == 0 || BuiltIn(data[entries[shown[n - 1]].face]) != BuiltIn(row)))
             {
                 auto* group = new QListWidgetItem(BuiltIn(row) ? QStringLiteral("Built in")
@@ -2099,7 +2135,7 @@ struct PackagesPanel::Impl
             return;
         }
         browsing = {row->packageId, row->module};
-        const auto look = LookOf(row->packageId);
+        const auto look = LookOf(*row);
         identity->setVisible(technicalDetails);
         identity->setText(QString::fromStdString(row->packageId) + QStringLiteral("  /  ") + OriginName(*row));
         detailIcon->setPixmap(MakeEditorIcon(IconOf(*row, look), EditorIconSurface::Theme,
@@ -2116,10 +2152,17 @@ struct PackagesPanel::Impl
             : row->enabled ? QStringLiteral("Review removal") : QStringLiteral("Add to project"));
         // Adding is the page's one main action; removal waits behind a review.
         SetButtonKind(change, adds ? "accent" : "");
-        description->setText(look.description);
+        // What it does, then what it gives: how many commands, or a first line to try.
+        QString about = look.description;
+        if (row->commands > 0)
+            about += (row->commands == 1 ? QStringLiteral("\nAdds 1 command.")
+                                         : QStringLiteral("\nAdds %1 commands.").arg(row->commands));
+        if (!row->example.empty())
+            about += QStringLiteral("\nTry it in C#: ") + QString::fromStdString(row->example);
+        description->setText(about);
         // A package Saga doesn't describe has only its id, which technical
         // details already show above.
-        description->setVisible(!technicalDetails || look.description != QString::fromStdString(row->packageId));
+        description->setVisible(!technicalDetails || about != QString::fromStdString(row->packageId));
 
         const auto kind = KindOf(*row, look);
         const auto& apiIds = row->previewBlockApiIds;
@@ -2176,6 +2219,11 @@ struct PackagesPanel::Impl
         }
         if (row->required && row->enabled)
             sentences.prepend(QStringLiteral("Provides the managed runtime reference."));
+        // A project code package's C# runs inside Saga's safe rules; anything
+        // more is a permission listed above and asked for when it is added.
+        if (row->trust == "ProjectLocalCode")
+            sentences.prepend(QStringLiteral("Its C# follows Saga's safe rules: no native code and no "
+                                             "access to other scripts."));
         access->setText(sentences.isEmpty() ? QStringLiteral("Asks for no access to your game.")
                                             : sentences.join('\n'));
         accessNote->setText(reachesOut ? QStringLiteral("Uses the network or files.")
