@@ -53,6 +53,7 @@ internal static class ProjectWorker
             ValidateVerifiedInputs(request, selection, diagnostics);
             var allowedApis = LoadAllowedApiSurface(request, diagnostics);
             var runtimeBridgeAssembly = ResolveWorkerRuntimeBridgeAssembly(request, diagnostics);
+            var packageCode = PackageCodeSet.Load(request, diagnostics);
             Progress(progressPath, request, "VerifyingInputs");
             if (diagnostics.Count > 0)
             {
@@ -63,9 +64,10 @@ internal static class ProjectWorker
                 return Finish(resultPath, Failure(request, "Cancellation", [], sourceSetHash, cancelled: true));
             }
 
-            var behaviors = AnalyzeBehaviors(selection, canonicalSources, runtimeBridgeAssembly, diagnostics);
+            var behaviors = AnalyzeBehaviors(selection, canonicalSources, runtimeBridgeAssembly,
+                packageCode, diagnostics);
             PackageVisibilityValidator.Validate(selection, runtimeBridgeAssembly,
-                request.OwnershipCatalog, diagnostics);
+                request.OwnershipCatalog, packageCode, diagnostics);
             ValidateSceneBindings(selection, behaviors, diagnostics);
             Progress(progressPath, request, "Analyzing");
             if (diagnostics.Count > 0)
@@ -82,7 +84,8 @@ internal static class ProjectWorker
                 Directory.Delete(staging, recursive: true);
             }
             Directory.CreateDirectory(staging);
-            var compileResult = Compile(selection, staging, runtimeBridgeAssembly, request.Development);
+            var compileResult = Compile(selection, staging, runtimeBridgeAssembly, packageCode,
+                request.Development);
             foreach (var item in compileResult.DiagnosticReport.Diagnostics.Where(SagaScriptAnalyzer.IsBlocking))
             {
                 diagnostics.Add(new WorkerDiagnostic
@@ -420,7 +423,7 @@ internal static class ProjectWorker
 
     private static IReadOnlyList<WorkerBehavior> AnalyzeBehaviors(ProjectSourceSelection selection,
         IReadOnlyList<WorkerSourceInput> sources, string runtimeBridgeAssembly,
-        List<WorkerDiagnostic> diagnostics)
+        PackageCodeSet packageCode, List<WorkerDiagnostic> diagnostics)
     {
         var sourceHashes = sources.ToDictionary(item => item.Path, item => item.Hash, StringComparer.Ordinal);
         var behaviors = new List<WorkerBehavior>();
@@ -438,7 +441,8 @@ internal static class ProjectWorker
         // Use the compiler's imports so calls such as Screen.Bar(key, Math.Clamp(...))
         // resolve to their actual method and participate in capability discovery.
         var compilation = CSharpCompilation.Create("SagaScriptSemanticEvidence",
-            sourceData.Select(item => item.tree).Append(SagaScriptCompiler.AttributeShimTree()),
+            sourceData.Select(item => item.tree).Concat(packageCode.ParseTrees())
+                .Append(SagaScriptCompiler.AttributeShimTree()),
             trustedAssemblies, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable));
         foreach (var (sourceFile, relative, text, tree) in sourceData)
@@ -1091,7 +1095,7 @@ internal static class ProjectWorker
     }
 
     private static SagaScriptCompileResult Compile(ProjectSourceSelection selection, string staging,
-        string runtimeBridgeAssembly, bool development)
+        string runtimeBridgeAssembly, PackageCodeSet packageCode, bool development)
     {
         var analysis = new SagaScriptAnalyzer().Analyze(selection.SourceFiles, requireManifestReady: true);
         var assemblyName = "SagaProject_" + selection.Project.Manifest!.ProjectId.Replace("-", "", StringComparison.Ordinal);
@@ -1099,6 +1103,8 @@ internal static class ProjectWorker
         {
             Analysis = analysis,
             SourceFiles = selection.SourceFiles,
+            PackageSourceFiles = packageCode.Files
+                .Select(file => (file.FullPath, file.DisplayPath)).ToArray(),
             ManifestOutputDirectory = Path.Combine(staging, "legacy-manifests"),
             ArtifactOutputDirectory = Path.Combine(staging, "compiled"),
             ProjectRoot = selection.ProjectRoot,

@@ -11,7 +11,7 @@ internal static class PackageVisibilityValidator
 {
     public static void Validate(ProjectSourceSelection selection,
         string runtimeBridgeAssembly, WorkerVerifiedInput ownershipInput,
-        List<WorkerDiagnostic> diagnostics)
+        PackageCodeSet packageCode, List<WorkerDiagnostic> diagnostics)
     {
         PackageVisibilityCatalog catalog;
         try
@@ -45,7 +45,8 @@ internal static class PackageVisibilityValidator
             .Cast<MetadataReference>().ToList();
         references.Add(MetadataReference.CreateFromFile(runtimeBridgeAssembly));
         var compilation = CSharpCompilation.Create(
-            "SagaScriptPackageVisibility", sourceData.Select(item => item.tree),
+            "SagaScriptPackageVisibility", sourceData.Select(item => item.tree)
+                .Concat(packageCode.ParseTrees()),
             references, new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable));
@@ -61,6 +62,9 @@ internal static class PackageVisibilityValidator
                     $"Package-owned API '{usage.Owner.ApiId}' at {line.Line + 1}:{line.Character + 1} requires disabled module '{usage.Owner.PackageId}/{usage.Owner.Module}'."));
             }
         }
+        if (packageCode.IsEmpty) return;
+        PackageCodeProfile.Validate(packageCode, compilation, diagnostics);
+        PackageCodeProfile.ValidateProjectUsage(packageCode, compilation, diagnostics);
     }
 
     private static string RelativeSource(string root, string path)

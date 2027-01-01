@@ -162,6 +162,26 @@ internal static class ModuleUsageAnalysis
             }
         }
 
+        // A project code package owns its module's C# by namespace, not by a
+        // catalog of documentation IDs.
+        var packageCode = PackageCodeSet.Empty;
+        if (diagnostics.Count == 0)
+        {
+            try
+            {
+                packageCode = PackageCodeSet.ReadGeneration(request.OwnershipCatalogPath,
+                    request.GenerationManifestHash, request.ProjectId, request.GraphHash, null);
+            }
+            catch (Exception exception) when (exception is JsonException or IOException or
+                                               InvalidOperationException or InvalidDataException or
+                                               KeyNotFoundException)
+            {
+                diagnostics.Add($"Script.ModuleUsage.StalePackageCode: {exception.Message}");
+            }
+        }
+        var codeModule = packageCode.Modules.SingleOrDefault(item =>
+            item.PackageId == request.PackageId && item.Module == request.Module);
+
         var usages = new List<ModuleUsageEntry>();
         if (diagnostics.Count == 0)
         {
@@ -178,7 +198,8 @@ internal static class ModuleUsageAnalysis
             references.AddRange(request.References.Select(item =>
                 MetadataReference.CreateFromFile(Path.GetFullPath(item.Path))));
             var compilation = CSharpCompilation.Create(
-                "SagaScriptModuleUsage", sourceData.Select(item => item.tree),
+                "SagaScriptModuleUsage", sourceData.Select(item => item.tree)
+                    .Concat(packageCode.ParseTrees()),
                 references, new CSharpCompilationOptions(
                     OutputKind.DynamicallyLinkedLibrary,
                     nullableContextOptions: NullableContextOptions.Enable));
@@ -194,21 +215,21 @@ internal static class ModuleUsageAnalysis
                     if (node is InvocationExpressionSyntax)
                         AddSymbol(model.GetSymbolInfo(node).Symbol, node,
                             source.Path, text, tree, model, ownership, seen,
-                            usages);
+                            usages, packageCode, codeModule);
                     else if (node is ObjectCreationExpressionSyntax)
                         AddSymbol(model.GetTypeInfo(node).Type, node,
                             source.Path, text, tree, model, ownership, seen,
-                            usages);
+                            usages, packageCode, codeModule);
                     else if (node is MemberAccessExpressionSyntax member &&
                              member.Parent is not InvocationExpressionSyntax)
                         AddSymbol(model.GetSymbolInfo(node).Symbol, node,
                             source.Path, text, tree, model, ownership, seen,
-                            usages);
+                            usages, packageCode, codeModule);
                     else if (node is TypeSyntax type &&
                              IsExplicitTypeSyntax(type))
                         AddSymbol(model.GetTypeInfo(type).Type, node,
                             source.Path, text, tree, model, ownership, seen,
-                            usages);
+                            usages, packageCode, codeModule);
                 }
             }
         }
@@ -258,13 +279,17 @@ internal static class ModuleUsageAnalysis
     private static void AddSymbol(ISymbol? symbol, SyntaxNode node,
         string sourcePath, string text, SyntaxTree tree, SemanticModel model,
         IReadOnlyDictionary<string, Ownership> ownership,
-        HashSet<string> seen, List<ModuleUsageEntry> usages)
+        HashSet<string> seen, List<ModuleUsageEntry> usages,
+        PackageCodeSet? code = null, PackageCodeModule? codeModule = null)
     {
         if (symbol is null) return;
         var original = symbol.OriginalDefinition;
         var documentationId = original.GetDocumentationCommentId() ??
             symbol.GetDocumentationCommentId() ?? "";
-        if (!ownership.TryGetValue(documentationId, out var owner)) return;
+        if (!ownership.TryGetValue(documentationId, out var owner) &&
+            !(code is not null && codeModule is not null &&
+              OwnedByCodeModule(original, code, codeModule, documentationId, out owner)))
+            return;
         var span = node.Span;
         var key = Normalize(sourcePath) + ":" + span.Start + ":" +
             span.End + ":" + documentationId;
@@ -292,6 +317,20 @@ internal static class ModuleUsageAnalysis
             Module = owner.Module,
             PackageId = owner.PackageId,
         });
+    }
+
+    private static bool OwnedByCodeModule(ISymbol symbol, PackageCodeSet code,
+        PackageCodeModule module, string documentationId, out Ownership owner)
+    {
+        owner = new Ownership("", "", "", "", "");
+        var type = symbol as INamedTypeSymbol ?? symbol.ContainingType;
+        if (type is null || code.OwnerOf(type.ContainingNamespace) != module ||
+            !type.DeclaringSyntaxReferences.Any(item => code.IsPackagePath(item.SyntaxTree.FilePath)))
+            return false;
+        owner = new Ownership(documentationId,
+            symbol is INamedTypeSymbol ? type.Name : $"{type.Name}.{symbol.Name}",
+            $"{module.PackageId}/{module.Module}", module.Module, module.PackageId);
+        return true;
     }
 
     private static List<MetadataReference> TrustedPlatformReferences()

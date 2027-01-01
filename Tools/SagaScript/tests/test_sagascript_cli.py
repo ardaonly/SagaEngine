@@ -12,6 +12,7 @@ from cli_suite.test_patch_workflow import TESTS as PATCH_WORKFLOW_TESTS
 from cli_suite.test_worker_protocol import TESTS as WORKER_PROTOCOL_TESTS
 from cli_suite.test_module_usage import TESTS as MODULE_USAGE_TESTS
 from cli_suite.test_physics_package import TESTS as PHYSICS_PACKAGE_TESTS
+from cli_suite.test_package_code import TESTS as PACKAGE_CODE_TESTS
 from cli_suite.test_language_service import TESTS as LANGUAGE_SERVICE_TESTS
 from cli_suite.test_block_library import TESTS as BLOCK_LIBRARY_TESTS
 from cli_suite.test_block_notes import TESTS as BLOCK_NOTES_TESTS
@@ -25,6 +26,7 @@ TESTS = (
     *WORKER_PROTOCOL_TESTS,
     *MODULE_USAGE_TESTS,
     *PHYSICS_PACKAGE_TESTS,
+    *PACKAGE_CODE_TESTS,
     *LANGUAGE_SERVICE_TESTS,
     *BLOCK_LIBRARY_TESTS,
     *BLOCK_NOTES_TESTS,

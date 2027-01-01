@@ -838,6 +838,9 @@ internal static class LanguageService
         private readonly string packageProjectId;
         private ProjectId projectId;
         private readonly Dictionary<string, DocumentState> documents = new(StringComparer.Ordinal);
+        // Read-only copies of project code package sources, so scripts see
+        // the package's C# while they are edited.
+        private readonly List<DocumentId> packageDocuments = [];
         private bool closed;
         public string SnapshotIdentity { get; private set; }
         public PackageVisibilityCatalog Visibility { get; private set; }
@@ -874,9 +877,49 @@ internal static class LanguageService
             Require(workspace.AddDocument(id, "SagaImplicitUsings.g.cs",
                 SourceText.From(implicitUsings, Encoding.UTF8)) is not null,
                 "LanguageService.WorkspaceFailure", "Unable to add implicit usings.");
-            return new ProjectState(workspace, id, root,
+            var state = new ProjectState(workspace, id, root,
                 payload["projectId"]?.GetValue<string>() ?? "",
                 request.ProjectSnapshotIdentity, visibility);
+            Require(workspace.TryApplyChanges(state.WithPackageDocuments(
+                    workspace.CurrentSolution, payload)),
+                "LanguageService.WorkspaceFailure", "Unable to add package code.");
+            return state;
+        }
+
+        private Solution WithPackageDocuments(Solution solution, JsonObject payload)
+        {
+            foreach (var document in packageDocuments)
+                solution = solution.RemoveDocument(document);
+            packageDocuments.Clear();
+            var input = payload["generationManifest"] as JsonObject;
+            if (input is null) return solution;
+            PackageCodeSet code;
+            try
+            {
+                code = PackageCodeSet.ReadGeneration(
+                    Canonical(input["path"]?.GetValue<string>() ?? ""),
+                    input["hash"]?.GetValue<string>() ?? "",
+                    payload["projectId"]?.GetValue<string>() ?? "",
+                    payload["packageGraphHash"]?.GetValue<string>() ?? "", null);
+            }
+            catch (Exception exception) when (exception is IOException or JsonException or
+                                               KeyNotFoundException or InvalidDataException or
+                                               InvalidOperationException)
+            {
+                throw new ProtocolException("LanguageService.InvalidPackageSnapshot",
+                    exception.Message);
+            }
+            foreach (var file in code.Files)
+            {
+                var id = DocumentId.CreateNewId(projectId, file.DisplayPath);
+                solution = solution.AddDocument(DocumentInfo.Create(id,
+                    Path.GetFileName(file.DisplayPath), filePath: file.DisplayPath,
+                    loader: TextLoader.From(TextAndVersion.Create(SourceText.From(
+                        File.ReadAllText(file.FullPath, Encoding.UTF8), Encoding.UTF8),
+                        VersionStamp.Create(), file.DisplayPath))));
+                packageDocuments.Add(id);
+            }
+            return solution;
         }
 
         public string Reconfigure(Envelope request)
@@ -909,6 +952,7 @@ internal static class LanguageService
                     new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                         allowUnsafe: false,
                         nullableContextOptions: NullableContextOptions.Enable));
+            solution = WithPackageDocuments(solution, payload);
             Require(solution.GetProject(projectId)?.GetCompilationAsync()
                 .GetAwaiter().GetResult() is not null,
                 "LanguageService.CompilationUnavailable",

@@ -16,6 +16,9 @@ internal sealed record SagaScriptCompileRequest
 {
     public required AnalysisResult Analysis { get; init; }
     public required IReadOnlyList<string> SourceFiles { get; init; }
+    // Verified copies of project code package sources, with the path their
+    // diagnostics should name (Packages/<id>/...).
+    public IReadOnlyList<(string FullPath, string DisplayPath)> PackageSourceFiles { get; init; } = [];
     public required string ManifestOutputDirectory { get; init; }
     public required string ArtifactOutputDirectory { get; init; }
     public required string ProjectRoot { get; init; }
@@ -111,6 +114,12 @@ internal static class SagaScriptCompiler
                 SourceText.From(File.ReadAllText(file), Encoding.UTF8),
                 new CSharpParseOptions(LanguageVersion.Latest),
                 path: SyntaxPath(request.ProjectRoot, file)))
+            .Concat(request.PackageSourceFiles
+                .OrderBy(file => file.DisplayPath, StringComparer.Ordinal)
+                .Select(file => CSharpSyntaxTree.ParseText(
+                    SourceText.From(File.ReadAllText(file.FullPath), Encoding.UTF8),
+                    new CSharpParseOptions(LanguageVersion.Latest),
+                    path: file.DisplayPath)))
             .Append(AttributeShimTree())
             .ToArray();
 
