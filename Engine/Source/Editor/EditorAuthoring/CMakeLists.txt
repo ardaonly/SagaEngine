@@ -226,6 +226,9 @@ saga_register_module_tests(EditorAuthoring
         Tests/MultiplayerPlayTests.cpp
         Tests/SceneDocumentTests.cpp
         Tests/EditorDocumentWorkspaceTests.cpp
+        Tests/EditorDocumentWorkspaceTestsSupport.h
+        Tests/ProjectDrawingTests.cpp
+        Tests/ProjectDrawingUseTests.cpp
         Tests/ProjectViewStateTests.cpp
         Tests/SceneDocumentTransactionTests.cpp
         Tests/PathPlacementTests.cpp
