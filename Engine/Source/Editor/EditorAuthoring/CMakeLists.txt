@@ -53,6 +53,10 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Standalone/GameExecutableResources.h
         Private/SagaEditor/Standalone/NativeAotCompiler.cpp
         Private/SagaEditor/Standalone/StandaloneBuildCoordinator.cpp
+        Private/SagaEditor/Standalone/StandaloneBuildDetail.h
+        Private/SagaEditor/Standalone/StandaloneBuildStaging.h
+        Private/SagaEditor/Standalone/StandaloneBuildCapture.cpp
+        Private/SagaEditor/Standalone/StandaloneBuildRun.cpp
         Private/SagaEditor/Standalone/StandalonePublicationTransaction.cpp
         Private/SagaEditor/Play/LocalSession.cpp
         Private/SagaEditor/Play/NetworkCost.cpp
