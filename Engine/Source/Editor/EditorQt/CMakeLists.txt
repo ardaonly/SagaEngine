@@ -128,6 +128,11 @@ saga_register_module_tests(EditorQt
         Tests/BehaviorBlocksCanvasTests.cpp
         Tests/CodeMinimapTests.cpp
         Tests/DrawingDialogTests.cpp
+        Tests/DrawingDialogTestsSupport.h
+        Tests/DrawingLayerTests.cpp
+        Tests/DrawingAssemblyTests.cpp
+        Tests/DrawingShapeTests.cpp
+        Tests/PaintTests.cpp
         Tests/FaceModelTests.cpp
         Tests/GameExportDialogTests.cpp
         Tests/GlbDropTests.cpp
