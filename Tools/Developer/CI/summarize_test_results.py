@@ -51,6 +51,12 @@ CTEST_FAILED_TRY_RE = re.compile(r"Test +#\d+: (\S+) \.*\s*\*\*\*(\w+)")
 # What a sanitizer found, and the stack frames in Saga's own files that say where.
 SANITIZER_RE = re.compile(r"SUMMARY: \w*Sanitizer|ERROR: \w*Sanitizer|WARNING: ThreadSanitizer|: runtime error: ")
 SAGA_FRAME_RE = re.compile(r"^\s*#\d+ .*/(?:Engine|Tools|Tests)/\S+:\d+")
+# The rest of a report: what each thread did, and every frame. The place that
+# really clashed is often in a library, which has no frame of Saga's own.
+REPORT_LINE_RE = re.compile(
+    r"^\s*(#\d+ |(?:Previous |Atomic |Previous atomic )?(?:read|write) of size|Read of|Write of|Location is|"
+    r"Thread T\d+ |Mutex M\d+ |Cycle in|As if synchronized|freed by|previously allocated|allocated by)",
+    re.IGNORECASE)
 FAILURE_LINE_RE = re.compile(r"(error|Failure|Expected|Which is|Value of|Actual)", re.IGNORECASE)
 
 
@@ -64,6 +70,7 @@ class TestTarget:
     cases_skipped: int = 0
     failed_cases: list[str] = field(default_factory=list)
     excerpt: list[str] = field(default_factory=list)
+    report: list[str] = field(default_factory=list)  # a sanitizer's first report
     first_try: str = ""  # how it failed before it passed, e.g. Failed, Timeout, Exception
 
     @property
@@ -75,6 +82,23 @@ def area_of(labels: list[str]) -> str:
     specific = [label for label in labels
                 if label not in GENERIC_LABELS and not label.startswith("suite-")]
     return specific[0] if specific else (labels[0] if labels else "other")
+
+
+def sanitizer_report(output: str, limit: int = 70) -> list[str]:
+    """The first report whole, without build ids and long template names."""
+    lines = output.splitlines()
+    start = next((i for i, line in enumerate(lines)
+                  if re.search(r"(?:WARNING|ERROR): \w*Sanitizer", line)), None)
+    if start is None:
+        return []
+    report = []
+    for line in lines[start:]:
+        if "SUMMARY: " in line or len(report) == limit:
+            break
+        if REPORT_LINE_RE.search(line):
+            line = re.sub(r"\s*\(BuildId: \w+\)", "", line.strip())
+            report.append(line if len(line) <= 220 else line[:110] + " ... " + line[-105:])
+    return report
 
 
 def failure_excerpt(output: str, limit: int = 12) -> list[str]:
@@ -128,6 +152,11 @@ def parse(path: Path) -> list[TestTarget]:
                                       - target.cases_skipped)
         if status == "failed":
             target.excerpt = failure_excerpt(output)
+            target.report = sanitizer_report(output)
+            if target.report:
+                # A failed check before the report would otherwise be lost.
+                target.report += [line.strip() for line in output.splitlines()
+                                  if re.search(r": Failure$|^\s+(?:Actual|Which is): |^Value of: ", line)][:12]
         targets.append(target)
     return targets
 
@@ -185,9 +214,9 @@ def render(targets: list[TestTarget], title: str) -> tuple[str, list[str]]:
             cases = ", ".join(f"`{case}`" for case in target.failed_cases[:10]) or "the program itself"
             more = f" and {len(target.failed_cases) - 10} more" if len(target.failed_cases) > 10 else ""
             out.append(f"<details><summary><b>{target.name}</b> ({target.area}): {cases}{more}</summary>")
-            out += ["", "```", *target.excerpt, "```", "</details>", ""]
+            out += ["", "```", *target.excerpt, *target.report, "```", "</details>", ""]
             what = ", ".join(target.failed_cases[:5]) or "the program itself"
-            detail = "\n".join(line[:300] for line in target.excerpt[:8])
+            detail = "\n".join([line[:300] for line in target.excerpt[:8]] + target.report)
             annotations.append(f"::error title={title} test failed::"
                                + annotation_text(f"{target.name}: {what}\n{detail}"))
     if retried:

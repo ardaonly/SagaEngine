@@ -42,7 +42,9 @@ std::map<std::string, std::string> ReadEnvelopeEnvironment(
             if (value.is_string()) result.emplace(name, value.get<std::string>());
     for (const char* name : {"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR",
                              "DOTNET_ROOT", "DOTNET_ROOT_X64",
-                             "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "LD_LIBRARY_PATH"})
+                             "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "LD_LIBRARY_PATH",
+                             // How a sanitizer build of the game reports.
+                             "ASAN_OPTIONS", "TSAN_OPTIONS", "UBSAN_OPTIONS"})
         if (const char* value = std::getenv(name); value && *value) result[name] = value;
     return result;
 }

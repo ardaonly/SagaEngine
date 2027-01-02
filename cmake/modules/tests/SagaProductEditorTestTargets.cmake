@@ -54,6 +54,10 @@
         if(TARGET SagaManagedToolRuntimeStage)
             add_dependencies(SagaLauncherUiTests SagaManagedToolRuntimeStage)
         endif()
+        # New projects resolve their packages against the built bridge.
+        if(TARGET SagaScriptRuntimeBridge)
+            add_dependencies(SagaLauncherUiTests SagaScriptRuntimeBridge)
+        endif()
         add_test(NAME SagaLauncherUiTests COMMAND SagaLauncherUiTests)
         set_tests_properties(SagaLauncherUiTests PROPERTIES
             LABELS "product;ui"

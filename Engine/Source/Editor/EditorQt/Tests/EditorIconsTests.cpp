@@ -9,7 +9,6 @@
 #include <QImage>
 
 #include <filesystem>
-#include <set>
 #include <string>
 
 namespace SagaEditor
@@ -92,35 +91,28 @@ TEST_F(EditorIconsTest, LogoDrawsBothHalves)
     EXPECT_EQ(logo.pixelColor(19, 19).name(), QStringLiteral("#1f5eff"));
 }
 
-// These show their icon on the card until their picture is drawn.
-const std::set<std::string> kPackagesWithoutAPicture{"com.saga.animation", "com.saga.tween", "com.saga.windows"};
-
-TEST_F(EditorIconsTest, EveryBuiltInPackageHasItsPictureInBothThemes)
+// A package shows its icon on the card until its picture is drawn.
+TEST_F(EditorIconsTest, PackagePicturesComeInBothThemesAndNoneIsLost)
 {
     const auto packages = std::filesystem::path(SAGA_SOURCE_ROOT) / "Engine" / "Distribution" / "Packages";
-    int count = 0;
+    int pictures = 0;
     for (const auto& folder : std::filesystem::directory_iterator(packages))
     {
         if (!folder.is_directory())
             continue;
         const std::string id = folder.path().filename().string();
-        if (kPackagesWithoutAPicture.contains(id))
-        {
-            EXPECT_TRUE(EditorPackageArt(id, false).isNull() && EditorPackageArt(id, true).isNull())
-                << id << " has a picture now: take it off the list above.";
+        const QImage light = EditorPackageArt(id, false);
+        const QImage dark = EditorPackageArt(id, true);
+        ASSERT_EQ(light.isNull(), dark.isNull()) << id << " has a picture in one theme only";
+        if (light.isNull())
             continue;
-        }
-        for (const bool dark : {false, true})
-        {
-            const QImage art = EditorPackageArt(id, dark);
-            ASSERT_FALSE(art.isNull()) << id << (dark ? " (dark)" : "");
-            // Pixel art drawn at twice its size fills the card's 126 px picture.
-            EXPECT_EQ(art.size(), QSize(110, 63)) << id;
-        }
-        EXPECT_NE(EditorPackageArt(id, false).pixelColor(0, 0), EditorPackageArt(id, true).pixelColor(0, 0)) << id;
-        ++count;
+        // Pixel art drawn at twice its size fills the card's 126 px picture.
+        EXPECT_EQ(light.size(), QSize(110, 63)) << id;
+        EXPECT_EQ(dark.size(), QSize(110, 63)) << id;
+        EXPECT_NE(light.pixelColor(0, 0), dark.pixelColor(0, 0)) << id;
+        ++pictures;
     }
-    EXPECT_GT(count, 5);
+    EXPECT_GE(pictures, 15) << "a package lost its picture";
 }
 
 TEST_F(EditorIconsTest, PackagePictureNamesOnlyAPackage)

@@ -99,6 +99,22 @@ class SummarizeTestResultsTests(unittest.TestCase):
         self.assertTrue(any("Mix.cpp:12 (T)" in line for line in lines))
         self.assertFalse(any("memcpy" in line for line in lines))
 
+    def test_a_sanitizer_report_is_shown_with_both_threads(self) -> None:
+        output = ("Lab.cpp:9: Failure\nValue of: ready\n  Actual: false\n"
+                  "WARNING: ThreadSanitizer: data race (pid=1)\n"
+                  "  Write of size 8 at 0x7b by thread T1:\n"
+                  "    #0 memmove <null> (libtsan.so) (BuildId: ab12)\n"
+                  "    #1 QList::append() qlist.h:4 (T) (BuildId: ab12)\n"
+                  "  Previous read of size 8 at 0x7b by main thread:\n"
+                  f"    #0 Take{'x' * 400}() qlist.h:9 (T)\n"
+                  "SUMMARY: ThreadSanitizer: data race qlist.h:4\n    #5 after the end\n")
+        report = summary.sanitizer_report(output)
+        self.assertEqual(report[1], "#0 memmove <null> (libtsan.so)")
+        self.assertIn("Previous read of size 8 at 0x7b by main thread:", report)
+        self.assertTrue(all(len(line) <= 220 for line in report))
+        self.assertFalse(any("after the end" in line for line in report))
+        self.assertEqual(summary.sanitizer_report("[  FAILED  ] A.B (3 ms)\n"), [])
+
     def test_a_test_that_chose_to_skip_is_not_a_failure(self) -> None:
         self.path.write_text(JUNIT.replace('message="Disabled"', 'message="SKIP_RETURN_CODE=77"'),
                              encoding="utf-8")

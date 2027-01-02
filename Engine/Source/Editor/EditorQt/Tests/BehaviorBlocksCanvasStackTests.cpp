@@ -484,9 +484,11 @@ TEST(BehaviorBlocksCanvasTests, TheWheelZoomsAPictureAtOnceAndBuildsTheBlocksOnc
 
     QElapsedTimer rest;
     rest.start();
-    while (rest.elapsed() < 400) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    // A sanitizer build takes much longer to build the blocks.
+    const auto givenWay = [&picture] { return picture.isNull() || !picture->isVisible(); };
+    while (!givenWay() && rest.elapsed() < 10000) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    EXPECT_TRUE(picture.isNull() || !picture->isVisible()) << "the picture gives way to the blocks";
+    EXPECT_TRUE(givenWay()) << "the picture gives way to the blocks";
     EXPECT_GT(blockFont(), ownSize) << "built at their new size";
 
     // A touchpad's small turns add up to a step.
