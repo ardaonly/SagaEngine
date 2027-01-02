@@ -6,7 +6,9 @@ CTest runs one executable per module, and each executable holds many
 GoogleTest cases. The summary counts both: the module executables from the
 JUnit file, and the individual cases from each executable's output. Failed
 cases are listed with the first lines of their failure output, and each
-failure also becomes an ``::error::`` annotation on the run.
+failure also becomes an ``::error::`` annotation on the run, with the start of
+that output. A test program that could not start, because it was not built,
+counts as failed.
 
 The Tests workflow runs a failed test once more, so a hiccup does not turn the
 run red. The JUnit file only has the last try, so the first one is read from
@@ -46,6 +48,9 @@ GTEST_SKIPPED_RE = re.compile(r"^\[  SKIPPED \] (\d+) tests?", re.MULTILINE)
 # One line per try: " 3/90 Test  #7: Name ....***Failed    1.20 sec", or
 # "***Exception: SegFault" for a crash.
 CTEST_FAILED_TRY_RE = re.compile(r"Test +#\d+: (\S+) \.*\s*\*\*\*(\w+)")
+# What a sanitizer found, and the stack frames in Saga's own files that say where.
+SANITIZER_RE = re.compile(r"SUMMARY: \w*Sanitizer|ERROR: \w*Sanitizer|WARNING: ThreadSanitizer|: runtime error: ")
+SAGA_FRAME_RE = re.compile(r"^\s*#\d+ .*/(?:Engine|Tools|Tests)/\S+:\d+")
 FAILURE_LINE_RE = re.compile(r"(error|Failure|Expected|Which is|Value of|Actual)", re.IGNORECASE)
 
 
@@ -74,6 +79,12 @@ def area_of(labels: list[str]) -> str:
 
 def failure_excerpt(output: str, limit: int = 12) -> list[str]:
     lines = [line.rstrip() for line in output.splitlines()]
+    found = list(dict.fromkeys(line for line in lines if SANITIZER_RE.search(line)))
+    if found:
+        # The summary line names the place, so it comes first.
+        found.sort(key=lambda line: "SUMMARY: " not in line)
+        frames = list(dict.fromkeys(line.strip() for line in lines if SAGA_FRAME_RE.search(line)))
+        return (found[:limit // 2] + frames)[:limit]
     picked = [line for line in lines if FAILURE_LINE_RE.search(line) and "[       OK ]" not in line]
     if not picked:
         picked = [line for line in lines if line.strip()][-limit:]
@@ -89,9 +100,14 @@ def parse(path: Path) -> list[TestTarget]:
             if prop.get("name") == "cmake_labels":
                 labels = [label for label in (prop.get("value") or "").split(";") if label]
         status_attr = case.get("status", "run")
-        if case.find("failure") is not None or status_attr == "fail":
+        # CTest writes a program it could not start as skipped, and gives the reason.
+        skipped = case.find("skipped")
+        reason = (skipped.get("message") or "") if skipped is not None else ""
+        not_started = (status_attr == "notrun" and reason != ""
+                       and reason != "Disabled" and not reason.startswith("SKIP_"))
+        if case.find("failure") is not None or status_attr == "fail" or not_started:
             status = "failed"
-        elif case.find("skipped") is not None or status_attr in {"disabled", "notrun"}:
+        elif skipped is not None or status_attr in {"disabled", "notrun"}:
             status = "skipped"
         else:
             status = "passed"
@@ -99,6 +115,8 @@ def parse(path: Path) -> list[TestTarget]:
         failure = case.find("failure")
         if failure is not None:
             output += "\n" + (failure.get("message") or "") + "\n" + (failure.text or "")
+        if not_started:
+            output += f"\n{reason}: the program did not start. Was it built?"
 
         target = TestTarget(case.get("name", "?"), status, float(case.get("time") or 0),
                             area_of(labels))
@@ -123,6 +141,11 @@ def mark_retried(targets: list[TestTarget], log: str) -> None:
     for target in targets:
         if target.status == "passed":
             target.first_try = failed_tries.get(target.name, "")
+
+
+def annotation_text(text: str) -> str:
+    """GitHub reads one line per annotation; %0A starts a new one in it."""
+    return text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
 
 
 def render(targets: list[TestTarget], title: str) -> tuple[str, list[str]]:
@@ -163,8 +186,10 @@ def render(targets: list[TestTarget], title: str) -> tuple[str, list[str]]:
             more = f" and {len(target.failed_cases) - 10} more" if len(target.failed_cases) > 10 else ""
             out.append(f"<details><summary><b>{target.name}</b> ({target.area}): {cases}{more}</summary>")
             out += ["", "```", *target.excerpt, "```", "</details>", ""]
-            annotations.append(f"::error title={title} test failed::{target.name}: "
-                               + (", ".join(target.failed_cases[:5]) or "see the run summary"))
+            what = ", ".join(target.failed_cases[:5]) or "the program itself"
+            detail = "\n".join(line[:300] for line in target.excerpt[:8])
+            annotations.append(f"::error title={title} test failed::"
+                               + annotation_text(f"{target.name}: {what}\n{detail}"))
     if retried:
         out += ["### Unstable", "",
                 "These failed, then passed when run again. The log has the first failure.", ""]

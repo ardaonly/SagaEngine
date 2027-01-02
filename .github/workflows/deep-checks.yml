@@ -189,7 +189,9 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends gcovr
           mkdir -p coverage
-          gcovr --root . --object-directory "${{ steps.build.outputs.build-dir }}" \
+          # The counters only open with the gcov of the compiler that wrote them.
+          gcovr --gcov-executable gcov-14 \
+            --root . --object-directory "${{ steps.build.outputs.build-dir }}" \
             --filter 'Engine/Source/' --exclude '.*/Tests/.*' --exclude '.*/Benchmarks/.*' \
             --html-details coverage/index.html --json-summary coverage/summary.json \
             --txt coverage/summary.txt --print-summary

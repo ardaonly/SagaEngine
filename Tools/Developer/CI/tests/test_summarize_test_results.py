@@ -76,6 +76,34 @@ class SummarizeTestResultsTests(unittest.TestCase):
         self.assertIn("DeltaWireFuzzTests.ValidSnapshotRoundTrips", text)
         self.assertEqual(len(annotations), 1)
         self.assertTrue(annotations[0].startswith("::error"))
+        self.assertIn("%0A    Which is: 3", annotations[0])
+        self.assertNotIn("\n", annotations[0])
+
+    def test_a_program_that_was_not_built_is_a_failure(self) -> None:
+        self.path.write_text(JUNIT.replace('message="Disabled"', 'message="Unable to find executable"'),
+                             encoding="utf-8")
+        targets = {t.name: t for t in summary.parse(self.path)}
+        self.assertEqual(targets["GpuSmoke"].status, "failed")
+        _, annotations = summary.render(list(targets.values()), "Linux")
+        self.assertTrue(any("GpuSmoke" in line and "Unable to find executable" in line
+                            for line in annotations))
+
+    def test_a_sanitizer_report_names_its_place(self) -> None:
+        output = ("[ RUN      ] A.B\nWARNING: ThreadSanitizer: data race (pid=1)\n"
+                  "    #0 memcpy <null> (libtsan.so)\n"
+                  "    #1 Saga::Mix() /home/runner/work/S/S/Engine/Source/Audio/Mix.cpp:12 (T)\n"
+                  "SUMMARY: ThreadSanitizer: data race Mix.cpp:12 in Saga::Mix()\n"
+                  "[  FAILED  ] A.B (3 ms)\n")
+        lines = summary.failure_excerpt(output)
+        self.assertTrue(lines[0].startswith("SUMMARY: ThreadSanitizer"))
+        self.assertTrue(any("Mix.cpp:12 (T)" in line for line in lines))
+        self.assertFalse(any("memcpy" in line for line in lines))
+
+    def test_a_test_that_chose_to_skip_is_not_a_failure(self) -> None:
+        self.path.write_text(JUNIT.replace('message="Disabled"', 'message="SKIP_RETURN_CODE=77"'),
+                             encoding="utf-8")
+        targets = {t.name: t for t in summary.parse(self.path)}
+        self.assertEqual(targets["GpuSmoke"].status, "skipped")
 
     def summarise_with_log(self, first_try: str) -> tuple[int, str]:
         log = self.path.with_suffix(".log")
