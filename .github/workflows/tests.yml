@@ -88,14 +88,10 @@ jobs:
       # Stops within minutes, instead of compiling Qt for hours, when that has
       # not run for this dependency list yet.
       - name: Restore Conan cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/restore-libraries
         with:
-          path: ~/.conan2/p
           key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}
-          # A changed dependency list starts from the last saved set, so
-          # only the libraries that changed are built (--build=missing).
           restore-keys: conan-windows-
-          fail-on-cache-miss: true
 
       # Compiled objects are cached on GitHub too, so unchanged files are
       # not compiled again.
@@ -203,14 +199,10 @@ jobs:
       # Stops within minutes, instead of compiling Qt for hours, when that has
       # not run for this dependency list yet.
       - name: Restore Conan cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/restore-libraries
         with:
-          path: ~/.conan2/p
           key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
-          # A changed dependency list starts from the last saved set, so
-          # only the libraries that changed are built (--build=missing).
           restore-keys: conan-linux-ubuntu-
-          fail-on-cache-miss: true
 
       # Compiled objects are cached on GitHub too, so unchanged files are
       # not compiled again.
@@ -254,13 +246,13 @@ jobs:
           # Leak reports from Qt and the .NET host would drown real findings.
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:strict_string_checks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:suppressions=${{ github.workspace }}/Config/sanitizers/tsan.supp
           SAGA_DETERMINISM_TRACE_DIR: ${{ github.workspace }}/test-results/determinism
         run: |
           mkdir -p test-results
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             version="$(tr -d '[:space:]' < VERSION)"
-            ctest --test-dir "build/RelWithDebInfo-$version" -j 2 --timeout 300 \
+            ctest --test-dir "build/RelWithDebInfo-$version" -j 2 --timeout 300 --test-output-truncation middle \
               --output-on-failure --no-tests=error -R '^(SagaVersionReported|CoreModuleTests|NetworkingModuleTests|ReplicationModuleTests|ServerAuthorityModuleTests|DocumentRecoveryContractTests)$' \
               --output-junit "$PWD/test-results/linux.xml" 2>&1 | tee test-results/linux-ctest.log
             exit "${PIPESTATUS[0]}"
@@ -274,7 +266,7 @@ jobs:
           # A data race or memory error that shows up once is still real, so
           # sanitizer builds get no second try.
           if [ '${{ inputs.sanitize || 'none' }}' = none ]; then pick+=(--repeat until-pass:2); fi
-          ctest --test-dir "build/RelWithDebInfo-$version" -j 2 --timeout 1200 \
+          ctest --test-dir "build/RelWithDebInfo-$version" -j 2 --timeout 1200 --test-output-truncation middle \
             --output-on-failure --output-junit "$PWD/test-results/linux.xml" "${pick[@]}" \
             2>&1 | tee test-results/linux-ctest.log
           exit "${PIPESTATUS[0]}"

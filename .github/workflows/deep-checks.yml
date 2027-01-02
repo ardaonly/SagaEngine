@@ -91,7 +91,7 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:strict_string_checks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
-          ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 \
+          ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 --test-output-truncation middle \
             -LE '^suite-product-xcb$' --output-on-failure --output-junit "$PWD/test-results/memory.xml" \
             2>&1 | tee test-results/memory-ctest.log
           exit "${PIPESTATUS[0]}"
@@ -138,9 +138,9 @@ jobs:
       - name: Run tests
         if: ${{ !cancelled() }}
         env:
-          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:suppressions=${{ github.workspace }}/Config/sanitizers/tsan.supp
         run: |
-          ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 \
+          ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 --test-output-truncation middle \
             -LE '^suite-product-xcb$' --output-on-failure --output-junit "$PWD/test-results/threads.xml" \
             2>&1 | tee test-results/threads-ctest.log
           exit "${PIPESTATUS[0]}"
@@ -181,7 +181,7 @@ jobs:
       - name: Run tests
         if: ${{ !cancelled() }}
         run: |
-          ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 \
+          ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 --test-output-truncation middle \
             -LE '^suite-product-xcb$' --output-junit "$PWD/test-results/coverage.xml" > test-results/coverage-ctest.log 2>&1 || true
 
       - name: Write the report
@@ -190,11 +190,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends gcovr
           mkdir -p coverage
           # The counters only open with the gcov of the compiler that wrote them.
-          gcovr --gcov-executable gcov-14 \
+          # A template or macro can give one function two lines: count each.
+          if ! gcovr --gcov-executable gcov-14 --merge-mode-functions=separate \
             --root . --object-directory "${{ steps.build.outputs.build-dir }}" \
             --filter 'Engine/Source/' --exclude '.*/Tests/.*' --exclude '.*/Benchmarks/.*' \
             --html-details coverage/index.html --json-summary coverage/summary.json \
-            --txt coverage/summary.txt --print-summary
+            --txt coverage/summary.txt --print-summary 2> coverage/gcovr.log
+          then
+            cat coverage/gcovr.log
+            grep -vE '^ *$' coverage/gcovr.log | tail -6 | cut -c1-600 | sed 's/^/::error::/'
+            exit 1
+          fi
           python3 Tools/Developer/CI/summarize_coverage.py coverage/summary.json --github
 
       - name: Upload report

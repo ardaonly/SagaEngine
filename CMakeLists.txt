@@ -22,6 +22,11 @@ if(SAGA_SANITIZE)
         add_compile_definitions(_DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION)
     else()
         add_compile_options(-fsanitize=${SAGA_SANITIZE} -fno-omit-frame-pointer -fno-sanitize-recover=all)
+        if(SAGA_SANITIZE MATCHES "undefined")
+            # This check needs type information, which the graphics vendor's
+            # shader compilers are built without, so nothing would link.
+            add_compile_options(-fno-sanitize=vptr)
+        endif()
         add_link_options(-fsanitize=${SAGA_SANITIZE})
     endif()
 endif()

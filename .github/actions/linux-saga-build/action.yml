@@ -54,12 +54,10 @@ runs:
       uses: ./.github/actions/linux-build-tools
 
     - name: Restore libraries
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: ./.github/actions/restore-libraries
       with:
-        path: ~/.conan2/p
         key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
         restore-keys: conan-linux-ubuntu-
-        fail-on-cache-miss: true
 
     - name: Set up compiler cache
       uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11

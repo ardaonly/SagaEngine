@@ -1,0 +1,14 @@
+# What ThreadSanitizer reports in the Deep checks although nothing in Saga is
+# wrong, because it cannot see into software that comes ready built. Each has
+# its reason. A race in Saga's own code is fixed, never listed.
+
+# The .NET runtime takes its own locks in different orders when Saga loads a
+# script. Both locks are its own.
+deadlock:libcoreclr.so
+
+# Qt is built without ThreadSanitizer, which then does not see QMutex or
+# QFuture::waitForFinished order two threads. This is how Qt's strings and
+# lists get their memory.
+race:QArrayData::reallocateUnaligned
+# It waits for the worker with QFuture before it deletes what the worker used.
+race:SagaEditor::CodeBoxPanel::Impl::RefreshControlledController

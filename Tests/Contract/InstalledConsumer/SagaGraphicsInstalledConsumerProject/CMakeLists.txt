@@ -3,6 +3,15 @@ cmake_minimum_required(VERSION 3.28)
 
 project(SagaGraphicsInstalledConsumer LANGUAGES CXX)
 
+# Libraries built with a sanitizer only link into a program that has it too.
+if(SAGA_CONSUMER_SANITIZE AND NOT MSVC)
+    add_compile_options(-fsanitize=${SAGA_CONSUMER_SANITIZE})
+    if(SAGA_CONSUMER_SANITIZE MATCHES "undefined")
+        add_compile_options(-fno-sanitize=vptr) # As Saga itself is built.
+    endif()
+    add_link_options(-fsanitize=${SAGA_CONSUMER_SANITIZE})
+endif()
+
 find_package(SagaEngine CONFIG REQUIRED)
 
 if(TARGET SagaGraphics)

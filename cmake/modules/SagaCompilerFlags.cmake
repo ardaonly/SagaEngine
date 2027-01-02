@@ -12,7 +12,8 @@ endif()
 function(saga_apply_compiler_flags target_name)
     target_compile_features(${target_name} PUBLIC cxx_std_20)
     
-    if(SAGA_BUILD_REPRODUCIBLE)
+    # A coverage report opens the source files, so it needs their real paths.
+    if(SAGA_BUILD_REPRODUCIBLE AND NOT SAGA_COVERAGE)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
             target_compile_options(${target_name} PRIVATE /Brepro)
         elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
