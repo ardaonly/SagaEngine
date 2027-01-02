@@ -40,8 +40,14 @@ saga_add_program(SagaRuntime
         Private/RuntimeArtifactSession.h
         Private/RuntimeAudioSession.cpp
         Private/RuntimeAudioSession.h
+        Private/RuntimeMicrophone.cpp
         Private/RuntimeWindows.h
         Private/RuntimeWindows.cpp
+        Private/RuntimeWebcam.h
+        Private/RuntimeWebcam.cpp
+        Private/RuntimeWebcamDevice.h
+        Private/RuntimeWebcamDevice.cpp
+        Private/RuntimeWebcamOverlay.cpp
         Private/RuntimePhysics2D.cpp
         Private/RuntimePhysics2D.h
         Private/RuntimePhysicsSession.cpp

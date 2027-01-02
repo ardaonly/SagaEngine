@@ -830,6 +830,46 @@ AudioPlayId MiniaudioPlayback::Submit(const char* name, AudioObjectId owner, std
     return AudioPlayId::kInvalid;
 }
 
+AudioPlayId MiniaudioPlayback::PlayVoice(std::span<const float> samples, AudioObjectId owner,
+                                          float pitch, float range)
+{
+    std::lock_guard lock(m->mutex);
+    if (!m->ready || samples.empty() || !(pitch > 0 && pitch <= 16) || !std::isfinite(range) ||
+        range < 0 || (range > 0 && !m->objects.contains(owner))) return AudioPlayId::kInvalid;
+    m->Collect();
+    if (m->voices.size() >= m->limits.logicalVoices || m->Physical() >= m->limits.physicalVoices ||
+        samples.size() > m->limits.residentBytes / sizeof(float))
+    {
+        ++m->counters.rejected;
+        return AudioPlayId::kInvalid;
+    }
+    const auto id = NextId();
+    if (id == AudioPlayId::kInvalid) return id;
+    try
+    {
+        Playing v;
+        v.bus = Voice;
+        v.baseGain = 1;
+        v.rate = pitch;
+        v.owner = owner;
+        v.range = range;
+        v.spatial = range > 0;
+        v.samples = std::make_shared<Samples>(m->memory, m->limits.residentBytes, samples.size(), 1);
+        std::copy(samples.begin(), samples.end(), v.samples->data.begin());
+        m->Modulate(v);
+        m->BuildNode(v);
+        m->Start(v, m->Now());
+        m->voices.emplace(id, std::move(v));
+        return id;
+    }
+    catch (const std::exception& error)
+    {
+        ++m->counters.rejected;
+        m->error = error.what();
+        return AudioPlayId::kInvalid;
+    }
+}
+
 void MiniaudioPlayback::StopEvent(AudioPlayId id)
 {
     std::lock_guard lock(m->mutex);

@@ -3,7 +3,7 @@
 The Camera package moves the scene's main camera for you. A behavior says
 what the camera should do, and Saga works the view out once a frame after
 every behavior ran. Add **Camera** from the Packages panel, then use its
-blocks or its C#.
+blocks or its C#. For video from the player's own device, see [Webcam](webcam.md).
 
 ```csharp
 using SagaEngine.Scripting;

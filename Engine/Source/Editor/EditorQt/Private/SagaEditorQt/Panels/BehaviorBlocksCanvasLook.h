@@ -216,6 +216,8 @@ inline const char* ForBlock(std::string_view id, std::string_view way)
     if (is({"game.say"}) || starts("api:M:SagaEngine.Scripting.SagaScript.Say(")) return kSay;
     if (starts("api:M:SagaEngine.Scripting.SagaScript.PlaySound(")) return kSpeaker;
     if (starts("api:M:SagaEngine.Scripting.ScriptAudio.")) return kSpeaker;
+    if (starts("api:M:SagaEngine.Scripting.ScriptMicrophone.")) return kSpeaker;
+    if (starts("api:M:SagaEngine.Scripting.ScriptWebcam.")) return kEye;
     if (starts("api:M:SagaEngine.Scripting.ScriptGraphics.")) return kColor;
     if (is({"looks.play-animation", "looks.stop-animation", "control.if-animation", "control.animation-event"}))
         return kReplay;

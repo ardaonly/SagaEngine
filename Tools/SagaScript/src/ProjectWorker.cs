@@ -880,6 +880,11 @@ internal static class ProjectWorker
                             }
                             continue;
                         }
+                        if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptWebcam")
+                        {
+                            entityCapabilities.Add("Device.Webcam");
+                            continue;
+                        }
                         // The Graphics package asks the engine's renderer.
                         if (target.ContainingType.ToDisplayString() is
                             "SagaEngine.Scripting.ScriptGraphics" or "SagaEngine.Scripting.ScriptRenderer")
@@ -893,6 +898,19 @@ internal static class ProjectWorker
                                     diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", invocation,
                                         "Saga needs to know which object Graphics.FocusOn means before the game " +
                                         "starts. Write the object's id in quotes, such as \"boss\"."));
+                                else entityIds.Add(other);
+                            }
+                            continue;
+                        }
+                        if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptMicrophone")
+                        {
+                            entityCapabilities.Add("World.Audio.Microphone");
+                            if (target.Name == "PlayFrom")
+                            {
+                                var other = ArgumentConstant(model, invocation, target, "target");
+                                if (string.IsNullOrWhiteSpace(other))
+                                    diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", invocation,
+                                        "Write the scene object for Microphone.PlayFrom in quotes."));
                                 else entityIds.Add(other);
                             }
                             continue;
@@ -1471,6 +1489,8 @@ internal static class ProjectWorker
     {
         "SagaEngine.Scripting.ScriptGraphics" or "SagaEngine.Scripting.ScriptRenderer" => "World.Graphics.Control",
         "SagaEngine.Scripting.ScriptAudio" or "SagaEngine.Scripting.ScriptMixer" => "World.Audio.Mix",
+        "SagaEngine.Scripting.ScriptMicrophone" => "World.Audio.Microphone",
+        "SagaEngine.Scripting.ScriptWebcam" => "Device.Webcam",
         "SagaEngine.Scripting.ScriptCameraRig" => "World.Camera.Control",
         _ => null,
     };

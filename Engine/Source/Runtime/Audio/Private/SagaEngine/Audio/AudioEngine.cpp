@@ -121,6 +121,10 @@ AudioPlayId AudioEngine::Play(const char* event, AudioObjectId object, const Pla
     return m_initialized && m_native && event
         ? m_native->Submit(event, object, 0, -1, nullptr, &options) : AudioPlayId::kInvalid;
 }
+AudioPlayId AudioEngine::PlayVoice(std::span<const float> samples, AudioObjectId object, float pitch, float range)
+{
+    return m_initialized && m_native ? m_native->PlayVoice(samples, object, pitch, range) : AudioPlayId::kInvalid;
+}
 bool AudioEngine::SetGain(AudioPlayId id, float gain, std::uint32_t milliseconds)
 {
     return m_initialized && m_native && m_native->SetGain(id, gain, milliseconds);

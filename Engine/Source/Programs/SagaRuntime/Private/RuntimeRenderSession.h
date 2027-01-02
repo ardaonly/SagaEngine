@@ -22,6 +22,7 @@ namespace SagaEngine::Render::Backend { class IRenderOverlaySubmission; }
 namespace SagaRuntimeApp
 {
 class RuntimeWorld;
+class RuntimeAudioSession;
 class RuntimeScriptInputPort;
 class RuntimeUiSession;
 class RuntimeCameraRig;
@@ -59,6 +60,9 @@ public:
     [[nodiscard]] const SagaEngine::Input::InputActionSet& PollLogicalActions(
         RuntimeScriptInputPort& port, std::string_view injectedAction = {}, RuntimeUiSession* ui = nullptr);
     [[nodiscard]] bool ConsumeFocusLost() noexcept;
+    /// True if a blocking permission dialog was shown this frame.
+    bool PollPlayerDevices(RuntimeAudioSession* audio);
+    void CloseWebcam();
     [[nodiscard]] SagaEngine::Input::HapticMixer* Haptics() noexcept;
     void ReleaseCursor() noexcept;
     /// A ray from the camera through where the player clicked in the last

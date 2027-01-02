@@ -1,0 +1,148 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptMicrophone",
+      "documentationId": "T:SagaEngine.Scripting.ScriptMicrophone",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.Enable",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.Enable",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.Disable",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.Disable",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.IsListening",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.IsListening",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.IsUnavailable",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.IsUnavailable",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.Level",
+      "documentationId": "P:SagaEngine.Scripting.ScriptMicrophone.Level",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.Above",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.Above(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.WentAbove",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.WentAbove(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.KeepLast",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.KeepLast(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.HasRecording",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.HasRecording",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.SetPitch",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.SetPitch(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.Play",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.Play",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.PlayHere",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.PlayHere(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.PlayFrom",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.PlayFrom(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.Stop",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.Stop",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptMicrophone.Clear",
+      "documentationId": "M:SagaEngine.Scripting.ScriptMicrophone.Clear",
+      "blockProjection": "Supported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Microphone",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Microphone",
+      "blockProjection": "Unsupported",
+      "capability": "World.Audio.Microphone",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/MicrophoneHighLevel.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "microphone.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptMicrophone",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.microphone/microphone.highlevel"
+}

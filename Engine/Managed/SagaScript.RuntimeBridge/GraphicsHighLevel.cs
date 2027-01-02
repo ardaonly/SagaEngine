@@ -33,6 +33,18 @@ internal enum GraphicsOperation
     RemoveLightArea = 19,
     RefreshLight = 20,
     RefreshLightEvery = 21,
+    // Webcam has a separate capability. Frames stay inside the runtime.
+    WebcamEnable = 22,
+    WebcamDisable = 23,
+    WebcamReady = 24,
+    WebcamUnavailable = 25,
+    WebcamBrightness = 26,
+    WebcamMotion = 27,
+    WebcamLeft = 28,
+    WebcamRight = 29,
+    WebcamShow = 30,
+    WebcamHide = 31,
+    WebcamMirror = 32,
     // Slot zero reads the main window. Positive slots belong to this scene.
     WindowOpen = 33,
     WindowClose = 34,

@@ -204,6 +204,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     RuntimeCameraRig camera;
     RuntimeGraphics look;
     look.Windows().SetInteractive(!headless && !smokeInteractions);
+    look.Webcam().SetInteractive(!headless && !smokeInteractions);
     RuntimeControlPort controlPort;
     controlPort.SetScenes(SceneChoices(artifacts),
         smokeInteractions ? RuntimeSceneRule::EvidenceRun

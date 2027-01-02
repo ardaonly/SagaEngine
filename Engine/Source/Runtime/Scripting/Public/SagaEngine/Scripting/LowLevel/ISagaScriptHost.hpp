@@ -596,6 +596,17 @@ enum class ScriptMixOperation : std::int32_t
     GetGroup = 11,    ///< Group. Answers its volume.
     Duck = 12,        ///< How loud music is under speech, seconds to get there.
     PauseAll = 13,    ///< 1 pauses what plays now, 0 goes on with it.
+    // The Microphone package shares the sound port and has its own capability.
+    MicEnable = 14,
+    MicDisable = 15,
+    MicListening = 16,
+    MicUnavailable = 17,
+    MicLevel = 18,    ///< 0..100.
+    MicKeep = 19,     ///< Last N seconds, up to ten.
+    MicHasClip = 20,
+    MicPlay = 21,     ///< Optional entity, pitch and range in meters.
+    MicStop = 22,
+    MicClear = 23,
 };
 
 /// Optional sound engine supplied by the runtime. Events come from the
@@ -730,6 +741,18 @@ enum class ScriptGraphicsOperation : std::int32_t
     RemoveLightArea = 19, ///< Entity, or its number as the volume. Answers 1 or 0.
     RefreshLight = 20, ///< Draws the reflections and indirect light again now.
     RefreshLightEvery = 21, ///< Seconds between drawings, 0 for only when the light changes.
+    // Webcam has a separate capability. Frames stay inside the runtime.
+    WebcamEnable = 22,
+    WebcamDisable = 23,
+    WebcamReady = 24,
+    WebcamUnavailable = 25,
+    WebcamBrightness = 26,
+    WebcamMotion = 27,
+    WebcamLeft = 28,
+    WebcamRight = 29,
+    WebcamShow = 30,
+    WebcamHide = 31,
+    WebcamMirror = 32,
     // Slot zero reads the main window. Positive slots belong to this scene.
     WindowOpen = 33,
     WindowClose = 34,

@@ -19,9 +19,7 @@ NativeCallbackStatus CSharpScriptHost::Impl::GraphicsFromManaged(const std::int6
     auto* state = FindInstanceByContext(contextHandle);
     if (state == nullptr || numbers == nullptr || result == nullptr || entityHandle < 0 || volume < 0 ||
         operation < static_cast<int>(ScriptGraphicsOperation::Apply) ||
-        operation > static_cast<int>(ScriptGraphicsOperation::WindowAvailable) ||
-        (operation > static_cast<int>(ScriptGraphicsOperation::RefreshLightEvery) &&
-         operation < static_cast<int>(ScriptGraphicsOperation::WindowOpen)))
+        operation > static_cast<int>(ScriptGraphicsOperation::WindowAvailable))
         return NativeCallbackStatus::InvalidArgument;
     ScriptGraphicsRequest request;
     request.operation = static_cast<ScriptGraphicsOperation>(operation);
@@ -41,11 +39,13 @@ NativeCallbackStatus CSharpScriptHost::Impl::GraphicsFromManaged(const std::int6
         !std::all_of(request.weights.begin(), request.weights.end(), finite))
         return NativeCallbackStatus::InvalidArgument;
     const bool windows = request.operation >= ScriptGraphicsOperation::WindowOpen;
-    if (!RequireCapability(*state, windows ? "Runtime.Windows" : kCapabilityGraphics,
-                           windows ? "Windows" : "Graphics"))
+    const bool webcam = !windows && request.operation >= ScriptGraphicsOperation::WebcamEnable;
+    if (!RequireCapability(*state, windows ? "Runtime.Windows" : webcam ? "Device.Webcam" : kCapabilityGraphics,
+                           windows ? "Windows" : webcam ? "Webcam" : "Graphics"))
         return NativeCallbackStatus::CapabilityDenied;
     if (windows && entityHandle && request.operation != ScriptGraphicsOperation::WindowCamera)
         return NativeCallbackStatus::InvalidArgument;
+    if (webcam && (entityHandle != 0 || volume != 0)) return NativeCallbackStatus::InvalidArgument;
     request.entity = ScriptEntityHandle{static_cast<std::uint64_t>(entityHandle)};
     if (request.entity.IsValid())
     {
@@ -55,7 +55,11 @@ NativeCallbackStatus CSharpScriptHost::Impl::GraphicsFromManaged(const std::int6
             request.operation == ScriptGraphicsOperation::PlaceDecal)
             request.position = options.world->GetWorldPosition(request.entity).position;
     }
-    if (options.graphicsPort == nullptr) return NativeCallbackStatus::Ok;
+    if (options.graphicsPort == nullptr)
+    {
+        if (request.operation == ScriptGraphicsOperation::WebcamUnavailable) result[0] = 1;
+        return NativeCallbackStatus::Ok;
+    }
     std::array<float, 4> answer{};
     if (!options.graphicsPort->Command(request, answer)) return NativeCallbackStatus::InvalidArgument;
     std::copy(answer.begin(), answer.end(), result);

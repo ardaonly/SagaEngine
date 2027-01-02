@@ -88,7 +88,7 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         assert rows["gameplay.highlevel"]["enabled"] is True
         assert not rows["foldlight.scene"]["enabled"]
         assert set(rows) == {"audio.highlevel", "audio.lowlevel", "camera.highlevel", "camera.lowlevel",
-                             "windows.highlevel",
+                             "microphone.highlevel", "webcam.highlevel", "windows.highlevel",
                              "foldlight.scene", "graphics.highlevel", "graphics.lowlevel", "gameplay.highlevel",
                              "net.highlevel", "net.lowlevel", "physics.highlevel", "physics.lowlevel",
                              "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel",
@@ -131,6 +131,15 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         assert not windows["enabled"] and windows["capabilities"] == ["Runtime.Windows"]
         assert {"ScriptWindows.Open", "ScriptWindows.SetCamera", "ScriptWindows.HasPosition"} <= set(
             windows["previewBlockApiIds"])
+        webcam = rows["webcam.highlevel"]
+        assert not webcam["enabled"] and webcam["capabilities"] == ["Device.Webcam"]
+        assert {"ScriptWebcam.Enable", "ScriptWebcam.Show", "ScriptWebcam.MotionOnLeft"} <= set(
+            webcam["previewBlockApiIds"])
+        microphone = rows["microphone.highlevel"]
+        assert not microphone["enabled"]
+        assert microphone["capabilities"] == ["World.Audio.Microphone"]
+        assert {"ScriptMicrophone.Enable", "ScriptMicrophone.KeepLast", "ScriptMicrophone.PlayFrom"} <= set(
+            microphone["previewBlockApiIds"])
         for module in ("camera.highlevel", "camera.lowlevel"):
             assert not rows[module]["enabled"]
             assert rows[module]["capabilities"] == ["World.Camera.Control"]

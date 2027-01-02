@@ -1,0 +1,19 @@
+{
+  "artifacts": [
+    {
+      "artifactId": "com.saga.microphone.highlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "microphone.highlevel",
+      "path": "Packages/com.saga.microphone/0.0.11/api/microphone.highlevel.surface.json"
+    }
+  ],
+  "license": "MPL-2.0",
+  "modules": [
+    "microphone.highlevel"
+  ],
+  "origin": "SagaEngine 0.0.11 built-in distribution",
+  "packageId": "com.saga.microphone",
+  "schemaVersion": 1,
+  "trust": "TrustedEngineDistribution",
+  "version": "0.0.11"
+}

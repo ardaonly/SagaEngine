@@ -148,6 +148,12 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
     // UI borrows the renderer's overlay. Reverse local destruction order releases
     // the UI context first on every return, including failed startup and dispatch.
     RuntimeUiSession ui;
+    // Release camera textures before the UI shuts down their shared overlay.
+    struct WebcamGuard
+    {
+        RuntimeRenderSession& render;
+        ~WebcamGuard() { render.CloseWebcam(); }
+    } webcamGuard{render};
     auto* overlay = render.OverlaySubmission();
     const auto* requested = std::getenv("SAGA_UI_LANGUAGE");
     const std::string language = requested ? requested : "";
@@ -195,6 +201,8 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         const auto injectedAction = smokeInteractions
             ? InjectedAction(proof.challengeMicrogame, proof.frames) : std::string_view{};
         const auto& input = render.PollLogicalActions(inputPort, injectedAction, artifacts.ui ? &ui : nullptr);
+        if (!smokeInteractions && render.PollPlayerDevices(audio))
+            lastFrame = std::chrono::steady_clock::now();
         const auto& actions = input.Presses();
         // What a click landed on, for OnClick: the nearest collider along the
         // ray from the camera, triggers included, so a pickup can be clicked too.
@@ -260,6 +268,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
             if (!fade || fade->fadeOut <= 0.0 || net.Role() != RuntimeNetRole::Offline ||
                 net.PendingScene() || smokeInteractions)
                 break;
+            render.CloseWebcam();
             const auto leaving = std::chrono::steady_clock::now();
             for (;;)
             {

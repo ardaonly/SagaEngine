@@ -1,0 +1,132 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptWebcam",
+      "documentationId": "T:SagaEngine.Scripting.ScriptWebcam",
+      "blockProjection": "Unsupported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.Enable",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWebcam.Enable",
+      "blockProjection": "Supported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.Disable",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWebcam.Disable",
+      "blockProjection": "Supported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.IsReady",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWebcam.IsReady",
+      "blockProjection": "Supported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.IsUnavailable",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWebcam.IsUnavailable",
+      "blockProjection": "Supported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.Brightness",
+      "documentationId": "P:SagaEngine.Scripting.ScriptWebcam.Brightness",
+      "blockProjection": "Unsupported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.Motion",
+      "documentationId": "P:SagaEngine.Scripting.ScriptWebcam.Motion",
+      "blockProjection": "Unsupported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.MotionAbove",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWebcam.MotionAbove(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.MotionOnLeft",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWebcam.MotionOnLeft(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.MotionOnRight",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWebcam.MotionOnRight(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.IsDark",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWebcam.IsDark(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.Show",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWebcam.Show(System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.Hide",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWebcam.Hide",
+      "blockProjection": "Supported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWebcam.SetMirrored",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWebcam.SetMirrored(System.Boolean)",
+      "blockProjection": "Supported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Webcam",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Webcam",
+      "blockProjection": "Unsupported",
+      "capability": "Device.Webcam",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WebcamHighLevel.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "webcam.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptWebcam",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.webcam/webcam.highlevel"
+}

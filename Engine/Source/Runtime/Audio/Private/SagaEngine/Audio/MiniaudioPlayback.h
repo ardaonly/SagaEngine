@@ -29,6 +29,7 @@ public:
     // Absolute 48 kHz mix clock. Scheduled voices reserve capacity.
     std::uint64_t ClockFrames() const;
     AudioPlayId PlayAt(const char* event, std::uint64_t frame, AudioObjectId object = AudioObjectId::kInvalid);
+    AudioPlayId PlayVoice(std::span<const float>, AudioObjectId, float pitch, float range);
     // Per-instance placement has no game-object registration or shared transform.
     struct Placement
     {

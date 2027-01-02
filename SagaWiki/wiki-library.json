@@ -253,6 +253,34 @@
       ]
     },
     {
+      "id": "microphone",
+      "source": "library/scripting/microphone.md",
+      "title": "Microphone",
+      "section": "Scripting",
+      "summary": "Let a clap trigger a block or make a monster repeat the player's last words.",
+      "tags": [
+        "microphone",
+        "voice",
+        "recording",
+        "pitch",
+        "sound"
+      ]
+    },
+    {
+      "id": "webcam",
+      "source": "library/scripting/webcam.md",
+      "title": "Webcam",
+      "section": "Scripting",
+      "summary": "Show the player's webcam and use motion or brightness to control a game.",
+      "tags": [
+        "webcam",
+        "physical camera",
+        "motion",
+        "brightness",
+        "input"
+      ]
+    },
+    {
       "id": "windows",
       "source": "library/scripting/windows.md",
       "title": "Windows",

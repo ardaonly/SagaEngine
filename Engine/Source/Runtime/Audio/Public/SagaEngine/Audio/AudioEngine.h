@@ -71,6 +71,10 @@ public:
     [[nodiscard]] AudioPlayId Play(const char* event, AudioObjectId object = AudioObjectId::kInvalid);
     /// Plays with changes to the event. Invalid for custom/silent backends.
     [[nodiscard]] AudioPlayId Play(const char* event, AudioObjectId object, const PlaybackOptions& options);
+    /// Copies mono 48 kHz PCM into a budgeted, one-shot voice. A positive
+    /// range places it on a registered object, like a spatial bank event.
+    [[nodiscard]] AudioPlayId PlayVoice(std::span<const float> samples, AudioObjectId object,
+                                      float pitch, float range);
     void Stop(AudioPlayId id);
     // Live changes to one playback, on top of the event's own gain and pitch.
     bool SetGain(AudioPlayId id, float gain, std::uint32_t milliseconds = 0);

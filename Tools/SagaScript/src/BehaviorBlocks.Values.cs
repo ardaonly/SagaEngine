@@ -30,11 +30,14 @@ internal static partial class BehaviorBlocks
         new("value.my-z", Detect, "my {~} position", "Self.Position.Z"),
         new("value.distance", Detect, "distance to {target}", "DistanceTo({0})") { Defaults = ["\"Player\""] },
         new("value.game-time", Detect, "the game time", "Time.Elapsed"),
+        new("value.microphone-level", Detect, "microphone level in percent", "Microphone.Level"),
         new("value.window-x", Detect, "window {window} desktop x", "Windows.X({0})") { Defaults = ["1"] },
         new("value.window-y", Detect, "window {window} desktop y", "Windows.Y({0})") { Defaults = ["1"] },
         new("value.window-width", Detect, "window {window} width", "Windows.Width({0})") { Defaults = ["1"] },
         new("value.window-height", Detect, "window {window} height", "Windows.Height({0})") { Defaults = ["1"] },
         new("value.window-opacity", Detect, "window {window} opacity", "Windows.Opacity({0})") { Defaults = ["1"] },
+        new("value.webcam-motion", Detect, "webcam motion in percent", "Webcam.Motion"),
+        new("value.webcam-brightness", Detect, "webcam brightness in percent", "Webcam.Brightness"),
         new("value.frame", Detect, "the frame number", "Time.Frame"),
         new("value.input", Detect, "how far {action} is pushed", "Input.Value({0})") { Defaults = ["\"Throttle\""] },
         new("value.random", MathCategory, "a random number from {min} to {max}", "Random.Range({0}, {1})") { Defaults = ["1", "10"] },
@@ -96,6 +99,10 @@ internal static partial class BehaviorBlocks
         {
             if (template.Id.StartsWith("value.window-", StringComparison.Ordinal) &&
                 !AllTemplates.Any(block => block.Target == "Windows.Open")) continue;
+            if (template.Id is "value.webcam-motion" or "value.webcam-brightness" &&
+                !AllTemplates.Any(block => block.Target == "Webcam.Enable")) continue;
+            if (template.Id == "value.microphone-level" &&
+                !AllTemplates.Any(block => block.Target == "Microphone.Enable")) continue;
             var code = string.Format(CultureInfo.InvariantCulture, template.Code, template.Defaults.Cast<object>().ToArray());
             var words = DescribeValue(SyntaxFactory.ParseExpression(code))?.Words ?? [new Token("w", template.Label)];
             values.Add(new JsonObject

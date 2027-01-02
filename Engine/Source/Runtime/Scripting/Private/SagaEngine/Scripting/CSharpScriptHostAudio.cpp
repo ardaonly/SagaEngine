@@ -18,7 +18,7 @@ NativeCallbackStatus CSharpScriptHost::Impl::MixFromManaged(const std::int64_t c
     auto* state = FindInstanceByContext(contextHandle);
     if (state == nullptr || event == nullptr || values == nullptr || result == nullptr ||
         entityHandle < 0 || play < 0 || operation < static_cast<int>(ScriptMixOperation::PlayMusic) ||
-        operation > static_cast<int>(ScriptMixOperation::PauseAll))
+        operation > static_cast<int>(ScriptMixOperation::MicClear))
         return NativeCallbackStatus::InvalidArgument;
     *result = 0.0;
     std::array<float, 8> request{};
@@ -27,7 +27,9 @@ NativeCallbackStatus CSharpScriptHost::Impl::MixFromManaged(const std::int64_t c
         if (!std::isfinite(values[index])) return NativeCallbackStatus::InvalidArgument;
         request[index] = values[index];
     }
-    if (!RequireCapability(*state, kCapabilityMix, "Audio")) return NativeCallbackStatus::CapabilityDenied;
+    const bool microphone = operation >= static_cast<int>(ScriptMixOperation::MicEnable);
+    if (!RequireCapability(*state, microphone ? "World.Audio.Microphone" : kCapabilityMix,
+                           microphone ? "Microphone" : "Audio")) return NativeCallbackStatus::CapabilityDenied;
     const ScriptEntityHandle entity{static_cast<std::uint64_t>(entityHandle)};
     if (entity.IsValid())
     {
@@ -35,7 +37,11 @@ NativeCallbackStatus CSharpScriptHost::Impl::MixFromManaged(const std::int64_t c
         if (!options.world->Exists(entity)) return NativeCallbackStatus::InvalidEntity;
     }
     // A game without sound plays nothing, quietly, like one without a speaker.
-    if (options.soundPort == nullptr) return NativeCallbackStatus::Ok;
+    if (options.soundPort == nullptr)
+    {
+        if (operation == static_cast<int>(ScriptMixOperation::MicUnavailable)) *result = 1.0;
+        return NativeCallbackStatus::Ok;
+    }
     return options.soundPort->Mix(static_cast<ScriptMixOperation>(operation), entity,
                static_cast<std::uint32_t>(play), event, request, *result)
         ? NativeCallbackStatus::Ok : NativeCallbackStatus::InvalidArgument;

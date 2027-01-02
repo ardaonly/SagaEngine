@@ -12,6 +12,7 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- With the player's permission, Webcam shows a live preview and lets games react to light and movement on either side of the image.
 - The Windows package opens up to three extra desktop views of the same scene, each with its own camera, size and position.
 - Blocks list the names they ask for: scenes, sounds, objects and sprite
   animations. Listen to a sound, see the object marked in the scene or watch the
@@ -24,6 +25,7 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   with messages and numbers. It is not drawn and makes no sound yet.
 - Every built-in package shows a pixel picture of itself at work on its card in the Packages panel, in the light and the dark theme.
 - The UI package draws titles, corner lines and bars in six colors and three sizes, fills real bars, counts down, shows a talk box and shows a message, title or bar on one player's screen. Screens shows, hides and fills screens you make yourself.
+- With the player's permission, the Microphone package lets objects react to a clap or play back the player's last words at a different pitch.
 - Slow down, speed up or freeze a scene with the Time package. A pause event keeps menus responsive in C# and Visual Blocks.
 - The Graphics package changes the sky, fog, light, colors and focus of a 3D
   scene while the game runs, gives single places a look of their own, and lets a

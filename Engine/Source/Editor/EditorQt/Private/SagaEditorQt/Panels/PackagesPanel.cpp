@@ -67,6 +67,10 @@ PackageLook LookOf(const std::string& packageId)
         return {QStringLiteral("Physics"),
             QStringLiteral("Make things jump, fall, get pushed and explode."),
             EditorIcon::PackagePhysics, QStringLiteral("Physics")};
+    if (packageId == "com.saga.microphone")
+        return {QStringLiteral("Microphone"),
+            QStringLiteral("React to a clap or let a monster repeat the player's last words."),
+            EditorIcon::Sound, QStringLiteral("Audio"), QStringLiteral("Detect and Looks")};
     if (packageId == "com.saga.audio")
         return {QStringLiteral("Audio"),
             QStringLiteral("Music that fades from one tune to the next, volumes for a settings menu, "
@@ -76,6 +80,10 @@ PackageLook LookOf(const std::string& packageId)
         return {QStringLiteral("Windows"),
             QStringLiteral("Open extra game windows, show different cameras and read each view's desktop position."),
             EditorIcon::Duplicate, QStringLiteral("Graphics"), QStringLiteral("Detect and Looks")};
+    if (packageId == "com.saga.webcam")
+        return {QStringLiteral("Webcam"),
+            QStringLiteral("Show the player's webcam or react to movement and light."),
+            EditorIcon::Visible, QStringLiteral("Input"), QStringLiteral("Detect and Looks")};
     if (packageId == "com.saga.camera")
         return {QStringLiteral("Camera"),
             QStringLiteral("Follow the player, shake, zoom and look at things. "
@@ -186,7 +194,9 @@ QString AccessSentence(const std::string& capability)
         {"Gameplay.Math", "Works with numbers only and changes nothing in the game."},
         {"Runtime.Time", "Controls the game clock."},
         {"World.Audio.Mix", "Plays music and sounds and changes how loud they are."},
+        {"World.Audio.Microphone", "Listens and replays a local clip with the player's permission."},
         {"Runtime.Windows", "Opens and controls extra views of this game on the local desktop."},
+        {"Device.Webcam", "Uses the player's webcam locally with permission. F9 stops access."},
         {"World.Camera.Control", "Moves, turns, shakes and zooms the game's camera."},
         {"World.Graphics.Control", "Changes how the scene looks and the player's graphics settings."},
         {"World.Subscene.Control", "Plays other scenes of the project inside this one."},

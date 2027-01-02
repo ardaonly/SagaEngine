@@ -1,0 +1,19 @@
+{
+  "artifacts": [
+    {
+      "artifactId": "com.saga.webcam.highlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "webcam.highlevel",
+      "path": "Packages/com.saga.webcam/0.0.11/api/webcam.highlevel.surface.json"
+    }
+  ],
+  "license": "MPL-2.0",
+  "modules": [
+    "webcam.highlevel"
+  ],
+  "origin": "SagaEngine 0.0.11 built-in distribution",
+  "packageId": "com.saga.webcam",
+  "schemaVersion": 1,
+  "trust": "TrustedEngineDistribution",
+  "version": "0.0.11"
+}

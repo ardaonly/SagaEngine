@@ -3,6 +3,8 @@ saga_add_runtime_module(Audio
     MODULE_DIR Engine/Source/Runtime/Audio
     TARGET SagaEngine
     SOURCES
+        Private/SagaEngine/Audio/Microphone.cpp
+        Public/SagaEngine/Audio/Microphone.h
         Private/SagaEngine/Audio/MiniaudioPlayback.cpp
         Private/SagaEngine/Audio/MiniaudioPlayback.h
         Private/SagaEngine/Audio/MasterOutput.h

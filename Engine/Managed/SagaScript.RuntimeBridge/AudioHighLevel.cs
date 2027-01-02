@@ -24,6 +24,16 @@ internal enum MixOperation
     GetGroup = 11,
     Duck = 12,
     PauseAll = 13,
+    MicEnable = 14,
+    MicDisable = 15,
+    MicListening = 16,
+    MicUnavailable = 17,
+    MicLevel = 18,
+    MicKeep = 19,
+    MicHasClip = 20,
+    MicPlay = 21,
+    MicStop = 22,
+    MicClear = 23,
 }
 
 /// <summary>

@@ -58,6 +58,10 @@ public:
 
     /// Set the window title at runtime.
     void SetTitle(const std::string& title) override;
+    [[nodiscard]] bool ConfirmMicrophone() override;
+    void SetMicrophoneActive(bool active) override;
+    [[nodiscard]] bool ConfirmWebcam() override;
+    void SetWebcamActive(bool active) override;
 
     /// Set the window size at runtime.
     [[nodiscard]] bool SetSize(uint32_t width, uint32_t height) override;
@@ -157,6 +161,8 @@ private:
 #endif
     mutable NativeWindowHandle m_NativeHandle{}; ///< Cached OS handle payload.
     std::string   m_Title;                 ///< Current window title.
+    bool          m_MicrophoneActive = false;
+    bool          m_WebcamActive = false;
 };
 
 } // namespace Saga

@@ -358,6 +358,8 @@ bool RuntimeGraphics::Command(const Scripting::ScriptGraphicsRequest& request, s
     default:
         if (request.operation >= Operation::WindowOpen)
             return windows_.Command(request, result[0]);
+        if (request.operation >= Operation::WebcamEnable)
+            return webcam_.Command(request.operation, numbers, result[0]);
         return false;
     }
 }
@@ -496,6 +498,7 @@ void RuntimeGraphics::Reset()
     effects_.Reset();
     areas_.Reset();
     windows_.Reset();
+    webcam_.Reset();
 }
 
 bool RuntimeGraphics::LookInUse() const noexcept { return gameInUse_ || !volumes_.empty() || focus_.has_value(); }

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "RuntimeGraphicsAreas.h"
+#include "RuntimeWebcam.h"
 #include "RuntimeWindows.h"
 #include "RuntimeGraphicsEffects.h"
 #include "RuntimeGraphicsSettings.h"
@@ -50,6 +51,7 @@ public:
     /// The player's settings stay.
     void Reset();
     [[nodiscard]] RuntimeWindows& Windows() noexcept { return windows_; }
+    [[nodiscard]] RuntimeWebcam& Webcam() noexcept { return webcam_; }
 
     /// Whether anything asks for a look; the scene draws as it is until then.
     [[nodiscard]] bool LookInUse() const noexcept;
@@ -80,6 +82,7 @@ public:
     [[nodiscard]] std::optional<RuntimeGraphicsSettings> TakeSettings() noexcept;
 
 private:
+    RuntimeWebcam webcam_;
     RuntimeWindows windows_;
 
     /// Settings with how much of each is asked for; `value` is already

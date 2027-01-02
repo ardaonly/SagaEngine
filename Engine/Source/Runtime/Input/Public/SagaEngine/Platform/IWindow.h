@@ -123,6 +123,12 @@ public:
     /// Set the window title bar text at runtime.
     virtual void SetTitle(const std::string& title) { (void)title; }
 
+    /// A trusted, window-owned consent prompt. Platforms without one deny capture.
+    [[nodiscard]] virtual bool ConfirmMicrophone() { return false; }
+    virtual void SetMicrophoneActive(bool active) { (void)active; }
+    [[nodiscard]] virtual bool ConfirmWebcam() { return false; }
+    virtual void SetWebcamActive(bool active) { (void)active; }
+
     /// Fill the display, at its own resolution, or go back to a window. A
     /// changed size is reported through the normal resize callback.
     virtual void SetFullscreen(bool fullscreen) { (void)fullscreen; }

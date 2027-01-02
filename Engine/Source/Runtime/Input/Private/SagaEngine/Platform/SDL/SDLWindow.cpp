@@ -309,11 +309,61 @@ void SDLWindow::Present()
 
 // ─── Extended Features ────────────────────────────────────────────────────────
 
+bool SDLWindow::ConfirmMicrophone()
+{
+    if (!m_Window) return false;
+    const SDL_MessageBoxButtonData buttons[] = {
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Don't allow"},
+        {0, 1, "Allow this session"}
+    };
+    const SDL_MessageBoxData prompt{
+        SDL_MESSAGEBOX_INFORMATION, m_Window, "Allow microphone access?",
+        "This game can react to your voice, keep the last 10 seconds in memory and replay a clip locally.\n"
+        "Capture pauses when the game loses focus. Press F8 to revoke access and clear the recording.",
+        2, buttons, nullptr};
+    int choice = 0;
+    return SDL_ShowMessageBox(&prompt, &choice) == 0 && choice == 1;
+}
+
+void SDLWindow::SetMicrophoneActive(bool active)
+{
+    if (!m_Window || active == m_MicrophoneActive) return;
+    m_MicrophoneActive = active;
+    SetTitle(m_Title);
+}
+
+bool SDLWindow::ConfirmWebcam()
+{
+    if (!m_Window) return false;
+    const SDL_MessageBoxButtonData buttons[] = {
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Don't allow"},
+        {0, 1, "Allow this session"}
+    };
+    const SDL_MessageBoxData prompt{
+        SDL_MESSAGEBOX_INFORMATION, m_Window, "Allow webcam access?",
+        "This game can show your live webcam image and measure motion and brightness.\n"
+        "The webcam package does not save or send video. Capture pauses when the game loses focus.\n"
+        "A green camera means the webcam is active. Press F9 to revoke access for this session.",
+        2, buttons, nullptr};
+    int choice = 0;
+    return SDL_ShowMessageBox(&prompt, &choice) == 0 && choice == 1;
+}
+
+void SDLWindow::SetWebcamActive(bool active)
+{
+    if (!m_Window || active == m_WebcamActive) return;
+    m_WebcamActive = active;
+    SetTitle(m_Title);
+}
+
 void SDLWindow::SetTitle(const std::string& title)
 {
     if (m_Window)
     {
-        SDL_SetWindowTitle(m_Window, title.c_str());
+        std::string decorated;
+        if (m_WebcamActive) decorated += "[Webcam on - F9 to stop] ";
+        if (m_MicrophoneActive) decorated += "[Mic on - F8 to stop] ";
+        SDL_SetWindowTitle(m_Window, (decorated + title).c_str());
         m_Title = title;
     }
 }

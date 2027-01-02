@@ -45,21 +45,32 @@ RuntimeAudioSession::~RuntimeAudioSession()
     Shutdown();
 }
 
-std::optional<std::string> RuntimeAudioSession::Start(
-    const std::optional<SagaRuntime::Play::RuntimeAudioSetArtifact>& audio, const Output output)
+bool RuntimeAudioSession::OpenOutput()
 {
-    if (started_ || !audio || audio->banks.empty()) return std::nullopt;
+    if (started_) return ready_;
     started_ = true;
     Audio::AudioEngineConfig config;
-    config.useNullBackend = output == Output::Silent;
-    config.offlineOutput = output == Output::Offline;
+    config.useNullBackend = output_ == Output::Silent;
+    config.offlineOutput = output_ == Output::Offline;
     if (!engine_.Initialize(config))
     {
         // No sound device is no reason to stop the game.
         std::printf("[sound] No sound device could be opened; the game plays without sound.\n");
         std::fflush(stdout);
-        return std::nullopt;
+        return false;
     }
+    ready_ = output_ != Output::Silent;
+    if (ready_)
+        for (std::size_t bus = 0; bus < kEverything; ++bus) ApplyVolume(bus, 0);
+    return true;
+}
+
+std::optional<std::string> RuntimeAudioSession::Start(
+    const std::optional<SagaRuntime::Play::RuntimeAudioSetArtifact>& audio, const Output output)
+{
+    if (started_) return std::nullopt;
+    output_ = output;
+    if (!audio || audio->banks.empty() || !OpenOutput()) return std::nullopt;
     for (const auto& bank : audio->banks)
     {
         const auto path = SagaEngine::Core::PathToUtf8(bank.path);
@@ -67,12 +78,12 @@ std::optional<std::string> RuntimeAudioSession::Start(
         {
             const auto error = engine_.LastPlaybackError();
             engine_.Shutdown();
+            ready_ = false;
             return "Sound bank " + bank.bankId + " could not be loaded" +
                 (error.empty() ? std::string{"."} : ": " + error);
         }
     }
     events_.insert(audio->events.begin(), audio->events.end());
-    ready_ = output != Output::Silent;
     if (ready_)
     {
         std::printf("[sound] %zu sound events from %zu banks on %s\n", events_.size(),
@@ -85,6 +96,7 @@ std::optional<std::string> RuntimeAudioSession::Start(
 void RuntimeAudioSession::SetWorld(RuntimeWorld* world)
 {
     if (world == world_) return;
+    CloseMicrophone();
     // The objects of the old world are gone; so are the sounds they made.
     if (ready_)
     {
@@ -102,7 +114,10 @@ void RuntimeAudioSession::SetWorld(RuntimeWorld* world)
 
 void RuntimeAudioSession::Shutdown()
 {
-    SetWorld(nullptr);
+    if (world_) SetWorld(nullptr);
+    else CloseMicrophone();
+    output_ = Output::Silent;
+    granted_ = unavailable_ = false;
     if (started_) engine_.Shutdown();
     started_ = false;
     ready_ = false;
@@ -161,10 +176,10 @@ std::uint32_t RuntimeAudioSession::Play(const std::string& event, const ScriptEn
 }
 
 std::uint32_t RuntimeAudioSession::Begin(const std::string& event, const ScriptEntityHandle entity,
-    const Audio::PlaybackOptions* options)
+    const Audio::PlaybackOptions* options, const std::span<const float> voice)
 {
     if (!ready_) return 0;
-    if (!events_.contains(event))
+    if (voice.empty() && !events_.contains(event))
     {
         // Said once per event, so a typo shows up without flooding the log.
         if (warned_.insert(event).second)
@@ -181,8 +196,9 @@ std::uint32_t RuntimeAudioSession::Begin(const std::string& event, const ScriptE
         if (registered_[entity.value]++ == 0) engine_.RegisterObject(object);
         engine_.SetObjectTransform(object, *pose);
     }
-    const auto play = static_cast<std::uint32_t>(
-        options ? engine_.Play(event.c_str(), object, *options) : engine_.Play(event.c_str(), object));
+    const auto play = static_cast<std::uint32_t>(!voice.empty() && options
+        ? engine_.PlayVoice(voice, object, options->pitch, options->range)
+        : options ? engine_.Play(event.c_str(), object, *options) : engine_.Play(event.c_str(), object));
     if (play == 0)
     {
         if (entity.IsValid() && --registered_[entity.value] == 0)
@@ -274,6 +290,7 @@ bool RuntimeAudioSession::Mix(const Scripting::ScriptMixOperation operation, con
     const auto id = static_cast<Audio::AudioPlayId>(play);
     const auto answer = [&result](const bool did) { result = did ? 1.0 : 0.0; return true; };
     result = 0.0;
+    if (operation >= Operation::MicEnable) return MixMicrophone(operation, entity, values, result);
     // Volumes are kept even where nothing can be heard, so a menu shows them.
     if (operation == Operation::SetGroup || operation == Operation::GetGroup)
     {

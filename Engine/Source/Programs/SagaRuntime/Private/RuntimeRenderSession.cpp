@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "RuntimeRenderSession.h"
+#include "RuntimeAudioSession.h"
 
 #include "RuntimeEvidenceSession.h"
 #include "RuntimeLaunchSession.h"
@@ -136,6 +137,7 @@ struct RuntimeRenderSession::Impl
     const RuntimeCameraRig* cameraRig = nullptr;
     /// What the Graphics package asks for, when the game uses it.
     RuntimeGraphics* look = nullptr;
+    WebcamOverlay webcamOverlay;
     // Additional views own their swap chains and device-specific resource IDs.
     // The game, its input, animation clock and overlays have a single owner.
     std::array<std::unique_ptr<RuntimeRenderSession>, RuntimeWindows::kViews> views;
@@ -703,6 +705,60 @@ std::optional<RuntimeRenderSession::ClickRay> RuntimeRenderSession::TakeClick() 
     ray.length = ahead > 0.0f ? aim.farClip / ahead : aim.farClip;
     if (!std::isfinite(ray.length) || ray.length <= 0.0f) return std::nullopt;
     return ray;
+}
+
+bool RuntimeRenderSession::PollPlayerDevices(RuntimeAudioSession* audio)
+{
+    const bool focused = impl_->focused && !impl_->focusLost && impl_->metrics.Drawable() &&
+        !ShouldClose() && impl_->window->HasFocus();
+    const auto pressed = [this](Input::KeyCode code) {
+        return std::any_of(impl_->raw.keys.begin(), impl_->raw.keys.end(),
+            [code](const auto& key) { return key.code == code && key.pressed && !key.repeat; });
+    };
+    bool prompted = false;
+    if (audio)
+    {
+        const bool listening = audio->PollMicrophone(focused, pressed(Input::KeyCode::F8), [&] {
+            // The window cannot process focus loss or F9 during a modal prompt.
+            if (impl_->look && impl_->look->Webcam().Active())
+            {
+                impl_->look->Webcam().Poll(false, pressed(Input::KeyCode::F9), {});
+                impl_->window->SetWebcamActive(false);
+                if (auto* overlay = OverlaySubmission()) impl_->webcamOverlay.Release(*overlay);
+            }
+            ReleaseCursor();
+            prompted = true;
+            return impl_->window->ConfirmMicrophone();
+        });
+        impl_->window->SetMicrophoneActive(listening);
+    }
+    if (impl_->look)
+    {
+        auto& webcam = impl_->look->Webcam();
+        webcam.Poll(focused && !prompted, pressed(Input::KeyCode::F9), [&] {
+            if (audio)
+            {
+                audio->PollMicrophone(false, false, {});
+                impl_->window->SetMicrophoneActive(false);
+            }
+            ReleaseCursor();
+            prompted = true;
+            return impl_->window->ConfirmWebcam();
+        });
+        impl_->window->SetWebcamActive(webcam.Active());
+        if (!webcam.Active())
+        {
+            if (auto* overlay = OverlaySubmission()) impl_->webcamOverlay.Release(*overlay);
+        }
+    }
+    return prompted;
+}
+
+void RuntimeRenderSession::CloseWebcam()
+{
+    if (impl_->look) impl_->look->Webcam().Reset();
+    if (auto* overlay = OverlaySubmission()) impl_->webcamOverlay.Release(*overlay);
+    if (impl_->window) impl_->window->SetWebcamActive(false);
 }
 
 bool RuntimeRenderSession::ConsumeFocusLost() noexcept
@@ -1297,6 +1353,17 @@ bool RuntimeRenderSession::DrawView(RuntimeUiSession* ui, const RuntimeEvidenceC
     if (evidence && !impl_->evidence.EndNamedFrame(
             *impl_->backend, ui->LastDrawCallCount()))
         return impl_->Fail("Runtime.Render.PostOverlayEvidenceCaptureFailed");
+    if (!impl_->slot && !evidence && impl_->look && impl_->look->Webcam().Active())
+    {
+        auto* output = OverlaySubmission();
+        auto& webcam = impl_->look->Webcam();
+        if (!output || !impl_->webcamOverlay.Submit(*output, webcam, float(Width()), float(Height())))
+        {
+            // Never continue capturing without an on-screen indicator.
+            webcam.Fail();
+            CloseWebcam();
+        }
+    }
     impl_->backend->EndFrame();
     impl_->lastDrawCount = view.DrawCount();
     return true;

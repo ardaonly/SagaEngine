@@ -13,8 +13,10 @@ from cli_suite.test_worker_protocol import TESTS as WORKER_PROTOCOL_TESTS
 from cli_suite.test_module_usage import TESTS as MODULE_USAGE_TESTS
 from cli_suite.test_physics_package import TESTS as PHYSICS_PACKAGE_TESTS
 from cli_suite.test_audio_package import TESTS as AUDIO_PACKAGE_TESTS
+from cli_suite.test_microphone_package import TESTS as MICROPHONE_PACKAGE_TESTS
 from cli_suite.test_camera_package import TESTS as CAMERA_PACKAGE_TESTS
 from cli_suite.test_windows_package import TESTS as WINDOWS_PACKAGE_TESTS
+from cli_suite.test_webcam_package import TESTS as WEBCAM_PACKAGE_TESTS
 from cli_suite.test_graphics_package import TESTS as GRAPHICS_PACKAGE_TESTS
 from cli_suite.test_save_package import TESTS as SAVE_PACKAGE_TESTS
 from cli_suite.test_json_package import TESTS as JSON_PACKAGE_TESTS
@@ -36,7 +38,9 @@ TESTS = (
     *MODULE_USAGE_TESTS,
     *PHYSICS_PACKAGE_TESTS,
     *AUDIO_PACKAGE_TESTS,
+    *MICROPHONE_PACKAGE_TESTS,
     *CAMERA_PACKAGE_TESTS,
+    *WEBCAM_PACKAGE_TESTS,
     *WINDOWS_PACKAGE_TESTS,
     *GRAPHICS_PACKAGE_TESTS,
     *SAVE_PACKAGE_TESTS,
