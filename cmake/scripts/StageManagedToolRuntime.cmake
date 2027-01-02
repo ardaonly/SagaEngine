@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 cmake_minimum_required(VERSION 3.28)
+include("${CMAKE_CURRENT_LIST_DIR}/../modules/SagaDotnetPlatform.cmake")
 foreach(_required IN ITEMS SAGA_RUNTIME_ARCHIVE SAGA_STAGE_ROOT SAGA_MANIFEST)
     if(NOT DEFINED ${_required} OR "${${_required}}" STREQUAL "")
         message(FATAL_ERROR "StageManagedToolRuntime: missing ${_required}")
@@ -13,15 +14,8 @@ string(JSON _rid GET "${_manifest}" rid)
 string(JSON _runtime_version GET "${_manifest}" runtimeVersion)
 string(JSON SAGA_RUNTIME_URL GET "${_manifest}" asset url)
 string(JSON SAGA_RUNTIME_SHA512 GET "${_manifest}" asset sha512)
-if(_rid STREQUAL "win-x64")
-    set(_apphost_suffix ".exe")
-    set(_fxr "hostfxr.dll")
-elseif(_rid STREQUAL "linux-x64")
-    set(_apphost_suffix "")
-    set(_fxr "libhostfxr.so")
-else()
-    message(FATAL_ERROR "Unsupported managed runtime stage target: ${_rid}")
-endif()
+saga_dotnet_platform("${_rid}")
+get_filename_component(_apphost_suffix "${SAGA_DOTNET_HOST_NAME}" LAST_EXT)
 string(TOLOWER "${SAGA_RUNTIME_SHA512}" SAGA_RUNTIME_SHA512)
 get_filename_component(_archive_parent "${SAGA_RUNTIME_ARCHIVE}" DIRECTORY)
 file(MAKE_DIRECTORY "${_archive_parent}")
@@ -73,9 +67,10 @@ if(NOT _extract_result EQUAL 0)
     message(FATAL_ERROR "Managed runtime extraction failed: ${_extract_error}")
 endif()
 
-set(_runtime_host "${_runtime_root}/dotnet${_apphost_suffix}")
+set(_runtime_host "${_runtime_root}/${SAGA_DOTNET_HOST_NAME}")
 if(NOT EXISTS "${_runtime_host}" OR
-   NOT EXISTS "${_runtime_root}/host/fxr/${_runtime_version}/${_fxr}" OR
+   NOT EXISTS "${_runtime_root}/host/fxr/${_runtime_version}/${SAGA_DOTNET_FXR_NAME}" OR
+   NOT EXISTS "${_runtime_root}/shared/Microsoft.NETCore.App/${_runtime_version}/${SAGA_DOTNET_CLR_NAME}" OR
    NOT EXISTS "${_runtime_root}/shared/Microsoft.NETCore.App/${_runtime_version}/System.Private.CoreLib.dll")
     message(FATAL_ERROR "Runtime archive does not match ${_rid} .NET ${_runtime_version}")
 endif()

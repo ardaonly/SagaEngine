@@ -24,6 +24,9 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <libproc.h>
+#endif
 #else
 #include <windows.h>
 #endif
@@ -83,11 +86,16 @@ std::string Identity(const fs::path& path, std::error_code& error)
         return {};
     }
     error.clear();
+#if defined(__APPLE__)
+    const auto& modified = state.st_mtimespec;
+#else
+    const auto& modified = state.st_mtim;
+#endif
     return std::to_string(static_cast<unsigned long long>(state.st_dev)) + ":" +
         std::to_string(static_cast<unsigned long long>(state.st_ino)) + ":" +
         std::to_string(static_cast<unsigned long long>(state.st_size)) + ":" +
-        std::to_string(static_cast<long long>(state.st_mtim.tv_sec)) + ":" +
-        std::to_string(static_cast<long long>(state.st_mtim.tv_nsec));
+        std::to_string(static_cast<long long>(modified.tv_sec)) + ":" +
+        std::to_string(static_cast<long long>(modified.tv_nsec));
 #else
     WIN32_FILE_ATTRIBUTE_DATA state{};
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &state))
@@ -166,7 +174,12 @@ fs::path CoordinationRoot(const fs::path& root)
 
 std::string ProcessIdentity()
 {
-#ifndef _WIN32
+#if defined(__APPLE__)
+    // As on Windows, the process start time disambiguates reused PIDs.
+    proc_bsdinfo info{};
+    if (proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)) return {};
+    return std::to_string(info.pbi_start_tvsec) + ":" + std::to_string(info.pbi_start_tvusec);
+#elif !defined(_WIN32)
     std::error_code error;
     const auto boot = ReadBytes("/proc/sys/kernel/random/boot_id", error);
     if (error) return {};

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Processes/ToolProcessSession.h"
 #include "SagaEditor/Processes/WindowsCommandLine.h"
+#include "ToolEnvironment.h"
 
 #include <condition_variable>
 #include <deque>
@@ -13,7 +14,11 @@
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#if defined(__APPLE__)
+#include <fcntl.h>
+#else
 #include <pthread.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -73,8 +78,18 @@ public:
         }
 #else
         int input[2]{-1, -1}, output[2]{-1, -1}, error[2]{-1, -1};
-        if (::pipe(input) || ::pipe(output) || ::pipe(error))
-        { diagnostic_ = "Editor.ProcessSession.PipeFailed"; return false; }
+        bool pipeFailed = ::pipe(input) || ::pipe(output) || ::pipe(error);
+#if defined(__APPLE__)
+        // A closed worker must only fail this write, without signalling the editor.
+        if (!pipeFailed) pipeFailed = ::fcntl(input[1], F_SETNOSIGPIPE, 1) == -1;
+#endif
+        if (pipeFailed)
+        {
+            for (const int fd : {input[0], input[1], output[0], output[1], error[0], error[1]})
+                if (fd >= 0) ::close(fd);
+            diagnostic_ = "Editor.ProcessSession.PipeFailed";
+            return false;
+        }
         pid_ = ::fork();
         if (pid_ == 0)
         {
@@ -82,7 +97,7 @@ public:
             ::dup2(input[0], STDIN_FILENO); ::dup2(output[1], STDOUT_FILENO); ::dup2(error[1], STDERR_FILENO);
             ::close(input[0]); ::close(input[1]); ::close(output[0]); ::close(output[1]); ::close(error[0]); ::close(error[1]);
             if (!value.process.workingDirectory.empty() && ::chdir(value.process.workingDirectory.c_str())) _exit(126);
-            if (!value.process.inheritEnvironment) ::clearenv();
+            if (!value.process.inheritEnvironment && !ClearToolEnvironment()) _exit(126);
             for (const auto& [key, item] : value.process.environment) ::setenv(key.c_str(), item.c_str(), 1);
             std::vector<std::string> storage{value.process.executable.string()};
             storage.insert(storage.end(), value.process.arguments.begin(), value.process.arguments.end());
@@ -111,11 +126,13 @@ public:
         DWORD written = 0;
         return WriteFile(stdinWrite_, framed.data(), static_cast<DWORD>(framed.size()), &written, nullptr) && written == framed.size();
 #else
+#if !defined(__APPLE__)
         sigset_t blocked{};
         sigset_t previous{};
         ::sigemptyset(&blocked);
         ::sigaddset(&blocked, SIGPIPE);
         const bool maskChanged = ::pthread_sigmask(SIG_BLOCK, &blocked, &previous) == 0;
+#endif
         const char* cursor = framed.data(); std::size_t remaining = framed.size();
         bool succeeded = true;
         while (remaining)
@@ -125,12 +142,14 @@ public:
             if (count <= 0) { succeeded = false; break; }
             cursor += count; remaining -= static_cast<std::size_t>(count);
         }
+#if !defined(__APPLE__)
         if (!succeeded && errno == EPIPE && maskChanged && ::sigismember(&previous, SIGPIPE) == 0)
         {
             timespec noWait{};
             (void)::sigtimedwait(&blocked, nullptr, &noWait);
         }
         if (maskChanged) (void)::pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+#endif
         return succeeded;
 #endif
     }

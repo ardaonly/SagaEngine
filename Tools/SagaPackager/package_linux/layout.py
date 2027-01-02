@@ -217,7 +217,7 @@ def stage_layout(
         "publicTools": public_tools,
         "includedApplications": included_applications(),
         "includedPublicTools": included_public_tools(),
-        "managedToolRuntime": managed_runtime_metadata(),
+        "managedToolRuntime": staged_runtime_metadata(build_dir),
         "excludedDevTools": list(EXCLUDED_DEV_TOOLS),
         "excludedRetiredTools": list(EXCLUDED_RETIRED_TOOLS),
         "excludedSourceSurfaces": list(EXCLUDED_SOURCE_SURFACES),

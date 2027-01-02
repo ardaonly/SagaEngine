@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
+include("${CMAKE_CURRENT_LIST_DIR}/SagaDotnetPlatform.cmake")
 # Keep native headers, import library and runtime library in one stable pack
 # on the private runtime's major.minor line, even with newer SDKs installed.
 function(saga_resolve_dotnet_host root rid runtime_version)
@@ -6,16 +7,13 @@ function(saga_resolve_dotnet_host root rid runtime_version)
         message(FATAL_ERROR "Invalid managed runtime version: ${runtime_version}")
     endif()
     set(_line "${CMAKE_MATCH_1}")
-    if(rid STREQUAL "win-x64")
-        set(_library nethost.lib)
-        set(_payload nethost.dll)
-    elseif(rid STREQUAL "linux-x64")
-        set(_library libnethost.so)
-        set(_payload "")
-    else()
-        message(FATAL_ERROR "Unsupported .NET native host target: ${rid}")
-    endif()
+    saga_dotnet_platform("${rid}")
 
+    # A cross build runs dotnet from the build machine's SDK and links a
+    # target host pack. Never fall back to a different RID.
+    if(SAGA_DOTNET_HOST_PACK_ROOT)
+        set(root "${SAGA_DOTNET_HOST_PACK_ROOT}")
+    endif()
     set(_pack "${root}/packs/Microsoft.NETCore.App.Host.${rid}")
     file(GLOB _versions RELATIVE "${_pack}" "${_pack}/${_line}.*")
     list(FILTER _versions INCLUDE REGEX "^[0-9]+[.][0-9]+[.][0-9]+$")
@@ -25,14 +23,15 @@ function(saga_resolve_dotnet_host root rid runtime_version)
     list(SORT _versions COMPARE NATURAL ORDER DESCENDING)
     list(GET _versions 0 _version)
     set(_native "${_pack}/${_version}/runtimes/${rid}/native")
-    foreach(_file IN ITEMS nethost.h hostfxr.h coreclr_delegates.h ${_library} ${_payload})
+    foreach(_file IN ITEMS nethost.h hostfxr.h coreclr_delegates.h
+            ${SAGA_DOTNET_LINK_NAME} ${SAGA_DOTNET_HOST_PAYLOAD})
         if(NOT EXISTS "${_native}/${_file}" OR IS_DIRECTORY "${_native}/${_file}")
             message(FATAL_ERROR "Incomplete .NET native host pack for ${rid}, missing ${_native}/${_file}")
         endif()
     endforeach()
     # Recompute both paths on reconfigure. Cached find_* results may be for a different SDK.
     set(SAGA_DOTNET_HOST_INCLUDE_DIR "${_native}" PARENT_SCOPE)
-    set(SAGA_DOTNET_NETHOST_LIBRARY "${_native}/${_library}" PARENT_SCOPE)
+    set(SAGA_DOTNET_NETHOST_LIBRARY "${_native}/${SAGA_DOTNET_LINK_NAME}" PARENT_SCOPE)
     message(STATUS "Saga .NET native host: ${rid} -> ${_native}")
 endfunction()
 
@@ -59,7 +58,8 @@ function(saga_setup_thirdparty)
     if(SAGA_ENABLE_TRACY)
         find_package(Tracy CONFIG REQUIRED)
     endif()
-    find_program(SAGA_DOTNET_EXECUTABLE dotnet REQUIRED)
+    # Publish with the build machine's SDK even when a target sysroot is active.
+    find_program(SAGA_DOTNET_EXECUTABLE dotnet REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 
     set(SAGA_OPENSSL_INCLUDE_DIRS "${OpenSSL_INCLUDE_DIRS}" CACHE INTERNAL
         "OpenSSL include directories for direct validator compilation"

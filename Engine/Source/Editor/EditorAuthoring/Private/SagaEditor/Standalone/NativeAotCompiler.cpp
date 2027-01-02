@@ -182,9 +182,9 @@ std::optional<NativeAotToolchain> FindNativeAotToolchain(
     const fs::path& productRoot, std::string& whyMissing, bool* needsCppTools)
 {
     if (needsCppTools) *needsCppTools = false;
-#ifndef _WIN32
+#if !defined(_WIN32) || !(defined(_M_X64) || defined(__x86_64__))
     (void)productRoot;
-    whyMissing = "Compiling game code to machine code is available on Windows only.";
+    whyMissing = "Compiling game code to machine code is available on Windows x64 only.";
     return std::nullopt;
 #else
     std::error_code error;

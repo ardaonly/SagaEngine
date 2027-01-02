@@ -10,7 +10,6 @@ build_type=RelWithDebInfo
 
 [conf]
 tools.cmake.cmaketoolchain:generator=Ninja
-core.cache:storage_path={{ os.path.normpath(os.path.join(profile_dir, "../../../cache/conan")) }}
 
 [options]
 *:shared=False

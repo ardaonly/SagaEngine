@@ -3,9 +3,35 @@
 
 #include <cstdlib>
 #include <filesystem>
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#include <string>
+#endif
 
 namespace SagaEditor
 {
+#ifndef _WIN32
+/// Called in a forked tool process before applying its explicit environment.
+inline bool ClearToolEnvironment()
+{
+#if defined(__APPLE__)
+    // Darwin has no clearenv. unsetenv may replace the environment array.
+    auto** environment = _NSGetEnviron();
+    while (*environment && **environment)
+    {
+        std::string key(**environment);
+        const auto separator = key.find('=');
+        if (separator == std::string::npos || separator == 0) return false;
+        key.resize(separator);
+        if (::unsetenv(key.c_str()) != 0) return false;
+    }
+    return true;
+#else
+    return ::clearenv() == 0;
+#endif
+}
+#endif
+
 /// Override names are ASCII. Keep path values in the native filesystem encoding.
 inline std::filesystem::path EnvironmentPath(const char* name)
 {

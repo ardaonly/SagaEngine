@@ -170,13 +170,18 @@ def included_public_tools() -> list[dict[str, Any]]:
     return sorted((dict(item) for item in PUBLIC_TOOLS), key=lambda item: item["name"])
 
 
-def managed_runtime_metadata() -> dict[str, Any]:
+LINUX_RUNTIME_IDS = ("linux-x64", "linux-arm64")
+
+
+def managed_runtime_metadata(rid: str = "linux-x64") -> dict[str, Any]:
+    if rid not in LINUX_RUNTIME_IDS:
+        raise ValueError(f"unsupported Linux runtime target: {rid}")
     return {
         "framework": "Microsoft.NETCore.App",
         "targetFramework": "net10.0",
         "minimumRuntimeVersion": "10.0.0",
         "runtimeVersion": "10.0.10",
-        "rid": "linux-x64",
+        "rid": rid,
         "manifest": "managed-tool-runtime.json",
         "host": "runtime/dotnet/dotnet",
         "tools": [
@@ -384,7 +389,8 @@ def validate_metadata_sets(data: dict[str, Any]) -> list[str]:
         errors.append("excludedRetiredTools must equal the canonical exclusion policy")
     if data.get("excludedSourceSurfaces") != list(EXCLUDED_SOURCE_SURFACES):
         errors.append("excludedSourceSurfaces must equal the canonical exclusion policy")
-    if data.get("managedToolRuntime") != managed_runtime_metadata():
+    if not any(data.get("managedToolRuntime") == managed_runtime_metadata(rid)
+               for rid in LINUX_RUNTIME_IDS):
         errors.append("managedToolRuntime must equal the canonical private-runtime policy")
     return errors
 

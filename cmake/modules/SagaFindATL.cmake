@@ -19,7 +19,9 @@
 function(saga_find_atl)
 
     # Architecture suffix for the lib subdirectory.
-    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    if(SAGA_MANAGED_RUNTIME_RID STREQUAL "win-arm64")
+        set(_arch "arm64")
+    elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
         set(_arch "x64")
     else()
         set(_arch "x86")
@@ -189,7 +191,7 @@ function(saga_find_atl)
             "   2. Click 'Modify' on your VS installation\n"
             "   3. Go to 'Individual Components' tab\n"
             "   4. Search for 'ATL'\n"
-            "   5. Check 'C++ ATL for latest build tools (x86 & x64)'\n"
+            "   5. Check 'C++ ATL for latest build tools' for ${_arch}\n"
             "   6. Click 'Modify' to install (~100 MB)\n"
             "=================================================================\n"
         )

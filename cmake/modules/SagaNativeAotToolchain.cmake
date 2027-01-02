@@ -4,7 +4,9 @@
 # Export Game uses them to compile a game's C# and the RuntimeBridge into
 # one native library, so a published game carries machine code, not IL.
 function(saga_setup_native_aot_toolchain)
-    if(NOT WIN32 OR NOT TARGET SagaManagedToolRuntimeStage)
+    # The compiler and native libraries in this toolchain target x64.
+    # ARM64 uses the managed export path shared by Linux and macOS.
+    if(NOT SAGA_MANAGED_RUNTIME_RID STREQUAL "win-x64" OR NOT TARGET SagaManagedToolRuntimeStage)
         return()
     endif()
     set(_project "${SAGA_ROOT}/Engine/Managed/SagaNativeAotToolchain/SagaNativeAotToolchain.csproj")

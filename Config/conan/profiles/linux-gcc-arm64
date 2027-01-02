@@ -1,0 +1,4 @@
+include(linux-gcc)
+
+[settings]
+arch=armv8

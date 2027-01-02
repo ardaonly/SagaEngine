@@ -15,6 +15,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <cstdint>
+#include <mach-o/dyld.h>
 #endif
 
 namespace SagaEngine::Core
@@ -38,6 +41,16 @@ std::filesystem::path CurrentExecutablePath()
         if (buffer.size() >= 32768) return {};
         buffer.resize(buffer.size() * 2);
     }
+#elif defined(__APPLE__)
+    // dyld may report a symlink or a path containing "..". Resolve the
+    // executable so a relocated install finds its adjacent files.
+    std::uint32_t size = 0;
+    if (_NSGetExecutablePath(nullptr, &size) != -1 || size == 0) return {};
+    std::string buffer(size, '\0');
+    if (_NSGetExecutablePath(buffer.data(), &size) != 0) return {};
+    std::error_code error;
+    auto executable = std::filesystem::canonical(buffer.c_str(), error);
+    return error ? std::filesystem::path{} : executable;
 #else
     std::error_code error;
     auto executable = std::filesystem::read_symlink("/proc/self/exe", error);

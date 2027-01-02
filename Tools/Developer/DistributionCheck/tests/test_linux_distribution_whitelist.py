@@ -162,6 +162,47 @@ class LinuxDistributionWhitelistTests(unittest.TestCase):
             self.assertTrue(any("managed tool source" in error for error in errors))
             self.assertTrue(any("managed tool apphost" in error for error in errors))
 
+    def test_linux_runtime_follows_the_staged_binary(self) -> None:
+        load_packager()
+        from package_linux.common import staged_runtime_metadata
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            binary = root / "ManagedToolRuntime/runtime/dotnet/dotnet"
+            binary.parent.mkdir(parents=True)
+            self.assertIsNone(staged_runtime_metadata(root))
+            for machine, rid in ((183, "linux-arm64"), (62, "linux-x64")):
+                binary.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little"))
+                metadata = exact_metadata()
+                metadata["managedToolRuntime"] = staged_runtime_metadata(root)
+                self.assertEqual(metadata["managedToolRuntime"], managed_runtime_metadata(rid))
+                self.assertEqual([], validate_metadata_sets(metadata))
+            binary.write_bytes(b"\x7fELF\x01\x01" + bytes(14))
+            self.assertIsNone(staged_runtime_metadata(root))
+            metadata["managedToolRuntime"]["rid"] = "osx-arm64"
+            self.assertTrue(validate_metadata_sets(metadata))
+
+    def test_mixed_linux_architectures_block_packaging(self) -> None:
+        load_packager()
+        from package_linux.dotnet_tools import stage_packaged_dotnet_tools
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            host = root / "ManagedToolRuntime/runtime/dotnet/dotnet"
+            host.parent.mkdir(parents=True)
+            header = b"\x7fELF\x02\x01" + bytes(12)
+            host.write_bytes(header + b"\xb7\x00")
+            (root / "ManagedToolRuntime/managed-tool-runtime.json").write_text(
+                '{"rid":"linux-arm64"}', encoding="utf-8")
+            (root / "bin").mkdir()
+            (root / "bin/Saga").write_bytes(header + b"\x3e\x00")
+            missing = []
+            results = stage_packaged_dotnet_tools(
+                output=root, build_dir=root, staged_inputs=[], missing=missing,
+                required_inputs=[], available_inputs=[], missing_inputs=[])
+            self.assertIn("Saga architecture does not match linux-arm64", missing[0])
+            self.assertEqual(["blocked"] * 3, [row["status"] for row in results])
+
     def test_metadata_sets_are_exact(self) -> None:
         metadata = exact_metadata()
         self.assertEqual([], validate_metadata_sets(metadata))

@@ -56,7 +56,13 @@ def stage_packaged_dotnet_tools(
     identities: list[tuple[str, str]] = []
     try:
         manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
-        expected_runtime = managed_runtime_metadata()
+        if not isinstance(manifest_data, dict):
+            raise ValueError("expected a manifest object")
+        rid = linux_executable_rid(host)
+        expected_runtime = managed_runtime_metadata(rid)
+        for name in ("Saga", "SagaRuntime", "SagaCheck"):
+            if linux_executable_rid(output / "bin" / name) != rid:
+                raise ValueError(f"{name} architecture does not match {rid}")
         if (
             manifest_data.get("framework") != expected_runtime["framework"]
             or manifest_data.get("targetFramework") != expected_runtime["targetFramework"]

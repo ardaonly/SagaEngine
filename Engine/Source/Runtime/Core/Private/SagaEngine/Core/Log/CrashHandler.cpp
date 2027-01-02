@@ -41,7 +41,11 @@
     #include <memory>
     #include <new>
     #include <pthread.h>
-    #include <ucontext.h>
+    #if defined(__APPLE__)
+        #include <sys/ucontext.h>
+    #else
+        #include <ucontext.h>
+    #endif
 #endif
 
 namespace SagaEngine::Core::Log {
@@ -523,8 +527,8 @@ std::uintptr_t InterruptedPc(void* context) noexcept
     if (g_config.reRaiseAfterDump)
     {
         sigset_t unblock;
-        ::sigemptyset(&unblock);
-        ::sigaddset(&unblock, signo);
+        sigemptyset(&unblock);
+        sigaddset(&unblock, signo);
         if (::pthread_sigmask(SIG_UNBLOCK, &unblock, nullptr) == 0)
             ::raise(signo);
     }

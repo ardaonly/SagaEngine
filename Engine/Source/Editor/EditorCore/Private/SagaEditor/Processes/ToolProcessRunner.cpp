@@ -2,6 +2,7 @@
 
 #include "SagaEditor/Processes/ToolProcessRunner.h"
 #include "SagaEditor/Processes/WindowsCommandLine.h"
+#include "ToolEnvironment.h"
 
 #include <algorithm>
 #include <array>
@@ -327,7 +328,7 @@ ToolProcessResult ToolProcessRunner::Run(const ToolProcessRequest& request) cons
             // Keep dotnet's messages in English in a clean environment too.
             const char* uiLanguage = ::getenv("DOTNET_CLI_UI_LANGUAGE");
             const std::string keptLanguage = uiLanguage != nullptr ? uiLanguage : "";
-            ::clearenv();
+            if (!ClearToolEnvironment()) _exit(126);
             if (!keptLanguage.empty())
                 ::setenv("DOTNET_CLI_UI_LANGUAGE", keptLanguage.c_str(), 1);
         }

@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: MPL-2.0
+include("${CMAKE_CURRENT_LIST_DIR}/SagaDotnetPlatform.cmake")
 
 # Resolve the compiler target, not the machine running CMake. A 64-bit
 # pointer alone does not distinguish Windows ARM64 from x64.
 function(saga_managed_target_rid out)
     set(_arch "${CMAKE_SYSTEM_PROCESSOR}")
-    if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID)
-        set(_arch "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
-    elseif(CMAKE_OSX_ARCHITECTURES)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_OSX_ARCHITECTURES)
+        list(LENGTH CMAKE_OSX_ARCHITECTURES _slices)
+        if(NOT _slices EQUAL 1)
+            message(FATAL_ERROR "Build one macOS architecture at a time. Each .NET host has one architecture.")
+        endif()
         set(_arch "${CMAKE_OSX_ARCHITECTURES}")
+    elseif(CMAKE_CXX_COMPILER_ARCHITECTURE_ID)
+        set(_arch "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
     endif()
     string(TOLOWER "${_arch}" _arch)
     if(_arch MATCHES "^(amd64|x86_64|x64)$" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -34,6 +39,10 @@ endfunction()
 function(saga_configure_managed_manifest)
     file(READ "${SAGA_ROOT}/Config/managed-tool-runtime.json" _manifest)
     saga_managed_target_rid(_rid)
+    if(SAGA_EXPECTED_RID AND NOT _rid STREQUAL SAGA_EXPECTED_RID)
+        message(FATAL_ERROR "Expected ${SAGA_EXPECTED_RID}, but the compiler targets ${_rid}")
+    endif()
+    saga_dotnet_platform("${_rid}")
     string(JSON _default GET "${_manifest}" rid)
     if(NOT _rid STREQUAL _default)
         string(JSON _asset ERROR_VARIABLE _error GET "${_manifest}" platformAssets "${_rid}")
@@ -46,7 +55,9 @@ function(saga_configure_managed_manifest)
     string(JSON _url GET "${_manifest}" asset url)
     string(JSON _hash GET "${_manifest}" asset sha512)
     string(LENGTH "${_hash}" _length)
-    if(NOT _url MATCHES "-${_rid}[.](zip|tar[.]gz)$" OR
+    string(JSON _version GET "${_manifest}" runtimeVersion)
+    get_filename_component(_name "${_url}" NAME)
+    if(NOT _name STREQUAL "dotnet-runtime-${_version}-${_rid}.${SAGA_DOTNET_ARCHIVE_EXTENSION}" OR
        NOT _length EQUAL 128 OR NOT _hash MATCHES "^[0-9a-fA-F]+$")
         message(FATAL_ERROR "Invalid managed runtime asset for ${_rid}")
     endif()
@@ -82,7 +93,6 @@ function(saga_configure_managed_manifest)
     string(JSON _framework GET "${_manifest}" framework)
     string(JSON _tfm GET "${_manifest}" targetFramework)
     string(JSON _minimum GET "${_manifest}" minimumRuntimeVersion)
-    string(JSON _version GET "${_manifest}" runtimeVersion)
     set(_output "${CMAKE_BINARY_DIR}/generated/managed-tool-runtime.json")
     file(CONFIGURE OUTPUT "${_output}" CONTENT "${_manifest}\n" @ONLY)
     set(SAGA_MANAGED_TOOL_RUNTIME_RESOLVED_MANIFEST "${_output}" PARENT_SCOPE)
@@ -101,8 +111,7 @@ function(saga_setup_managed_tool_runtime)
         "${SAGA_ROOT}/Tools/SagaProjectKit/*.cs"
         "${SAGA_ROOT}/Tools/SagaScript/*.cs"
         "${SAGA_ROOT}/Tools/SagaPackager/*.cs")
-    string(JSON _runtime_url GET
-        "${SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON}" asset url)
+    saga_dotnet_platform("${SAGA_MANAGED_RUNTIME_RID}")
 
     set(SAGA_MANAGED_TOOL_RUNTIME_STAGE
         "${CMAKE_BINARY_DIR}/ManagedToolRuntime"
@@ -110,13 +119,8 @@ function(saga_setup_managed_tool_runtime)
     set(SAGA_MANAGED_TOOL_RUNTIME_CACHE
         "${CMAKE_BINARY_DIR}/downloads"
         CACHE PATH "Preseedable cache for the pinned Saga managed runtime archive")
-    if(_runtime_url MATCHES "\\.zip$")
-        set(_archive_extension "zip")
-    else()
-        set(_archive_extension "tar.gz")
-    endif()
     set(_archive
-        "${SAGA_MANAGED_TOOL_RUNTIME_CACHE}/dotnet-runtime-${SAGA_MANAGED_RUNTIME_VERSION}-${SAGA_MANAGED_RUNTIME_RID}.${_archive_extension}")
+        "${SAGA_MANAGED_TOOL_RUNTIME_CACHE}/dotnet-runtime-${SAGA_MANAGED_RUNTIME_VERSION}-${SAGA_MANAGED_RUNTIME_RID}.${SAGA_DOTNET_ARCHIVE_EXTENSION}")
     set(_stamp "${SAGA_MANAGED_TOOL_RUNTIME_STAGE}/.stage-complete")
 
     add_custom_command(
@@ -149,6 +153,7 @@ function(saga_setup_managed_tool_runtime)
             "${SAGA_ROOT}/Config/managed-tool-runtime.json"
             "${SAGA_MANAGED_TOOL_RUNTIME_RESOLVED_MANIFEST}"
             "${SAGA_ROOT}/cmake/scripts/StageManagedToolRuntime.cmake"
+            "${SAGA_ROOT}/cmake/modules/SagaDotnetPlatform.cmake"
             "${SAGA_ROOT}/Tools/SagaProjectKit/SagaProjectKit.csproj"
             "${SAGA_ROOT}/Tools/SagaScript/SagaScript.csproj"
             "${SAGA_ROOT}/Tools/SagaPackager/SagaPackager.csproj"

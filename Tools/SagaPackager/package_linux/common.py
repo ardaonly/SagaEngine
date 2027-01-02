@@ -42,6 +42,28 @@ from saga_linux_distribution_policy import (
 )
 
 
+def linux_executable_rid(path: Path) -> str:
+    """Read a little-endian ELF64 target without running a foreign executable."""
+    with path.open("rb") as stream:
+        header = stream.read(20)
+    if len(header) == 20 and header[:6] == b"\x7fELF\x02\x01":
+        machine = int.from_bytes(header[18:20], "little")
+        if machine == 62:  # EM_X86_64
+            return "linux-x64"
+        if machine == 183:  # EM_AARCH64
+            return "linux-arm64"
+    raise ValueError(f"unsupported Linux executable architecture: {path}")
+
+
+def staged_runtime_metadata(build_dir: Path) -> dict[str, object] | None:
+    # Preflight also reports builds that have no stage yet.
+    try:
+        host = build_dir / "ManagedToolRuntime/runtime/dotnet/dotnet"
+        return managed_runtime_metadata(linux_executable_rid(host))
+    except (OSError, ValueError):
+        return None
+
+
 ROOT = Path.cwd()
 DEFAULT_OUTPUT = Path("build/dist/linux/Saga")
 DEFAULT_REPORT = Path("build/reports/linux_package_preflight_report.json")
