@@ -118,6 +118,11 @@ PackageLook LookOf(const std::string& packageId)
             QStringLiteral("Easing curves, smooth noise, random numbers from a seed and paths through points. "
                            "Other packages build on it, and C# scripts can use it directly."),
             EditorIcon::Package, QStringLiteral("Library")};
+    if (packageId == "com.saga.http")
+        return {QStringLiteral("HTTP"),
+            QStringLiteral("Send requests and track replies by name. "
+                           "Add JSON for documents or Save to upload and download files."),
+            EditorIcon::Server, QStringLiteral("Network"), QStringLiteral("Game")};
     if (packageId == "com.saga.json")
         return {QStringLiteral("JSON"),
             QStringLiteral("Build and read JSON objects and lists for inventories, dialogue and levels. "
@@ -228,6 +233,7 @@ QString AccessSentence(const std::string& capability)
         {"Gameplay.Entity.Active", "Turns objects on and off."},
         {"Gameplay.Inventory.Write", "Gives and takes the player's items."},
         {"Gameplay.Configuration.Read", "Reads the game's settings."},
+        {"Net.Http", "Sends data to web services and reads replies over HTTP or HTTPS. With Save, this includes game files."},
         {"Net.Session", "Sends messages between players over the network."},
         // What a project code package may ask for beyond Saga's safe C# rules.
         {"files", "Reads and writes files on this computer."},

@@ -1,0 +1,460 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptHttp",
+      "documentationId": "T:SagaEngine.Scripting.ScriptHttp",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Last",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttp.Last",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Status",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttp.Status",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Text",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttp.Text",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Error",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttp.Error",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Get",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Get(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Post",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Post(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.PostJson",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.PostJson(System.String,SagaEngine.Scripting.ScriptJson)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Put",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Put(System.String,System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Delete",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Delete(System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Send",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Send(System.String,System.String,System.String,System.String,System.Collections.Generic.IReadOnlyDictionary{System.String,System.String},System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Finished",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Finished",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.IsBusy",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.IsBusy",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Succeeded",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Succeeded",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.StatusIs",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.StatusIs(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.LoadJson",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.LoadJson(SagaEngine.Scripting.ScriptJson)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.ShowReply",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.ShowReply",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Cancel",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Cancel",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.GetNamed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Get(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.PostNamed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Post(System.String,System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.PostJsonNamed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.PostJson(System.String,System.String,SagaEngine.Scripting.ScriptJson)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.FinishedNamed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Finished(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.SucceededNamed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Succeeded(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.LoadJsonNamed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.LoadJson(System.String,SagaEngine.Scripting.ScriptJson)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.ShowReplyNamed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.ShowReply(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.CancelNamed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Cancel(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.StoreProgressNamed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.StoreProgress(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.DownloadNamed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Download(System.String,System.String,System.String,SagaEngine.Scripting.ScriptSave)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.UploadNamed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Upload(System.String,System.String,System.String,SagaEngine.Scripting.ScriptSave)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Download",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Download(System.String,System.String,SagaEngine.Scripting.ScriptSave)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Upload",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Upload(System.String,System.String,SagaEngine.Scripting.ScriptSave)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Response",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Response(System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.Forget",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.Forget(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttp.StoreProgress",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttp.StoreProgress(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.Headers",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.Headers",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.ErrorCode",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.ErrorCode",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.IsCancelled",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.IsCancelled",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.IsTimeout",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.IsTimeout",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.Size",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.Size",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.Elapsed",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.Elapsed",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.Progress",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.Progress",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.TotalBytes",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.TotalBytes",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.BytesTransferred",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.BytesTransferred",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.Attempts",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.Attempts",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.IsCached",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.IsCached",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest",
+      "documentationId": "T:SagaEngine.Scripting.ScriptHttpRequest",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.IsDone",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.IsDone",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.Ok",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.Ok",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.Status",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.Status",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.Error",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.Error",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.Text",
+      "documentationId": "P:SagaEngine.Scripting.ScriptHttpRequest.Text",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.Bytes",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttpRequest.Bytes",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.Header",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttpRequest.Header(System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.ReadJson",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttpRequest.ReadJson",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptHttpRequest.Cancel",
+      "documentationId": "M:SagaEngine.Scripting.ScriptHttpRequest.Cancel",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpRequest.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Http",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Http",
+      "blockProjection": "Unsupported",
+      "capability": "Net.Http",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/HttpHighLevel.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "http.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptHttp",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.http/http.highlevel"
+}

@@ -404,6 +404,25 @@
       ]
     },
     {
+      "id": "http",
+      "source": "library/scripting/http.md",
+      "title": "HTTP",
+      "section": "Scripting",
+      "summary": "Post scores, track replies by name, transfer game files and cache data from web services.",
+      "tags": [
+        "http",
+        "https",
+        "download",
+        "upload",
+        "cache",
+        "web",
+        "api",
+        "get",
+        "post",
+        "json"
+      ]
+    },
+    {
       "id": "json",
       "source": "library/scripting/json.md",
       "title": "JSON",

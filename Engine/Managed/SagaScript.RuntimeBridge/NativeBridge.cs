@@ -228,6 +228,7 @@ public static unsafe class NativeBridge
                 finally
                 {
                     instance.StopTweens();
+                    instance.CloseHttp();
                     try { instance.ReleaseReplay(); }
                     finally { NetHub.Instance.Unregister(instance); }
                 }
@@ -479,6 +480,8 @@ public static unsafe class NativeBridge
             {
                 NetHub.Enter(package.Session);
                 package.Session.FinishSaving();
+                foreach (var instance in Instances.Values)
+                    if (ReferenceEquals(instance.Session, package.Session)) instance.CloseHttp();
                 SubsceneLink.Forget(package.Session);
                 NetHub.Instance.ForgetSession(package.Session);
             }
@@ -498,9 +501,12 @@ public static unsafe class NativeBridge
         lock (Sync)
         {
             if (!Packages.TryGetValue(packageHandle, out var package)) return BridgeStatus.InvalidArgument;
-            foreach (var (handle, _) in Instances
+            foreach (var (handle, instance) in Instances
                          .Where(item => ReferenceEquals(item.Value.Session, package.Session)).ToArray())
+            {
+                instance.CloseHttp();
                 Instances.Remove(handle);
+            }
             NetHub.Enter(package.Session);
             NetHub.Instance.ForgetSession(package.Session);
         }

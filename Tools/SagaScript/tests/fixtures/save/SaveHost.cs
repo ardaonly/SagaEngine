@@ -20,6 +20,12 @@ unsafe
     long instance = 0;
     foreach (var name in args[1..])
     {
+        if (name == "--destroy")
+        {
+            if (invoke(instance, 3, 0, error, 2048) != 0)
+                throw new Exception(Marshal.PtrToStringUTF8((nint)error));
+            continue;
+        }
         if (name == "--tick")
         {
             System.Threading.Thread.Sleep(1100);

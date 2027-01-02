@@ -91,7 +91,7 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
                              "microphone.highlevel", "webcam.highlevel", "windows.highlevel",
                              "foldlight.scene", "animation.highlevel", "graphics.highlevel", "graphics.lowlevel", "gameplay.highlevel",
                              "net.highlevel", "net.lowlevel", "physics.highlevel", "physics.lowlevel",
-                             "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel",
+                             "http.highlevel", "http.lowlevel", "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel",
                              "math.highlevel", "math.lowlevel",
                              "subscene.highlevel", "time.highlevel", "tween.highlevel", "ui.highlevel", "ui.lowlevel"}
         animation = rows["animation.highlevel"]
@@ -114,6 +114,13 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         assert not tween["enabled"]
         assert set(tween["capabilities"]) == {"World.Transform.ReadWrite", "World.Appearance.ReadWrite"}
         assert {"ScriptTween.MoveTo", "ScriptTween.FadeOut", "ScriptTween.LoopLast"} <= set(tween["previewBlockApiIds"])
+        http = rows["http.highlevel"]
+        assert not http["enabled"] and http["capabilities"] == ["Net.Http"]
+        assert {"ScriptHttp.Get", "ScriptHttp.Post", "ScriptHttp.Finished"} <= set(http["previewBlockApiIds"])
+        assert {"ScriptHttp.GetNamed", "ScriptHttp.Download", "ScriptHttp.Upload"} <= set(http["previewBlockApiIds"])
+        advanced = rows["http.lowlevel"]
+        assert not advanced["enabled"] and advanced["capabilities"] == ["Net.Http"]
+        assert advanced["runtimeReadiness"] == "RuntimeBacked" and not advanced["previewBlockApiIds"]
         for module in ("json.highlevel", "json.lowlevel"):
             assert not rows[module]["enabled"]
             assert rows[module]["runtimeReadiness"] == "RuntimeBacked"

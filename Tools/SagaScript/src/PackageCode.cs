@@ -185,7 +185,8 @@ internal static class PackageCodeProfile
              "System.IO.FileStream", "System.IO.FileSystemInfo", "System.IO.FileSystemWatcher",
              "System.IO.DriveInfo", "System.IO.StreamReader", "System.IO.StreamWriter",
              "System.IO.RandomAccess"]),
-        ("network", ["System.Net"], []),
+        ("network", ["System.Net"], ["SagaEngine.Scripting.ScriptHttp", "SagaEngine.Scripting.ScriptHttpRequest",
+            "SagaEngine.Scripting.ScriptHttpBuilder"]),
         ("reflection", ["System.Reflection"], ["System.Activator"]),
     ];
 
@@ -259,7 +260,7 @@ internal static class PackageCodeProfile
                 // Judge each name once, as a whole: System.IO.File.ReadAllText
                 // is one use of File, not uses of System, IO and File.
                 if (node is not (IdentifierNameSyntax or GenericNameSyntax or
-                        MemberAccessExpressionSyntax or QualifiedNameSyntax or AliasQualifiedNameSyntax) ||
+                        MemberAccessExpressionSyntax or MemberBindingExpressionSyntax or QualifiedNameSyntax or AliasQualifiedNameSyntax) ||
                     node.Parent is MemberAccessExpressionSyntax or QualifiedNameSyntax or
                         AliasQualifiedNameSyntax or MemberBindingExpressionSyntax ||
                     InDeclarationName(node))
@@ -285,7 +286,11 @@ internal static class PackageCodeProfile
                     var reflective = permission == "reflection" && typeName == "System.Type" &&
                         (ReflectiveTypeMembers.Contains(symbol.Name, StringComparer.Ordinal) ||
                          (symbol.Name == "GetType" && symbol is IMethodSymbol { IsStatic: true }));
-                    if (reflective || namespaces.Any(item => Within(ns, item)) ||
+                    var http = permission == "network" && symbol is IPropertySymbol
+                        { Type: { } propertyType } && propertyType.ToDisplayString() == "SagaEngine.Scripting.ScriptHttp";
+                    var transfer = permission == "files" && symbol.Name is "Download" or "Upload" &&
+                        typeName is "SagaEngine.Scripting.ScriptHttp" or "SagaEngine.Scripting.ScriptHttpBuilder";
+                    if (reflective || http || transfer || namespaces.Any(item => Within(ns, item)) ||
                         types.Contains(typeName, StringComparer.Ordinal))
                         Deny("Script.PackageCode.PermissionRequired", node,
                             $"This package needs the {permission} permission to use {(typeName.Length > 0 ? typeName : ns)}. Add it to package.json, then allow it when you add the package.");
