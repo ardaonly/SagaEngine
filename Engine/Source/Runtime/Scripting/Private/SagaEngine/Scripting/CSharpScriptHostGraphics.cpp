@@ -19,7 +19,9 @@ NativeCallbackStatus CSharpScriptHost::Impl::GraphicsFromManaged(const std::int6
     auto* state = FindInstanceByContext(contextHandle);
     if (state == nullptr || numbers == nullptr || result == nullptr || entityHandle < 0 || volume < 0 ||
         operation < static_cast<int>(ScriptGraphicsOperation::Apply) ||
-        operation > static_cast<int>(ScriptGraphicsOperation::RefreshLightEvery))
+        operation > static_cast<int>(ScriptGraphicsOperation::WindowAvailable) ||
+        (operation > static_cast<int>(ScriptGraphicsOperation::RefreshLightEvery) &&
+         operation < static_cast<int>(ScriptGraphicsOperation::WindowOpen)))
         return NativeCallbackStatus::InvalidArgument;
     ScriptGraphicsRequest request;
     request.operation = static_cast<ScriptGraphicsOperation>(operation);
@@ -38,7 +40,12 @@ NativeCallbackStatus CSharpScriptHost::Impl::GraphicsFromManaged(const std::int6
         !std::all_of(request.values.begin(), request.values.end(), finite) ||
         !std::all_of(request.weights.begin(), request.weights.end(), finite))
         return NativeCallbackStatus::InvalidArgument;
-    if (!RequireCapability(*state, kCapabilityGraphics, "Graphics")) return NativeCallbackStatus::CapabilityDenied;
+    const bool windows = request.operation >= ScriptGraphicsOperation::WindowOpen;
+    if (!RequireCapability(*state, windows ? "Runtime.Windows" : kCapabilityGraphics,
+                           windows ? "Windows" : "Graphics"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (windows && entityHandle && request.operation != ScriptGraphicsOperation::WindowCamera)
+        return NativeCallbackStatus::InvalidArgument;
     request.entity = ScriptEntityHandle{static_cast<std::uint64_t>(entityHandle)};
     if (request.entity.IsValid())
     {

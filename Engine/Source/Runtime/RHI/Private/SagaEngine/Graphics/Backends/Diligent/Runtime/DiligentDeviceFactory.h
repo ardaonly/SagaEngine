@@ -18,6 +18,12 @@ struct ISwapChain;
 namespace SagaEngine::Render::Backend
 {
 
+[[nodiscard]] bool CreateViewSwapChain(
+    const SwapchainDesc& desc,
+    const Diligent::RefCntAutoPtr<Diligent::IRenderDevice>& device,
+    const Diligent::RefCntAutoPtr<Diligent::IDeviceContext>& context,
+    Diligent::RefCntAutoPtr<Diligent::ISwapChain>& swapChain);
+
 [[nodiscard]] GraphicsBackendAPI TryInitAPI(
     GraphicsBackendAPI preferred,
     const SwapchainDesc& desc,

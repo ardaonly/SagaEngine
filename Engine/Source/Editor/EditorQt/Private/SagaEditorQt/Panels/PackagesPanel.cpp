@@ -72,6 +72,10 @@ PackageLook LookOf(const std::string& packageId)
             QStringLiteral("Music that fades from one tune to the next, volumes for a settings menu, "
                            "sounds heard from nearby and speech over quieter music."),
             EditorIcon::Sound, QStringLiteral("Audio"), QStringLiteral("Looks")};
+    if (packageId == "com.saga.windows")
+        return {QStringLiteral("Windows"),
+            QStringLiteral("Open extra game windows, show different cameras and read each view's desktop position."),
+            EditorIcon::Duplicate, QStringLiteral("Graphics"), QStringLiteral("Detect and Looks")};
     if (packageId == "com.saga.camera")
         return {QStringLiteral("Camera"),
             QStringLiteral("Follow the player, shake, zoom and look at things. "
@@ -182,6 +186,7 @@ QString AccessSentence(const std::string& capability)
         {"Gameplay.Math", "Works with numbers only and changes nothing in the game."},
         {"Runtime.Time", "Controls the game clock."},
         {"World.Audio.Mix", "Plays music and sounds and changes how loud they are."},
+        {"Runtime.Windows", "Opens and controls extra views of this game on the local desktop."},
         {"World.Camera.Control", "Moves, turns, shakes and zooms the game's camera."},
         {"World.Graphics.Control", "Changes how the scene looks and the player's graphics settings."},
         {"World.Subscene.Control", "Plays other scenes of the project inside this one."},

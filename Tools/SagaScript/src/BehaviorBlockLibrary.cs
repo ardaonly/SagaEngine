@@ -37,6 +37,7 @@ internal static class BehaviorBlockLibrary
     [
         BehaviorBlocks.Events, BehaviorBlocks.Control, BehaviorBlocks.Motion, BehaviorBlocks.Looks,
         BehaviorBlocks.Game, BehaviorBlocks.Variables, BehaviorBlocks.Physics, BehaviorBlocks.Code,
+        BehaviorBlocks.Detect,
     ];
 
     /// <summary>

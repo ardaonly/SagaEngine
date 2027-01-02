@@ -1,0 +1,180 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptWindows",
+      "documentationId": "T:SagaEngine.Scripting.ScriptWindows",
+      "blockProjection": "Unsupported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.IsAvailable",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.IsAvailable",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.Open",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.Open(System.Int32,System.Int32,System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.Close",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.Close(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.IsOpen",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.IsOpen(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.IsReady",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.IsReady(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.SetCamera",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.SetCamera(System.Int32,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.UseMainCamera",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.UseMainCamera(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.Move",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.Move(System.Int32,System.Int32,System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.Resize",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.Resize(System.Int32,System.Int32,System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.SetBorderless",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.SetBorderless(System.Int32,System.Boolean)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.SetOpacity",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.SetOpacity(System.Int32,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.HasPosition",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.HasPosition(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.IsFocused",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.IsFocused(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.IsBorderless",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.IsBorderless(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.X",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.X(System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.Y",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.Y(System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.Width",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.Width(System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.Height",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.Height(System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWindows.Opacity",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWindows.Opacity(System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Windows",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Windows",
+      "blockProjection": "Unsupported",
+      "capability": "Runtime.Windows",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/WindowsHighLevel.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "windows.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptWindows",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.windows/windows.highlevel"
+}

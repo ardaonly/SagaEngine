@@ -253,6 +253,21 @@
       ]
     },
     {
+      "id": "windows",
+      "source": "library/scripting/windows.md",
+      "title": "Windows",
+      "section": "Scripting",
+      "summary": "Open extra game windows with their own cameras, sizes and desktop positions.",
+      "tags": [
+        "windows",
+        "desktop",
+        "camera",
+        "multiple views",
+        "opacity",
+        "borderless"
+      ]
+    },
+    {
       "id": "camera",
       "source": "library/scripting/camera.md",
       "title": "Camera",

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "DiligentGpuTestFixture.h"
+#include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
+
+#include <SDL.h>
+
+#include <memory>
 
 using namespace SagaEngine::Render::Backend;
 using namespace SagaEngine::Render::Scene;
@@ -41,6 +46,43 @@ TEST_F(DiligentGPU, MultiFramePump)
         PumpOneFrame();
 
     EXPECT_EQ(m_Backend.FrameIndex(), kFrames);
+}
+
+TEST_F(DiligentGPU, AdditionalWindowPresentsOnSharedVulkanDevice)
+{
+    if (m_Backend.SelectedAPI() != GraphicsBackendAPI::kNativePortable)
+        GTEST_SKIP() << "Extra game windows use the Vulkan backend.";
+
+    std::unique_ptr<SDL_Window, decltype(&DestroyGpuTestWindow)> window{
+        SDL_CreateWindow("Extra view", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                         160, 120, SDL_WINDOW_HIDDEN),
+        DestroyGpuTestWindow};
+    ASSERT_NE(window, nullptr) << SDL_GetError();
+
+    SwapchainDesc desc{};
+    desc.nativeWindow = GetNativeHandle(window.get());
+    ASSERT_NE(desc.nativeWindow, nullptr);
+    desc.width = 160;
+    desc.height = 120;
+    desc.vsync = false;
+    DiligentRenderBackend view;
+    ASSERT_TRUE(view.InitializeView(desc, m_Backend.BackendInterface()));
+    EXPECT_EQ(view.RuntimeForIntegrationTesting().Device(),
+              m_Backend.RuntimeForIntegrationTesting().Device());
+
+    for (int i = 0; i < 4; ++i)
+    {
+        PumpOneFrame();
+        view.BeginFrame();
+        view.Submit(Camera{}, RenderView{});
+        view.EndFrame();
+    }
+    EXPECT_EQ(view.FrameIndex(), 4u);
+    EXPECT_EQ(m_Backend.FrameIndex(), 4u);
+    view.Shutdown();
+    window.reset();
+    PumpOneFrame();
+    EXPECT_EQ(m_Backend.FrameIndex(), 5u);
 }
 
 TEST_F(DiligentGPU, BeginEndWithoutSubmit)

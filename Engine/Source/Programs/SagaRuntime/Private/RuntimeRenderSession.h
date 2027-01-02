@@ -100,6 +100,10 @@ public:
 
 private:
     struct Impl;
+    bool InitializeTarget(RuntimeRenderSession* owner);
+    void PollViews();
+    bool DrawView(RuntimeUiSession* ui, const RuntimeEvidenceCaptureRequest* evidence,
+                  double gameSpeed, Impl* shared);
     std::unique_ptr<Impl> impl_;
 };
 } // namespace SagaRuntimeApp

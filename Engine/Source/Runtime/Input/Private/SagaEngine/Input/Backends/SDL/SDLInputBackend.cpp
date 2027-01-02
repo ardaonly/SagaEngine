@@ -253,6 +253,9 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
         if (outFrame.desktopOrder) outFrame.desktopOrder->push_back({type, index});
     };
 
+    // Other game views share the SDL queue, but have their own coordinates.
+    const auto windowId = m_window ? SDL_GetWindowID(m_window) : 0;
+    const auto otherWindow = [windowId](auto id) { return windowId && id && windowId != id; };
     const auto consume = [&](const SDL_Event& ev)
     {
         // Queued edges can span a full tap or hold during one slow frame.
@@ -272,6 +275,7 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
         case SAGA_SDL_KEYDOWN:
         case SAGA_SDL_KEYUP:
         {
+            if (otherWindow(ev.key.windowID)) break;
             const KeyCode code = BuildScancodeTable(
                 static_cast<int>(SAGA_SDL_SCANCODE(ev))
             );
@@ -313,7 +317,7 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
 #endif
         {
             const auto& finger = ev.tfinger;
-            if (finger.touchId == SDL_MOUSE_TOUCHID) break;
+            if (otherWindow(finger.windowID) || finger.touchId == SDL_MOUSE_TOUCHID) break;
             using Phase = Input::TouchPhase;
 #if SAGA_SDL_VERSION == 3
             const auto phase = ev.type == SDL_EVENT_FINGER_DOWN ? Phase::Down :
@@ -335,7 +339,7 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
 
         // Mouse motion
         case SAGA_SDL_MOUSEMOTION:
-            if (ev.motion.which == SDL_TOUCH_MOUSEID) break;
+            if (otherWindow(ev.motion.windowID) || ev.motion.which == SDL_TOUCH_MOUSEID) break;
             record(Type::MouseMove, outFrame.mouseMoves.size());
             outFrame.mouseMoves.push_back({
                 .absX = ev.motion.x,
@@ -350,7 +354,7 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
         case SAGA_SDL_MOUSEBUTTONDN:
         case SAGA_SDL_MOUSEBUTTONUP:
         {
-            if (ev.button.which == SDL_TOUCH_MOUSEID) break;
+            if (otherWindow(ev.button.windowID) || ev.button.which == SDL_TOUCH_MOUSEID) break;
             MouseButton btn = MouseButton::Unknown;
             switch (ev.button.button)
             {
@@ -377,7 +381,7 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
 
         // Mouse scroll
         case SAGA_SDL_MOUSEWHEEL:
-            if (ev.wheel.which == SDL_TOUCH_MOUSEID) break;
+            if (otherWindow(ev.wheel.windowID) || ev.wheel.which == SDL_TOUCH_MOUSEID) break;
             record(Type::MouseScroll, outFrame.mouseScrolls.size());
             outFrame.mouseScrolls.push_back({
 #if SAGA_SDL_VERSION == 3
@@ -395,7 +399,7 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
 
         // Text input
         case SAGA_SDL_TEXTINPUT:
-            if (m_textEnabled)
+            if (!otherWindow(ev.text.windowID) && m_textEnabled)
             {
                 // SDL commits a string, while each RawTextEvent holds one code point.
                 for (const char* p = ev.text.text; p && *p;)

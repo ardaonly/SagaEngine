@@ -203,6 +203,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     animations.SetWorld(world.get());
     RuntimeCameraRig camera;
     RuntimeGraphics look;
+    look.Windows().SetInteractive(!headless && !smokeInteractions);
     RuntimeControlPort controlPort;
     controlPort.SetScenes(SceneChoices(artifacts),
         smokeInteractions ? RuntimeSceneRule::EvidenceRun

@@ -40,6 +40,40 @@ protected:
     Input::RawInputFrame frame;
 };
 
+TEST_F(SDLPlatformTests, SecondaryCloseAndInputStayWithTheirWindow)
+{
+    auto other = Saga::CreateSDLPlatformFactory()->CreateWindow();
+    ASSERT_TRUE(other->Init({})) << SDL_GetError();
+    auto* native = static_cast<SDL_Window*>(other->GetNativeHandle());
+    const auto id = SDL_GetWindowID(native);
+    ASSERT_NE(id, 0u);
+    window->PollEvents();
+    input->PollRawEvents(frame);
+
+    SDL_Event click{};
+    click.type = SDL_MOUSEBUTTONDOWN;
+    click.button.windowID = id;
+    click.button.button = SDL_BUTTON_LEFT;
+    ASSERT_EQ(SDL_PushEvent(&click), 1);
+    SDL_Event close{};
+    close.type = SDL_WINDOWEVENT;
+    close.window.windowID = id;
+    close.window.event = SDL_WINDOWEVENT_CLOSE;
+    ASSERT_EQ(SDL_PushEvent(&close), 1);
+    window->PollEvents();
+    input->PollRawEvents(frame);
+    EXPECT_TRUE(frame.mouseButtons.empty());
+    EXPECT_TRUE(other->ShouldClose());
+    EXPECT_FALSE(window->ShouldClose());
+
+    other->Shutdown();
+    ASSERT_TRUE(window->SetSize(480, 320));
+    EXPECT_TRUE(window->GetMetrics().Drawable());
+    ASSERT_EQ(SDL_PushEvent(&close), 1);
+    window->PollEvents();
+    EXPECT_FALSE(window->ShouldClose());
+}
+
 TEST_F(SDLPlatformTests, MetricsFollowActualDrawableAndClientAfterResize)
 {
     ASSERT_TRUE(window->SetSize(971, 541));

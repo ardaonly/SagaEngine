@@ -9,13 +9,13 @@ from .test_language_service import _package_snapshot, _request, _run, _sha256_te
 FIXTURE = PROJECT.parent / "tests/fixtures/save"
 
 
-def build_player(root: Path):
+def build_player(root: Path, host_source: Path = FIXTURE / "SaveHost.cs"):
     _, artifacts = read_current_artifacts(root / "output")
     game = root / "game.dll"
     game.write_bytes(artifacts["scripts.assembly"])
     host = root / "host"
     host.mkdir()
-    shutil.copy2(FIXTURE / "SaveHost.cs", host)
+    shutil.copy2(host_source, host)
     shutil.copy2(RUNTIME_BRIDGE_ASSEMBLY, host)
     (host / "Host.csproj").write_text("""<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>

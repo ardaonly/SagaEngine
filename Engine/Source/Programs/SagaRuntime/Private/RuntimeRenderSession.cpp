@@ -136,6 +136,12 @@ struct RuntimeRenderSession::Impl
     const RuntimeCameraRig* cameraRig = nullptr;
     /// What the Graphics package asks for, when the game uses it.
     RuntimeGraphics* look = nullptr;
+    // Additional views own their swap chains and device-specific resource IDs.
+    // The game, its input, animation clock and overlays have a single owner.
+    std::array<std::unique_ptr<RuntimeRenderSession>, RuntimeWindows::kViews> views;
+    int slot = 0;
+    RuntimeGraphics::Entity cameraOverride{};
+    std::vector<Play::RuntimeSpriteFrame> spriteFrames;
     /// When a script last changed the player's settings. They are saved once
     /// they rest, so dragging a slider does not write a file every frame.
     std::optional<std::chrono::steady_clock::time_point> settingsChanged;
@@ -266,6 +272,12 @@ struct RuntimeRenderSession::Impl
 
     bool Fail(std::string code)
     {
+        // A failed auxiliary view must not mark the whole play session as failed.
+        if (slot)
+        {
+            WarnPlay("windows", std::move(code), "An extra view could not be drawn.", std::to_string(slot));
+            return false;
+        }
         diagnostics.push_back({std::move(code), "Runtime render session failed.", {}});
         return false;
     }
@@ -433,6 +445,11 @@ const std::optional<RuntimeGraphicsChoice>& RuntimeRenderSession::Graphics() con
 
 bool RuntimeRenderSession::Initialize()
 {
+    return InitializeTarget(nullptr);
+}
+
+bool RuntimeRenderSession::InitializeTarget(RuntimeRenderSession* owner)
+{
     impl_->raw.desktopOrder.emplace();
     impl_->focused = true;
     impl_->focusLost = false;
@@ -461,11 +478,25 @@ bool RuntimeRenderSession::Initialize()
     windowDesc.fullscreen = graphics.settings.fullscreen;
     windowDesc.resizable = !screen || screen->resizable;
     windowDesc.highDPI = true;
+    windowDesc.preferX11 = true;
+    if (impl_->slot)
+    {
+        const auto& view = impl_->look->Windows().At(impl_->slot);
+        if (!view.size) return impl_->Fail("Runtime.Windows.NoSize");
+        windowDesc.title += " - View " + std::to_string(impl_->slot);
+        windowDesc.width = view.size->x;
+        windowDesc.height = view.size->y;
+        windowDesc.borderless = view.borderless.value_or(false);
+        windowDesc.vsync = false;
+    }
     if (!impl_->window || !impl_->window->Init(windowDesc))
         return impl_->Fail("Runtime.Render.WindowInitFailed");
-    impl_->input = SagaEngine::Platform::CreateSDLInputBackend(impl_->window->GetNativeHandle());
-    if (!impl_->input || !impl_->input->Initialize())
-        return impl_->Fail("Runtime.Input.BackendInitFailed");
+    if (!impl_->slot)
+    {
+        impl_->input = SagaEngine::Platform::CreateSDLInputBackend(impl_->window->GetNativeHandle());
+        if (!impl_->input || !impl_->input->Initialize())
+            return impl_->Fail("Runtime.Input.BackendInitFailed");
+    }
     SagaEngine::Render::Backend::RenderBackendConfig config;
     config.preferredAPI = SagaEngine::Render::Backend::GraphicsBackendAPI::kNativePortable;
     impl_->backend = SagaEngine::Render::Backend::CreateRenderBackend(config);
@@ -474,8 +505,10 @@ bool RuntimeRenderSession::Initialize()
     impl_->metrics = impl_->window->GetMetrics();
     swapchain.width = impl_->metrics.pixelWidth;
     swapchain.height = impl_->metrics.pixelHeight;
-    swapchain.vsync = graphics.settings.vsync;
-    if (!impl_->backend || !impl_->backend->Initialize(swapchain))
+    swapchain.vsync = windowDesc.vsync;
+    if (!impl_->backend || !(owner
+        ? impl_->backend->InitializeView(swapchain, *owner->impl_->backend)
+        : impl_->backend->Initialize(swapchain)))
         return impl_->Fail("Runtime.Render.BackendInitFailed");
     if (impl_->useGraphicsSettings)
     {
@@ -497,6 +530,7 @@ bool RuntimeRenderSession::Initialize()
         impl_->graphics = graphics;
     }
     impl_->window->SetRHIOwnsPresent(true);
+    if (impl_->slot) return impl_->UploadResources();
     auto* session = impl_.get();
     impl_->window->SetOnFocusChanged([session](const bool focused)
     {
@@ -548,6 +582,7 @@ void RuntimeRenderSession::ArriveInScene(const SagaRuntime::Play::RuntimeSceneFa
 
 bool RuntimeRenderSession::SetWorld(RuntimeWorld* world)
 {
+    for (auto& view : impl_->views) view.reset();
     impl_->world = world;
     return !world || impl_->UploadResources();
 }
@@ -555,6 +590,7 @@ bool RuntimeRenderSession::SetWorld(RuntimeWorld* world)
 void RuntimeRenderSession::Shutdown()
 {
     if (!impl_) return;
+    for (auto& view : impl_->views) view.reset();
     impl_->SaveChangedSettings();
     if (impl_->window)
     {
@@ -584,6 +620,7 @@ const Input::InputActionSet& RuntimeRenderSession::PollLogicalActions(
     RuntimeScriptInputPort& port, const std::string_view injectedAction, RuntimeUiSession* ui)
 {
     impl_->window->PollEvents();
+    PollViews();
     impl_->RefreshSurface();
     // Discard a poll spanning focus loss and regain before resolving actions.
     const auto& metrics = impl_->metrics;
@@ -796,8 +833,82 @@ void RuntimeRenderSession::UseGraphics(RuntimeGraphics* graphics) noexcept
         report.supported ? report.recommended : RuntimeQualityPreset::High);
 }
 
+void RuntimeRenderSession::PollViews()
+{
+    if (!impl_->look || !impl_->look->Windows().InUse()) return;
+    auto& windows = impl_->look->Windows();
+    windows.At(0).Observe(*impl_->window);
+    for (int slot = 1; slot <= RuntimeWindows::kViews; ++slot)
+    {
+        auto& child = impl_->views[slot - 1];
+        auto& view = windows.At(slot);
+        if (!child) continue;
+        if (child->ShouldClose())
+        {
+            child.reset();
+            view = {};
+        }
+        else if (view.ready) view.Observe(*child->impl_->window);
+    }
+}
+
 bool RuntimeRenderSession::RenderFrame(
     RuntimeUiSession* ui, const RuntimeEvidenceCaptureRequest* evidence, const double gameSpeed)
+{
+    if (!impl_->look || !impl_->look->Windows().InUse())
+        return DrawView(ui, evidence, gameSpeed, nullptr);
+
+    auto& windows = impl_->look->Windows();
+    Impl* shared = nullptr;
+    if (impl_->metrics.Drawable() || evidence)
+    {
+        if (!DrawView(ui, evidence, gameSpeed, nullptr)) return false;
+        if (impl_->metrics.Drawable()) shared = impl_.get();
+    }
+    for (int slot = 1; slot <= RuntimeWindows::kViews; ++slot)
+    {
+        auto& child = impl_->views[slot - 1];
+        auto& view = windows.At(slot);
+        if (!view.open || !view.ready) child.reset();
+        if (!view.open) continue;
+        if (!child)
+        {
+            child = std::make_unique<RuntimeRenderSession>(*impl_->world, impl_->artifacts,
+                impl_->diagnostics, std::filesystem::path{}, impl_->contentPack);
+            child->impl_->slot = slot;
+            child->impl_->look = impl_->look;
+            if (!child->InitializeTarget(this))
+            {
+                child.reset();
+                view = {};
+                continue;
+            }
+            view.size.reset(); // Init already fitted the size to the available desktop.
+        }
+        auto& target = *child->impl_;
+        view.Apply(*target.window);
+        target.RefreshSurface();
+        if (!target.metrics.Drawable()) continue;
+        if (view.camera.IsValid())
+        {
+            const auto camera = impl_->world->IndexOf(view.camera);
+            if (!camera || impl_->world->IsDestroyed(*camera)) view.camera = {};
+        }
+        target.cameraOverride = view.camera;
+        target.cameraRig = view.camera.IsValid() ? nullptr : impl_->cameraRig;
+        if (!child->DrawView(nullptr, nullptr, gameSpeed, shared))
+        {
+            view = {};
+            child.reset();
+        }
+        else if (!shared) shared = &target;
+    }
+    if (!impl_->metrics.Drawable()) std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    return true;
+}
+
+bool RuntimeRenderSession::DrawView(RuntimeUiSession* ui, const RuntimeEvidenceCaptureRequest* evidence,
+                                    const double gameSpeed, Impl* shared)
 {
     // Keep the event loop alive while minimized, without submitting a zero-sized target.
     if (!impl_->metrics.Drawable())
@@ -807,7 +918,7 @@ bool RuntimeRenderSession::RenderFrame(
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return true;
     }
-    impl_->FollowPlayerSettings();
+    if (!impl_->slot) impl_->FollowPlayerSettings();
     SagaEngine::Render::Scene::RenderView view;
     // A 2D scene shows its sprites in their own colors, sharp; a 3D one is
     // outdoors.
@@ -824,6 +935,8 @@ bool RuntimeRenderSession::RenderFrame(
     const auto transforms = world.WorldTransforms();
     const auto states = world.WorldStates();
     const auto& entities = world.Definitions();
+    const bool multiple = impl_->look && impl_->look->Windows().InUse();
+    if (!shared && multiple) impl_->spriteFrames.resize(entities.size());
     if (impl_->cameras2D.size() < entities.size()) impl_->cameras2D.resize(entities.size());
     // Draws that move less than the world with the camera, as far away
     // things do, by their place in the view's draws.
@@ -838,7 +951,7 @@ bool RuntimeRenderSession::RenderFrame(
     const RuntimeGraphics* surfaces = nullptr;
     if (impl_->look && impl_->look->SurfacesInUse())
     {
-        impl_->look->AdvanceSurfaces(view.frameSeconds, [&world](const auto entity)
+        if (!shared) impl_->look->AdvanceSurfaces(view.frameSeconds, [&world](const auto entity)
         {
             const auto at = world.IndexOf(entity);
             return at && !world.IsDestroyed(*at);
@@ -852,7 +965,9 @@ bool RuntimeRenderSession::RenderFrame(
     {
         const auto& entity = entities[index];
         // the viewport still needs its camera if a script switches off the whole room
-        if (entity.primaryCamera && !world.IsDestroyed(index))
+        const bool selected = impl_->cameraOverride.IsValid()
+            ? RuntimeWorld::HandleAt(index).value == impl_->cameraOverride.value : entity.primaryCamera;
+        if (selected && !world.IsDestroyed(index))
         {
             cameraEntity = &entity;
             cameraIndex = index;
@@ -875,8 +990,10 @@ bool RuntimeRenderSession::RenderFrame(
         if (animator != nullptr)
         {
             const auto& at = transforms[index].position;
-            const auto frame = SagaRuntime::Play::AdvanceSpriteAnimation(*entity.spriteAnimation,
-                *animator, at.x, at.y, view.frameSeconds * gameSpeed);
+            const auto frame = shared ? shared->spriteFrames[index] :
+                SagaRuntime::Play::AdvanceSpriteAnimation(*entity.spriteAnimation,
+                    *animator, at.x, at.y, view.frameSeconds * gameSpeed);
+            if (!shared && multiple) impl_->spriteFrames[index] = frame;
             if (frame.picture) picture = frame.picture;
             faceLeft = frame.faceLeft;
         }
@@ -1134,8 +1251,10 @@ bool RuntimeRenderSession::RenderFrame(
                 "pictures show their exact colors.");
         else
         {
-            impl_->look->ApplyLook(view.environment, camera.position, forward, view.frameSeconds, locate);
-            if (lightAreas && impl_->look->Areas().Light(view, camera.position, view.frameSeconds, locate))
+            // Each camera samples its own volumes. Only the first advances the scene clock.
+            const float step = shared ? 0.0f : view.frameSeconds;
+            impl_->look->ApplyLook(view.environment, camera.position, forward, step, locate);
+            if (lightAreas && impl_->look->Areas().Light(view, camera.position, step, locate))
                 for (const auto& [draw, object] : areaDraws)
                     if (StandsStill(world, object)) view.probeDrawItems.push_back(view.drawItems[draw]);
         }
@@ -1143,7 +1262,7 @@ bool RuntimeRenderSession::RenderFrame(
     if (effects)
     {
         // They belong to the game, so they wait and slow down with its clock.
-        impl_->look->Effects().Draw(view, static_cast<float>(view.frameSeconds * gameSpeed), locate,
+        impl_->look->Effects().Draw(view, shared ? 0.0f : static_cast<float>(view.frameSeconds * gameSpeed), locate,
             [&](const SagaEngine::Scripting::ScriptEntityHandle entity)
             {
                 const auto index = world.IndexOf(entity);

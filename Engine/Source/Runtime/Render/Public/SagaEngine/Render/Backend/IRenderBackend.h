@@ -101,6 +101,9 @@ public:
     // ── Lifecycle ────────────────────────────────────────────────
 
     [[nodiscard]] virtual bool Initialize(const SwapchainDesc& desc) = 0;
+    /// A second presentation target on an existing device. Finish a frame
+    /// on one backend before beginning a frame on another.
+    [[nodiscard]] virtual bool InitializeView(const SwapchainDesc&, IRenderBackend&) { return false; }
     virtual void               Shutdown()                             = 0;
 
     /// Handle a window resize. Recreates swapchain surfaces.

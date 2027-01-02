@@ -23,7 +23,7 @@
 ///     the public seam") stays intact all the way out to call sites.
 ///   - Init/device errors log and return false. Per-frame draw-time errors
 ///     log and skip the draw — the frame lifecycle never skips EndFrame.
-///   - One renderer per process. Non-copyable, non-movable.
+///   - One renderer per view. Views on the same device render in sequence.
 ///   - Factory init is runtime-owned; shader source is kept private here.
 ///
 /// Not this class's problem:
@@ -224,6 +224,7 @@ public:
 
     // ── IRenderBackend: lifecycle ───────────────────────────────
     [[nodiscard]] bool Initialize(const SwapchainDesc& desc) override;
+    [[nodiscard]] bool InitializeView(const SwapchainDesc& desc, IRenderBackend& owner) override;
     void               Shutdown() override;
     void               OnResize(std::uint32_t width,
                                  std::uint32_t height) override;
@@ -295,6 +296,7 @@ public:
         RenderFrameCapture& outCapture);
 
 private:
+    bool InitializeTarget(const SwapchainDesc& desc, DiligentRenderBackend* owner);
     struct Impl;
     std::unique_ptr<Impl> m_Impl;
 };

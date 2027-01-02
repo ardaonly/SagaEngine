@@ -730,6 +730,25 @@ enum class ScriptGraphicsOperation : std::int32_t
     RemoveLightArea = 19, ///< Entity, or its number as the volume. Answers 1 or 0.
     RefreshLight = 20, ///< Draws the reflections and indirect light again now.
     RefreshLightEvery = 21, ///< Seconds between drawings, 0 for only when the light changes.
+    // Slot zero reads the main window. Positive slots belong to this scene.
+    WindowOpen = 33,
+    WindowClose = 34,
+    WindowIsOpen = 35,
+    WindowReady = 36,
+    WindowCamera = 37,
+    WindowMove = 38,
+    WindowResize = 39,
+    WindowBorderless = 40,
+    WindowOpacity = 41,
+    WindowX = 42,
+    WindowY = 43,
+    WindowWidth = 44,
+    WindowHeight = 45,
+    WindowHasPosition = 46,
+    WindowFocused = 47,
+    WindowIsBorderless = 48,
+    WindowGetOpacity = 49,
+    WindowAvailable = 50,
 };
 
 /// A part of an object's surface; matches the managed SurfacePart.

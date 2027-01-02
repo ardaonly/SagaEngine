@@ -17,6 +17,7 @@
 struct SDL_Window;
 
 [[nodiscard]] void* GetNativeHandle(SDL_Window* window);
+void DestroyGpuTestWindow(SDL_Window* window);
 
 class TestDiligentRenderBackend
 {

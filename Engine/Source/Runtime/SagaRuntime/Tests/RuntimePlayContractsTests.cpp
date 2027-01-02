@@ -189,7 +189,7 @@ TEST(RuntimeLaunchCompatibilityTests, TheContentVersionIsTheSameEverywhereItIsWr
         << "PackageCompatibility.RuntimeVersion must be " << kContentContractVersion;
     for (const auto* package : {"com.saga.gameplay.foundation", "com.saga.net", "com.saga.physics",
                                 "com.saga.foldlight", "com.saga.audio", "com.saga.camera", "com.saga.graphics", "com.saga.save", "com.saga.json",
-                                "com.saga.subscene", "com.saga.time", "com.saga.math"})
+                                "com.saga.subscene", "com.saga.time", "com.saga.math", "com.saga.windows"})
         EXPECT_TRUE(std::filesystem::exists(root / "Engine" / "Distribution" / "Packages" / package /
             std::string(kContentContractVersion) / "package.json")) << package;
     // The packager has no copy of its own any more.

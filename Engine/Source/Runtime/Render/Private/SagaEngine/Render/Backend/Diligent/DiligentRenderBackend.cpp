@@ -116,6 +116,18 @@ DiligentRenderBackend::~DiligentRenderBackend()
 
 bool DiligentRenderBackend::Initialize(const SwapchainDesc& desc)
 {
+    return InitializeTarget(desc, nullptr);
+}
+
+bool DiligentRenderBackend::InitializeView(const SwapchainDesc& desc, IRenderBackend& owner)
+{
+    auto* source = dynamic_cast<DiligentRenderBackend*>(&owner);
+    return source && source != this && source->m_Impl->rendererInitialized &&
+        InitializeTarget(desc, source);
+}
+
+bool DiligentRenderBackend::InitializeTarget(const SwapchainDesc& desc, DiligentRenderBackend* owner)
+{
     if (m_Impl->rendererInitialized) return true;
     if (m_Impl->runtime->IsInitialized())
     {
@@ -124,7 +136,7 @@ bool DiligentRenderBackend::Initialize(const SwapchainDesc& desc)
 
     m_Impl->gpuValidation = m_Impl->config.enableValidation;
 
-    if (!m_Impl->runtime->Initialize(m_Impl->config, desc))
+    if (!m_Impl->runtime->Initialize(m_Impl->config, desc, owner ? owner->m_Impl->runtime.get() : nullptr))
     {
         return false;
     }

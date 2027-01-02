@@ -6,6 +6,7 @@
 #pragma once
 
 #include "RuntimeGraphicsAreas.h"
+#include "RuntimeWindows.h"
 #include "RuntimeGraphicsEffects.h"
 #include "RuntimeGraphicsSettings.h"
 
@@ -48,6 +49,7 @@ public:
     /// Forgets the look, every surface, effect and area: a new scene starts from its own.
     /// The player's settings stay.
     void Reset();
+    [[nodiscard]] RuntimeWindows& Windows() noexcept { return windows_; }
 
     /// Whether anything asks for a look; the scene draws as it is until then.
     [[nodiscard]] bool LookInUse() const noexcept;
@@ -78,6 +80,8 @@ public:
     [[nodiscard]] std::optional<RuntimeGraphicsSettings> TakeSettings() noexcept;
 
 private:
+    RuntimeWindows windows_;
+
     /// Settings with how much of each is asked for; `value` is already
     /// multiplied by `weight`, so two looks mix by adding.
     struct Look

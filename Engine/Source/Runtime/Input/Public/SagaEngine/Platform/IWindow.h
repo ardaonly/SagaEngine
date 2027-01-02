@@ -28,7 +28,7 @@ struct NativeWindowHandle
     NativeWindowBackend backend       = NativeWindowBackend::Unknown;
     void*               window        = nullptr; ///< HWND / NSWindow* or toolkit window pointer.
     void*               display       = nullptr; ///< Display* / wl_display* where applicable.
-    void*               surface       = nullptr; ///< wl_surface* where applicable.
+    void*               surface       = nullptr; ///< wl_surface* or Metal-backed NSView* where applicable.
     void*               xcbConnection = nullptr; ///< xcb_connection_t* when available.
     uintptr_t           windowId      = 0;       ///< X11 Window/XID when applicable.
 };
@@ -49,6 +49,7 @@ struct WindowDesc
     bool        fullscreen  = false;         ///< Fill the display, at its own resolution.
     int         displayIndex = 0;            ///< Initial display index (0 = primary).
     std::string iconExecutable{};            ///< Optional Windows application icon source (UTF-8).
+    bool        preferX11 = false;           ///< For renderers that require X11 on Linux, including via XWayland.
 };
 
 // ─── Window Interface ─────────────────────────────────────────────────────────
@@ -129,6 +130,15 @@ public:
     /// Request a client size. Return true if the requested size was reached.
     /// A changed size is reported through the normal resize callback.
     [[nodiscard]] virtual bool SetSize(uint32_t width, uint32_t height) = 0;
+
+    /// Desktop coordinates are unavailable on some compositors.
+    virtual bool GetPosition(int&, int&) const noexcept { return false; }
+    virtual void SetPosition(int, int) noexcept {}
+    virtual void SetBorderless(bool) noexcept {}
+    virtual bool IsBorderless() const noexcept { return false; }
+    virtual bool SetOpacity(float) noexcept { return false; }
+    virtual float Opacity() const noexcept { return 1.0f; }
+    virtual bool HasFocus() const noexcept { return false; }
 
     /// Mark that an RHI swap chain owns presentation for this window.
     /// When true, Present() becomes a no-op — the RHI handles flipping.

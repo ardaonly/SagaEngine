@@ -18,7 +18,7 @@ namespace Saga {
 ///
 /// Responsibility boundary:
 ///   - Owns the SDL_Window* handle and its lifetime.
-///   - Owns SDL library initialization (SDL_Init / SDL_Quit).
+///   - Holds its own SDL video and event subsystem references.
 ///   - Does NOT own the RHI swap chain; the RHI borrows GetNativeHandle()
 ///     to create its own surface/swap chain on top of this window.
 ///
@@ -32,7 +32,7 @@ public:
     // ─── IWindow Interface ────────────────────────────────────────────────────
 
     /// Initialize SDL, create the OS window, and set up platform-specific hints.
-    /// Returns false if SDL_Init or SDL_CreateWindow fails; logs the error detail.
+    /// Returns false if SDL_InitSubSystem or SDL_CreateWindow fails; logs the error detail.
     bool Init(const WindowDesc& desc) override;
 
     /// Process all pending SDL events; sets ShouldClose() on SDL_QUIT or ESC.
@@ -43,7 +43,7 @@ public:
     /// maintains the frame timing. Once RHI is connected, it delegates to RHI.
     void Present() override;
 
-    /// Destroy the SDL_Window and call SDL_Quit.
+    /// Destroy this SDL_Window and release its subsystem references.
     void Shutdown() override;
 
     // ─── State Queries ────────────────────────────────────────────────────────
@@ -115,10 +115,15 @@ public:
 
     /// Set whether the window is borderless (no title bar, no window decorations).
     /// @param borderless  true for borderless; false for normal windowed.
-    void SetBorderless(bool borderless) noexcept;
+    void SetBorderless(bool borderless) noexcept override;
+    bool GetPosition(int& x, int& y) const noexcept override;
+    void SetPosition(int x, int y) noexcept override;
+    bool SetOpacity(float value) noexcept override;
+    float Opacity() const noexcept override;
+    bool HasFocus() const noexcept override;
 
     /// Query whether the window is currently borderless.
-    [[nodiscard]] bool IsBorderless() const noexcept { return m_Borderless; }
+    [[nodiscard]] bool IsBorderless() const noexcept override;
 
     // ─── High-DPI Support ─────────────────────────────────────────────────────
 
@@ -143,11 +148,13 @@ private:
     uint32_t      m_Width       = 0;       ///< Current client width in pixels.
     uint32_t      m_Height      = 0;       ///< Current client height in pixels.
     bool          m_ShouldClose = false;   ///< Set true when quit has been requested.
-    bool          m_SDLOwned    = false;   ///< True if this instance called SDL_Init.
+    bool          m_SDLOwned    = false;   ///< True if this instance holds SDL subsystem references.
     bool          m_VSync       = true;    ///< VSync enabled state.
     bool          m_Fullscreen  = false;   ///< Fullscreen state.
-    bool          m_Borderless  = false;   ///< Borderless window state.
     bool          m_HighDPI     = false;   ///< High-DPI aware window.
+#if defined(SDL_VIDEO_DRIVER_COCOA)
+    mutable SDL_MetalView m_MetalView = nullptr;
+#endif
     mutable NativeWindowHandle m_NativeHandle{}; ///< Cached OS handle payload.
     std::string   m_Title;                 ///< Current window title.
 };

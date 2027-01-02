@@ -87,7 +87,6 @@ bool SDLWindow::Init(const WindowDesc& desc)
     m_VSync = desc.vsync;
     m_Title = desc.title;
     m_HighDPI = desc.highDPI;
-    m_Borderless = desc.borderless;
 
     // Set high-DPI hint before SDL_Init.
     if (m_HighDPI)
@@ -98,9 +97,22 @@ bool SDLWindow::Init(const WindowDesc& desc)
 #endif
     }
 
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0)
+#if defined(__linux__)
+    // The bundled Vulkan backend needs X11. Keep explicit driver choices
+    // and limit the hint to opening the first display.
+    const auto* display = SDL_getenv("DISPLAY");
+    const auto* wayland = SDL_getenv("WAYLAND_DISPLAY");
+    const bool hinted = desc.preferX11 && display && *display && wayland && *wayland &&
+        !SDL_WasInit(SDL_INIT_VIDEO) && !SDL_GetHint(SDL_HINT_VIDEODRIVER) &&
+        SDL_SetHint(SDL_HINT_VIDEODRIVER, "x11");
+#endif
+    const int initialized = SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
+#if defined(__linux__)
+    if (hinted) SDL_ResetHint(SDL_HINT_VIDEODRIVER);
+#endif
+    if (initialized != 0)
     {
-        LOG_ERROR("SDLWindow", "SDL_Init failed: %s", SDL_GetError());
+        LOG_ERROR("SDLWindow", "SDL_InitSubSystem failed: %s", SDL_GetError());
         return false;
     }
 
@@ -111,7 +123,7 @@ bool SDLWindow::Init(const WindowDesc& desc)
     if (m_HighDPI)
         flags |= SDL_WINDOW_ALLOW_HIGHDPI;
 
-    if (m_Borderless)
+    if (desc.borderless)
         flags |= SDL_WINDOW_BORDERLESS;
 
     // Desktop fullscreen keeps the display's mode, so switching apps is quick.
@@ -179,11 +191,13 @@ bool SDLWindow::Init(const WindowDesc& desc)
     if (!m_Window)
     {
         LOG_ERROR("SDLWindow", "SDL_CreateWindow failed: %s", SDL_GetError());
-        SDL_Quit();
+        SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
         m_SDLOwned = false;
         return false;
     }
 
+    // SDL has one event queue per process. One pump dispatches to all game windows.
+    SDL_SetWindowData(m_Window, "Saga.SDLWindow", this);
     m_Width  = static_cast<uint32_t>(width);
     m_Height = static_cast<uint32_t>(height);
 
@@ -269,9 +283,14 @@ void SDLWindow::PollEvents()
         DispatchEvent(events[i]);
 
     // ── SDL_WINDOWEVENT (resize, close, expose, …) ──────────────────
-    count = SDL_PeepEvents(events, 32, SDL_GETEVENT, SDL_WINDOWEVENT, SDL_WINDOWEVENT);
-    for (int i = 0; i < count; ++i)
-        DispatchEvent(events[i]);
+    while ((count = SDL_PeepEvents(events, 32, SDL_GETEVENT, SDL_WINDOWEVENT, SDL_WINDOWEVENT)) > 0)
+        for (int i = 0; i < count; ++i)
+        {
+            auto* target = SDL_GetWindowFromID(events[i].window.windowID);
+            if (!target) continue; // Destroyed after the event was queued.
+            if (auto* owner = static_cast<SDLWindow*>(SDL_GetWindowData(target, "Saga.SDLWindow")))
+                owner->DispatchEvent(events[i]);
+        }
 }
 
 // ─── Present ──────────────────────────────────────────────────────────────────
@@ -485,10 +504,8 @@ void SDLWindow::SetIconFromMemory(const uint8_t* data, int width, int height) no
 
 void SDLWindow::SetBorderless(bool borderless) noexcept
 {
-    if (!m_Window || m_Borderless == borderless)
+    if (!m_Window || IsBorderless() == borderless)
         return;
-
-    m_Borderless = borderless;
 
     if (borderless)
         SDL_SetWindowBordered(m_Window, SDL_FALSE);
@@ -499,6 +516,44 @@ void SDLWindow::SetBorderless(bool borderless) noexcept
 }
 
 // ─── High-DPI Support ─────────────────────────────────────────────────────────
+
+bool SDLWindow::GetPosition(int& x, int& y) const noexcept
+{
+    const char* driver = SDL_GetCurrentVideoDriver();
+    if (!m_Window || !driver) return false;
+    // On Wayland and single-window drivers SDL may only remember a request.
+    if (std::strcmp(driver, "x11") && std::strcmp(driver, "windows") &&
+        std::strcmp(driver, "cocoa")) return false;
+    SDL_GetWindowPosition(m_Window, &x, &y);
+    return true;
+}
+
+void SDLWindow::SetPosition(int x, int y) noexcept
+{
+    int oldX, oldY;
+    if (GetPosition(oldX, oldY)) SDL_SetWindowPosition(m_Window, x, y);
+}
+
+bool SDLWindow::IsBorderless() const noexcept
+{
+    return m_Window && (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_BORDERLESS);
+}
+
+bool SDLWindow::SetOpacity(float value) noexcept
+{
+    return m_Window && value >= 0 && value <= 1 && SDL_SetWindowOpacity(m_Window, value) == 0;
+}
+
+float SDLWindow::Opacity() const noexcept
+{
+    float value = 1;
+    return m_Window && SDL_GetWindowOpacity(m_Window, &value) == 0 ? value : 1.0f;
+}
+
+bool SDLWindow::HasFocus() const noexcept
+{
+    return m_Window && SDL_GetKeyboardFocus() == m_Window;
+}
 
 WindowMetrics SDLWindow::GetMetrics() const noexcept
 {
@@ -584,7 +639,8 @@ void SDLWindow::Shutdown()
 {
     if (m_GLContext)
     {
-        SDL_GL_MakeCurrent(nullptr, nullptr);
+        if (SDL_GL_GetCurrentContext() == m_GLContext)
+            SDL_GL_MakeCurrent(nullptr, nullptr);
         SDL_GL_DeleteContext(static_cast<SDL_GLContext>(m_GLContext));
         m_GLContext = nullptr;
         LOG_INFO("SDLWindow", "OpenGL context destroyed.");
@@ -592,6 +648,11 @@ void SDLWindow::Shutdown()
 
     if (m_Window)
     {
+#if defined(SDL_VIDEO_DRIVER_COCOA)
+        if (m_MetalView) SDL_Metal_DestroyView(m_MetalView);
+        m_MetalView = nullptr;
+#endif
+        SDL_SetWindowData(m_Window, "Saga.SDLWindow", nullptr);
         SDL_DestroyWindow(m_Window);
         m_Window = nullptr;
 #ifdef _WIN32
@@ -605,7 +666,7 @@ void SDLWindow::Shutdown()
 
     if (m_SDLOwned)
     {
-        SDL_Quit();
+        SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
         m_SDLOwned = false;
         LOG_INFO("SDLWindow", "SDL subsystems released.");
     }
@@ -658,9 +719,14 @@ void* SDLWindow::GetOSNativeHandle() const noexcept
                       static_cast<int>(wmInfo.subsystem));
             return nullptr;
     }
-#elif defined(__APPLE__)
+#elif defined(SDL_VIDEO_DRIVER_COCOA)
+    // Vulkan via MoltenVK needs the NSView carrying this window's CAMetalLayer.
+    if (wmInfo.subsystem != SDL_SYSWM_COCOA) return nullptr;
+    if (!m_MetalView) m_MetalView = SDL_Metal_CreateView(m_Window);
+    if (!m_MetalView) return nullptr;
     m_NativeHandle.backend = NativeWindowBackend::Cocoa;
     m_NativeHandle.window  = wmInfo.info.cocoa.window;
+    m_NativeHandle.surface = m_MetalView;
     return &m_NativeHandle;
 #else
     return nullptr;

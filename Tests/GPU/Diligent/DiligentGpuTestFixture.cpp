@@ -101,15 +101,32 @@ void* GetNativeHandle(SDL_Window* window)
         default:
             return nullptr;
     }
-#elif defined(__APPLE__)
+#elif defined(SDL_VIDEO_DRIVER_COCOA)
+    if (wmInfo.subsystem != SDL_SYSWM_COCOA) return nullptr;
     handle.backend = Saga::NativeWindowBackend::Cocoa;
     handle.window  = wmInfo.info.cocoa.window;
+    handle.surface = SDL_GetWindowData(window, "Saga.TestMetalView");
+    if (!handle.surface)
+    {
+        handle.surface = SDL_Metal_CreateView(window);
+        if (!handle.surface) return nullptr;
+        SDL_SetWindowData(window, "Saga.TestMetalView", handle.surface);
+    }
     return &handle;
 #else
     return nullptr;
 #endif
 }
 
+
+void DestroyGpuTestWindow(SDL_Window* window)
+{
+#if defined(SDL_VIDEO_DRIVER_COCOA)
+    if (auto view = SDL_GetWindowData(window, "Saga.TestMetalView"))
+        SDL_Metal_DestroyView(view);
+#endif
+    SDL_DestroyWindow(window);
+}
 
 TestDiligentRenderBackend::TestDiligentRenderBackend()
     : m_backend(MakeConfig())
@@ -276,8 +293,7 @@ void DiligentGPU::SetUp()
     void* native = GetNativeHandle(m_Window);
     if (!native)
     {
-        SDL_DestroyWindow(m_Window);
-        SDL_Quit();
+        // TearDown owns the SDL window even if native handle extraction failed.
         GTEST_SKIP() << "Could not extract native window handle"
                      << " — unsupported platform, skipping GPU tests.";
     }
@@ -303,7 +319,7 @@ void DiligentGPU::TearDown()
         m_Backend.Shutdown();
 
     if (m_Window)
-        SDL_DestroyWindow(m_Window);
+        DestroyGpuTestWindow(m_Window);
 
     SDL_Quit();
 }

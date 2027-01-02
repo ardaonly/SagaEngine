@@ -754,7 +754,7 @@ function(saga_create_engine_targets)
     set(SAGA_RUNTIME_EXECUTABLE_SOURCES)
     foreach(SAGA_RUNTIME_PROGRAM_SOURCE IN LISTS SAGA_RUNTIME_PROGRAM_SOURCES)
         if(SAGA_RUNTIME_PROGRAM_SOURCE MATCHES
-           "/Runtime(InputBaseline|ZoneInput|Host|LaunchSession|NetOptions|NetCost|NetSession|RouterPort|ArtifactSession|AudioSession|Camera2D|Physics2D|PhysicsSession|SpriteAnimator|RenderSession|ScriptSession|EvidenceSession|FrameLoop|FrameExecution|HeadlessLoop|GraphicalLoop|InputProfiles|PlayEvidence|PlayWarnings|ScriptContracts|GameplayResultWriter|GameplaySession|GraphicsSettings|ScreenFit|StateStore|TriggerSession|UiPromptController|UiSession|UserFiles)\\.(cpp|h)$")
+           "/Runtime(InputBaseline|ZoneInput|Host|LaunchSession|NetOptions|NetCost|NetSession|NetSessionDetail|NetSessionClient|NetSessionServer|RouterPort|ArtifactSession|AudioSession|Windows|Camera2D|CameraRig|Graphics|GraphicsEffects|GraphicsAreas|GameClock|Physics2D|PhysicsSession|SpriteAnimator|RenderSession|ScriptSession|ScriptPorts|ScriptWorld|EvidenceSession|FrameLoop|FrameExecution|HeadlessLoop|GraphicalLoop|InputProfiles|PlayEvidence|PlayWarnings|ScriptContracts|GameplayResultWriter|GameplaySession|GraphicsSettings|ScreenFit|StateStore|TriggerSession|UiPromptController|UiSession|UserFiles)\\.(cpp|h)$")
             list(APPEND SAGA_RUNTIME_APP_PRIVATE_SOURCES
                 "${SAGA_RUNTIME_PROGRAM_SOURCE}")
         else()
@@ -765,9 +765,9 @@ function(saga_create_engine_targets)
 
     list(LENGTH SAGA_RUNTIME_APP_PRIVATE_SOURCES
          SAGA_RUNTIME_APP_PRIVATE_SOURCE_COUNT)
-    if(NOT SAGA_RUNTIME_APP_PRIVATE_SOURCE_COUNT EQUAL 62)
+    if(NOT SAGA_RUNTIME_APP_PRIVATE_SOURCE_COUNT EQUAL 78)
         message(FATAL_ERROR
-            "SagaRuntimeAppLib expected 62 app-private orchestration sources, "
+            "SagaRuntimeAppLib expected 78 app-private orchestration sources, "
             "but found ${SAGA_RUNTIME_APP_PRIVATE_SOURCE_COUNT}. "
             "Update the ownership filter when Runtime orchestration changes.")
     endif()

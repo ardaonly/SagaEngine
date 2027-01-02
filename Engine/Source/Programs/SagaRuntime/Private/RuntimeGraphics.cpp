@@ -355,8 +355,11 @@ bool RuntimeGraphics::Command(const Scripting::ScriptGraphicsRequest& request, s
         case Scripting::ScriptPlayerGraphics::Recommended: result[0] = static_cast<float>(recommended_); return true;
         }
         return false;
+    default:
+        if (request.operation >= Operation::WindowOpen)
+            return windows_.Command(request, result[0]);
+        return false;
     }
-    return false;
 }
 
 bool RuntimeGraphics::ChangeSurface(const Scripting::ScriptGraphicsRequest& request)
@@ -492,6 +495,7 @@ void RuntimeGraphics::Reset()
     surfaces_.clear();
     effects_.Reset();
     areas_.Reset();
+    windows_.Reset();
 }
 
 bool RuntimeGraphics::LookInUse() const noexcept { return gameInUse_ || !volumes_.empty() || focus_.has_value(); }

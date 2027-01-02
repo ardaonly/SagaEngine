@@ -12,6 +12,7 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- The Windows package opens up to three extra desktop views of the same scene, each with its own camera, size and position.
 - Blocks list the names they ask for: scenes, sounds, objects and sprite
   animations. Listen to a sound, see the object marked in the scene or watch the
   animation before you pick it. A name the project does not have turns red, with

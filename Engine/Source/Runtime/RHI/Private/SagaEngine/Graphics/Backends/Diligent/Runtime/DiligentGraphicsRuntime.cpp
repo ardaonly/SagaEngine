@@ -83,7 +83,8 @@ DiligentGraphicsRuntime::~DiligentGraphicsRuntime()
 
 bool DiligentGraphicsRuntime::Initialize(
     const RenderBackend::RenderBackendConfig& config,
-    const RenderBackend::SwapchainDesc& swapchain)
+    const RenderBackend::SwapchainDesc& swapchain,
+    const DiligentGraphicsRuntime* owner)
 {
     if (m_native->initialized)
     {
@@ -97,13 +98,26 @@ bool DiligentGraphicsRuntime::Initialize(
 
     m_native->config = config;
     m_native->vsync = swapchain.vsync;
-    const auto picked = ::SagaEngine::Render::Backend::TryInitAPI(
-        config.preferredAPI,
-        swapchain,
-        config,
-        m_native->device,
-        m_native->context,
-        m_native->swapChain);
+    auto picked = config.preferredAPI;
+    if (owner)
+    {
+        // Diligent Vulkan allows one logical device. Each view holds strong
+        // references to it and the immediate context, but owns its swap chain,
+        // fences, upload ring and bindings. Present completes one full frame.
+        const auto& source = *owner->m_native;
+        if (!source.initialized || source.frameSlots.ActiveFrameOpen() ||
+            source.selectedAPI != RenderBackend::GraphicsBackendAPI::kNativePortable ||
+            !RenderBackend::CreateViewSwapChain(swapchain, source.device, source.context, m_native->swapChain))
+            return false;
+        picked = source.selectedAPI;
+        m_native->device = source.device;
+        m_native->context = source.context;
+    }
+    else
+    {
+        picked = RenderBackend::TryInitAPI(config.preferredAPI, swapchain, config,
+            m_native->device, m_native->context, m_native->swapChain);
+    }
     if (picked == RenderBackend::GraphicsBackendAPI::kAuto)
     {
         LOG_CAT_ERROR(Render, "No Diligent graphics API was available for the host");

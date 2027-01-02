@@ -33,6 +33,25 @@ internal enum GraphicsOperation
     RemoveLightArea = 19,
     RefreshLight = 20,
     RefreshLightEvery = 21,
+    // Slot zero reads the main window. Positive slots belong to this scene.
+    WindowOpen = 33,
+    WindowClose = 34,
+    WindowIsOpen = 35,
+    WindowReady = 36,
+    WindowCamera = 37,
+    WindowMove = 38,
+    WindowResize = 39,
+    WindowBorderless = 40,
+    WindowOpacity = 41,
+    WindowX = 42,
+    WindowY = 43,
+    WindowWidth = 44,
+    WindowHeight = 45,
+    WindowHasPosition = 46,
+    WindowFocused = 47,
+    WindowIsBorderless = 48,
+    WindowGetOpacity = 49,
+    WindowAvailable = 50,
 }
 
 /// <summary>A part of an object's surface; matches the native ScriptSurfacePart.</summary>

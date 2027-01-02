@@ -193,26 +193,7 @@ bool InitVulkan(
     RequestOptionalFeatures(ci);
     factory->CreateDeviceAndContextsVk(ci, &outDevice, &outContext);
     if (!outDevice || !outContext) return false;
-    const auto scDesc = MakeSwapChainDesc(desc);
-#   if PLATFORM_WIN32 || defined(_WIN32)
-    factory->CreateSwapChainVk(
-        outDevice,
-        outContext,
-        scDesc,
-        AsWin32NativeWindow(desc.nativeWindow),
-        &outSwap);
-#   else
-    if (!desc.nativeWindow) return false;
-    Diligent::NativeWindow native{};
-#       if defined(__linux__)
-    if (!AsLinuxNativeWindow(desc.nativeWindow, native))
-        return false;
-#       else
-    native = *reinterpret_cast<Diligent::NativeWindow*>(desc.nativeWindow);
-#       endif
-    factory->CreateSwapChainVk(outDevice, outContext, scDesc, native, &outSwap);
-#   endif
-    return outSwap != nullptr;
+    return CreateViewSwapChain(desc, outDevice, outContext, outSwap);
 }
 #endif
 
@@ -289,6 +270,48 @@ bool InitOpenGL(
 #endif
 
 } // namespace
+
+bool CreateViewSwapChain(
+    const SwapchainDesc& desc,
+    const Diligent::RefCntAutoPtr<Diligent::IRenderDevice>& device,
+    const Diligent::RefCntAutoPtr<Diligent::IDeviceContext>& context,
+    Diligent::RefCntAutoPtr<Diligent::ISwapChain>& swapChain)
+{
+#if VULKAN_SUPPORTED
+    if (!device || !context) return false;
+    Diligent::RefCntAutoPtr<Diligent::IEngineFactoryVk> factory{
+        device->GetEngineFactory(), Diligent::IID_EngineFactoryVk};
+    if (!factory) return false;
+    const auto scDesc = MakeSwapChainDesc(desc);
+#   if PLATFORM_WIN32 || defined(_WIN32)
+    factory->CreateSwapChainVk(
+        device,
+        context,
+        scDesc,
+        AsWin32NativeWindow(desc.nativeWindow),
+        &swapChain);
+#   else
+    if (!desc.nativeWindow) return false;
+    Diligent::NativeWindow native{};
+#       if defined(__linux__)
+    if (!AsLinuxNativeWindow(desc.nativeWindow, native))
+        return false;
+#       elif PLATFORM_MACOS
+    const auto* handle = static_cast<const ::Saga::NativeWindowHandle*>(desc.nativeWindow);
+    if (handle->backend != ::Saga::NativeWindowBackend::Cocoa) return false;
+    // SDL supplies a separate Metal view. Qt's winId is already an NSView.
+    native.pNSView = handle->surface ? handle->surface : handle->window;
+    if (!native.pNSView) return false;
+#       else
+    native = *reinterpret_cast<Diligent::NativeWindow*>(desc.nativeWindow);
+#       endif
+    factory->CreateSwapChainVk(device, context, scDesc, native, &swapChain);
+#   endif
+    return swapChain != nullptr;
+#else
+    return false;
+#endif
+}
 
 GraphicsBackendAPI TryInitAPI(
     GraphicsBackendAPI preferred,

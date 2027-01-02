@@ -867,6 +867,19 @@ internal static class ProjectWorker
                             entityCapabilities.Add("World.Subscene.Control");
                             continue;
                         }
+                        if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptWindows")
+                        {
+                            entityCapabilities.Add("Runtime.Windows");
+                            if (target.Name == "SetCamera")
+                            {
+                                var other = ArgumentConstant(model, invocation, target, "target");
+                                if (string.IsNullOrWhiteSpace(other))
+                                    diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", invocation,
+                                        "Write the camera object's scene ID in quotes for Windows.SetCamera."));
+                                else entityIds.Add(other);
+                            }
+                            continue;
+                        }
                         // The Graphics package asks the engine's renderer.
                         if (target.ContainingType.ToDisplayString() is
                             "SagaEngine.Scripting.ScriptGraphics" or "SagaEngine.Scripting.ScriptRenderer")

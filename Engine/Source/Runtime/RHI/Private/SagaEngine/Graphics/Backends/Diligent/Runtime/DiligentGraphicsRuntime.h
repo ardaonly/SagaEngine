@@ -119,7 +119,8 @@ public:
 
     [[nodiscard]] bool Initialize(
         const RenderBackend::RenderBackendConfig& config,
-        const RenderBackend::SwapchainDesc& swapchain);
+        const RenderBackend::SwapchainDesc& swapchain,
+        const DiligentGraphicsRuntime* owner = nullptr);
     void Shutdown();
     void Resize(std::uint32_t width, std::uint32_t height);
     /// Takes effect when the next frame is presented.

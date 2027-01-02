@@ -88,6 +88,7 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         assert rows["gameplay.highlevel"]["enabled"] is True
         assert not rows["foldlight.scene"]["enabled"]
         assert set(rows) == {"audio.highlevel", "audio.lowlevel", "camera.highlevel", "camera.lowlevel",
+                             "windows.highlevel",
                              "foldlight.scene", "graphics.highlevel", "graphics.lowlevel", "gameplay.highlevel",
                              "net.highlevel", "net.lowlevel", "physics.highlevel", "physics.lowlevel",
                              "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel",
@@ -126,6 +127,10 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
             assert not rows[module]["enabled"]
             assert rows[module]["capabilities"] == ["World.Audio.Mix"]
         assert "ScriptAudio.PlayMusic" in rows["audio.highlevel"]["previewBlockApiIds"]
+        windows = rows["windows.highlevel"]
+        assert not windows["enabled"] and windows["capabilities"] == ["Runtime.Windows"]
+        assert {"ScriptWindows.Open", "ScriptWindows.SetCamera", "ScriptWindows.HasPosition"} <= set(
+            windows["previewBlockApiIds"])
         for module in ("camera.highlevel", "camera.lowlevel"):
             assert not rows[module]["enabled"]
             assert rows[module]["capabilities"] == ["World.Camera.Control"]
