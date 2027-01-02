@@ -61,9 +61,9 @@ void RuntimeCharacters::Advance(RuntimeWorld& world,
 {
     if (rigs_.empty()) return;
     const auto& entities = world.Definitions();
-    for (std::size_t index = 0; index < entities.size() && index < states.size(); ++index)
+    for (const auto index : world.Characters())
     {
-        if (!states[index].visible) continue;
+        if (index >= states.size() || !states[index].visible) continue;
         auto* state = world.CharacterAnimator(index);
         if (!state) continue;
         const auto& animation = *entities[index].characterAnimation;

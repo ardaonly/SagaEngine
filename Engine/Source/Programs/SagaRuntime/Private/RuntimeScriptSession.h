@@ -173,6 +173,8 @@ public:
     [[nodiscard]] SagaRuntime::Play::RuntimeSpriteAnimatorState* SpriteAnimator(std::size_t index);
     /// The same for an entity with a CharacterAnimation.
     [[nodiscard]] SagaRuntime::Play::RuntimeCharacterAnimatorState* CharacterAnimator(std::size_t index);
+    /// The entities with a CharacterAnimation, destroyed ones included.
+    [[nodiscard]] const std::vector<std::size_t>& Characters();
 
 private:
     [[nodiscard]] std::span<const SagaEngine::ECS::EntityHandle> EntityOrder() const;
@@ -190,6 +192,8 @@ private:
     mutable std::vector<SagaEngine::ECS::EntityHandle> entityOrder_;
     std::vector<SagaRuntime::Play::RuntimeSpriteAnimatorState> spriteAnimators_;
     std::vector<SagaRuntime::Play::RuntimeCharacterAnimatorState> characterAnimators_;
+    std::vector<std::size_t> characters_;
+    std::size_t charactersLooked_ = 0; ///< Definitions looked through for characters_.
 };
 
 /// Scripts play the clips of the sprites and characters in the world it is

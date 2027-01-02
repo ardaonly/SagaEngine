@@ -276,6 +276,14 @@ Play::RuntimeCharacterAnimatorState* RuntimeWorld::CharacterAnimator(const std::
     return &characterAnimators_[index];
 }
 
+const std::vector<std::size_t>& RuntimeWorld::Characters()
+{
+    // Entities are only ever added at the end.
+    for (; charactersLooked_ < definitions_.size(); ++charactersLooked_)
+        if (definitions_[charactersLooked_].characterAnimation) characters_.push_back(charactersLooked_);
+    return characters_;
+}
+
 RuntimeAnimationPort::Animated RuntimeAnimationPort::Find(const Scripting::ScriptEntityHandle entity) const
 {
     if (world_ == nullptr) return {};
@@ -293,9 +301,9 @@ RuntimeAnimationPort::Character3D RuntimeAnimationPort::FindCharacter(
     const auto& definitions = world_->Definitions();
     std::optional<std::size_t> nearest;
     std::size_t least = definitions.size();
-    for (std::size_t index = 0; index < definitions.size(); ++index)
+    for (const auto index : world_->Characters())
     {
-        if (!definitions[index].characterAnimation || world_->IsDestroyed(index)) continue;
+        if (world_->IsDestroyed(index)) continue;
         auto at = RuntimeWorld::HandleAt(index);
         for (std::size_t depth = 0; depth < least && at.IsValid(); ++depth)
         {
