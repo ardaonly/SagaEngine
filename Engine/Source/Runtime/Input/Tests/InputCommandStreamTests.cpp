@@ -102,17 +102,17 @@ TEST_F(InputCommandStreamTests, ShortPressSurvivesEmptyPollAndHoldSurvivesCatchU
     ASSERT_EQ(stream.QueueTick(51, 110), QueueInputResult::Queued);
     const auto pending = stream.History().PeekPending();
     ASSERT_EQ(pending.size(), 2u);
-    EXPECT_EQ(pending[0].buttons, kButtonJump | kButtonInteract | kButtonSprint);
-    EXPECT_EQ(pending[1].buttons, kButtonSprint);
-    EXPECT_EQ(pending[1].moveX, pending[1].moveY);
+    EXPECT_EQ(+pending[0].buttons, kButtonJump | kButtonInteract | kButtonSprint);
+    EXPECT_EQ(+pending[1].buttons, kButtonSprint);
+    EXPECT_EQ(+pending[1].moveX, +pending[1].moveY);
     EXPECT_NEAR(FloatFromFixed(pending[1].moveX), 0.7071f, 0.0001f);
     EXPECT_EQ(pending[1].flags, kRequestInputAck);
     stream.CancelInput();
     ASSERT_EQ(stream.QueueTick(52, 120), QueueInputResult::Queued);
     auto neutral = stream.History().FindByTick(52);
     ASSERT_TRUE(neutral.has_value());
-    EXPECT_EQ(neutral->buttons, 0u);
-    EXPECT_EQ(neutral->moveX, 0);
+    EXPECT_EQ(+neutral->buttons, 0u);
+    EXPECT_EQ(+neutral->moveX, 0);
 }
 
 TEST_F(InputCommandStreamTests, TwoTapsRemainDistinctAcrossPollBoundaries)
@@ -129,7 +129,7 @@ TEST_F(InputCommandStreamTests, TwoTapsRemainDistinctAcrossPollBoundaries)
     EXPECT_TRUE(HasButton(pending[1], kButtonJump));
     EXPECT_TRUE(HasButton(pending[0], kButtonInteract));
     EXPECT_TRUE(HasButton(pending[1], kButtonInteract));
-    EXPECT_EQ(pending[2].buttons, 0u);
+    EXPECT_EQ(+pending[2].buttons, 0u);
 }
 
 TEST_F(InputCommandStreamTests, RevocationClearsHeldStateWithoutSendingReleaseCommands)
@@ -155,7 +155,7 @@ TEST_F(InputCommandStreamTests, RevocationClearsHeldStateWithoutSendingReleaseCo
         EXPECT_TRUE(actions.Released().contains("Jump"));
         EXPECT_TRUE(actions.ReleaseEdges().empty());
         ASSERT_EQ(stream.QueueTick(time, time), QueueInputResult::Queued);
-        EXPECT_EQ(stream.History().PeekPending().back().buttons, 0u);
+        EXPECT_EQ(+stream.History().PeekPending().back().buttons, 0u);
     }
 }
 
@@ -195,7 +195,7 @@ TEST_F(InputCommandStreamTests, OnlyAcknowledgeSentSequencesAndRetryTheSameBytes
     stream.Reset();
     EXPECT_EQ(stream.LastAck(), 0u);
     ASSERT_EQ(stream.QueueTick(1, 0), QueueInputResult::Queued);
-    EXPECT_EQ(stream.History().PeekPending().front().sequence, 1u);
+    EXPECT_EQ(+stream.History().PeekPending().front().sequence, 1u);
 }
 
 TEST_F(InputCommandStreamTests, BackpressureDoesNotLoseAPressOrAdvanceSequence)
@@ -212,7 +212,7 @@ TEST_F(InputCommandStreamTests, BackpressureDoesNotLoseAPressOrAdvanceSequence)
     const auto pending = stream.History().PeekPending();
     ASSERT_EQ(pending.size(), 1u);
     EXPECT_TRUE(HasButton(pending.front(), kButtonJump));
-    EXPECT_EQ(pending.front().sequence, kMaxUnackedCommands + 1);
+    EXPECT_EQ(+pending.front().sequence, kMaxUnackedCommands + 1);
 }
 
 TEST_F(InputCommandStreamTests, ReliableLoopbackRetiresMoreThanOneHistoryWindow)

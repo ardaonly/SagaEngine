@@ -18,12 +18,17 @@ enum class ReplayResult
 
 [[nodiscard]] const char* ReplayMessage(ReplayResult result) noexcept;
 
+[[nodiscard]] constexpr uint32_t SimulationTickOf(const InputCommand& command) noexcept
+{
+    return command.simulationTick;
+}
+
 // Single owner, one call per simulation tick. Only resolved commands are captured.
 // Seek changes the input cursor. Restoring world state is the caller's responsibility.
 class InputReplay
 {
 public:
-    using CommandTimeline = Replay::SparseTimeline<InputCommand, &InputCommand::simulationTick>;
+    using CommandTimeline = Replay::SparseTimeline<InputCommand, &SimulationTickOf>;
     static constexpr uint32_t kMaxTicks = 1'000'000;
     [[nodiscard]] ReplayResult Record(const InputCommandStream& stream, uint32_t hz,
                                       uint32_t maxTicks = kMaxTicks);

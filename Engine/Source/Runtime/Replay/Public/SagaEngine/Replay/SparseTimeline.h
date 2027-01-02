@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -14,7 +15,9 @@ enum class AppendStatus { Ok, OutOfOrder, LimitReached };
 // Borrowed view of one ordered track. The owner must validate each new tick
 // before appending and reacquire the view after changing the backing storage.
 // Offset zero is the first sample. Gaps consume time without storing records.
-template<class Record, std::uint32_t Record::*Tick>
+// Tick is the record's tick member. A packed record names a function instead:
+// a pointer to its member would read the tick as if it were aligned.
+template<class Record, auto Tick>
 class SparseTimeline
 {
 public:
@@ -23,14 +26,14 @@ public:
     [[nodiscard]] constexpr AppendStatus CheckAppend(std::uint32_t tick, std::uint64_t maxTicks) const noexcept
     {
         if (records_.empty()) return maxTicks ? AppendStatus::Ok : AppendStatus::LimitReached;
-        if (tick <= records_.back().*Tick) return AppendStatus::OutOfOrder;
-        return tick - records_.front().*Tick < maxTicks ? AppendStatus::Ok : AppendStatus::LimitReached;
+        if (tick <= TickOf(records_.back())) return AppendStatus::OutOfOrder;
+        return tick - TickOf(records_.front()) < maxTicks ? AppendStatus::Ok : AppendStatus::LimitReached;
     }
 
     // As with span::operator[], index must identify a sample in this track.
     [[nodiscard]] constexpr std::uint32_t OffsetAt(std::size_t index) const noexcept
     {
-        return records_[index].*Tick - records_.front().*Tick;
+        return TickOf(records_[index]) - TickOf(records_.front());
     }
 
     [[nodiscard]] constexpr std::uint64_t Duration() const noexcept
@@ -43,9 +46,9 @@ public:
     [[nodiscard]] constexpr std::optional<std::size_t> LowerBound(std::uint32_t offset) const noexcept
     {
         if (offset >= Duration()) return std::nullopt;
-        const auto tick = records_.front().*Tick + offset;
+        const auto tick = TickOf(records_.front()) + offset;
         const auto it = std::lower_bound(records_.begin(), records_.end(), tick,
-            [](const Record& record, std::uint32_t target) { return record.*Tick < target; });
+            [](const Record& record, std::uint32_t target) { return TickOf(record) < target; });
         return static_cast<std::size_t>(it - records_.begin());
     }
 
@@ -59,6 +62,11 @@ public:
     }
 
 private:
+    [[nodiscard]] static constexpr std::uint32_t TickOf(const Record& record) noexcept
+    {
+        return std::invoke(Tick, record);
+    }
+
     std::span<const Record> records_;
 };
 } // namespace SagaEngine::Replay

@@ -41,6 +41,7 @@ public:
     void ShowUnder(const QWidget& box);
 
 protected:
+    bool event(QEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
 

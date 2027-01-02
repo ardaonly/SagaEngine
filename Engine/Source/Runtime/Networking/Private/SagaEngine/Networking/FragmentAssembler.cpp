@@ -53,7 +53,9 @@ FragmentAssembler::FeedResult FragmentAssembler::Feed(
     // entries to scan.
     EvictExpired(nowMs);
 
-    auto it = assemblies_.find(header.messageId);
+    // The header is packed: the map takes a reference, so it gets a copy.
+    const std::uint32_t messageId = header.messageId;
+    auto it = assemblies_.find(messageId);
     if (it == assemblies_.end())
     {
         // New message.  Reject the slot if we're already at capacity — a
@@ -73,7 +75,7 @@ FragmentAssembler::FeedResult FragmentAssembler::Feed(
         fresh.received.assign(header.fragmentCount, false);
         fresh.buffer.resize(header.totalSize);
 
-        it = assemblies_.emplace(header.messageId, std::move(fresh)).first;
+        it = assemblies_.emplace(messageId, std::move(fresh)).first;
     }
     else
     {

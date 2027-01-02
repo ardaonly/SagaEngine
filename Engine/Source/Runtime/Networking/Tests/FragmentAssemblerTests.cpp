@@ -281,7 +281,7 @@ TEST(FragmentAssemblerTests, RandomInputNeverCompletesWithWrongBytes)
         {
             FragmentHeader header{};
             std::memcpy(&header, frame.data(), kFragmentHeaderSize);
-            ASSERT_EQ(out.size(), header.totalSize);
+            ASSERT_EQ(out.size(), +header.totalSize);
         }
         ASSERT_LE(assembler.ActiveAssemblyCount(), FragmentAssembler::kMaxConcurrentAssemblies);
         now += 1;

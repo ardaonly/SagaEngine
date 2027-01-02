@@ -201,7 +201,8 @@ TEST(KitLibraryTests, PartsBringTheControlsTheyRead)
         R"({"actions":[{"actionId":"Fire","bindings":[{"device":"Keyboard","control":"Space"}]}]})";
     const auto jump = SagaEditor::InputMapWithActions(spaceTaken, {"Jump"});
     ASSERT_TRUE(jump.has_value());
-    for (const auto& action : Json::parse(*jump)["actions"])
+    const auto withJump = Json::parse(*jump); // The loop only borrows it.
+    for (const auto& action : withJump.at("actions"))
         if (action["actionId"] == "Jump")
             for (const auto& binding : action["bindings"]) EXPECT_NE(binding["control"], "Space");
 

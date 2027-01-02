@@ -317,6 +317,18 @@ void BlockNamePicker::ShowUnder(const QWidget& box)
     Preview(list_->currentRow());
 }
 
+bool BlockNamePicker::event(QEvent* event)
+{
+    // The blocks behind the list have a shortcut on Escape that reaches their
+    // children too; without this it runs and the list stays open.
+    if (event->type() == QEvent::ShortcutOverride && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape)
+    {
+        event->accept();
+        return true;
+    }
+    return QFrame::event(event);
+}
+
 bool BlockNamePicker::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == search_ && event->type() == QEvent::KeyPress)

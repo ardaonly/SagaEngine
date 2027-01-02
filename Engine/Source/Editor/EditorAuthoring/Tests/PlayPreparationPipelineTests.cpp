@@ -53,7 +53,8 @@ std::map<std::string, std::string> ArtifactHashes(
     const std::filesystem::path& currentManifest)
 {
     std::map<std::string, std::string> hashes;
-    for (const auto& artifact : ReadJson(currentManifest).at("artifacts"))
+    const auto manifest = ReadJson(currentManifest); // The loop only borrows it.
+    for (const auto& artifact : manifest.at("artifacts"))
     {
         const auto id = artifact.at("artifactId").get<std::string>();
         for (const auto* field : {"artifactHash", "fileHash", "contentHash"})

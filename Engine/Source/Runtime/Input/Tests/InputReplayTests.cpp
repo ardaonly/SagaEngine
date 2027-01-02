@@ -105,7 +105,7 @@ TEST_F(InputReplayTests, PortableGoldenFileLocksHeaderLayoutEndianAndChecksum)
     };
     EXPECT_EQ(tape.Encode(), golden);
     ASSERT_EQ(tape.Decode(golden, stream, 60), ReplayResult::Ok);
-    EXPECT_EQ(tape.Commands().front().clientTimeUs, 0x0102030405060708ull);
+    EXPECT_EQ(+tape.Commands().front().clientTimeUs, 0x0102030405060708ull);
 }
 
 TEST_F(InputReplayTests, RecordingRequiresConfiguredLayoutAndValidClock)
@@ -165,8 +165,8 @@ TEST_F(InputReplayTests, SeekPauseSingleStepLoopAndFinishRespectEmptyTicks)
     EXPECT_FALSE(tape.Step());
     const auto first = tape.Next();
     ASSERT_TRUE(first);
-    EXPECT_EQ(first->buttons, kButtonJump);
-    EXPECT_EQ(first->moveY, kFixedScale);
+    EXPECT_EQ(+first->buttons, kButtonJump);
+    EXPECT_EQ(+first->moveY, kFixedScale);
     EXPECT_EQ(tape.Mode(), ReplayMode::Paused);
     EXPECT_FALSE(tape.Next());
     EXPECT_EQ(tape.Cursor(), 1u);
@@ -184,7 +184,7 @@ TEST_F(InputReplayTests, SeekPauseSingleStepLoopAndFinishRespectEmptyTicks)
     EXPECT_FALSE(tape.Next());
     const auto last = tape.Next();
     ASSERT_TRUE(last);
-    EXPECT_EQ(last->simulationTick, 12u);
+    EXPECT_EQ(+last->simulationTick, 12u);
     EXPECT_EQ(tape.Cursor(), 0u);
     ASSERT_TRUE(tape.Next());
     tape.Stop();
@@ -201,11 +201,11 @@ TEST_F(InputReplayTests, PlaybackKeepsFreshSequenceAndMutesLiveInputUntilStopped
     ASSERT_EQ(tape.QueueTick(stream, 13, 1000, 60), QueueInputResult::Queued);
     const auto first = stream.History().FindByTick(13);
     ASSERT_TRUE(first);
-    EXPECT_EQ(first->sequence, 3u);
-    EXPECT_EQ(first->simulationTick, 13u);
-    EXPECT_EQ(first->clientTimeUs, 1000u);
-    EXPECT_EQ(first->buttons, kButtonJump);
-    EXPECT_EQ(first->moveY, kFixedScale);
+    EXPECT_EQ(+first->sequence, 3u);
+    EXPECT_EQ(+first->simulationTick, 13u);
+    EXPECT_EQ(+first->clientTimeUs, 1000u);
+    EXPECT_EQ(+first->buttons, kButtonJump);
+    EXPECT_EQ(+first->moveY, kFixedScale);
     tape.Pause();
     TapAndMove();
     ASSERT_EQ(tape.QueueTick(stream, 14, 1100, 60), QueueInputResult::Queued);
@@ -223,8 +223,8 @@ TEST_F(InputReplayTests, PlaybackKeepsFreshSequenceAndMutesLiveInputUntilStopped
     {
         const auto cmd = stream.History().FindByTick(tick);
         ASSERT_TRUE(cmd);
-        EXPECT_EQ(cmd->buttons, 0u);
-        EXPECT_EQ(cmd->moveY, 0);
+        EXPECT_EQ(+cmd->buttons, 0u);
+        EXPECT_EQ(+cmd->moveY, 0);
     }
 }
 
@@ -243,7 +243,7 @@ TEST_F(InputReplayTests, SparseCaptureAtTickLimitKeepsGapsAndOriginalWireTicks)
     EXPECT_FALSE(loaded.Next());
     const auto last = loaded.Next();
     ASSERT_TRUE(last);
-    EXPECT_EQ(last->simulationTick, end);
+    EXPECT_EQ(+last->simulationTick, end);
     EXPECT_EQ(loaded.Mode(), ReplayMode::Finished);
     EXPECT_FALSE(loaded.Seek(4));
     EXPECT_EQ(loaded.Cursor(), 4u);
@@ -268,8 +268,8 @@ TEST_F(InputReplayTests, PendingStepSurvivesBackpressureWithoutRepeatingButton)
     EXPECT_EQ(tape.Cursor(), 1u);
     const auto pending = stream.History().PeekPending();
     ASSERT_EQ(pending.size(), 2u);
-    EXPECT_EQ(pending[0].buttons, kButtonJump);
-    EXPECT_EQ(pending[1].buttons, 0u);
+    EXPECT_EQ(+pending[0].buttons, kButtonJump);
+    EXPECT_EQ(+pending[1].buttons, 0u);
 }
 
 TEST_F(InputReplayTests, LayoutIgnoresPhysicalBindingsAndDeclarationOrderButRequiresMatchingSemantics)

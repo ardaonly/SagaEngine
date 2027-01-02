@@ -81,11 +81,11 @@ TEST(InputCommandTest, MakeInputCommandDefaults)
 {
     const auto cmd = MakeInputCommand(42, 100, 9999);
     EXPECT_EQ(cmd.version,         InputCommand::kCurrentVersion);
-    EXPECT_EQ(cmd.sequence,        42u);
-    EXPECT_EQ(cmd.simulationTick,  100u);
-    EXPECT_EQ(cmd.clientTimeUs,    9999ull);
-    EXPECT_EQ(cmd.buttons,         0u);
-    EXPECT_EQ(cmd.moveX,           0);
+    EXPECT_EQ(+cmd.sequence,        42u);
+    EXPECT_EQ(+cmd.simulationTick,  100u);
+    EXPECT_EQ(+cmd.clientTimeUs,    9999ull);
+    EXPECT_EQ(+cmd.buttons,         0u);
+    EXPECT_EQ(+cmd.moveX,           0);
 }
 
 // ─── InputCommandSerializer ───────────────────────────────────────────────────
@@ -118,14 +118,14 @@ TEST_F(InputCommandSerializerTest, SerializeDeserializeRoundTrip)
 
     EXPECT_EQ(rc, InputCommandSerializer::DeserializeResult::Ok);
     EXPECT_EQ(result.version,        original.version);
-    EXPECT_EQ(result.sequence,       original.sequence);
-    EXPECT_EQ(result.simulationTick, original.simulationTick);
-    EXPECT_EQ(result.clientTimeUs,   original.clientTimeUs);
-    EXPECT_EQ(result.buttons,        original.buttons);
-    EXPECT_EQ(result.moveX,          original.moveX);
-    EXPECT_EQ(result.moveY,          original.moveY);
-    EXPECT_EQ(result.lookX,          original.lookX);
-    EXPECT_EQ(result.lookY,          original.lookY);
+    EXPECT_EQ(+result.sequence,       +original.sequence);
+    EXPECT_EQ(+result.simulationTick, +original.simulationTick);
+    EXPECT_EQ(+result.clientTimeUs,   +original.clientTimeUs);
+    EXPECT_EQ(+result.buttons,        +original.buttons);
+    EXPECT_EQ(+result.moveX,          +original.moveX);
+    EXPECT_EQ(+result.moveY,          +original.moveY);
+    EXPECT_EQ(+result.lookX,          +original.lookX);
+    EXPECT_EQ(+result.lookY,          +original.lookY);
     EXPECT_EQ(result.flags,          original.flags);
 }
 
@@ -140,7 +140,7 @@ TEST_F(InputCommandSerializerTest, SerializeIntoDest)
     InputCommand result{};
     InputCommandSerializer::Deserialize(
         std::span<const uint8_t>(dest.data(), dest.size()), result);
-    EXPECT_EQ(result.sequence, original.sequence);
+    EXPECT_EQ(+result.sequence, +original.sequence);
 }
 
 TEST_F(InputCommandSerializerTest, RejectsBufferTooSmall)
@@ -187,7 +187,7 @@ TEST_F(InputCommandSerializerTest, BatchRoundTrip)
 
     EXPECT_EQ(read, cmds.size());
     for (size_t i = 0; i < cmds.size(); ++i)
-        EXPECT_EQ(results[i].sequence, cmds[i].sequence);
+        EXPECT_EQ(+results[i].sequence, +cmds[i].sequence);
 }
 
 TEST_F(InputCommandSerializerTest, LittleEndianLayout)
@@ -233,10 +233,10 @@ TEST_F(InputCommandInboxTest, SortsOutOfOrder)
 
     auto r1 = inbox.ConsumeForTick(10);
     ASSERT_TRUE(r1.command.has_value());
-    EXPECT_EQ(r1.command->sequence, 1u);
+    EXPECT_EQ(+r1.command->sequence, 1u);
 
     auto r2 = inbox.ConsumeForTick(20);
-    EXPECT_EQ(r2.command->sequence, 2u);
+    EXPECT_EQ(+r2.command->sequence, 2u);
 }
 
 TEST_F(InputCommandInboxTest, LateArrivalReturnsFallback)
@@ -248,7 +248,7 @@ TEST_F(InputCommandInboxTest, LateArrivalReturnsFallback)
     EXPECT_TRUE(r.isLate);
     EXPECT_TRUE(r.usedFallback);
     ASSERT_TRUE(r.command.has_value());
-    EXPECT_EQ(r.command->sequence, 1u);
+    EXPECT_EQ(+r.command->sequence, 1u);
 }
 
 TEST_F(InputCommandInboxTest, EmptyFirstTickNoFallback)
@@ -337,8 +337,8 @@ TEST_F(ServerInputProcessorTest, SanitizesClampedMove)
     const auto result = p.ProcessTick(10);
     ASSERT_EQ(result.entries.size(), 1u);
     EXPECT_TRUE(result.entries[0].wasInvalid);
-    EXPECT_EQ(result.entries[0].command.moveX,  FixedFromFloat(cfg.maxMoveValue));
-    EXPECT_EQ(result.entries[0].command.moveY, -FixedFromFloat(cfg.maxMoveValue));
+    EXPECT_EQ(+result.entries[0].command.moveX,  FixedFromFloat(cfg.maxMoveValue));
+    EXPECT_EQ(+result.entries[0].command.moveY, -FixedFromFloat(cfg.maxMoveValue));
 }
 
 TEST(ServerFixedInput, ExtremeValuesAreRejectedAndClamped)
@@ -519,8 +519,8 @@ TEST(NetworkInputPipelineTest, EndToEndCommandFlow)
     EXPECT_FALSE(result.entries[0].wasInvalid);
 
     const InputCommand& recv = result.entries[0].command;
-    EXPECT_EQ(recv.sequence, 1u);
-    EXPECT_EQ(recv.simulationTick, 10u);
+    EXPECT_EQ(+recv.sequence, 1u);
+    EXPECT_EQ(+recv.simulationTick, 10u);
     EXPECT_TRUE(HasButton(recv, kButtonFire));
     EXPECT_TRUE(HasButton(recv, kButtonSprint));
     EXPECT_NEAR(FloatFromFixed(recv.moveX), 0.7f, 0.001f);
@@ -528,7 +528,7 @@ TEST(NetworkInputPipelineTest, EndToEndCommandFlow)
 
     ASSERT_EQ(result.acks.size(), 1u);
     EXPECT_EQ(result.acks[0].clientId, 1u);
-    EXPECT_EQ(result.acks[0].sequence, 1u);
+    EXPECT_EQ(+result.acks[0].sequence, 1u);
 }
 
 // ─── Concurrent inbox stress test ─────────────────────────────────────────────

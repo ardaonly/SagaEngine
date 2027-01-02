@@ -54,8 +54,8 @@ TEST_F(InputCommandBufferTest, PeekPendingReturnsCopy)
     buf.PushLocal(MakeCmd(2, 11));
     const auto pending = buf.PeekPending();
     ASSERT_EQ(pending.size(), 2u);
-    EXPECT_EQ(pending[0].sequence, 1u);
-    EXPECT_EQ(pending[1].sequence, 2u);
+    EXPECT_EQ(+pending[0].sequence, 1u);
+    EXPECT_EQ(+pending[1].sequence, 2u);
     // Original buffer unchanged after peek.
     EXPECT_EQ(buf.GetPendingCount(), 2u);
 }
@@ -100,7 +100,7 @@ TEST_F(InputCommandBufferTest, AckUpToRemovesUnacked)
 
     const auto snap = buf.GetUnackedSnapshot();
     ASSERT_EQ(snap.size(), 1u);
-    EXPECT_EQ(snap[0].sequence, 3u);
+    EXPECT_EQ(+snap[0].sequence, 3u);
 }
 
 TEST_F(InputCommandBufferTest, AckUpToAllClearsUnacked)
@@ -136,7 +136,7 @@ TEST_F(InputCommandBufferTest, UnackedSnapshotPreservesOrder)
     const auto snap = buf.GetUnackedSnapshot();
     ASSERT_EQ(snap.size(), 5u);
     for (uint32_t i = 0; i < 5; ++i)
-        EXPECT_EQ(snap[i].sequence, i + 1);
+        EXPECT_EQ(+snap[i].sequence, i + 1);
 }
 
 // ─── FindByTick ──────────────────────────────────────────────────────────────
@@ -149,7 +149,7 @@ TEST_F(InputCommandBufferTest, FindByTickFindsInUnacked)
 
     const auto found = buf.FindByTick(20);
     ASSERT_TRUE(found.has_value());
-    EXPECT_EQ(found->sequence, 2u);
+    EXPECT_EQ(+found->sequence, 2u);
 }
 
 TEST_F(InputCommandBufferTest, FindByTickFindsInPending)
@@ -159,7 +159,7 @@ TEST_F(InputCommandBufferTest, FindByTickFindsInPending)
 
     const auto found = buf.FindByTick(20);
     ASSERT_TRUE(found.has_value());
-    EXPECT_EQ(found->sequence, 2u);
+    EXPECT_EQ(+found->sequence, 2u);
 }
 
 TEST_F(InputCommandBufferTest, FindByTickReturnsNulloptForMissing)

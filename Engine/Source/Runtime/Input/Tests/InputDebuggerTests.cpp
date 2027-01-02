@@ -29,7 +29,7 @@ TEST(InputDebuggerTests, RingRetainsNewestRecordsWithoutAliasingExpiredSelection
     EXPECT_EQ(trace.Size(), 3u);
     EXPECT_EQ(trace.Overwritten(), 5u);
     EXPECT_EQ(trace.Count(S::Command), 8u);
-    EXPECT_EQ(trace.At(0)->command.sequence, 6u);
+    EXPECT_EQ(+trace.At(0)->command.sequence, 6u);
     EXPECT_EQ(trace.At(2)->serial, 8u);
     EXPECT_FALSE(trace.At(3));
     EXPECT_FALSE(trace.Find(5));
@@ -262,14 +262,14 @@ TEST(InputDebuggerTests, ReplayRetriesAndAcksPreserveWireBytesAndUseFreshSequenc
     ASSERT_TRUE(Find(trace, R::Sent));
     ASSERT_TRUE(Find(trace, R::RejectedAck));
     ASSERT_TRUE(Find(trace, R::Acknowledged));
-    EXPECT_EQ(Find(trace, R::Acknowledged)->command.sequence, 1u);
+    EXPECT_EQ(+Find(trace, R::Acknowledged)->command.sequence, 1u);
     EXPECT_EQ(ZoneInputFrames::Encode(Find(trace, R::Retry)->command), ZoneInputFrames::Encode(tape.Commands()[0]));
     EXPECT_EQ(ZoneInputFrames::Encode(Find(trace, R::Sent)->command), ZoneInputFrames::Encode(tape.Commands()[0]));
     ASSERT_EQ(tape.Play(stream, 60), ReplayResult::Ok);
     ASSERT_EQ(tape.QueueTick(stream, 8, 200, 60), QueueInputResult::Queued);
     ASSERT_TRUE(Find(trace, R::Replay));
-    EXPECT_EQ(Find(trace, R::Replay)->command.sequence, 2u);
-    EXPECT_EQ(Find(trace, R::Replay)->command.buttons, kButtonJump);
+    EXPECT_EQ(+Find(trace, R::Replay)->command.sequence, 2u);
+    EXPECT_EQ(+Find(trace, R::Replay)->command.buttons, kButtonJump);
     EXPECT_EQ(tape.QueueTick(stream, 9, 300, 30), QueueInputResult::IncompatibleReplay);
     EXPECT_TRUE(Find(trace, R::Incompatible));
 }
@@ -362,12 +362,12 @@ TEST(InputDebuggerTests, BackpressureBreakDoesNotConsumeOrDelayPendingPress)
     ASSERT_TRUE(trace.Paused());
     ASSERT_TRUE(trace.Find(trace.TriggerSerial()));
     EXPECT_EQ(trace.Find(trace.TriggerSerial())->reason, R::Full);
-    EXPECT_EQ(trace.Find(trace.TriggerSerial())->command.buttons, kButtonJump);
+    EXPECT_EQ(+trace.Find(trace.TriggerSerial())->command.buttons, kButtonJump);
     ASSERT_EQ(stream.Flush([](const auto&) { return true; }), kMaxUnackedCommands);
     ASSERT_TRUE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(1, 257)));
     EXPECT_EQ(stream.QueueTick(258, 0), QueueInputResult::Queued);
     const auto next = stream.History().FindByTick(258);
     ASSERT_TRUE(next);
-    EXPECT_EQ(next->buttons, kButtonJump);
+    EXPECT_EQ(+next->buttons, kButtonJump);
 }
 } // namespace

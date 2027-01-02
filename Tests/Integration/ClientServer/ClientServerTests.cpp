@@ -452,12 +452,12 @@ TEST_F(ClientServerIntegrationTest, InputCommandOrdering)
     // Consume in tick order - tick 1
     auto result1 = inbox.ConsumeForTick(1);
     EXPECT_TRUE(result1.command.has_value());
-    EXPECT_EQ(result1.command->simulationTick, 1u);
+    EXPECT_EQ(+result1.command->simulationTick, 1u);
 
     // Tick 2
     auto result2 = inbox.ConsumeForTick(2);
     EXPECT_TRUE(result2.command.has_value());
-    EXPECT_EQ(result2.command->simulationTick, 2u);
+    EXPECT_EQ(+result2.command->simulationTick, 2u);
 }
 
 // ─── Test: Network latency impact on simulation ───────────────────────────────
