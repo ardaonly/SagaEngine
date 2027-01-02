@@ -10,7 +10,7 @@ internal enum SoundOperation
     IsPlaying = 3,
 }
 
-/// <summary>What a script asks of a sprite animation; matches ScriptAnimationOperation.</summary>
+/// <summary>What a script asks of an object's animation; matches ScriptAnimationOperation.</summary>
 internal enum AnimationOperation
 {
     Play = 0,
@@ -18,6 +18,14 @@ internal enum AnimationOperation
     IsPlaying = 2,
     Frame = 3,
     TakeEvent = 4,
+    Keep = 5,
+    Once = 6,
+    Pause = 7,
+    Resume = 8,
+    Pace = 9,
+    NextChange = 10,
+    Ended = 11,
+    Progress = 12,
 }
 
 /// <summary>

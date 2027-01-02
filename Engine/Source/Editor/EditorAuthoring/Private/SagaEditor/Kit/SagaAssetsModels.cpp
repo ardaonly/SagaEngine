@@ -13,6 +13,7 @@
 
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEngine/Resources/Formats/CharacterModel.h"
 #include "SagaEngine/Resources/Formats/StaticModel.h"
 
 #include <nlohmann/json.hpp>
@@ -68,8 +69,12 @@ Json ModelGeometry(const SagaEngine::Resources::StaticModel& model)
 }
 
 // Catalog items and user files produce the same self-contained project model.
+// `influences` follow the vertices of a character's surface; its first surface
+// also carries the joints and animations as `rig`.
 std::string EncodeModel(const SagaEngine::Resources::StaticModel& model, const std::string& id,
-                        SagaModelDecoder decodeImage, Json provenance, std::string& output, bool flattenAlpha = false)
+                        SagaModelDecoder decodeImage, Json provenance, std::string& output, bool flattenAlpha = false,
+                        const std::vector<SagaEngine::Resources::SkinInfluence>* influences = nullptr,
+                        const SagaEngine::Resources::CharacterRig* rig = nullptr)
 {
     Json material = {{"shaderDependency", "renderer.solid"}, {"baseColor", model.baseColor},
                      {"metallic", model.metallic}, {"roughness", model.roughness}};
@@ -85,9 +90,16 @@ std::string EncodeModel(const SagaEngine::Resources::StaticModel& model, const s
         material["albedo"] = {{"width", image->width}, {"height", image->height},
                               {"rgba8", Base64(image->rgba8)}};
     }
-    const Json asset = {{"schemaVersion", 1}, {"assetId", id}, {"kind", "static-model"},
+    Json asset = {{"schemaVersion", 1}, {"assetId", id}, {"kind", "static-model"},
         {"geometry", ModelGeometry(model)}, {"material", std::move(material)},
         {"provenance", std::move(provenance)}};
+    if (influences)
+    {
+        auto skin = SagaEngine::Resources::EncodeSkin(*influences);
+        asset["geometry"]["jointsU8"] = std::move(skin.jointsU8);
+        asset["geometry"]["weightsF32"] = std::move(skin.weightsF32);
+    }
+    if (rig) asset["rig"] = Json::parse(SagaEngine::Resources::EncodeCharacterRig(*rig));
     output = asset.dump();
     return {};
 }
@@ -206,6 +218,59 @@ std::optional<KitItem> PrepareModelScene(const SagaEngine::Resources::StaticScen
     return part;
 }
 
+/// The animation a character starts with: one that says idle, or its first.
+std::string FirstAnimation(const std::vector<SagaEngine::Animation::AnimationClip>& clips)
+{
+    for (const auto& clip : clips)
+        if (Lower(clip.name).find("idle") != std::string::npos) return clip.name;
+    return clips.front().name;
+}
+
+/// An animated character: one object that plays its animations, with a child
+/// for each surface. The joints bend the children wherever the object stands.
+std::optional<KitItem> PrepareCharacter(const SagaEngine::Resources::CharacterModel& character,
+                                        const ModelFormat& format, const fs::path& name, const std::string& hash,
+                                        SagaModelDecoder decodePng, std::string& problem,
+                                        const ModelSurfaceProgress& progress)
+{
+    const Json provenance = {{"license", "LicenseRef-Unspecified"}, {"author", "Unknown"},
+                             {"origin", std::string(format.label) + " sha256:" + hash}};
+    auto part = ModelPart({}, SagaEngine::Core::PathToUtf8(name.stem()));
+    part.fits2D = false;
+    std::size_t total = 0;
+    if (progress && !progress(0, character.surfaces.size())) return {};
+    for (const auto& piece : character.surfaces)
+    {
+        const auto& surface = piece.surface;
+        const auto id = format.SourceId(Sha256Hex(hash + "/character/" + std::to_string(part.models.size())));
+        std::string data;
+        problem = EncodeModel(surface.model, id, decodePng, provenance, data, surface.flattenAlpha, &piece.influences,
+                              part.models.empty() ? &character.rig : nullptr);
+        if (!problem.empty())
+        {
+            problem = part.displayName + " / " + surface.name + ": " + problem;
+            return {};
+        }
+        total += data.size();
+        if (data.size() > EditorDocumentWorkspace::kMaxImportedModelBytes || total > 128U * 1024U * 1024U)
+        {
+            problem = "The character is too large to keep in a project. Reduce its texture sizes or animations.";
+            return {};
+        }
+        part.models.push_back({id, std::move(data)});
+        part.objects.push_back(ModelObject(surface.name, 0, {}, id));
+        if (progress && !progress(part.models.size(), character.surfaces.size())) return {};
+    }
+    auto clips = Json::array();
+    for (const auto& clip : character.rig.clips) clips.push_back({{"name", clip.name}, {"loop", clip.looping}});
+    auto components = Json::parse(part.objects.front().componentsJson);
+    components.push_back({{"type", "CharacterAnimation"}, {"rigAssetId", part.models.front().id + ".rig"},
+                          {"clips", std::move(clips)}, {"playing", FirstAnimation(character.rig.clips)},
+                          {"speed", 1.0}, {"transition", 0.2}});
+    part.objects.front().componentsJson = components.dump();
+    return part;
+}
+
 /// Keeps the model's source in the project once, as PlaceSagaModel says.
 /// Empty on success, otherwise why it could not.
 std::string RegisterSagaModel(EditorDocumentWorkspace& workspace, const SagaAssetCatalog& catalog,
@@ -292,11 +357,17 @@ std::optional<KitItem> ImportModelPartBytes(const fs::path& name, const std::vec
         problem = "Expected a supported 3D model up to 32 MiB.";
         return {};
     }
-    const auto scene = ReadModelScene(format->reader, bytes, problem, omissions);
-    if (!scene) return {};
     // Reuse identical drops across folders. Different revisions of the same file
     // remain independent. Keep the full digest in the source, never a local path.
     const std::string_view raw{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+    std::string noCharacter;
+    if (format->reader == ModelReader::Glb)
+        if (const auto character = SagaEngine::Resources::ImportGltfCharacterModel(bytes, noCharacter, omissions))
+            return PrepareCharacter(*character, *format, name, Sha256Hex(raw), decodePng, problem, progress);
+    const auto scene = ReadModelScene(format->reader, bytes, problem, omissions);
+    if (!scene) return {};
+    if (!noCharacter.empty() && omissions)
+        omissions->insert(omissions->begin(), "The character comes in without its animations: " + noCharacter + ".");
     return PrepareModelScene(*scene, *format, name, Sha256Hex(raw), decodePng, problem, progress);
 }
 

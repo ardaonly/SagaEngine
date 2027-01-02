@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/VisualBlocks/BlockNames.h"
 
+#include "SagaEditor/Kit/CharacterPicture.h"
 #include "SagaEditor/Kit/ProjectSounds.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/VisualBlocks/BehaviorBlocksController.h"
@@ -82,14 +83,61 @@ std::string Closest(BlockNameKind kind, std::string_view written, const std::vec
     return best;
 }
 
-void AddAnimations(const SceneEntityReadModel& entity, bool offered, std::vector<BlockName>& names,
-                   std::set<std::string>& seen)
+/// The object and everything under it.
+std::vector<const SceneEntityReadModel*> Family(const SceneDocument& scene, const std::string& entityId)
+{
+    std::vector<const SceneEntityReadModel*> family;
+    if (const auto* top = scene.FindEntity(entityId)) family.push_back(top);
+    for (std::size_t i = 0; i < family.size() && family.size() <= scene.Entities().size(); ++i)
+        for (const auto& entity : scene.Entities())
+            if (entity.parentEntityId == family[i]->entityId) family.push_back(&entity);
+    return family;
+}
+
+/// A character's animations, each shown by a few moments of it.
+void AddCharacterAnimations(const SceneDocument& scene, const SceneEntityReadModel& entity, const Json& component,
+                            bool offered, std::vector<BlockName>& names, std::set<std::string>& seen)
+{
+    constexpr int kMoments = 12;
+    CharacterPose pose;
+    pose.rigAssetId = component.value("rigAssetId", std::string{});
+    pose.steps = kMoments;
+    for (const auto* part : Family(scene, entity.entityId))
+        for (const auto& shown : part->components)
+        {
+            if (shown.type != "MeshRenderer") continue;
+            const auto renderer = Json::parse(shown.canonicalProperties, nullptr, false);
+            const auto mesh = renderer.is_object() ? renderer.value("meshAssetId", std::string{}) : std::string{};
+            if (mesh.size() > 5 && mesh.ends_with(".mesh")) pose.models.push_back(mesh.substr(0, mesh.size() - 5));
+        }
+    for (const auto& clip : component["clips"])
+    {
+        if (!clip.is_object() || !clip.contains("name") || !clip["name"].is_string()) continue;
+        BlockName name;
+        name.name = pose.clip = clip["name"].get<std::string>();
+        if (!seen.insert(name.name).second) continue;
+        name.note = entity.name;
+        name.offered = offered;
+        if (!pose.models.empty())
+            for (pose.step = 0; pose.step < kMoments; ++pose.step) name.frames.push_back(CharacterFrame(pose));
+        name.framesPerSecond = 10.0;
+        names.push_back(std::move(name));
+    }
+}
+
+void AddAnimations(const SceneDocument& scene, const SceneEntityReadModel& entity, bool offered,
+                   std::vector<BlockName>& names, std::set<std::string>& seen)
 {
     for (const auto& component : entity.components)
     {
-        if (component.type != "SpriteAnimation") continue;
+        if (component.type != "SpriteAnimation" && component.type != "CharacterAnimation") continue;
         const auto json = Json::parse(component.canonicalProperties, nullptr, false);
         if (!json.is_object() || !json.contains("clips") || !json["clips"].is_array()) continue;
+        if (component.type == "CharacterAnimation")
+        {
+            AddCharacterAnimations(scene, entity, json, offered, names, seen);
+            continue;
+        }
         for (const auto& clip : json["clips"])
         {
             if (!clip.is_object() || !clip.contains("name") || !clip["name"].is_string()) continue;
@@ -113,15 +161,19 @@ std::vector<BlockName> Animations(const EditorDocumentWorkspace& workspace, cons
     std::vector<BlockName> names;
     std::set<std::string> seen;
     const auto* open = workspace.ActiveScene();
+    // A script on a player often moves the character under it, as the game does.
     if (open && !selected.empty())
-        for (const auto& entity : open->Entities())
-            if (entity.entityId == selected) AddAnimations(entity, true, names, seen);
+        for (const auto* entity : Family(*open, selected))
+        {
+            AddAnimations(*open, *entity, true, names, seen);
+            if (!names.empty()) break;
+        }
     const bool own = !names.empty();
     if (open)
-        for (const auto& entity : open->Entities()) AddAnimations(entity, !own, names, seen);
+        for (const auto& entity : open->Entities()) AddAnimations(*open, entity, !own, names, seen);
     for (const auto& scene : workspace.Scenes())
         if (scene.get() != open)
-            for (const auto& entity : scene->Entities()) AddAnimations(entity, false, names, seen);
+            for (const auto& entity : scene->Entities()) AddAnimations(*scene, entity, false, names, seen);
     return names;
 }
 

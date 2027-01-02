@@ -143,7 +143,7 @@ inline void RaiseSchemaForTiles(Json& next, const Json& components)
 {
     if (next.value("schemaVersion", 1) != 1) return;
     static constexpr std::string_view kSchemaTwoTypes[] = {"Tilemap", "Collider", "RigidBody", "TriggerVolume",
-        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding", "Sprite", "SpriteAnimation", "Camera2D", "Parallax", "SceneFade",
+        "TriggerParticipant", "PointLight", "SpotLight", "ScriptEventBinding", "Sprite", "SpriteAnimation", "CharacterAnimation", "Camera2D", "Parallax", "SceneFade",
         "Gravity2D", "Joint2D"};
     for (const auto& component : components)
     {

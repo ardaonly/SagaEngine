@@ -199,7 +199,7 @@ internal static partial class ContentCompiler
             return;
         }
         var value = source.RootElement;
-        RejectUnknown(value, path, ["schemaVersion", "assetId", "kind", "geometry", "material", "provenance"], diagnostics);
+        RejectUnknown(value, path, ["schemaVersion", "assetId", "kind", "geometry", "material", "provenance", "rig"], diagnostics);
         if (value.ValueKind != JsonValueKind.Object) return;
         var expectsModel = reference.Kind == "static-model";
         if (!value.TryGetProperty("schemaVersion", out var schema) || schema.ValueKind != JsonValueKind.Number ||
@@ -233,6 +233,18 @@ internal static partial class ContentCompiler
             diagnostics.Add(Error("Asset.Source.GeometryMissing", path, "Asset geometry must be an object."));
             return;
         }
+        // A character's first surface also carries its joints and animations.
+        JsonObject? rigPayload = null;
+        if (value.TryGetProperty("rig", out var rig))
+        {
+            rigPayload = model && version == 1 ? RigPayload(rig) : null;
+            if (rigPayload is null)
+            {
+                diagnostics.Add(Error("Asset.Source.RigInvalid", path,
+                    "Expected a model's joints, each after its parent, and animations with ordered, finite keys."));
+                return;
+            }
+        }
         JsonObject meshPayload;
         JsonObject? paint = null;
         if (version == 2 && geometry.TryGetProperty("paint", out _))
@@ -251,7 +263,7 @@ internal static partial class ContentCompiler
         }
         else if (model)
         {
-            RejectUnknown(geometry, path + "#geometry", ["verticesF32", "indicesU32"], diagnostics);
+            RejectUnknown(geometry, path + "#geometry", ["verticesF32", "indicesU32", "jointsU8", "weightsF32"], diagnostics);
             if (!ValidModelGeometry(geometry))
             {
                 diagnostics.Add(Error("Asset.Source.ModelGeometryInvalid", path,
@@ -260,6 +272,12 @@ internal static partial class ContentCompiler
             }
             meshPayload = TrianglePayload(geometry.GetProperty("verticesF32").GetString()!,
                 geometry.GetProperty("indicesU32").GetString()!);
+            if (!AddSkin(geometry, meshPayload))
+            {
+                diagnostics.Add(Error("Asset.Source.ModelSkinInvalid", path,
+                    "Expected four joints and four weights that add up to one for every vertex."));
+                return;
+            }
         }
         else
         {
@@ -363,6 +381,9 @@ internal static partial class ContentCompiler
             ["origin"] = origin,
         }, ["renderer.solid"]);
         AddArtifact(mesh, artifacts, hashes);
+        if (rigPayload is not null)
+            AddArtifact(Artifact(assetId + ".rig", "animation.rig", sourceHash, rigPayload,
+                new JsonObject { ["author"] = author, ["license"] = license, ["origin"] = origin }, []), artifacts, hashes);
 
         var materialPayload = new JsonObject
         {
@@ -843,6 +864,10 @@ internal static partial class ContentCompiler
                     case "Gravity2D" when sceneSchema >= 2:
                         if (CheckGravity2D(component, entityId, diagnostics))
                             components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
+                        break;
+                    case "CharacterAnimation" when sceneSchema >= 2 && sceneDimension != "2D":
+                        if (CompileCharacterAnimation(component, entityId, artifacts, assetHashes, diagnostics) is { } character)
+                            components.Add(character);
                         break;
                     case "SpriteAnimation" when sceneSchema >= 2:
                         if (!componentArray.EnumerateArray().Any(other =>

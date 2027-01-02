@@ -527,6 +527,30 @@ std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
                         [](const Json& other) { return other.is_object() && other.value("type", std::string{}) == "Sprite"; }))
                     return {{"Scene.SpriteAnimationInvalid", ObjectLabel(entity) + "An animation plays on a Sprite; add a Sprite first."}};
             }
+            // The animations of a character's joints, which bend the models under it.
+            else if (type == "CharacterAnimation" && schemaVersion >= 2)
+            {
+                const auto invalid = [&]
+                {
+                    return std::vector<DocumentDiagnostic>{{"Scene.CharacterAnimationInvalid", ObjectLabel(entity) +
+                        "A character's animation works in a 3D scene. It needs its character, 1 to 256 animations "
+                        "with names of their own, plays one of them at a speed above 0 and up to 10, and changes "
+                        "between them in 0 to 5 seconds."}};
+                };
+                const auto speed = NumberAt(component, "speed"), transition = NumberAt(component, "transition");
+                if (twoD || !ContainsOnly(component, {"type", "rigAssetId", "clips", "playing", "speed", "transition"}) ||
+                    !NonEmptyString(component, "rigAssetId") || !NonEmptyString(component, "playing") ||
+                    !component.contains("clips") || !component["clips"].is_array() ||
+                    component["clips"].empty() || component["clips"].size() > 256 ||
+                    !(speed > 0 && speed <= 10) || !(transition >= 0 && transition <= 5))
+                    return invalid();
+                std::set<std::string> names;
+                for (const auto& clip : component["clips"])
+                    if (!clip.is_object() || !ContainsOnly(clip, {"name", "loop"}) || !NonEmptyString(clip, "name") ||
+                        !names.insert(clip["name"].get<std::string>()).second || !BooleanAt(clip, "loop"))
+                        return invalid();
+                if (!names.contains(component["playing"].get<std::string>())) return invalid();
+            }
             // A grid of tiles; the packager turns its cells into objects.
             else if (type == "Tilemap" && schemaVersion >= 2)
             {

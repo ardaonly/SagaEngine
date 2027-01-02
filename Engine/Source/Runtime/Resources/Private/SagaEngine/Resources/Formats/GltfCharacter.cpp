@@ -13,6 +13,56 @@
 
 namespace SagaEngine::Resources
 {
+namespace Gltf
+{
+void ReadKeys(const Json& root, const Bytes& bin, const Json& sampler,
+              Animation::AnimationChannel& channel, float& duration, std::size_t& remaining)
+{
+    const auto mode = sampler.value("interpolation", "LINEAR");
+    if (mode != "LINEAR" && mode != "STEP")
+        throw std::runtime_error("unsupported skeletal interpolation, export LINEAR or STEP");
+    const bool rotation = channel.target == Animation::ChannelTarget::Rotation;
+    const auto times = ResolveAccessor(root, bin, sampler.at("input"), "SCALAR", 1, remaining);
+    const auto values = ResolveAccessor(root, bin, sampler.at("output"), rotation ? "VEC4" : "VEC3",
+                                         rotation ? 4 : 3, times.count,
+                                         rotation ? Encoding::Rotation : Encoding::Float);
+    if (times.count != values.count) throw std::runtime_error("animation key counts differ");
+
+    // The engine samples only linear tracks. Hold the old value through the
+    // last representable float before each STEP transition.
+    const auto addKey = [&](auto& keys, float time, const auto& value) {
+        if (mode == "STEP" && !keys.empty())
+        {
+            const auto hold = std::nextafter(time, 0.f);
+            if (hold > keys.back().time) keys.push_back({hold, keys.back().value});
+        }
+        keys.push_back({time, value});
+    };
+    const std::size_t count = mode == "STEP" ? 2 * times.count - 1 : times.count;
+    if (count > remaining) throw std::runtime_error("too many animation keys");
+    remaining -= count;
+    if (rotation) channel.quatKeys.reserve(count);
+    else channel.vec3Keys.reserve(count);
+    // Rounding each component to a signed byte can change the squared
+    // length by up to about 2/127. Normalize after checking that bound.
+    const float tolerance = values.width == 1 ? 0.016f : 0.002f;
+    float previous = -1;
+    for (std::uint32_t i = 0; i < times.count; ++i)
+    {
+        const float time = times.Value(i, 0);
+        if (time < 0 || time <= previous)
+            throw std::runtime_error("animation times must be nonnegative and strictly increasing");
+        previous = time;
+        const Math::Vec3 v{values.Value(i, 0), values.Value(i, 1), values.Value(i, 2)};
+        if (rotation)
+            addKey(channel.quatKeys, time, UnitRotation({v.x, v.y, v.z, values.Value(i, 3)}, tolerance));
+        else
+            addKey(channel.vec3Keys, time, v);
+    }
+    duration = std::max(duration, previous);
+}
+} // namespace Gltf
+
 namespace
 {
 using namespace Gltf;
@@ -200,53 +250,6 @@ void ReadMeshes(const Json& root, const Bytes& bin, const SkinBinding& binding, 
             model.primitives.push_back(std::move(asset));
         }
     }
-}
-
-void ReadKeys(const Json& root, const Bytes& bin, const Json& sampler,
-              Animation::AnimationChannel& channel, float& duration, std::size_t& remaining)
-{
-    const auto mode = sampler.value("interpolation", "LINEAR");
-    if (mode != "LINEAR" && mode != "STEP")
-        throw std::runtime_error("unsupported skeletal interpolation, export LINEAR or STEP");
-    const bool rotation = channel.target == Animation::ChannelTarget::Rotation;
-    const auto times = ResolveAccessor(root, bin, sampler.at("input"), "SCALAR", 1, remaining);
-    const auto values = ResolveAccessor(root, bin, sampler.at("output"), rotation ? "VEC4" : "VEC3",
-                                         rotation ? 4 : 3, times.count,
-                                         rotation ? Encoding::Rotation : Encoding::Float);
-    if (times.count != values.count) throw std::runtime_error("animation key counts differ");
-
-    // The engine samples only linear tracks. Hold the old value through the
-    // last representable float before each STEP transition.
-    const auto addKey = [&](auto& keys, float time, const auto& value) {
-        if (mode == "STEP" && !keys.empty())
-        {
-            const auto hold = std::nextafter(time, 0.f);
-            if (hold > keys.back().time) keys.push_back({hold, keys.back().value});
-        }
-        keys.push_back({time, value});
-    };
-    const std::size_t count = mode == "STEP" ? 2 * times.count - 1 : times.count;
-    if (count > remaining) throw std::runtime_error("too many animation keys");
-    remaining -= count;
-    if (rotation) channel.quatKeys.reserve(count);
-    else channel.vec3Keys.reserve(count);
-    // Rounding each component to a signed byte can change the squared
-    // length by up to about 2/127. Normalize after checking that bound.
-    const float tolerance = values.width == 1 ? 0.016f : 0.002f;
-    float previous = -1;
-    for (std::uint32_t i = 0; i < times.count; ++i)
-    {
-        const float time = times.Value(i, 0);
-        if (time < 0 || time <= previous)
-            throw std::runtime_error("animation times must be nonnegative and strictly increasing");
-        previous = time;
-        const Math::Vec3 v{values.Value(i, 0), values.Value(i, 1), values.Value(i, 2)};
-        if (rotation)
-            addKey(channel.quatKeys, time, UnitRotation({v.x, v.y, v.z, values.Value(i, 3)}, tolerance));
-        else
-            addKey(channel.vec3Keys, time, v);
-    }
-    duration = std::max(duration, previous);
 }
 
 void ReadClips(const Json& root, const Bytes& bin, const JointMap& byNode,

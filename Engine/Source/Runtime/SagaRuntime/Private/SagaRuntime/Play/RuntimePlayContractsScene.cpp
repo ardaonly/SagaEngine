@@ -23,6 +23,33 @@ using namespace RuntimePlayContractsDetail;
 
 namespace
 {
+/// Empty when it is not whole.
+[[nodiscard]] std::optional<RuntimeCharacterAnimation> ReadCharacterAnimation(const Json& component)
+{
+    const auto speed = FiniteNumberOr(component, "speed", -1.0);
+    const auto transition = FiniteNumberOr(component, "transition", -1.0);
+    if (!ExactFields(component, {"clips", "playing", "rigAssetId", "rigHash", "speed", "transition", "type"}) ||
+        !NonEmptyString(component, "rigAssetId") || !IsSha256(component.value("rigHash", std::string{})) ||
+        !NonEmptyString(component, "playing") || !(speed > 0.0 && speed <= 10.0) ||
+        !(transition >= 0.0 && transition <= 5.0) || !component.contains("clips") ||
+        !component["clips"].is_array() || component["clips"].empty() || component["clips"].size() > 256)
+        return std::nullopt;
+    RuntimeCharacterAnimation animation;
+    std::set<std::string> names;
+    for (const auto& clip : component["clips"])
+    {
+        if (!ExactFields(clip, {"loop", "name"}) || !NonEmptyString(clip, "name") || !clip.contains("loop") ||
+            !clip["loop"].is_boolean() || !names.insert(clip["name"].get<std::string>()).second)
+            return std::nullopt;
+        animation.clips.push_back({clip["name"].get<std::string>(), clip["loop"].get<bool>()});
+    }
+    animation.rig = {component["rigAssetId"].get<std::string>(), component["rigHash"].get<std::string>()};
+    animation.playing = component["playing"].get<std::string>();
+    animation.speed = speed;
+    animation.transition = transition;
+    if (!names.contains(animation.playing)) return std::nullopt;
+    return animation;
+}
 
 /// A string field holding one of `allowed`.
 bool OneOfString(const Json& value, std::string_view name, std::initializer_list<std::string_view> allowed)
@@ -317,6 +344,14 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                         "SpriteAnimation needs named clips of 1 to 256 frames at 0 to 120 frames a second, at most 16 events on their frames each, plays one of them and is seen from the Side or TopDown.",
                         entity.entityId));
                 else entity.spriteAnimation = std::move(animation);
+            }
+            else if (type == "CharacterAnimation" && sceneSchema >= 2 && !scene.twoDimensional)
+            {
+                entity.characterAnimation = ReadCharacterAnimation(component);
+                if (!entity.characterAnimation)
+                    result.diagnostics.push_back(Error("Runtime.Scene.CharacterAnimationInvalid",
+                        "CharacterAnimation needs its joints, 1 to 256 clips with names of their own, one of them playing at a speed above 0 and up to 10, and 0 to 5 seconds between them.",
+                        entity.entityId));
             }
             else if (type == "Camera2D" && sceneSchema >= 2)
             {

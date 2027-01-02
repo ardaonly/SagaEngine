@@ -1,0 +1,19 @@
+{
+  "artifacts": [
+    {
+      "artifactId": "com.saga.animation.highlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "animation.highlevel",
+      "path": "Packages/com.saga.animation/0.0.11/api/animation.highlevel.surface.json"
+    }
+  ],
+  "license": "MPL-2.0",
+  "modules": [
+    "animation.highlevel"
+  ],
+  "origin": "SagaEngine 0.0.11 built-in distribution",
+  "packageId": "com.saga.animation",
+  "schemaVersion": 1,
+  "trust": "TrustedEngineDistribution",
+  "version": "0.0.11"
+}

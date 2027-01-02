@@ -374,6 +374,26 @@ struct RuntimeSpriteAnimation
     bool operator==(const RuntimeSpriteAnimation&) const = default;
 };
 
+struct RuntimeCharacterClip
+{
+    std::string name;
+    bool loop = true;
+};
+
+/// An animated character: the models on the object and below it that carry
+/// joint weights bend with these joints.
+struct RuntimeCharacterAnimation
+{
+    /// The joints and animations, an animation.rig artifact.
+    ArtifactIdentity rig;
+    std::vector<RuntimeCharacterClip> clips;
+    /// The clip it plays when nothing else is chosen.
+    std::string playing;
+    double speed = 1.0;
+    /// The seconds it takes to go from one clip to another.
+    double transition = 0.2;
+};
+
 /// How a 2D camera moves and shows its picture.
 struct RuntimeCamera2D
 {
@@ -562,6 +582,7 @@ struct RuntimeSceneEntity
     std::optional<RuntimeMeshRenderer> meshRenderer;
     std::optional<RuntimeSprite> sprite;
     std::optional<RuntimeSpriteAnimation> spriteAnimation;
+    std::optional<RuntimeCharacterAnimation> characterAnimation;
     std::optional<RuntimeCamera2D> camera2D;
     /// How much the object moves with the camera, across and up: 1 is as
     /// the world does, 0 stays with the view, as a far sky does.

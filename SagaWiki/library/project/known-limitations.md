@@ -27,8 +27,9 @@ the [changelog](../../../CHANGELOG.md) says so.
 
 ## Models and pictures
 
-- GLB and OBJ models come in as static meshes: skins, skeletal animations,
-  morph targets and vertex colors are not imported.
+- A GLB comes in with its skeletal animations only when it holds a skinned
+  character. Other models come in as static meshes. Morph targets, vertex
+  colors and animations of plain objects are not imported.
 - One model file is at most 32 MiB, and a picture at most 4096 pixels per
   side. The [Saga Assets guide](../../../Engine/Content/Editor/SagaAssets/README.md#import-a-3d-model)
   has the other limits.

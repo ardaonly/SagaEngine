@@ -24,6 +24,7 @@
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
 #include "EntityIcon.h"
+#include "CharacterAnimationRows.h"
 #include "ModelAnimationInspector.h"
 
 #include <QButtonGroup>
@@ -911,6 +912,7 @@ struct InspectorPanel::Impl
                 signature += ",";
             }
             if (component.type == "BehaviorAttachment") signature += BehaviorSignature(object);
+            if (component.type == "CharacterAnimation") signature += CharacterAnimationSignature(object);
             signature += "}";
         }
         return signature;
@@ -1113,7 +1115,12 @@ struct InspectorPanel::Impl
             const auto name = QString::fromStdString("SagaInspector" + type + "." + key);
             ComponentField field{type, attachment, key};
             QWidget* editor = nullptr;
-            if (value.isBool())
+            if (type == "CharacterAnimation")
+                editor = MakeCharacterAnimationRow(object, key, name, sceneGroup,
+                    [this, type, attachment, key](const QJsonValue& changed)
+                    { CommitComponentProperty(type, attachment, key, changed); });
+            if (editor) {}
+            else if (value.isBool())
             {
                 field.toggle = new InspectorSwitch(sceneGroup);
                 field.toggle->setObjectName(name);

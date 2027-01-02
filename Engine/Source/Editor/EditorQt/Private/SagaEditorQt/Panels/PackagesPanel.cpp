@@ -93,6 +93,11 @@ PackageLook LookOf(const std::string& packageId)
         return {QStringLiteral("Time"),
             QStringLiteral("Slow down, speed up, pause or freeze the game. Menus and sound keep working."),
             EditorIcon::Pause, QStringLiteral("Gameplay"), QStringLiteral("Control")};
+    if (packageId == "com.saga.animation")
+        return {QStringLiteral("Animation"),
+            QStringLiteral("Bring characters to life: play the animations their models came with, "
+                           "change softly between them and know when one has ended."),
+            EditorIcon::Character, QStringLiteral("Animation"), QStringLiteral("Looks")};
     if (packageId == "com.saga.subscene")
         return {QStringLiteral("Subscene"),
             QStringLiteral("Play another scene inside this one, such as a game on an arcade machine, and steer it "

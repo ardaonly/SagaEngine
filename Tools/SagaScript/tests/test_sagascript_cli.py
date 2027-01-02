@@ -20,6 +20,7 @@ from cli_suite.test_webcam_package import TESTS as WEBCAM_PACKAGE_TESTS
 from cli_suite.test_graphics_package import TESTS as GRAPHICS_PACKAGE_TESTS
 from cli_suite.test_save_package import TESTS as SAVE_PACKAGE_TESTS
 from cli_suite.test_json_package import TESTS as JSON_PACKAGE_TESTS
+from cli_suite.test_animation_package import TESTS as ANIMATION_PACKAGE_TESTS
 from cli_suite.test_subscene_package import TESTS as SUBSCENE_PACKAGE_TESTS
 from cli_suite.test_time_package import TESTS as TIME_PACKAGE_TESTS
 from cli_suite.test_math_package import TESTS as MATH_PACKAGE_TESTS
@@ -45,6 +46,7 @@ TESTS = (
     *GRAPHICS_PACKAGE_TESTS,
     *SAVE_PACKAGE_TESTS,
     *JSON_PACKAGE_TESTS,
+    *ANIMATION_PACKAGE_TESTS,
     *SUBSCENE_PACKAGE_TESTS,
     *TIME_PACKAGE_TESTS,
     *MATH_PACKAGE_TESTS,

@@ -24,6 +24,7 @@ from dependency_suite import run_tests as run_dependency_tests
 from profile_suite import check_profiles
 from quad_mesh_suite import check_quad_mesh
 from paint_suite import check_paint
+from character_suite import check_character
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1450,6 +1451,10 @@ def test_editable_quad_mesh_compiles_to_static_model() -> None:
     check_quad_mesh(run_cli, load, write_json, REPO_ROOT)
 
 
+def test_a_character_keeps_its_joints_and_animations() -> None:
+    check_character(run_cli, load, write_json, REPO_ROOT)
+
+
 def test_paint_keeps_marks_and_compiles_a_transparent_sprite() -> None:
     check_paint(run_cli, load, write_json, REPO_ROOT)
 
@@ -1951,6 +1956,7 @@ def run_all() -> None:
         test_static_model_preserves_surface_and_rejects_bad_buffers,
         test_editable_profiles_compile_to_static_models,
         test_editable_quad_mesh_compiles_to_static_model,
+        test_a_character_keeps_its_joints_and_animations,
         test_paint_keeps_marks_and_compiles_a_transparent_sprite,
         test_builtin_primitives_need_no_project_asset,
         test_two_dimensional_scene_uses_an_orthographic_camera,

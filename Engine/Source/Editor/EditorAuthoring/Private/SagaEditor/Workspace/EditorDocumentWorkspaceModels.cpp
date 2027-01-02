@@ -82,8 +82,7 @@ bool EditorDocumentWorkspace::IsImportedModelId(std::string_view id)
 bool EditorDocumentWorkspace::HasImportedModel(const std::string& id) const
 {
     if (!IsImportedModelId(id)) return false;
-    // Decoded RGBA, vertices and indices can exceed the size of the original file.
-    const auto model = Json::parse(ReadRegisteredModel(id, 48U * 1024U * 1024U), nullptr, false);
+    const auto model = Json::parse(ReadRegisteredModel(id, kMaxImportedModelBytes), nullptr, false);
     if (!model.is_object() || !model.contains("assetId") || model["assetId"] != id ||
         !model.contains("kind") || model["kind"] != "static-model" ||
         !model.contains("schemaVersion") || model["schemaVersion"] != 1 ||
@@ -171,8 +170,10 @@ std::string EditorDocumentWorkspace::UnregisterStaticModel(const std::string& id
     for (const auto& scene : scenes_)
         for (const auto& entity : scene->Entities())
             for (const auto& component : entity.components)
-                if (component.type == "MeshRenderer" &&
-                    component.canonicalProperties.find("\"" + id + ".mesh\"") != std::string::npos)
+                if ((component.type == "MeshRenderer" &&
+                     component.canonicalProperties.find("\"" + id + ".mesh\"") != std::string::npos) ||
+                    (component.type == "CharacterAnimation" &&
+                     component.canonicalProperties.find("\"" + id + ".rig\"") != std::string::npos))
                     return "The " + scene->SceneId() + " scene still shows " + id + ".";
     Json manifest = Json::parse(projectSource_->Text(), nullptr, false);
     if (!manifest.is_object() || !manifest.contains("assets") || !manifest["assets"].is_array())

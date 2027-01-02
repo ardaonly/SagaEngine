@@ -115,85 +115,82 @@ bool SolveLimb(const Skeleton& skeleton, PoseBuffer& pose, const TwoBoneIK& ik) 
     return true;
 }
 
-bool Evaluate(const Skeleton& skeleton, const AnimationState& state,
-              PoseBuffer& outBuffer, const TwoBoneIK* ik) noexcept
+} // namespace
+
+void SamplePose(const Skeleton& skeleton, const AnimationState& state, std::vector<LocalPose>& out)
 {
     const auto jointCount = skeleton.JointCount();
-    outBuffer.Resize(jointCount);
-
-    // 1. Initialize local poses from rest pose.
+    out.resize(jointCount);
     for (std::uint8_t i = 0; i < jointCount; ++i)
     {
-        outBuffer.localPoses[i].position = skeleton.joints[i].restPosition;
-        outBuffer.localPoses[i].rotation = skeleton.joints[i].restRotation;
-        outBuffer.localPoses[i].scale    = skeleton.joints[i].restScale;
+        const auto& joint = skeleton.joints[i];
+        out[i] = {joint.restPosition, joint.restRotation, joint.restScale};
     }
+    if (!state.clip || !std::isfinite(state.time)) return;
 
-    // 2. Sample animation channels and overwrite affected joints.
-    if (state.clip && std::isfinite(state.time))
+    for (const auto& channel : state.clip->channels)
     {
-        const float t = state.time;
-
-        for (const auto& ch : state.clip->channels)
+        if (channel.jointIndex >= jointCount) continue;
+        auto& pose = out[channel.jointIndex];
+        switch (channel.target)
         {
-            if (ch.jointIndex >= jointCount) continue;
-
-            auto& pose = outBuffer.localPoses[ch.jointIndex];
-
-            switch (ch.target)
-            {
-            case ChannelTarget::Position:
-                pose.position = SampleVec3(ch.vec3Keys, t);
-                break;
-            case ChannelTarget::Rotation:
-                pose.rotation = SampleQuat(ch.quatKeys, t);
-                break;
-            case ChannelTarget::Scale:
-                pose.scale = SampleVec3(ch.vec3Keys, t);
-                break;
-            }
+        case ChannelTarget::Position: pose.position = SampleVec3(channel.vec3Keys, state.time); break;
+        case ChannelTarget::Rotation: pose.rotation = SampleQuat(channel.quatKeys, state.time); break;
+        case ChannelTarget::Scale:    pose.scale = SampleVec3(channel.vec3Keys, state.time); break;
         }
     }
-
-    const bool solved = ik && SolveLimb(skeleton, outBuffer, *ik);
-
-    // 3. Forward-pass: accumulate local → world matrices.
-    //    Joints are sorted parent-before-child, so a single pass suffices.
-    Math::Mat4 worldMatrices[kMaxBones];
-
-    for (std::uint8_t i = 0; i < jointCount; ++i)
-    {
-        const auto& lp = outBuffer.localPoses[i];
-
-        Math::Mat4 local = Math::Mat4::FromTransform({lp.position, lp.rotation, lp.scale});
-
-        const auto parent = skeleton.joints[i].parent;
-        if (parent != kNoParent && parent < i)
-            worldMatrices[i] = worldMatrices[parent] * local;
-        else
-            worldMatrices[i] = local;
-    }
-
-    // 4. Multiply by inverse bind matrix → final skin matrices.
-    //    skinMatrix[i] = worldAnimated[i] * inverseBindPose[i]
-    for (std::uint8_t i = 0; i < jointCount; ++i)
-    {
-        outBuffer.skinMatrices[i] = worldMatrices[i]
-                                  * skeleton.joints[i].inverseBindMatrix;
-    }
-    return solved;
 }
-} // namespace
+
+void BlendPose(std::vector<LocalPose>& pose, const std::vector<LocalPose>& target, float amount) noexcept
+{
+    if (!(amount > 0.0f)) return;
+    const auto count = std::min(pose.size(), target.size());
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        if (amount >= 1.0f)
+        {
+            pose[i] = target[i];
+            continue;
+        }
+        // q and -q are the same turn; the nearer one is the short way round.
+        auto rotation = target[i].rotation;
+        if (pose[i].rotation.Dot(rotation) < 0.0f)
+            rotation = {-rotation.x, -rotation.y, -rotation.z, -rotation.w};
+        pose[i].position = pose[i].position.Lerp(target[i].position, amount);
+        pose[i].rotation = pose[i].rotation.Slerp(rotation, amount).Normalized();
+        pose[i].scale = pose[i].scale.Lerp(target[i].scale, amount);
+    }
+}
+
+void ComputeSkinMatrices(const Skeleton& skeleton, PoseBuffer& buffer)
+{
+    // Joints are sorted parent-before-child, so a single pass suffices.
+    const auto jointCount = skeleton.JointCount();
+    buffer.Resize(jointCount);
+    Math::Mat4 world[kMaxBones];
+    for (std::uint8_t i = 0; i < jointCount; ++i)
+    {
+        const auto& joint = skeleton.joints[i];
+        const auto& pose = buffer.localPoses[i];
+        const auto local = Math::Mat4::FromTransform({pose.position, pose.rotation, pose.scale});
+        world[i] = joint.parent != kNoParent && joint.parent < i ? world[joint.parent] * local : local;
+        buffer.skinMatrices[i] = world[i] * joint.inverseBindMatrix;
+    }
+}
 
 void EvaluatePose(const Skeleton& skeleton, const AnimationState& state, PoseBuffer& outBuffer) noexcept
 {
-    Evaluate(skeleton, state, outBuffer, nullptr);
+    SamplePose(skeleton, state, outBuffer.localPoses);
+    ComputeSkinMatrices(skeleton, outBuffer);
 }
 
 bool EvaluatePose(const Skeleton& skeleton, const AnimationState& state,
                   PoseBuffer& outBuffer, const TwoBoneIK& ik) noexcept
 {
-    return Evaluate(skeleton, state, outBuffer, &ik);
+    SamplePose(skeleton, state, outBuffer.localPoses);
+    const bool solved = SolveLimb(skeleton, outBuffer, ik);
+    ComputeSkinMatrices(skeleton, outBuffer);
+    return solved;
 }
 
 } // namespace SagaEngine::Animation

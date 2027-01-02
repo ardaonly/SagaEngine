@@ -8,6 +8,7 @@
 #include "RuntimePlayWarnings.h"
 #include "RuntimeCamera2D.h"
 #include "RuntimeCameraRig.h"
+#include "RuntimeCharacters.h"
 #include "RuntimeGraphics.h"
 #include "RuntimeScreenFit.h"
 #include "RuntimeScriptSession.h"
@@ -144,6 +145,8 @@ struct RuntimeRenderSession::Impl
     int slot = 0;
     RuntimeGraphics::Entity cameraOverride{};
     std::vector<Play::RuntimeSpriteFrame> spriteFrames;
+    /// The animated characters; every view draws the same ones.
+    std::shared_ptr<RuntimeCharacters> characters = std::make_shared<RuntimeCharacters>();
     /// When a script last changed the player's settings. They are saved once
     /// they rest, so dragging a slider does not write a file every frame.
     std::optional<std::chrono::steady_clock::time_point> settingsChanged;
@@ -287,6 +290,7 @@ struct RuntimeRenderSession::Impl
     bool UploadResources()
     {
         cameras2D.assign(world->Definitions().size(), {});
+        if (!characters->Load(*world, artifacts, contentPack.get())) return Fail("Runtime.Render.CharacterInvalid");
         std::vector<const SagaRuntime::Play::RuntimeMeshRenderer*> pictures;
         for (const auto& entity : world->Definitions())
         {
@@ -346,6 +350,7 @@ struct RuntimeRenderSession::Impl
                 if (handle == SagaEngine::Render::World::MeshId::kInvalid)
                     return Fail("Runtime.Render.MeshUploadFailed");
                 meshes.emplace(renderer.mesh.logicalId, handle);
+                characters->Note(renderer.mesh.logicalId, loaded.asset);
             }
             if (!materials.contains(renderer.material.logicalId))
             {
@@ -838,7 +843,7 @@ namespace
     for (std::size_t depth = 0; depth < entities.size(); ++depth)
     {
         const auto& entity = entities[index];
-        if (entity.triggerParticipant || (entity.rigidBody && entity.rigidBody->bodyType != "Static")) return false;
+        if (entity.characterAnimation || entity.triggerParticipant || (entity.rigidBody && entity.rigidBody->bodyType != "Static")) return false;
         const auto parent = world.Script().Parent(RuntimeWorld::HandleAt(index));
         const auto at = parent.IsValid() ? world.IndexOf(parent) : std::nullopt;
         if (!at || *at >= entities.size()) return true;
@@ -933,6 +938,7 @@ bool RuntimeRenderSession::RenderFrame(
                 impl_->diagnostics, std::filesystem::path{}, impl_->contentPack);
             child->impl_->slot = slot;
             child->impl_->look = impl_->look;
+            child->impl_->characters = impl_->characters;
             if (!child->InitializeTarget(this))
             {
                 child.reset();
@@ -993,6 +999,7 @@ bool RuntimeRenderSession::DrawView(RuntimeUiSession* ui, const RuntimeEvidenceC
     const auto& entities = world.Definitions();
     const bool multiple = impl_->look && impl_->look->Windows().InUse();
     if (!shared && multiple) impl_->spriteFrames.resize(entities.size());
+    if (!shared) impl_->characters->Advance(*impl_->world, states, view.frameSeconds * gameSpeed);
     if (impl_->cameras2D.size() < entities.size()) impl_->cameras2D.resize(entities.size());
     // Draws that move less than the world with the camera, as far away
     // things do, by their place in the view's draws.
@@ -1055,6 +1062,7 @@ bool RuntimeRenderSession::DrawView(RuntimeUiSession* ui, const RuntimeEvidenceC
         }
         item.mesh = impl_->meshes.at(picture->mesh.logicalId);
         item.material = impl_->materials.at(picture->material.logicalId);
+        impl_->characters->Bend(*impl_->world, index, picture->mesh.logicalId, item);
         auto pose = transforms[index];
         const auto tint = world.Tint(index);
         for (std::size_t channel = 0; channel < 4; ++channel)

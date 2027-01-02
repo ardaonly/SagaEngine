@@ -14,6 +14,7 @@
 #pragma once
 
 #include <optional>
+#include <vector>
 #include "SagaEngine/Animation/AnimationClip.h"
 #include "SagaEngine/Animation/Skeleton.h"
 
@@ -48,6 +49,20 @@ struct AnimationState
 void EvaluatePose(const Skeleton&      skeleton,
                   const AnimationState& state,
                   PoseBuffer&           outBuffer) noexcept;
+
+/// The steps of EvaluatePose on their own, for a pose mixed from several clips:
+/// sample each clip, blend the local poses, then build the skin palette once.
+
+/// Sample the clip at the state's time into joint-local transforms. Joints the
+/// clip does not move, and a state without a clip, keep the rest pose.
+void SamplePose(const Skeleton& skeleton, const AnimationState& state, std::vector<LocalPose>& out);
+
+/// Move `pose` towards `target`: 0 leaves it, 1 makes it the target. Rotations
+/// turn the short way. Joints that only one of them has are left alone.
+void BlendPose(std::vector<LocalPose>& pose, const std::vector<LocalPose>& target, float amount) noexcept;
+
+/// Build skinMatrices from the buffer's localPoses.
+void ComputeSkinMatrices(const Skeleton& skeleton, PoseBuffer& buffer);
 
 /// Consecutive shoulder, elbow and hand joints. Both points use the shoulder
 /// parent's coordinates (model coordinates when the shoulder is a root).

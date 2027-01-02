@@ -864,8 +864,8 @@ public sealed class GameObject
 
     /// <summary>
     /// Plays the clip <paramref name="clip"/> of this object's sprite
-    /// animation, such as "attack", at <paramref name="speed"/> (1 plays it
-    /// as made, 2 twice as fast). A clip that does not loop plays once, then
+    /// or character animation, such as "attack", at <paramref name="speed"/> (1
+    /// plays it as made, 2 twice as fast). A clip that does not loop plays once, then
     /// the animation chooses its clip again, by how the object moves when it
     /// follows motion. A clip that loops plays until
     /// <see cref="StopAnimation"/>. Playing the clip that already plays only

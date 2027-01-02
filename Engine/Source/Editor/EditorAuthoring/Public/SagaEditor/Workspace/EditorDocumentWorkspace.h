@@ -79,6 +79,8 @@ public:
     /// A project model id must also be a single portable folder name.
     [[nodiscard]] static bool IsStaticModelId(std::string_view id);
     [[nodiscard]] static bool IsImportedModelId(std::string_view id);
+    /// Decoded RGBA, vertices and animations can exceed the size of the original file.
+    static constexpr std::size_t kMaxImportedModelBytes = 48U * 1024U * 1024U;
     /// The project still owns the converted mesh and material for this local import.
     [[nodiscard]] bool HasImportedModel(const std::string& id) const;
     /// Register a self-contained static model once, before placing instances.

@@ -92,8 +92,9 @@ inline std::string CheckPartContents(Json& item, const auto& checkSource)
             return "An object has no components.";
         for (const auto& component : object["components"])
         {
-            if (!component.contains("type") || component["type"] != "MeshRenderer") continue;
-            for (const auto* field : {"meshAssetId", "materialAssetId"})
+            if (!component.contains("type") ||
+                (component["type"] != "MeshRenderer" && component["type"] != "CharacterAnimation")) continue;
+            for (const auto* field : {"meshAssetId", "materialAssetId", "rigAssetId"})
             {
                 if (!component.contains(field) || !component[field].is_string()) continue;
                 const auto& ref = component[field].template get_ref<const std::string&>();

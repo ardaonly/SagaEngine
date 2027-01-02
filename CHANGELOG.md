@@ -12,6 +12,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- A GLB with an animated character comes into a 3D scene with its animations. The Animation package plays them from C# and Visual Blocks, changes softly between them and knows when one has ended.
+- Blocks that ask for an animation show each of a character's animations on the character itself.
 - With the player's permission, Webcam shows a live preview and lets games react to light and movement on either side of the image.
 - The Windows package opens up to three extra desktop views of the same scene, each with its own camera, size and position.
 - Blocks list the names they ask for: scenes, sounds, objects and sprite

@@ -60,7 +60,10 @@ viewport shows the progress, and **Cancel** stops it.
 - **GLB** keeps the file's scene: the root comes in as one Kit part that you
   can move as a whole or open to select single meshes. Each surface keeps its
   base color, metallic and roughness values and an embedded PNG or JPEG
-  texture. Skins, animations and morph targets are not imported.
+  texture. Morph targets are not imported.
+- **A GLB with a skinned, animated character** comes in as one object that
+  plays its animations. The [Animation](../scripting/animation.md) package
+  plays them from blocks and C#.
 - **OBJ** comes in as one static mesh with a plain material. Export it with
   normals for smooth shading. MTL files and outside textures are not read;
   use a GLB with an embedded texture for a textured model.

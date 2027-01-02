@@ -14,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 #include <cstdio>
@@ -486,7 +487,8 @@ Json ReadGlb(const std::vector<std::uint8_t>& glb, std::vector<std::uint8_t>& bi
     return Json::parse(json);
 }
 
-void GenerateFlatNormals(StaticModel& model)
+// `sources` follows the vertices: the accessor element each one came from.
+void GenerateFlatNormals(StaticModel& model, std::vector<std::uint32_t>& sources)
 {
     // glTF specifies flat shading without NORMAL. Split shared corners so
     // adjacent faces keep their own normals, including along UV seams.
@@ -496,6 +498,7 @@ void GenerateFlatNormals(StaticModel& model)
         return StaticMeshNormals::Vec3{v[0], v[1], v[2]};
     };
     std::vector<StaticModel::Vertex> vertices;
+    std::vector<std::uint32_t> from;
     vertices.reserve(std::min(StaticModel::kMaxVertices, model.indices.size()));
     for (std::size_t i = 0; i < model.indices.size(); i += 3)
     {
@@ -509,16 +512,18 @@ void GenerateFlatNormals(StaticModel& model)
             auto vertex = model.vertices[model.indices[i + corner]];
             std::copy(normal.begin(), normal.end(), vertex.begin() + 3);
             vertices.push_back(vertex);
+            from.push_back(sources[model.indices[i + corner]]);
         }
     }
     if (vertices.empty()) throw std::runtime_error("cannot generate normals for a degenerate mesh");
     model.vertices = std::move(vertices);
+    sources = std::move(from);
     model.indices.resize(model.vertices.size());
     for (std::size_t i = 0; i < model.indices.size(); ++i)
         model.indices[i] = static_cast<std::uint32_t>(i);
 }
 
-void AddBackFaces(StaticModel& model)
+void AddBackFaces(StaticModel& model, std::vector<std::uint32_t>& sources)
 {
     // Saga's static material is one-sided. A second winding needs its own
     // reversed normals for correct lighting from the back.
@@ -534,6 +539,7 @@ void AddBackFaces(StaticModel& model)
         auto back = model.vertices[i];
         for (int axis = 3; axis < 6; ++axis) back[axis] = -back[axis];
         model.vertices.push_back(back);
+        sources.push_back(std::uint32_t{sources[i]});
     }
     for (std::size_t i = 0; i < indices; i += 3)
         model.indices.insert(model.indices.end(), {count + model.indices[i], count + model.indices[i + 2],
@@ -541,7 +547,7 @@ void AddBackFaces(StaticModel& model)
 }
 
 StaticModel ReadModel(const Json& root, const Json& primitive, const std::vector<std::uint8_t>& bin,
-                      SceneSurface* scene = nullptr)
+                      SceneSurface* scene = nullptr, std::vector<std::uint32_t>* sources = nullptr)
 {
     StaticModel model;
     auto mesh = ReadPrimitive(root, primitive, bin, {}, 0, &model, scene);
@@ -554,9 +560,29 @@ StaticModel ReadModel(const Json& root, const Json& primitive, const std::vector
         model.vertices.push_back({p.x, p.y, p.z, n.x, n.y, n.z, vertex.uv0.u, vertex.uv0.v});
     }
     model.indices = std::move(lod.indices);
-    if (scene && !primitive.at("attributes").contains("NORMAL")) GenerateFlatNormals(model);
-    if (scene && scene->doubleSided) AddBackFaces(model);
+    std::vector<std::uint32_t> from(model.vertices.size());
+    std::iota(from.begin(), from.end(), 0u);
+    if (scene && !primitive.at("attributes").contains("NORMAL")) GenerateFlatNormals(model, from);
+    if (scene && scene->doubleSided) AddBackFaces(model, from);
+    if (sources) *sources = std::move(from);
     return model;
+}
+
+StaticSurface ReadSurface(const Json& root, const Json& primitive, const Bytes& bin, bool quantized,
+                          const std::string& name, std::vector<std::string>* omissions,
+                          std::vector<std::uint32_t>* sources)
+{
+    SceneSurface options;
+    options.omissions = omissions;
+    options.quantized = quantized;
+    StaticSurface surface;
+    surface.model = ReadModel(root, primitive, bin, &options, sources);
+    surface.flattenAlpha = options.flattenAlpha;
+    if (surface.flattenAlpha) surface.model.baseColor[3] = 1.0;
+    surface.name = name;
+    if (primitive.contains("material"))
+        surface.name = Label(root.at("materials").at(Unsigned(primitive.at("material"))), name);
+    return surface;
 }
 
 template<std::size_t N>
@@ -741,15 +767,7 @@ StaticScene ReadScene(const Json& root, const std::vector<std::uint8_t>& bin, st
                 StaticSurface surface;
                 try
                 {
-                    SceneSurface options;
-                    options.omissions = omissions;
-                    options.quantized = quantized;
-                    surface.model = ReadModel(root, primitive, bin, &options);
-                    surface.flattenAlpha = options.flattenAlpha;
-                    if (surface.flattenAlpha) surface.model.baseColor[3] = 1.0;
-                    surface.name = "Surface " + number;
-                    if (primitive.contains("material"))
-                        surface.name = Label(root.at("materials").at(Unsigned(primitive.at("material"))), surface.name);
+                    surface = ReadSurface(root, primitive, bin, quantized, "Surface " + number, omissions);
                 }
                 catch (const std::exception& e)
                 {

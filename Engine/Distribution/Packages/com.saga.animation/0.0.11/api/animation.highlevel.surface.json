@@ -1,0 +1,116 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptAnimation",
+      "documentationId": "T:SagaEngine.Scripting.ScriptAnimation",
+      "blockProjection": "Unsupported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAnimation.Play",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAnimation.Play(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAnimation.PlayOnce",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAnimation.PlayOnce(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAnimation.BlendTo",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAnimation.BlendTo(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAnimation.Stop",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAnimation.Stop",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAnimation.Pause",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAnimation.Pause",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAnimation.Resume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAnimation.Resume",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAnimation.SetSpeed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAnimation.SetSpeed(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAnimation.IsPlaying",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAnimation.IsPlaying(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAnimation.Ended",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAnimation.Ended(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAnimation.IsPast",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAnimation.IsPast(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptAnimation.Progress",
+      "documentationId": "M:SagaEngine.Scripting.ScriptAnimation.Progress",
+      "blockProjection": "Unsupported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Animation",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Animation",
+      "blockProjection": "Unsupported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/AnimationHighLevel.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "animation.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptAnimation",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.animation/animation.highlevel"
+}

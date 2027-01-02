@@ -607,6 +607,26 @@ TEST(RuntimeSceneArtifactLoaderTests, ReadsSpritesAndTwoDimensionalColliderShape
 
     // A flipbook: each frame is a picture, as a MeshRenderer names one.
     const auto hash = "sha256:" + std::string(64, 'a');
+    // A character's joints and the animations it plays.
+    auto character = payload;
+    character["entities"][0]["components"].push_back({{"type", "CharacterAnimation"}, {"rigAssetId", "hero.rig"},
+        {"rigHash", hash}, {"playing", "Idle"}, {"speed", 1.5}, {"transition", 0.2},
+        {"clips", Json::array({{{"name", "Idle"}, {"loop", true}}, {{"name", "Attack"}, {"loop", false}}})}});
+    const auto moving = load(character);
+    ASSERT_TRUE(moving.Succeeded()) << moving.diagnostics.front().code;
+    const auto& moves = moving.value->entities.front().characterAnimation;
+    ASSERT_TRUE(moves);
+    EXPECT_EQ(moves->rig.logicalId, "hero.rig");
+    ASSERT_EQ(moves->clips.size(), 2u);
+    EXPECT_FALSE(moves->clips[1].loop);
+    EXPECT_DOUBLE_EQ(moves->speed, 1.5);
+    for (const auto& [field, bad] : std::initializer_list<std::pair<const char*, Json>>{
+             {"playing", "Swim"}, {"speed", 0}, {"transition", 6}, {"rigHash", "x"}, {"clips", Json::array()}})
+    {
+        auto wrong = character;
+        wrong["entities"][0]["components"][5][field] = bad;
+        EXPECT_TRUE(HasDiagnostic(load(wrong), "Runtime.Scene.CharacterAnimationInvalid")) << field;
+    }
     const Json frame = {{"materialAssetId", "hero-1.material"}, {"materialHash", hash},
                         {"meshAssetId", "hero-1.mesh"}, {"meshHash", hash}};
     auto animated = payload;

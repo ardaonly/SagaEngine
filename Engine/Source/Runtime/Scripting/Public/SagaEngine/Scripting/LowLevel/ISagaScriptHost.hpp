@@ -632,7 +632,8 @@ public:
     }
 };
 
-/// What a script asks of an object's sprite animation.
+/// What a script asks of an object's animation. The first five serve sprites
+/// and characters, the others characters only.
 enum class ScriptAnimationOperation : std::int32_t
 {
     Play = 0,
@@ -640,6 +641,14 @@ enum class ScriptAnimationOperation : std::int32_t
     IsPlaying = 2,
     Frame = 3,
     TakeEvent = 4,
+    Keep = 5,       ///< Clip, speed: plays it until another is kept.
+    Once = 6,       ///< Clip, speed: plays it once over what is kept.
+    Pause = 7,
+    Resume = 8,
+    Pace = 9,       ///< How fast everything runs, from 0 to 10.
+    NextChange = 10, ///< Seconds the change asked for next takes, from 0 to 5.
+    Ended = 11,     ///< Clip: 1 once each time it came to its end.
+    Progress = 12,  ///< How much of what shows is over, in kProgressParts.
 };
 
 /// Optional sprite animations supplied by the runtime: scripts play the
@@ -661,6 +670,19 @@ public:
     [[nodiscard]] virtual int Frame(ScriptEntityHandle entity) const = 0;
     /// True once each time the animation showed a frame with the event `name`.
     virtual bool TakeEvent(ScriptEntityHandle entity, const std::string& name) = 0;
+
+    /// Answer of Character for an object without a character or such a clip.
+    static constexpr int kNoSuchClip = -1;
+    static constexpr int kProgressParts = 1000000;
+    /// The operations from Keep on, for the object's character. `result` is 1
+    /// or 0 for whether it did something, unless the operation answers a
+    /// number. False for a request that makes no sense.
+    virtual bool Character(ScriptAnimationOperation, ScriptEntityHandle, const std::string& /*clip*/,
+                           double /*value*/, int& result)
+    {
+        result = 0;
+        return true;
+    }
 };
 
 /// What a script asks of the game's camera (com.saga.camera). Each takes up to

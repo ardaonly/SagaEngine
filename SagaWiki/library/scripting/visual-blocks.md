@@ -58,7 +58,7 @@ The <kbd>▾</kbd> beside a box lists what the project has, with a search:
 | a scene | the project's scenes | |
 | a sound | your sounds and Saga's own | the play button beside a sound plays it |
 | an object | the open scene's objects, by the name you gave them | corners mark the object in the scene |
-| an animation | the selected object's sprite animations, or every one in the scene when it has none | the animation plays in the list |
+| an animation | the animations of the selected object or the character below it, or every one in the scene when there is none | the animation plays in the list |
 
 Names can still be typed, and in C# they stay plain text. A name the project
 does not have turns red, with the one you most likely meant beside it: click

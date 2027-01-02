@@ -285,6 +285,11 @@ std::string SaveSelectionToBackpack(const EditorDocumentWorkspace& workspace,
                 const auto material = value.value("materialAssetId", std::string{});
                 if (material.ends_with(".material")) modelIds.insert(material.substr(0, material.size() - 9));
             }
+            else if (component.type == "CharacterAnimation")
+            {
+                const auto rig = value.value("rigAssetId", std::string{});
+                if (rig.size() > 4 && rig.ends_with(".rig")) modelIds.insert(rig.substr(0, rig.size() - 4));
+            }
             else if (grouped && index < entityIds.size() && component.type == "Transform")
             {
                 auto position = entity.transform->position;

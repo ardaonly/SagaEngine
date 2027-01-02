@@ -485,6 +485,9 @@ for a moment in it:
 | if animation "attack" is playing | `if (Self.IsPlayingAnimation("attack"))` | Whether that clip shows now. |
 | when the animation reaches "hit" | `if (Self.AnimationEvent("hit"))` | Runs once each time the animation shows a frame marked "hit". |
 
+The first three also play the animations of a 3D character; the
+[Animation](animation.md) package has more for those.
+
 `Self.PlayAnimation("dance", 2)` plays a clip twice as fast, and
 `Self.AnimationFrame` says which frame shows, from 1. Playing the clip that
 already plays changes only its speed, so the block can sit in "Every frame".

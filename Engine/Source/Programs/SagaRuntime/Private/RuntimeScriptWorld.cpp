@@ -43,7 +43,8 @@ namespace
             entity.triggerVolume, entity.eventBindings, entity.rigidBody, entity.collider,
             entity.primaryCamera, entity.verticalFovDegrees, entity.nearClip, entity.farClip,
             entity.orthographicSize, entity.kind, entity.place, entity.sprite,
-            entity.spriteAnimation, entity.camera2D, entity.parallax, entity.joints2D, entity.foldlight};
+            entity.spriteAnimation, entity.camera2D, entity.parallax, entity.joints2D, entity.foldlight,
+            entity.characterAnimation};
 }
 
 } // namespace
@@ -268,6 +269,13 @@ Play::RuntimeSpriteAnimatorState* RuntimeWorld::SpriteAnimator(const std::size_t
     return &spriteAnimators_[index];
 }
 
+Play::RuntimeCharacterAnimatorState* RuntimeWorld::CharacterAnimator(const std::size_t index)
+{
+    if (index >= definitions_.size() || !definitions_[index].characterAnimation) return nullptr;
+    if (characterAnimators_.size() < definitions_.size()) characterAnimators_.resize(definitions_.size());
+    return &characterAnimators_[index];
+}
+
 RuntimeAnimationPort::Animated RuntimeAnimationPort::Find(const Scripting::ScriptEntityHandle entity) const
 {
     if (world_ == nullptr) return {};
@@ -278,25 +286,67 @@ RuntimeAnimationPort::Animated RuntimeAnimationPort::Find(const Scripting::Scrip
     return {&*world_->Definitions()[*index].spriteAnimation, state};
 }
 
+RuntimeAnimationPort::Character3D RuntimeAnimationPort::FindCharacter(
+    const Scripting::ScriptEntityHandle entity) const
+{
+    if (world_ == nullptr) return {};
+    const auto& definitions = world_->Definitions();
+    std::optional<std::size_t> nearest;
+    std::size_t least = definitions.size();
+    for (std::size_t index = 0; index < definitions.size(); ++index)
+    {
+        if (!definitions[index].characterAnimation || world_->IsDestroyed(index)) continue;
+        auto at = RuntimeWorld::HandleAt(index);
+        for (std::size_t depth = 0; depth < least && at.IsValid(); ++depth)
+        {
+            if (at.value == entity.value)
+            {
+                nearest = index;
+                least = depth;
+                break;
+            }
+            at = world_->Script().Parent(at);
+        }
+    }
+    if (!nearest) return {};
+    return {&*definitions[*nearest].characterAnimation, world_->CharacterAnimator(*nearest)};
+}
+
 bool RuntimeAnimationPort::Play(const Scripting::ScriptEntityHandle entity, const std::string& clip,
                                 const double speed)
 {
     const auto found = Find(entity);
-    return found.state != nullptr && Play::PlaySpriteClip(*found.animation, *found.state, clip, speed);
+    if (found.state != nullptr) return Play::PlaySpriteClip(*found.animation, *found.state, clip, speed);
+    // As with a sprite: a clip that repeats plays on, another plays once.
+    const auto character = FindCharacter(entity);
+    if (character.state == nullptr) return false;
+    const auto& clips = character.animation->clips;
+    const bool repeats = std::any_of(clips.begin(), clips.end(),
+        [&](const auto& each) { return each.name == clip && each.loop; });
+    return repeats ? Play::KeepCharacterClip(*character.animation, *character.state, clip, speed)
+                   : Play::PlayCharacterClipOnce(*character.animation, *character.state, clip, speed);
 }
 
 bool RuntimeAnimationPort::Stop(const Scripting::ScriptEntityHandle entity)
 {
     const auto found = Find(entity);
-    if (found.state == nullptr) return false;
-    Play::StopSpriteClip(*found.state);
+    if (found.state != nullptr)
+    {
+        Play::StopSpriteClip(*found.state);
+        return true;
+    }
+    const auto character = FindCharacter(entity);
+    if (character.state == nullptr) return false;
+    Play::StopCharacterClip(*character.state);
     return true;
 }
 
 bool RuntimeAnimationPort::IsPlaying(const Scripting::ScriptEntityHandle entity, const std::string& clip) const
 {
     const auto found = Find(entity);
-    return found.state != nullptr && Play::SpriteClipShowing(*found.animation, *found.state, clip);
+    if (found.state != nullptr) return Play::SpriteClipShowing(*found.animation, *found.state, clip);
+    const auto character = FindCharacter(entity);
+    return character.state != nullptr && Play::CharacterClipShowing(*character.animation, *character.state, clip);
 }
 
 int RuntimeAnimationPort::Frame(const Scripting::ScriptEntityHandle entity) const
@@ -309,6 +359,38 @@ bool RuntimeAnimationPort::TakeEvent(const Scripting::ScriptEntityHandle entity,
 {
     const auto found = Find(entity);
     return found.state != nullptr && Play::TakeSpriteEvent(*found.state, name);
+}
+
+bool RuntimeAnimationPort::Character(const Scripting::ScriptAnimationOperation operation,
+    const Scripting::ScriptEntityHandle entity, const std::string& clip, const double value, int& result)
+{
+    using Operation = Scripting::ScriptAnimationOperation;
+    const auto found = FindCharacter(entity);
+    result = kNoSuchClip;
+    if (found.state == nullptr) return true;
+    auto& state = *found.state;
+    switch (operation)
+    {
+    case Operation::Keep:
+        if (Play::KeepCharacterClip(*found.animation, state, clip, value)) result = 1;
+        return true;
+    case Operation::Once:
+        if (Play::PlayCharacterClipOnce(*found.animation, state, clip, value)) result = 1;
+        return true;
+    case Operation::Ended:
+        result = Play::TakeEndedCharacterClip(state, clip) ? 1 : 0;
+        return true;
+    case Operation::Progress:
+        result = static_cast<int>(Play::CharacterClipProgress(state) * kProgressParts + 0.5);
+        return true;
+    case Operation::Pause: state.paused = true; break;
+    case Operation::Resume: state.paused = false; break;
+    case Operation::Pace: state.pace = std::clamp(value, 0.0, Play::kMaximumCharacterSpeed); break;
+    case Operation::NextChange: state.nextChange = std::clamp(value, 0.0, Play::kMaximumCharacterChange); break;
+    default: return false;
+    }
+    result = 1;
+    return true;
 }
 
 } // namespace SagaRuntimeApp

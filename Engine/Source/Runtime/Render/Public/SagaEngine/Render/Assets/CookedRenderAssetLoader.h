@@ -6,6 +6,7 @@
 
 #include "SagaEngine/Render/Materials/Material.h"
 #include "SagaEngine/Render/Materials/MeshAsset.h"
+#include "SagaEngine/Resources/Formats/CharacterModel.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -51,6 +52,22 @@ struct CookedMaterialLoadResult
     [[nodiscard]] bool Succeeded() const noexcept { return diagnostics.empty(); }
 };
 
+struct CookedRigLoadResult
+{
+    std::string artifactId;
+    std::string contentHash;
+    Resources::CharacterRig rig;
+    std::vector<CookedRenderArtifactDiagnostic> diagnostics;
+
+    [[nodiscard]] bool Succeeded() const noexcept { return diagnostics.empty(); }
+};
+
+/// The joints and animations of a character, from its animation.rig artifact.
+[[nodiscard]] CookedRigLoadResult LoadCookedRigArtifact(
+    const std::filesystem::path& artifactPath, std::string_view bytes = {});
+
+/// A mesh that carries joint weights keeps them in its vertices; drawn without
+/// joint matrices it shows the model as it was imported.
 [[nodiscard]] CookedMeshLoadResult LoadCookedMeshArtifact(
     const std::filesystem::path& artifactPath, std::string_view bytes = {});
 

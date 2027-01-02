@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <SagaEngine/Animation/PoseEvaluator.h>
 #include <gtest/gtest.h>
+#include <cmath>
 #include <limits>
+#include <vector>
 
 namespace
 {
@@ -197,5 +199,43 @@ TEST(AnimationPlayback, NonFiniteSampleTimeFallsBackToRestPose)
     PoseBuffer pose;
     EvaluatePose(skeleton, state, pose);
     EXPECT_EQ(pose.localPoses[0].position, skeleton.joints[0].restPosition);
+}
+
+TEST(AnimationPlayback, BlendingMovesPartWayAndTurnsTheShortWay)
+{
+    using SagaEngine::Math::Quat;
+    const auto turn = Quat::FromAxisAngle({0, 1, 0}, 1.f);
+    // The same turn with the opposite sign must not send the joint around.
+    const LocalPose goal{{4, 0, 0}, Quat{-turn.x, -turn.y, -turn.z, -turn.w}, {3, 1, 1}};
+    std::vector<LocalPose> pose(2);
+    BlendPose(pose, {goal}, 0.f);
+    EXPECT_FLOAT_EQ(pose[0].position.x, 0.f);
+    BlendPose(pose, {goal}, .5f);
+    EXPECT_FLOAT_EQ(pose[0].position.x, 2.f);
+    EXPECT_FLOAT_EQ(pose[0].scale.x, 2.f);
+    EXPECT_NEAR(std::abs(pose[0].rotation.Dot(Quat::FromAxisAngle({0, 1, 0}, .5f))), 1.f, 1e-5f);
+    EXPECT_FLOAT_EQ(pose[1].position.x, 0.f);
+    BlendPose(pose, {goal}, 1.f);
+    EXPECT_FLOAT_EQ(pose[0].position.x, 4.f);
+}
+
+TEST(AnimationPlayback, TheStepsOnTheirOwnMatchEvaluatePose)
+{
+    Skeleton skeleton;
+    skeleton.joints.resize(2);
+    skeleton.joints[1].parent = 0;
+    skeleton.joints[1].restPosition = {0, 1, 0};
+    const AnimationClip walk{"walk", 1.f, true, {TranslationChannel()}};
+    const AnimationState state{&walk, .5f};
+    PoseBuffer whole, steps;
+    EvaluatePose(skeleton, state, whole);
+    SamplePose(skeleton, state, steps.localPoses);
+    ComputeSkinMatrices(skeleton, steps);
+    ASSERT_EQ(steps.skinMatrices.size(), 2u);
+    for (int joint = 0; joint < 2; ++joint)
+        for (int i = 0; i < 16; ++i)
+            EXPECT_FLOAT_EQ(steps.skinMatrices[joint].data[i], whole.skinMatrices[joint].data[i]);
+    EXPECT_FLOAT_EQ(steps.skinMatrices[1].data[12], 3.f);
+    EXPECT_FLOAT_EQ(steps.skinMatrices[1].data[13], 1.f);
 }
 } // namespace

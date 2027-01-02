@@ -328,6 +328,22 @@
       ]
     },
     {
+      "id": "animation",
+      "source": "library/scripting/animation.md",
+      "title": "Animation",
+      "section": "Scripting",
+      "summary": "Bring a 3D character to life with the animations of its model and soft changes between them.",
+      "tags": [
+        "animation",
+        "character",
+        "skeleton",
+        "glb",
+        "run",
+        "attack",
+        "blend"
+      ]
+    },
+    {
       "id": "time",
       "source": "library/scripting/time.md",
       "title": "Time",

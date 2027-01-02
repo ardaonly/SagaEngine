@@ -16,6 +16,7 @@
 #include "SagaEditor/Diagnostics/IEditorDiagnosticsService.h"
 #include "SagaEditor/Extensions/ExtensionHost.h"
 #include "SagaEditor/Notifications/EditorNotificationCenter.h"
+#include "SagaEditor/Kit/CharacterPicture.h"
 #include "SagaEditor/Packages/PackageAuthoring.h"
 #include "SagaEditor/Packages/PackageWorkflowController.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
@@ -38,10 +39,14 @@
 #include "SagaEditor/Panels/IPanel.h"
 #include "SagaEditor/Documents/SourceDocuments.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <cctype>
+#include <filesystem>
+#include <memory>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
@@ -85,6 +90,44 @@ constexpr const char* kBehaviorDepthSettingPrefix = "Editor/BehaviorDepth/v1/";
     for (const char c : moduleId)
         key += (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '.') ? c : '_';
     return key;
+}
+
+/// The animations of the selected character, or of the one a selected model
+/// belongs to. They are read once, until another character is selected.
+[[nodiscard]] InspectorPanel::ModelAnimationSource CharacterAnimationSource(EditorDocumentWorkspace& workspace)
+{
+    struct Last
+    {
+        std::string rig;
+        std::filesystem::path root;
+        std::shared_ptr<const ModelAnimationClips> clips;
+    };
+    return [&workspace, last = std::make_shared<Last>(), none = std::make_shared<const ModelAnimationClips>()](
+               const SceneDocument& scene, const SceneEntityReadModel& entity)
+               -> std::shared_ptr<const ModelAnimationClips>
+    {
+        const auto rigOf = [](const SceneEntityReadModel* object) -> std::string
+        {
+            if (object)
+                for (const auto& component : object->components)
+                    if (component.type == "CharacterAnimation")
+                        return nlohmann::json::parse(component.canonicalProperties).value("rigAssetId", std::string{});
+            return {};
+        };
+        const bool model = std::any_of(entity.components.begin(), entity.components.end(),
+            [](const auto& component) { return component.type == "MeshRenderer"; });
+        auto rig = rigOf(&entity);
+        if (rig.empty() && model && entity.parentEntityId) rig = rigOf(scene.FindEntity(*entity.parentEntityId));
+        if (rig.empty() || !workspace.Project()) return nullptr;
+        const std::filesystem::path root = workspace.Project()->rootPath;
+        if (last->rig != rig || last->root != root)
+        {
+            auto read = ReadProjectRig(root, rig);
+            *last = {rig, root, read ? std::make_shared<const ModelAnimationClips>(ModelAnimationClips{
+                std::move(read->clips), std::move(read->skeleton)}) : nullptr};
+        }
+        return last->clips ? last->clips : none;
+    };
 }
 
 } // namespace
@@ -146,6 +189,7 @@ void EditorShell::RegisterDefaultPanels()
     inspector->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
     inspector->SetSelectionManager(&m_host->GetSelectionManager());
     inspector->SetUndoRedoStack(&m_host->GetUndoRedoStack());
+    inspector->SetModelAnimationSource(CharacterAnimationSource(m_host->GetDocumentWorkspace()));
     inspector->SetEditAppearanceHandler([this](const std::string& entityId)
     {
         if (auto* panel = dynamic_cast<KitPanel*>(FindPanel("saga.panel.kit")))

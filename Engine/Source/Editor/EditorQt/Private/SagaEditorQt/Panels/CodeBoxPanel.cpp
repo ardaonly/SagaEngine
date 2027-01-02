@@ -5,6 +5,7 @@
 
 #include "SagaEditor/Commands/CommandDispatcher.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/Kit/CharacterPicture.h"
 #include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Kit/KitLibrary.h"
 #include "SagaEditor/Kit/PartPicture.h"
@@ -608,7 +609,11 @@ struct CodeBoxPanel::Impl
         {
             if (!workspace || !workspace->Project()) return {};
             // A drawing may have changed since its pictures were read.
-            if (kind == BlockNameKind::Animation) pictures.reset();
+            if (kind == BlockNameKind::Animation)
+            {
+                characters.reset();
+                pictures.reset();
+            }
             return ProjectBlockNames(*workspace, kind, selectedObject, SagaSoundsFolder());
         };
         source.soundBank = [this](const std::string& sound) -> std::optional<std::filesystem::path>
@@ -624,7 +629,10 @@ struct CodeBoxPanel::Impl
             if (!workspace || !workspace->Project()) return {};
             if (!pictures)
                 pictures = std::make_unique<PictureMeshes>(nullptr, workspace->Project()->rootPath, DecodeModelPng);
-            const auto picture = RenderModelPicture(frame, *pictures, size);
+            if (!characters)
+                characters = std::make_unique<CharacterPictures>(workspace->Project()->rootPath, *pictures);
+            const auto pose = ParseCharacterFrame(frame);
+            const auto picture = pose ? characters->Render(*pose, size) : RenderModelPicture(frame, *pictures, size);
             if (!picture) return {};
             const QImage image(picture->rgba8.data(), static_cast<int>(picture->width),
                 static_cast<int>(picture->height), static_cast<int>(picture->width) * 4, QImage::Format_RGBA8888);
@@ -634,6 +642,7 @@ struct CodeBoxPanel::Impl
     }
     std::function<void(const std::string&)> pointAtObject;
     std::unique_ptr<PictureMeshes> pictures; ///< The pictures of the animations last listed.
+    std::unique_ptr<CharacterPictures> characters; ///< Draws from `pictures`, so it goes first.
     QPointer<QTimer> namesRest;              ///< Looks at the names again once the project rests.
 
     static std::filesystem::path SagaSoundsFolder() { return EditorSagaAssetsFolder() / "Saga" / "Sounds"; }

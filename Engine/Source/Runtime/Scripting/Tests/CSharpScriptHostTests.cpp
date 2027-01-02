@@ -415,6 +415,7 @@ private:
 #include "CSharpScriptHostTwoDepthsTests.hpp"
 #include "CSharpScriptHostPhysicsTests.hpp"
 #include "CSharpScriptHostSubsceneTests.hpp"
+#include "CSharpScriptHostAnimationTests.hpp"
 
 TEST(CSharpScriptHostTests, MinimalManagedScriptLoadsAndRunsLifecycle)
 {

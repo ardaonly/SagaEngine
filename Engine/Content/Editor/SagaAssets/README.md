@@ -72,11 +72,11 @@ card. The same mesh used on several nodes only needs one set of sources.
 To reuse the whole group, save the root to My Kit. Undo and Redo affect
 the complete placement together.
 
-Use a self-contained static GLB 2.0 up to 32 MiB with triangle primitives
+Use a self-contained GLB 2.0 up to 32 MiB with triangle primitives
 and normals. Each surface can have its own opaque, single-sided base color,
 metallic and roughness values and an embedded PNG on UV0 (up to 2048 x
-2048). Skins, animations, morph targets, shear, vertex colors and extra
-material maps are unsupported. If a surface fails to load, the whole drop
+2048). A skinned character keeps its joints and animations. Morph targets,
+shear, vertex colors and extra material maps are unsupported. If a surface fails to load, the whole drop
 is cancelled.
 
 One drop supports up to 256 unique surfaces, 512 placed objects including

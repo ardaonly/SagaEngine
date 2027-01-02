@@ -38,6 +38,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Kit/SagaAssets.cpp
         Private/SagaEditor/Kit/SagaAssetsDetail.h
         Private/SagaEditor/Kit/SagaAssetsModels.cpp
+        Private/SagaEditor/Kit/CharacterPicture.cpp
         Private/SagaEditor/Kit/PartPicture.cpp
         Private/SagaEditor/Kit/KitLibrary.cpp
         Private/SagaEditor/Kit/KitLibraryPlayerScripts.h
@@ -161,6 +162,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Kit/DrawingAssembly.h
         Public/SagaEditor/Kit/SagaAssets.h
         Public/SagaEditor/Kit/ModelFormat.h
+        Public/SagaEditor/Kit/CharacterPicture.h
         Public/SagaEditor/Kit/PartPicture.h
         Public/SagaEditor/Kit/KitLibrary.h
         Public/SagaEditor/Kit/KitUses.h
@@ -250,6 +252,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/NewBehaviorTests.cpp
         Tests/SagaAssetsTests.cpp
         Tests/StaticSceneImportTests.cpp
+        Tests/CharacterPartTests.cpp
         Tests/PartPictureTests.cpp
         Tests/KitLibraryTests.cpp
         Tests/ToolboxTests.cpp

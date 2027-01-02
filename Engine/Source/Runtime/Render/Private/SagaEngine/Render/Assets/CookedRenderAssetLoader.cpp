@@ -225,6 +225,24 @@ Resources::StaticGeometryResult ReadTriangles(
         lo = {std::min(lo.x, v[0]), std::min(lo.y, v[1]), std::min(lo.z, v[2])};
         hi = {std::max(hi.x, v[0]), std::max(hi.y, v[1]), std::max(hi.z, v[2])};
     }
+    if (payload.contains("jointsU8") || payload.contains("weightsF32"))
+    {
+        if (!payload.contains("jointsU8") || !payload["jointsU8"].is_string() ||
+            !payload.contains("weightsF32") || !payload["weightsF32"].is_string())
+            return Resources::StaticGeometryResult::InvalidBuffer;
+        const auto influences = Resources::DecodeSkin(payload["jointsU8"].get_ref<const std::string&>(),
+            payload["weightsF32"].get_ref<const std::string&>(), lod.vertices.size());
+        if (influences.empty()) return Resources::StaticGeometryResult::InvalidBuffer;
+        for (std::size_t index = 0; index < influences.size(); ++index)
+        {
+            auto& vertex = lod.vertices[index];
+            for (std::size_t lane = 0; lane < 4; ++lane)
+            {
+                vertex.boneIndices[lane] = influences[index].joints[lane];
+                vertex.boneWeights[lane] = influences[index].weights[lane];
+            }
+        }
+    }
     return Resources::StaticGeometryResult::Success;
 }
 
@@ -383,6 +401,21 @@ CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifac
     result.asset.rootBounds.halfExtents = {(maximum.x - minimum.x) * 0.5f,
                                            (maximum.y - minimum.y) * 0.5f,
                                            (maximum.z - minimum.z) * 0.5f};
+    return result;
+}
+
+CookedRigLoadResult LoadCookedRigArtifact(const std::filesystem::path& artifactPath, std::string_view bytes)
+{
+    CookedRigLoadResult result;
+    nlohmann::json document;
+    if (!ReadArtifact(artifactPath, "animation.rig", document, result, bytes))
+        return result;
+    result.artifactId = document["artifactId"].get<std::string>();
+    result.contentHash = document["contentHash"].get<std::string>();
+    if (auto rig = Resources::DecodeCharacterRig(document["payload"].dump()))
+        result.rig = std::move(*rig);
+    else
+        Fail(result, "RenderArtifact.RigPayloadInvalid", "The character's joints or animations are damaged.");
     return result;
 }
 

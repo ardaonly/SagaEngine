@@ -44,6 +44,8 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/SceneToolbar.cpp
         Private/SagaEditorQt/Panels/StarterCharacter.cpp
         Private/SagaEditorQt/Panels/InspectorPanel.cpp
+        Private/SagaEditorQt/Panels/CharacterAnimationRows.cpp
+        Private/SagaEditorQt/Panels/CharacterAnimationRows.h
         Private/SagaEditorQt/Panels/ModelAnimationInspector.h
         Private/SagaEditorQt/Panels/ModelAnimationInspector.cpp
         Private/SagaEditorQt/Panels/KitPanel.cpp

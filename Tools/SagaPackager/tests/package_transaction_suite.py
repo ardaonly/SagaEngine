@@ -89,11 +89,14 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         assert not rows["foldlight.scene"]["enabled"]
         assert set(rows) == {"audio.highlevel", "audio.lowlevel", "camera.highlevel", "camera.lowlevel",
                              "microphone.highlevel", "webcam.highlevel", "windows.highlevel",
-                             "foldlight.scene", "graphics.highlevel", "graphics.lowlevel", "gameplay.highlevel",
+                             "foldlight.scene", "animation.highlevel", "graphics.highlevel", "graphics.lowlevel", "gameplay.highlevel",
                              "net.highlevel", "net.lowlevel", "physics.highlevel", "physics.lowlevel",
                              "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel",
                              "math.highlevel", "math.lowlevel",
                              "subscene.highlevel", "time.highlevel", "ui.highlevel", "ui.lowlevel"}
+        animation = rows["animation.highlevel"]
+        assert not animation["enabled"] and animation["capabilities"] == ["World.Appearance.ReadWrite"]
+        assert {"ScriptAnimation.Play", "ScriptAnimation.Ended"} <= set(animation["previewBlockApiIds"])
         subscene = rows["subscene.highlevel"]
         assert not subscene["enabled"] and subscene["capabilities"] == ["World.Subscene.Control"]
         assert {"ScriptSubscene.Open", "ScriptSubscene.Heard"} <= set(subscene["previewBlockApiIds"])

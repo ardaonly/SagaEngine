@@ -12,7 +12,9 @@ saga_add_runtime_module(Resources
         Private/SagaEngine/Resources/AssetTypes/TextureStreamer.cpp
         Private/SagaEngine/Resources/FileAssetSource.cpp
         Private/SagaEngine/Resources/Formats/Base64.h
+        Private/SagaEngine/Resources/Formats/CharacterRig.cpp
         Private/SagaEngine/Resources/Formats/GltfCharacter.cpp
+        Private/SagaEngine/Resources/Formats/GltfCharacterModel.cpp
         Private/SagaEngine/Resources/Formats/GltfMeshImporter.cpp
         Private/SagaEngine/Resources/Formats/GltfMeshImporter.h
         Private/SagaEngine/Resources/Formats/GltfReader.h
@@ -34,6 +36,7 @@ saga_add_runtime_module(Resources
         Public/SagaEngine/Resources/AssetTypes/MeshStreamer.h
         Public/SagaEngine/Resources/AssetTypes/TextureStreamer.h
         Public/SagaEngine/Resources/FileAssetSource.h
+        Public/SagaEngine/Resources/Formats/CharacterModel.h
         Public/SagaEngine/Resources/Formats/GltfCharacter.h
         Public/SagaEngine/Resources/Formats/StaticModel.h
         Public/SagaEngine/Resources/Formats/TextureImporter.h
@@ -58,6 +61,7 @@ saga_register_module_tests(Resources
         Tests/AssetManifestRegistryAdapterTests.cpp
         Tests/AssetRegistryTests.cpp
         Tests/FileAssetSourceTests.cpp
+        Tests/CharacterModelTests.cpp
         Tests/GltfCharacterTests.cpp
         Tests/RuntimeAssetRegistryBootstrapperTests.cpp
         Tests/VirtualFileAssetSourceTests.cpp

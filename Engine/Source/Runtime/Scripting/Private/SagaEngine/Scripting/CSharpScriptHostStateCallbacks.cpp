@@ -436,10 +436,12 @@ NativeCallbackStatus CSharpScriptHost::Impl::ClockFromManaged(
     auto* state = FindInstanceByContext(contextHandle);
     if (state == nullptr || name == nullptr || result == nullptr ||
         operation < static_cast<int>(ScriptAnimationOperation::Play) ||
-        operation > static_cast<int>(ScriptAnimationOperation::TakeEvent))
+        operation > static_cast<int>(ScriptAnimationOperation::Progress))
         return NativeCallbackStatus::InvalidArgument;
     const auto kind = static_cast<ScriptAnimationOperation>(operation);
-    if (kind == ScriptAnimationOperation::Play && !(std::isfinite(speed) && speed > 0.0 && speed <= 10.0))
+    if (!std::isfinite(speed) || speed < 0.0 || speed > 10.0 ||
+        (speed == 0.0 && (kind == ScriptAnimationOperation::Play || kind == ScriptAnimationOperation::Keep ||
+                          kind == ScriptAnimationOperation::Once)))
         return NativeCallbackStatus::InvalidArgument;
     if (!RequireCapability(*state, kCapabilityAppearance, "Animation"))
         return NativeCallbackStatus::CapabilityDenied;
@@ -462,6 +464,9 @@ NativeCallbackStatus CSharpScriptHost::Impl::ClockFromManaged(
     case ScriptAnimationOperation::IsPlaying: *result = port->IsPlaying(entity, name) ? 1 : 0; break;
     case ScriptAnimationOperation::Frame: *result = port->Frame(entity); break;
     case ScriptAnimationOperation::TakeEvent: *result = port->TakeEvent(entity, name) ? 1 : 0; break;
+    default:
+        if (!port->Character(kind, entity, name, speed, *result)) return NativeCallbackStatus::InvalidArgument;
+        break;
     }
     return NativeCallbackStatus::Ok;
 }

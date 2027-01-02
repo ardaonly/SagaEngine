@@ -861,6 +861,12 @@ internal static class ProjectWorker
                                     [("moveAction", "GetVector", "Vector2"), ("jumpAction", "Pressed", "Bool")]);
                             continue;
                         }
+                        // The Animation package moves a character's joints.
+                        if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptAnimation")
+                        {
+                            entityCapabilities.Add("World.Appearance.ReadWrite");
+                            continue;
+                        }
                         // The Subscene package plays other scenes inside this one.
                         if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptSubscene")
                         {

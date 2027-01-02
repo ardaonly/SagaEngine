@@ -601,3 +601,19 @@ public sealed class SubsceneProbeScript : SagaScript
         Log.Info("outside still open:" + Subscene.IsOpen("arcade"));
     }
 }
+
+public sealed class AnimationProbeScript : SagaScript
+{
+    public override void OnStart()
+    {
+        Log.Info($"plays:{Animation.Play("Run", 2)} blends:{Animation.BlendTo("Idle", 0.25f)}");
+        Log.Info($"once:{Animation.PlayOnce("Attack")} swims:{Animation.Play("Swim")} swims:{Animation.Play("Swim")}");
+        Animation.Pause();
+        Animation.Resume();
+        Animation.SetSpeed(0);
+        Log.Info($"too fast:{Animation.Play("Run", 11)} too long:{Animation.BlendTo("Run", 6)}");
+        Log.Info($"progress:{Animation.Progress() == 0.5f} past:{Animation.IsPast(50)} not past:{Animation.IsPast(51)}");
+        Log.Info($"ended:{Animation.Ended("Attack")} again:{Animation.Ended("Attack")}");
+        Animation.Stop();
+    }
+}

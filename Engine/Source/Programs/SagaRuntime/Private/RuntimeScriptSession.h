@@ -4,6 +4,7 @@
 
 #include "RuntimeHost.h"
 #include "RuntimeGameClock.h"
+#include "RuntimeCharacterAnimator.h"
 #include "RuntimeSpriteAnimator.h"
 
 #include <SagaEngine/Core/Threading/JobSystem.h>
@@ -77,6 +78,8 @@ struct RuntimeEntityDefinition
     /// Its 2D joints, made by the 2D physics once both ends have bodies.
     std::vector<SagaRuntime::Play::RuntimeJoint2D> joints2D;
     std::optional<SagaRuntime::Play::RuntimeFoldlight> foldlight;
+    /// The animations of the character its models and those below it make up.
+    std::optional<SagaRuntime::Play::RuntimeCharacterAnimation> characterAnimation;
 };
 
 /// A copy made of a stored object: the object copied and the copy's
@@ -168,6 +171,8 @@ public:
     /// for the picture drawn and the scripts that play its clips. nullptr
     /// for an entity without a SpriteAnimation.
     [[nodiscard]] SagaRuntime::Play::RuntimeSpriteAnimatorState* SpriteAnimator(std::size_t index);
+    /// The same for an entity with a CharacterAnimation.
+    [[nodiscard]] SagaRuntime::Play::RuntimeCharacterAnimatorState* CharacterAnimator(std::size_t index);
 
 private:
     [[nodiscard]] std::span<const SagaEngine::ECS::EntityHandle> EntityOrder() const;
@@ -184,9 +189,12 @@ private:
     mutable std::unique_ptr<SagaEngine::Core::JobSystem> transformJobs_;
     mutable std::vector<SagaEngine::ECS::EntityHandle> entityOrder_;
     std::vector<SagaRuntime::Play::RuntimeSpriteAnimatorState> spriteAnimators_;
+    std::vector<SagaRuntime::Play::RuntimeCharacterAnimatorState> characterAnimators_;
 };
 
-/// Scripts play the clips of the sprite animations in the world it is given.
+/// Scripts play the clips of the sprites and characters in the world it is
+/// given. An object without an animation of its own speaks for the nearest
+/// character below it, so the behavior of a player moves the model it carries.
 class RuntimeAnimationPort final : public SagaEngine::Scripting::ISagaScriptAnimationPort
 {
 public:
@@ -200,6 +208,9 @@ public:
                                  const std::string& clip) const override;
     [[nodiscard]] int Frame(SagaEngine::Scripting::ScriptEntityHandle entity) const override;
     bool TakeEvent(SagaEngine::Scripting::ScriptEntityHandle entity, const std::string& name) override;
+    bool Character(SagaEngine::Scripting::ScriptAnimationOperation operation,
+                   SagaEngine::Scripting::ScriptEntityHandle entity, const std::string& clip, double value,
+                   int& result) override;
 
 private:
     struct Animated
@@ -207,7 +218,13 @@ private:
         const SagaRuntime::Play::RuntimeSpriteAnimation* animation = nullptr;
         SagaRuntime::Play::RuntimeSpriteAnimatorState* state = nullptr;
     };
+    struct Character3D
+    {
+        const SagaRuntime::Play::RuntimeCharacterAnimation* animation = nullptr;
+        SagaRuntime::Play::RuntimeCharacterAnimatorState* state = nullptr;
+    };
     [[nodiscard]] Animated Find(SagaEngine::Scripting::ScriptEntityHandle entity) const;
+    [[nodiscard]] Character3D FindCharacter(SagaEngine::Scripting::ScriptEntityHandle entity) const;
     RuntimeWorld* world_ = nullptr;
 };
 

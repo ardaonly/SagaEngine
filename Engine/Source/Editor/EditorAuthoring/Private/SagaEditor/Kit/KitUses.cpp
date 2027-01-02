@@ -198,8 +198,10 @@ KitProjectUses FindKitUses(const EditorDocumentWorkspace& workspace, const std::
         for (const auto& document : workspace.Scenes())
             for (const auto& entity : document->Entities())
                 for (const auto& component : entity.components)
-                    if (component.type == "MeshRenderer" &&
-                        component.canonicalProperties.find("\"" + model.id + ".mesh\"") != std::string::npos)
+                    if ((component.type == "MeshRenderer" &&
+                         component.canonicalProperties.find("\"" + model.id + ".mesh\"") != std::string::npos) ||
+                        (component.type == "CharacterAnimation" &&
+                         component.canonicalProperties.find("\"" + model.id + ".rig\"") != std::string::npos))
                     {
                         ++model.objects;
                         if (model.instanceName.empty()) model.instanceName = entity.name;

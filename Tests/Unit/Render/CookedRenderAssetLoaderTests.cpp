@@ -66,6 +66,71 @@ TEST(CookedRenderAssetLoader, LoadsValidatedMeshAndMaterial)
     std::filesystem::remove(materialPath);
 }
 
+TEST(CookedRenderAssetLoader, KeepsTheJointsOfACharacterAndReadsItsAnimations)
+{
+    using namespace SagaEngine::Render;
+    nlohmann::json mesh = {{"primitive", "triangles"}, {"indicesU32", "AAAAAAEAAAACAAAA"},
+        {"verticesF32", "AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAA"
+                        "AACAPwAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/"},
+        {"jointsU8", "AQAAAAIBAAAAAAAA"},
+        {"weightsF32", "AACAPwAAAAAAAAAAAAAAAAAAQD8AAIA+AAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAA"}};
+    auto path = WriteArtifact("skinned-model", "renderer.mesh", mesh);
+    const auto loaded = LoadCookedMeshArtifact(path);
+    ASSERT_TRUE(loaded.Succeeded());
+    const auto& vertex = loaded.asset.lods[0].vertices.at(1);
+    EXPECT_EQ(vertex.boneIndices[0], 2);
+    EXPECT_EQ(vertex.boneIndices[1], 1);
+    EXPECT_FLOAT_EQ(vertex.boneWeights[0], 0.75f);
+    EXPECT_FLOAT_EQ(vertex.boneWeights[1], 0.25f);
+    mesh.erase("weightsF32");
+    path = WriteArtifact("skinned-model", "renderer.mesh", mesh);
+    EXPECT_FALSE(LoadCookedMeshArtifact(path).Succeeded());
+    std::filesystem::remove(path);
+
+    auto rig = nlohmann::json::parse(R"({
+         "joints": [
+          {
+           "name": "Hip",
+           "parent": -1
+          },
+          {
+           "name": "Head",
+           "parent": 0
+          }
+         ],
+         "restF32": "AAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAIA/AACAPwAAAAAAAAA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AACAPwAAgD8=",
+         "inverseBindF32": "AACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAgL8AAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAwL8AAAAA",
+         "clips": [
+          {
+           "name": "Walk",
+           "loop": true,
+           "durationMicros": 2000000,
+           "channels": [
+            {
+             "joint": 0,
+             "target": "position",
+             "timesF32": "AAAAAAAAAEA=",
+             "valuesF32": "AAAAAAAAgD8AAAAAAAAAAAAAAEAAAAAA"
+            }
+           ]
+          }
+         ]
+        })");
+    path = WriteArtifact("hero-rig", "animation.rig", rig);
+    const auto character = LoadCookedRigArtifact(path);
+    ASSERT_TRUE(character.Succeeded()) << character.diagnostics.front().message;
+    EXPECT_EQ(character.artifactId, "fixture.hero-rig");
+    EXPECT_EQ(character.contentHash, Sha256(rig.dump(2) + "\n"));
+    ASSERT_EQ(character.rig.skeleton.joints.size(), 2u);
+    ASSERT_EQ(character.rig.clips.size(), 1u);
+    EXPECT_EQ(character.rig.clips[0].name, "Walk");
+    EXPECT_FLOAT_EQ(character.rig.clips[0].duration, 2.0f);
+    rig["clips"][0]["channels"][0]["joint"] = 9;
+    path = WriteArtifact("hero-rig", "animation.rig", rig);
+    EXPECT_FALSE(LoadCookedRigArtifact(path).Succeeded());
+    std::filesystem::remove(path);
+}
+
 TEST(CookedRenderAssetLoader, KeepsModelNormalsUvsAndAlbedoAndRejectsInvalidBuffers)
 {
     using namespace SagaEngine::Render;

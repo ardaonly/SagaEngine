@@ -2,7 +2,9 @@
 #pragma once
 
 #include "SagaEngine/Math/Transform.h"
+#include "SagaEngine/Render/Assets/SkinnedModel.h"
 #include "SagaEngine/Render/Materials/MeshAsset.h"
+#include "SagaEngine/Resources/Formats/StaticModel.h"
 
 #include <nlohmann/json.hpp>
 
@@ -52,4 +54,15 @@ Accessor ResolveAccessor(const Json& root, const Bytes& bytes, const Json& id,
 
 Render::MeshAsset ReadGeometry(const Json& root, const Json& primitive, const Bytes& bin,
                                bool quantized);
+
+/// One primitive with its material, as the project keeps it. `sources` gets the
+/// accessor element each vertex came from, for attributes read beside it.
+StaticSurface ReadSurface(const Json& root, const Json& primitive, const Bytes& bin, bool quantized,
+                          const std::string& name, std::vector<std::string>* omissions,
+                          std::vector<std::uint32_t>* sources = nullptr);
+
+/// Read the LINEAR or STEP track of a sampler into a channel whose target is
+/// set. Raises duration to its last key and takes its keys off `remaining`.
+void ReadKeys(const Json& root, const Bytes& bin, const Json& sampler,
+              Animation::AnimationChannel& channel, float& duration, std::size_t& remaining);
 } // namespace SagaEngine::Resources::Gltf
