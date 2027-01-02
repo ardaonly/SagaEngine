@@ -315,38 +315,6 @@
             PROPERTIES LABELS "unit;runtime")
     endif()
 
-    # --- Script binding runtime tests ---------------------------------------
-    if(EXISTS "${SAGA_SCRIPT_BINDING_RUNTIME_TEST_SOURCE}")
-        add_executable(ScriptBindingRuntimeTests
-            ${SAGA_SCRIPT_BINDING_RUNTIME_TEST_SOURCE}
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/ScriptBindingManifestLoader.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/ScriptBindingRuntime.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/ScriptLifecycleService.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/ScriptPackageValidator.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/ScriptPackageValidatorHashes.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/ScriptPackageValidatorCapabilities.cpp
-        )
-        target_link_libraries(ScriptBindingRuntimeTests PRIVATE
-            SagaShared
-            GTest::gtest
-            GTest::gmock
-            GTest::gtest_main
-            nlohmann_json::nlohmann_json
-            OpenSSL::Crypto
-        )
-        target_include_directories(ScriptBindingRuntimeTests PRIVATE
-            ${SAGA_MODULE_PUBLIC_INCLUDE_DIRS}
-            ${SAGA_MODULE_PUBLIC_INCLUDE_DIRS}
-            ${SAGA_OPENSSL_INCLUDE_DIRS}
-        )
-        target_compile_definitions(ScriptBindingRuntimeTests PRIVATE
-            SAGA_SOURCE_ROOT="${SAGA_ROOT}"
-            SAGA_NUGET_PACKAGES="${CMAKE_BINARY_DIR}/.dotnet/home/.nuget/packages"
-        )
-        add_test(NAME ScriptBindingRuntimeTests COMMAND ScriptBindingRuntimeTests)
-        set_tests_properties(ScriptBindingRuntimeTests PROPERTIES LABELS "unit;runtime;scripting")
-    endif()
-
     # --- C# script host bridge tests ---------------------------------------
     # Both C# suites exercise the production host through SagaEngine. Listing
     # private sources here would duplicate its callback and replay dependencies.
@@ -467,49 +435,4 @@
         )
         add_test(NAME CSharpGameplayProofTests COMMAND CSharpGameplayProofTests)
         set_tests_properties(CSharpGameplayProofTests PROPERTIES LABELS "unit;runtime;scripting;csharp")
-    endif()
-
-    # --- Script binding runtime thin runner --------------------------------
-    if(TARGET SagaScriptRuntimeBridge AND
-       EXISTS "${SAGA_ROOT}/Tests/Contract/GeneratedArtifacts/ScriptBindingRuntimeRunner.cpp")
-        add_executable(ScriptBindingRuntimeRunner
-            ${SAGA_ROOT}/Tests/Contract/GeneratedArtifacts/ScriptBindingRuntimeRunner.cpp
-        )
-        add_dependencies(ScriptBindingRuntimeRunner SagaScriptRuntimeBridge)
-        target_link_libraries(ScriptBindingRuntimeRunner PRIVATE
-            SagaEngine
-            SagaShared
-            nlohmann_json::nlohmann_json
-            OpenSSL::Crypto
-            ${SAGA_DOTNET_NETHOST_LIBRARY}
-            ${CMAKE_DL_LIBS}
-        )
-        target_include_directories(ScriptBindingRuntimeRunner PRIVATE
-            ${SAGA_MODULE_PUBLIC_INCLUDE_DIRS}
-            ${SAGA_MODULE_PUBLIC_INCLUDE_DIRS}
-            ${SAGA_OPENSSL_INCLUDE_DIRS}
-            ${SAGA_DOTNET_HOST_INCLUDE_DIR}
-        )
-        target_compile_definitions(ScriptBindingRuntimeRunner PRIVATE
-            SAGA_SCRIPT_RUNTIME_BRIDGE_ASSEMBLY="${SAGA_SCRIPT_RUNTIME_BRIDGE_ASSEMBLY}"
-            SAGA_DOTNET_ROOT="${SAGA_DOTNET_ROOT}"
-        )
-        set_target_properties(ScriptBindingRuntimeRunner PROPERTIES
-            FOLDER "Tests/Tools"
-        )
-        if(TARGET ScriptBindingRuntimeTests)
-            add_dependencies(ScriptBindingRuntimeTests ScriptBindingRuntimeRunner)
-            target_compile_definitions(ScriptBindingRuntimeTests PRIVATE
-                SAGA_SCRIPT_BINDING_RUNTIME_RUNNER="$<TARGET_FILE:ScriptBindingRuntimeRunner>"
-                SAGA_SCRIPT_RUNTIME_BRIDGE_ASSEMBLY="${SAGA_SCRIPT_RUNTIME_BRIDGE_ASSEMBLY}"
-                SAGA_DOTNET_EXECUTABLE="${SAGA_DOTNET_EXECUTABLE}"
-                SAGA_DOTNET_ROOT="${SAGA_DOTNET_ROOT}"
-            )
-            if(TARGET SagaManagedToolRuntimeStage)
-                # The runner proof compiles a project with the staged sagascript tool.
-                add_dependencies(ScriptBindingRuntimeTests SagaManagedToolRuntimeStage)
-                target_compile_definitions(ScriptBindingRuntimeTests PRIVATE
-                    SAGA_MANAGED_TOOL_STAGE="${SAGA_MANAGED_TOOL_RUNTIME_STAGE}")
-            endif()
-        endif()
     endif()

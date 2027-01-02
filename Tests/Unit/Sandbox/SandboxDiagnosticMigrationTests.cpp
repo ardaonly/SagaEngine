@@ -3,7 +3,6 @@
 /// @brief Regression coverage migrated from durable sandbox diagnostic behavior.
 
 #include "SagaEngine/Core/Memory/ArenaAllocator.h"
-#include "SagaEngine/Core/Memory/PoolAllocator.h"
 #include "SagaEngine/ECS/ComponentRegistry.h"
 #include "SagaEngine/ECS/Query.h"
 #include "SagaEngine/Simulation/WorldState.h"
@@ -143,29 +142,4 @@ TEST(SandboxDiagnosticMigrationTests, MemoryDiagAllocatorBehaviorHasRegressionCo
     arena.Reset();
     EXPECT_EQ(arena.Stats().bytesInUse, 0u);
     EXPECT_EQ(arena.Stats().allocations, 0u);
-
-    SagaEngine::Core::PoolAllocator<SandboxProbeObject, 4> pool;
-    auto* a = pool.Allocate();
-    auto* b = pool.Allocate();
-    auto* c = pool.Allocate();
-    ASSERT_NE(a, nullptr);
-    ASSERT_NE(b, nullptr);
-    ASSERT_NE(c, nullptr);
-    EXPECT_EQ(pool.GetAllocatedCount(), 3u);
-    EXPECT_EQ(pool.GetFreeCount(), 1u);
-
-    pool.Deallocate(b);
-    EXPECT_EQ(pool.GetAllocatedCount(), 2u);
-    EXPECT_EQ(pool.GetFreeCount(), 2u);
-
-    auto* reused = pool.Allocate();
-    EXPECT_EQ(reused, b);
-    EXPECT_EQ(pool.GetAllocatedCount(), 3u);
-    EXPECT_EQ(pool.GetFreeCount(), 1u);
-
-    pool.Deallocate(a);
-    pool.Deallocate(c);
-    pool.Deallocate(reused);
-    EXPECT_EQ(pool.GetAllocatedCount(), 0u);
-    EXPECT_EQ(pool.GetFreeCount(), 4u);
 }

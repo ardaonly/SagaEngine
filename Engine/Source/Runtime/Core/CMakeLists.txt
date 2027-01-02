@@ -21,10 +21,8 @@ saga_add_runtime_module(Core
         Private/SagaEngine/Core/Threading/TaskGraph.cpp
         Private/SagaEngine/Core/Time/Time.cpp
         Public/SagaEngine/Core/Application/Application.h
-        Public/SagaEngine/Core/Encoding/VarInt.h
         Public/SagaEngine/Core/Memory/ArenaAllocator.h
         Public/SagaEngine/Core/Memory/MemoryTracker.h
-        Public/SagaEngine/Core/Memory/PoolAllocator.h
         Public/SagaEngine/Core/Platform/ErrorText.h
         Public/SagaEngine/Core/Platform/ProcessPaths.h
         Public/SagaEngine/Core/Platform/ProductProcess.h
@@ -35,7 +33,6 @@ saga_add_runtime_module(Core
         Public/SagaEngine/Core/Threading/AtomicCounter.h
         Public/SagaEngine/Core/Threading/CacheLine.h
         Public/SagaEngine/Core/Threading/JobSystem.h
-        Public/SagaEngine/Core/Threading/SpinLock.h
         Public/SagaEngine/Core/Threading/TaskGraph.h
         Public/SagaEngine/Core/Time/Time.h
     PRIVATE_DEPS
@@ -59,7 +56,6 @@ saga_add_runtime_module(Core
     MODULE_DIR Engine/Source/Runtime/Core
     TARGET SagaCoreLog
     SOURCES
-        Private/SagaEngine/Core/Log/AsyncLogQueue.cpp
         Private/SagaEngine/Core/Log/ConsoleLogSink.cpp
         Private/SagaEngine/Core/Log/CrashHandler.cpp
         Private/SagaEngine/Core/Log/FileLogSink.cpp
@@ -68,7 +64,6 @@ saga_add_runtime_module(Core
         Private/SagaEngine/Core/Log/LogFormatter.hpp
         Private/SagaEngine/Core/Log/LogRotation.cpp
         Private/SagaEngine/Core/Log/Logger.cpp
-        Public/SagaEngine/Core/Log/AsyncLogQueue.h
         Public/SagaEngine/Core/Log/ConsoleLogSink.hpp
         Public/SagaEngine/Core/Log/CrashHandler.h
         Public/SagaEngine/Core/Log/FileLogSink.hpp

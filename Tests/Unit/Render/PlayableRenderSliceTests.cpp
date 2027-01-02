@@ -2,9 +2,10 @@
 /// @file PlayableRenderSliceTests.cpp
 /// @brief Verifies the smallest sandbox render scene reaches backend submit.
 
-#include "SagaEngine/Render/RenderSubsystem.h"
 #include "SagaEngine/Math/HeightField.h"
 #include "SagaEngine/Render/Materials/TerrainTileCache.h"
+#include "SagaEngine/Render/Scene/Camera.h"
+#include "SagaEngine/Render/Scene/RenderView.h"
 #include <algorithm>
 #include <chrono>
 #include <future>
@@ -130,121 +131,6 @@ public:
 };
 
 } // namespace
-
-TEST(PlayableRenderSlice, BuildsResourcesWorldCameraAndSubmitsOneDraw)
-{
-    World::RenderWorld world;
-    PlayableSliceBackend backend;
-
-    const auto scene = Slice::CreatePlayableRenderSliceScene(backend, world);
-    ASSERT_TRUE(scene.IsValid());
-    EXPECT_EQ(world.LiveCount(), 1u);
-
-    EXPECT_EQ(backend.createMeshCalls, 1u);
-    EXPECT_EQ(backend.createTextureCalls, 1u);
-    EXPECT_EQ(backend.createMaterialCalls, 1u);
-    EXPECT_EQ(backend.lastMeshVertexCount, 24u);
-    EXPECT_EQ(backend.lastMeshIndexCount, 36u);
-    EXPECT_EQ(backend.lastTextureWidth, 64u);
-    EXPECT_EQ(backend.lastTextureHeight, 64u);
-    EXPECT_TRUE(backend.lastTextureHadData);
-    EXPECT_EQ(backend.lastMaterialAlbedo, scene.resources.texture);
-
-    Render::RenderSubsystem subsystem(world, backend);
-    (void)subsystem.AddCamera(Render::CameraRole::Main, scene.camera);
-    subsystem.ExecuteFrame(Scene::FrameContext{});
-
-    EXPECT_EQ(backend.beginFrameCalls, 1u);
-    EXPECT_EQ(backend.submitCalls, 1u);
-    EXPECT_EQ(backend.endFrameCalls, 1u);
-    ASSERT_EQ(backend.lastSubmitDrawCounts.size(), 1u);
-    EXPECT_EQ(backend.lastSubmitDrawCounts[0], 1u);
-    EXPECT_EQ(subsystem.LastFrameStats().totalDrawn, 1u);
-
-    ASSERT_EQ(backend.lastSubmittedItems.size(), 1u);
-    EXPECT_EQ(backend.lastSubmittedItems[0].entity, scene.entity);
-    EXPECT_EQ(backend.lastSubmittedItems[0].mesh, scene.resources.mesh);
-    EXPECT_EQ(backend.lastSubmittedItems[0].material,
-              scene.resources.material);
-}
-
-TEST(PlayableRenderSlice, HiddenEntityIsCulledBeforeBackendDraw)
-{
-    World::RenderWorld world;
-    PlayableSliceBackend backend;
-    const auto scene = Slice::CreatePlayableRenderSliceScene(backend, world);
-    ASSERT_TRUE(scene.IsValid());
-    ASSERT_TRUE(world.SetVisible(scene.entity, false));
-
-    Render::RenderSubsystem subsystem(world, backend);
-    (void)subsystem.AddCamera(Render::CameraRole::Main, scene.camera);
-    subsystem.ExecuteFrame(Scene::FrameContext{});
-
-    EXPECT_EQ(backend.submitCalls, 1u);
-    ASSERT_EQ(backend.lastSubmitDrawCounts.size(), 1u);
-    EXPECT_EQ(backend.lastSubmitDrawCounts[0], 0u);
-    EXPECT_EQ(subsystem.LastFrameStats().totalVisited, 1u);
-    EXPECT_EQ(subsystem.LastFrameStats().totalDrawn, 0u);
-    EXPECT_EQ(subsystem.LastFrameStats().totalCulledHidden, 1u);
-}
-
-TEST(PlayableRenderSlice, InvalidMeshOrMaterialDoesNotReachBackendDraw)
-{
-    World::RenderWorld world;
-    PlayableSliceBackend backend;
-
-    World::RenderEntity missingMesh{};
-    missingMesh.mesh = World::MeshId::kInvalid;
-    missingMesh.material = static_cast<World::MaterialId>(22u);
-    missingMesh.boundsRadius = 0.5f;
-    const auto missingMeshId = world.Create(missingMesh);
-    ASSERT_NE(missingMeshId, World::RenderEntityId::kInvalid);
-
-    World::RenderEntity missingMaterial{};
-    missingMaterial.mesh = static_cast<World::MeshId>(11u);
-    missingMaterial.material = World::MaterialId::kInvalid;
-    missingMaterial.boundsRadius = 0.5f;
-    const auto missingMaterialId = world.Create(missingMaterial);
-    ASSERT_NE(missingMaterialId, World::RenderEntityId::kInvalid);
-
-    Render::RenderSubsystem subsystem(world, backend);
-    (void)subsystem.AddCamera(
-        Render::CameraRole::Main,
-        Slice::MakePlayableMainCamera());
-    subsystem.ExecuteFrame(Scene::FrameContext{});
-
-    EXPECT_EQ(backend.submitCalls, 1u);
-    ASSERT_EQ(backend.lastSubmitDrawCounts.size(), 1u);
-    EXPECT_EQ(backend.lastSubmitDrawCounts[0], 0u);
-    EXPECT_EQ(subsystem.LastFrameStats().totalVisited, 2u);
-    EXPECT_EQ(subsystem.LastFrameStats().totalDrawn, 0u);
-}
-
-TEST(PlayableRenderSlice, EntityTransformReachesSubmittedModelMatrix)
-{
-    World::RenderWorld world;
-    PlayableSliceBackend backend;
-    const auto scene = Slice::CreatePlayableRenderSliceScene(backend, world);
-    ASSERT_TRUE(scene.IsValid());
-
-    Math::Transform transform{};
-    transform.position = {0.25f, 0.5f, -0.25f};
-    transform.scale = {2.0f, 3.0f, 4.0f};
-    ASSERT_TRUE(world.SetTransform(scene.entity, transform));
-
-    Render::RenderSubsystem subsystem(world, backend);
-    (void)subsystem.AddCamera(Render::CameraRole::Main, scene.camera);
-    subsystem.ExecuteFrame(Scene::FrameContext{});
-
-    ASSERT_EQ(backend.lastSubmittedItems.size(), 1u);
-    const auto& model = backend.lastSubmittedItems[0].model;
-    EXPECT_FLOAT_EQ(model.At(0, 0), 2.0f);
-    EXPECT_FLOAT_EQ(model.At(1, 1), 3.0f);
-    EXPECT_FLOAT_EQ(model.At(2, 2), 4.0f);
-    EXPECT_FLOAT_EQ(model.At(0, 3), 0.25f);
-    EXPECT_FLOAT_EQ(model.At(1, 3), 0.5f);
-    EXPECT_FLOAT_EQ(model.At(2, 3), -0.25f);
-}
 
 TEST(PlayableRenderSlice, MaterialUploadFailureCleansAcceptedResources)
 {

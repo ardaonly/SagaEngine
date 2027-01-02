@@ -7,7 +7,6 @@
 /// throughput, and GC-free allocation patterns.
 
 #include "SagaEngine/Core/Memory/ArenaAllocator.h"
-#include "SagaEngine/Core/Memory/PoolAllocator.h"
 #include "SagaEngine/Core/Memory/MemoryTracker.h"
 #include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 
@@ -18,6 +17,8 @@
 #include <random>
 #include <chrono>
 #include <cstring>
+#include <cstddef>
+#include <cstdint>
 
 using namespace SagaEngine::Core;
 
@@ -139,52 +140,6 @@ TEST_F(MemoryPressureStressTest, MemoryTrackerBasicOperations)
     EXPECT_EQ(tracker.GetAllocationCount(), initialCount);
 }
 
-// ─── Test: pool allocator throughput ──────────────────────────────────────────
-
-TEST_F(MemoryPressureStressTest, PoolAllocatorThroughput)
-{
-    SAGA_PROFILE_FUNCTION();
-
-    constexpr size_t kPoolCapacity = 10'000;
-
-    // PoolAllocator is typed with fixed block count
-    struct PoolObject { uint8_t data[64]; };
-    PoolAllocator<PoolObject, kPoolCapacity> pool;
-
-    const auto t0 = std::chrono::steady_clock::now();
-
-    std::vector<PoolObject*> ptrs;
-    ptrs.reserve(kPoolCapacity);
-
-    // Allocate all objects from pool
-    for (size_t i = 0; i < kPoolCapacity; ++i)
-    {
-        PoolObject* ptr = pool.Allocate();
-        ASSERT_NE(ptr, nullptr);
-        ptrs.push_back(ptr);
-    }
-
-    // The first block is used up; the pool grows by another one.
-    EXPECT_EQ(pool.GetFreeCount(), 0u);
-    PoolObject* overflow = pool.Allocate();
-    ASSERT_NE(overflow, nullptr);
-    EXPECT_EQ(pool.GetFreeCount(), kPoolCapacity - 1);
-    pool.Deallocate(overflow);
-
-    // Free all
-    for (PoolObject* ptr : ptrs)
-    {
-        pool.Deallocate(ptr);
-    }
-
-    const auto t1 = std::chrono::steady_clock::now();
-    const double elapsedMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
-    const double allocsPerSec = static_cast<double>(kPoolCapacity) / (elapsedMs / 1000.0);
-
-    // Should handle at least 100k allocs/sec
-    EXPECT_GT(allocsPerSec, 100'000.0);
-}
-
 // ─── Test: concurrent arena usage (one per thread) ────────────────────────────
 
 TEST_F(MemoryPressureStressTest, ConcurrentArenaUsage)
@@ -254,52 +209,6 @@ TEST_F(MemoryPressureStressTest, LargeAllocationStress)
     // Should have at least kCount + 1 blocks (initial + one per oversized alloc)
     EXPECT_GE(stats.blockCount, static_cast<uint32_t>(kCount));
     EXPECT_GE(stats.bytesCommitted, static_cast<uint64_t>(kCount) * kLargeAlloc);
-}
-
-// ─── Test: memory fragmentation simulation ────────────────────────────────────
-
-TEST_F(MemoryPressureStressTest, FragmentationSimulation)
-{
-    SAGA_PROFILE_FUNCTION();
-
-    // Pool allocator — simulates fixed-size object allocation without fragmentation
-    constexpr size_t kPoolCapacity = 5'000;
-
-    struct FragObject { uint8_t data[128]; };
-    PoolAllocator<FragObject, kPoolCapacity> pool;
-
-    std::vector<FragObject*> allPtrs;
-    allPtrs.reserve(kPoolCapacity);
-
-    // Fill the pool
-    for (size_t i = 0; i < kPoolCapacity; ++i)
-    {
-        FragObject* ptr = pool.Allocate();
-        ASSERT_NE(ptr, nullptr);
-        allPtrs.push_back(ptr);
-    }
-
-    // Free every other allocation
-    for (size_t i = 0; i < kPoolCapacity; i += 2)
-    {
-        pool.Deallocate(allPtrs[i]);
-        allPtrs[i] = nullptr;
-    }
-
-    // Should be able to allocate half the pool again
-    size_t reallocCount = 0;
-    for (size_t i = 0; i < kPoolCapacity; i += 2)
-    {
-        FragObject* ptr = pool.Allocate();
-        if (ptr != nullptr)
-        {
-            allPtrs[i] = ptr;
-            reallocCount++;
-        }
-    }
-
-    // Pool allocator recycles freed slots, so reallocation should succeed
-    EXPECT_EQ(reallocCount, kPoolCapacity / 2);
 }
 
 // ─── Test: ArenaAllocator marker/rewind correctness ───────────────────────────

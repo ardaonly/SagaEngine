@@ -28,8 +28,6 @@ saga_add_runtime_module(Scripting
         Private/SagaEngine/Scripting/CSharpScriptHostSupport.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostVerifiedGeneration.cpp
         Private/SagaEngine/Scripting/OperationAdmission.cpp
-        Private/SagaEngine/Scripting/ScriptBindingManifestLoader.cpp
-        Private/SagaEngine/Scripting/ScriptBindingRuntime.cpp
         Private/SagaEngine/Scripting/ScriptLifecycleService.cpp
         Private/SagaEngine/Scripting/ScriptPackageValidator.cpp
         Private/SagaEngine/Scripting/ScriptPackageValidatorDetail.h
@@ -37,9 +35,6 @@ saga_add_runtime_module(Scripting
         Private/SagaEngine/Scripting/ScriptPackageValidatorCapabilities.cpp
         Private/SagaEngine/Scripting/WorldStateScriptWorld.cpp
         Public/SagaEngine/Scripting.hpp
-        Public/SagaEngine/Scripting/Authoring.hpp
-        Public/SagaEngine/Scripting/Authoring/ScriptBindingManifestLoader.hpp
-        Public/SagaEngine/Scripting/Authoring/ScriptBindingRuntime.hpp
         Public/SagaEngine/Scripting/BehaviorBackend.hpp
         Private/SagaEngine/Scripting/CSharpScriptHostImpl.hpp
         Public/SagaEngine/Scripting/CSharpScriptHost.hpp
@@ -54,8 +49,6 @@ saga_add_runtime_module(Scripting
         Public/SagaEngine/Scripting/LowLevel/ScriptPackageValidator.hpp
         Public/SagaEngine/Scripting/OperationAdmission.hpp
         Public/SagaEngine/Scripting/Namespace.hpp
-        Public/SagaEngine/Scripting/ScriptBindingManifestLoader.hpp
-        Public/SagaEngine/Scripting/ScriptBindingRuntime.hpp
         Public/SagaEngine/Scripting/ScriptLifecycleService.hpp
         Public/SagaEngine/Scripting/ScriptPackageValidator.hpp
         Public/SagaEngine/Scripting/WorldStateScriptWorld.hpp
@@ -69,14 +62,8 @@ saga_add_runtime_module(Scripting
         Public/SagaShared/Api/SagaApiId.hpp
         Public/SagaShared/Api/SagaOperationDescriptor.hpp
         Public/SagaShared/Api/SagaOperationId.hpp
-        Public/SagaShared/Scripting/GeneratedCodeOriginDescriptor.hpp
-        Public/SagaShared/Scripting/ScriptArtifactRef.hpp
         Public/SagaShared/Scripting/ScriptAuthorityDescriptor.hpp
-        Public/SagaShared/Scripting/ScriptBindingDescriptor.hpp
-        Public/SagaShared/Scripting/ScriptCapabilityDescriptor.hpp
         Public/SagaShared/Scripting/ScriptDiagnosticPayload.hpp
-        Public/SagaShared/Scripting/ScriptId.hpp
-        Public/SagaShared/Scripting/ScriptManifest.hpp
 )
 
 saga_register_module_tests(Scripting

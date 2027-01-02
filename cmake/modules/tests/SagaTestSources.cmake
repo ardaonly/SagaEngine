@@ -91,9 +91,6 @@
     set(SAGA_SCRIPT_LIFECYCLE_TEST_SOURCE
         "${SAGA_ROOT}/Tests/Unit/Runtime/ScriptLifecycleServiceTests.cpp"
     )
-    set(SAGA_SCRIPT_BINDING_RUNTIME_TEST_SOURCE
-        "${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/ScriptBindingRuntimeTests.cpp"
-    )
     set(SAGA_RUNTIME_STARTUP_PREFLIGHT_TEST_SOURCE
         "${SAGA_ROOT}/Tests/Unit/Runtime/RuntimeStartupPreflightTests.cpp"
     )
@@ -173,7 +170,6 @@
     set(SAGA_RENDER_UNIT_TEST_SOURCES
         "${SAGA_ROOT}/Tests/Unit/Render/CookedRenderAssetLoaderTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/MeshLodGeneratorTests.cpp"
-        "${SAGA_ROOT}/Tests/Unit/Render/CullingPipelineTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/FrustumTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/SpriteFacingTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsBindingValidationTests.cpp"
@@ -185,20 +181,12 @@
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsInlineConstantsTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsNullBackendResourceTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsRenderBackendMappingTests.cpp"
-        "${SAGA_ROOT}/Tests/Unit/Render/LODSelectorTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/LightingContractTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderGraphFrameExecutorTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderGraphTextureTests.cpp"
-        "${SAGA_ROOT}/Tests/Unit/Render/NetEntityBindingTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderGraphValidationTests.cpp"
-        "${SAGA_ROOT}/Tests/Unit/Render/RenderInterestWorldStreamingTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderQualitySettingsTests.cpp"
-        "${SAGA_ROOT}/Tests/Unit/Render/RenderSceneExtractionTests.cpp"
-        "${SAGA_ROOT}/Tests/Unit/Render/RenderStreamingResidencyTests.cpp"
-        "${SAGA_ROOT}/Tests/Unit/Render/RenderSubsystemIntegrationTests.cpp"
-        "${SAGA_ROOT}/Tests/Unit/Render/RenderSubsystemTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderWorldTests.cpp"
-        "${SAGA_ROOT}/Tests/Unit/Render/ShaderMaterialContractTests.cpp"
     )
     set(SAGA_SANDBOX_UNIT_TEST_SOURCES
         "${SAGA_ROOT}/Tests/Unit/Sandbox/ReplayLabTests.cpp"
@@ -243,7 +231,6 @@
         ${SAGA_STATE_CHECK_TEST_SOURCE}
         ${MULTIPLAYER_SANDBOX_HEADLESS_TEST_SOURCE}
         ${SAGA_SCRIPT_LIFECYCLE_TEST_SOURCE}
-        ${SAGA_SCRIPT_BINDING_RUNTIME_TEST_SOURCE}
         ${SAGA_RUNTIME_STARTUP_PREFLIGHT_TEST_SOURCE}
         ${SAGA_RUNTIME_STARTUP_SESSION_TEST_SOURCE}
         ${SAGA_RUNTIME_STARTUP_DIAGNOSTICS_TEST_SOURCE}

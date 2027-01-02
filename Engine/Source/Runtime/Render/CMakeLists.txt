@@ -5,11 +5,6 @@ saga_add_runtime_module(Render
     PRIVATE_DEPS nlohmann_json::nlohmann_json OpenSSL::Crypto VendorMeshoptimizer
     SOURCES
         Private/SagaEngine/Render/Assets/CookedRenderAssetLoader.cpp
-        Private/SagaEngine/Render/Assets/RenderAssetManifest.cpp
-        Private/SagaEngine/Render/Bridge/NetEntityBinding.cpp
-        Private/SagaEngine/Render/Culling/CullingPipeline.cpp
-        Private/SagaEngine/Render/Materials/MaterialGraphContract.cpp
-        Private/SagaEngine/Render/Materials/MaterialRuntimeContract.cpp
         Private/SagaEngine/Render/Materials/MeshLodGenerator.cpp
         Private/SagaEngine/Render/Materials/TerrainMesh.cpp
         Private/SagaEngine/Render/Materials/TerrainTileCache.cpp
@@ -18,48 +13,28 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/RenderGraph/RenderGraph.cpp
         Private/SagaEngine/Render/RenderGraph/RenderGraphFrameExecutor.cpp
         Private/SagaEngine/Render/RenderGraph/RenderGraphFrameExecutor.h
-        Private/SagaEngine/Render/RenderSubsystem.cpp
-        Private/SagaEngine/Render/Scene/RenderFrameSnapshot.cpp
-        Private/SagaEngine/Render/Shaders/ShaderPipelineContract.cpp
-        Private/SagaEngine/Render/Shaders/ShaderVariantBudget.cpp
-        Private/SagaEngine/Render/Streaming/RenderStreamingResidency.cpp
-        Private/SagaEngine/Render/World/RenderInterestWorldStreaming.cpp
         Private/SagaEngine/Render/World/RenderWorld.cpp
-        Public/SagaEngine/Render/Assets/RenderAssetManifest.h
         Public/SagaEngine/Render/Assets/CookedRenderAssetLoader.h
         Public/SagaEngine/Render/Assets/SkinnedModel.h
         Public/SagaEngine/Render/Backend/IRenderBackend.h
         Public/SagaEngine/Render/Backend/DebugFont.h
         Public/SagaEngine/Render/Backend/RenderBackendFactory.h
-        Public/SagaEngine/Render/Bridge/NetEntityBinding.h
-        Public/SagaEngine/Render/Culling/CullingPipeline.h
-        Public/SagaEngine/Render/LOD/LODSelector.h
         Public/SagaEngine/Render/Materials/Material.h
-        Public/SagaEngine/Render/Materials/MaterialGraphContract.h
-        Public/SagaEngine/Render/Materials/MaterialRuntimeContract.h
         Public/SagaEngine/Render/Materials/MeshAsset.h
         Public/SagaEngine/Render/Materials/MeshLodGenerator.h
         Public/SagaEngine/Render/Materials/TerrainMesh.h
         Public/SagaEngine/Render/Materials/TerrainTileCache.h
-        Public/SagaEngine/Render/RenderCore.h
         Public/SagaEngine/Render/Quality/RenderQualitySettings.h
         Public/SagaEngine/Render/RenderGraph/RGPass.h
         Public/SagaEngine/Render/RenderGraph/RGPassContext.h
         Public/SagaEngine/Render/RenderGraph/RGTypes.h
         Public/SagaEngine/Render/RenderGraph/RenderGraph.h
-        Public/SagaEngine/Render/RenderSubsystem.h
         Public/SagaEngine/Render/Scene/Camera.h
-        Public/SagaEngine/Render/Scene/FrameContext.h
         Public/SagaEngine/Render/Scene/Frustum.h
-        Public/SagaEngine/Render/Scene/RenderFrameSnapshot.h
         Public/SagaEngine/Render/Scene/RenderEnvironmentPresets.h
         Public/SagaEngine/Render/Scene/RenderView.h
         Public/SagaEngine/Render/Scene/SpriteFacing.h
-        Public/SagaEngine/Render/Shaders/ShaderPipelineContract.h
-        Public/SagaEngine/Render/Shaders/ShaderVariantBudget.h
-        Public/SagaEngine/Render/Streaming/RenderStreamingResidency.h
         Public/SagaEngine/Render/World/RenderEntity.h
-        Public/SagaEngine/Render/World/RenderInterestWorldStreaming.h
         Public/SagaEngine/Render/World/RenderWorld.h
 )
 

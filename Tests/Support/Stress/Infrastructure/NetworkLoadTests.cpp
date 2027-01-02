@@ -12,7 +12,6 @@
 #include "SagaEngine/Simulation/SimulationTick.h"
 #include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Core/Memory/ArenaAllocator.h"
-#include "SagaEngine/Core/Encoding/VarInt.h"
 #include "SagaEngine/Client/Replication/DeltaSnapshotWire.h"
 #include "SagaEngine/Client/Replication/InterestManagement.h"
 
@@ -26,6 +25,8 @@
 #include <mutex>
 #include <condition_variable>
 #include <unordered_map>
+#include <cstddef>
+#include <cstdint>
 
 using namespace SagaEngine;
 using namespace SagaEngine::Simulation;
@@ -450,56 +451,6 @@ TEST_F(NetworkLoadStressTest, MemoryPressureDuringSerialization)
     const auto& stats = arena.Stats();
     EXPECT_EQ(stats.bytesInUse, 0u);
     EXPECT_GT(stats.allocations, 0u);
-}
-
-// ─── Test: VarInt encoding efficiency for component data ──────────────────────
-
-TEST_F(NetworkLoadStressTest, VarIntEncodingEfficiency)
-{
-    SAGA_PROFILE_FUNCTION();
-
-    std::vector<uint8_t> buffer(1024);
-    uint8_t* writePtr = buffer.data();
-    const uint8_t* const bufferEnd = buffer.data() + buffer.size();
-    const size_t capacity = buffer.size();
-
-    // Encode a range of values
-    constexpr uint64_t kSmallValue = 42;
-    constexpr uint64_t kMediumValue = 16383;
-    constexpr uint64_t kLargeValue = 1'000'000'000;
-
-    size_t written = 0;
-    written = Encoding::WriteVarUInt64(kSmallValue, writePtr + written, capacity - written);
-    ASSERT_GT(written, 0u);
-    size_t totalWritten = written;
-
-    size_t w2 = Encoding::WriteVarUInt64(kMediumValue, writePtr + totalWritten, capacity - totalWritten);
-    ASSERT_GT(w2, 0u);
-    totalWritten += w2;
-
-    size_t w3 = Encoding::WriteVarUInt64(kLargeValue, writePtr + totalWritten, capacity - totalWritten);
-    ASSERT_GT(w3, 0u);
-    totalWritten += w3;
-
-    // Small values should use 1 byte, medium 2, large ~4-5
-    EXPECT_LT(totalWritten, 15u);
-    EXPECT_GT(totalWritten, 0u);
-
-    // Decode and verify
-    size_t cursor = 0;
-    uint64_t decodedSmall = 0, decodedMedium = 0, decodedLarge = 0;
-
-    bool ok1 = Encoding::ReadVarUInt64(buffer.data(), buffer.size(), cursor, decodedSmall);
-    bool ok2 = Encoding::ReadVarUInt64(buffer.data(), buffer.size(), cursor, decodedMedium);
-    bool ok3 = Encoding::ReadVarUInt64(buffer.data(), buffer.size(), cursor, decodedLarge);
-
-    ASSERT_TRUE(ok1);
-    ASSERT_TRUE(ok2);
-    ASSERT_TRUE(ok3);
-
-    EXPECT_EQ(decodedSmall, kSmallValue);
-    EXPECT_EQ(decodedMedium, kMediumValue);
-    EXPECT_EQ(decodedLarge, kLargeValue);
 }
 
 // ─── Test: high-frequency tick replication ─────────────────────────────────────

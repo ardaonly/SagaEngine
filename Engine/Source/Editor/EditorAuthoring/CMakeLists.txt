@@ -9,18 +9,9 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/AgentLink/AgentLinkHttp.cpp
         Private/SagaEditor/AgentLink/AgentLinkSession.cpp
         Private/SagaEditor/AgentLink/AgentLinkTools.h
-        Private/SagaEditor/Authoring/BehaviorAuthoringCapabilities.cpp
-        Private/SagaEditor/Authoring/DiagnosticsPanelView.cpp
         Private/SagaEditor/Authoring/EditorShellCustomizationReport.cpp
         Private/SagaEditor/Authoring/ProjectBrowserWorkflowView.cpp
-        Private/SagaEditor/Authoring/SceneAssetBrowserInventoryView.cpp
-        Private/SagaEditor/Authoring/ScriptArtifactIndex.cpp
-        Private/SagaEditor/Authoring/ScriptBehaviorInspectorView.cpp
-        Private/SagaEditor/Authoring/ScriptBehaviorProjectionView.cpp
-        Private/SagaEditor/Authoring/ScriptPatchEvaluationView.cpp
-        Private/SagaEditor/Authoring/ScriptPatchReviewWorkflowView.cpp
         Private/SagaEditor/Authoring/ProjectReadinessView.cpp
-        Private/SagaEditor/Authoring/ViewNavigationWorkflowState.cpp
         Private/SagaEditor/Gizmos/GizmoGeometry.h
         Private/SagaEditor/Gizmos/GizmoPlacement.cpp
         Private/SagaEditor/Gizmos/GizmoSnapping.cpp
@@ -73,7 +64,6 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Packages/PackageAuthoring.cpp
         Private/SagaEditor/Packages/PackageWorkflowController.cpp
         Private/SagaEditor/Packages/PackageWorkflowToolAdapter.cpp
-        Private/SagaEditor/SceneEditing/SceneEditor.cpp
         Private/SagaEditor/SceneEditing/SceneDocument.cpp
         Private/SagaEditor/SceneEditing/SceneDocumentDetail.h
         Private/SagaEditor/SceneEditing/SceneDocumentValidation.cpp
@@ -111,31 +101,15 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Viewport/ViewportContentBuildCoordinator.cpp
         Public/SagaEditor/AgentLink/AgentLinkHttp.h
         Public/SagaEditor/AgentLink/AgentLinkSession.h
-        Public/SagaEditor/Authoring/DiagnosticsPanelView.h
-        Public/SagaEditor/Authoring/BehaviorAuthoringCapabilities.h
         Public/SagaEditor/Authoring/EditorShellCustomizationReport.h
         Public/SagaEditor/Authoring/ProjectBrowserWorkflowView.h
-        Public/SagaEditor/Authoring/SceneAssetBrowserInventoryView.h
-        Public/SagaEditor/Authoring/ScriptArtifactIndex.h
-        Public/SagaEditor/Authoring/ScriptBehaviorInspectorView.h
-        Public/SagaEditor/Authoring/ScriptBehaviorProjectionView.h
-        Public/SagaEditor/Authoring/ScriptPatchEvaluationView.h
-        Public/SagaEditor/Authoring/ScriptPatchReviewWorkflowView.h
         Public/SagaEditor/Authoring/ProjectReadinessView.h
-        Public/SagaEditor/Authoring/ViewNavigationWorkflowState.h
-        Public/SagaEditor/Gizmos/BoundsGizmo.h
-        Public/SagaEditor/Gizmos/CameraGizmo.h
-        Public/SagaEditor/Gizmos/SplineGizmo.h
         Public/SagaEditor/Gizmos/GizmoPlacement.h
         Public/SagaEditor/Gizmos/GizmoSnapping.h
         Public/SagaEditor/Gizmos/TransformGizmo.h
         Public/SagaEditor/Gizmos/PlacementMarker.h
         Public/SagaEditor/Gizmos/RangeRing.h
         Public/SagaEditor/Gizmos/ObjectPointer.h
-        Public/SagaEditor/Importers/AssetEvaluationImporter.h
-        Public/SagaEditor/Importers/BlockGraphImporter.h
-        Public/SagaEditor/Importers/GraphImportAdapter.h
-        Public/SagaEditor/Importers/TextScriptImporter.h
         Public/SagaEditor/InspectorEditing/ComponentEditorRegistry.h
         Public/SagaEditor/InspectorEditing/InspectorBinder.h
         Public/SagaEditor/Standalone/GameExport.h
@@ -155,7 +129,6 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Packages/PackageAuthoring.h
         Public/SagaEditor/Packages/PackageWorkflowController.h
         Public/SagaEditor/Packages/PackageWorkflowToolAdapter.h
-        Public/SagaEditor/PrefabEditing/PrefabOverrideResolver.h
         Public/SagaEditor/SceneEditing/GameplayPieces.h
         Public/SagaEditor/Kit/KitItems.h
         Public/SagaEditor/Kit/DrawingAppearance.h
@@ -169,7 +142,6 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Kit/ProjectSounds.h
         Public/SagaEditor/Kit/Toolbox.h
         Public/SagaEditor/SceneEditing/SceneObjectPresets.h
-        Public/SagaEditor/SceneEditing/SceneEditor.h
         Public/SagaEditor/SceneEditing/SceneDocument.h
         Public/SagaEditor/SceneEditing/SceneDocumentTransaction.h
         Public/SagaEditor/SceneEditing/PathPlacement.h
@@ -191,8 +163,6 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/VisualBlocks/BlockNames.h
         Public/SagaEditor/VisualBlocks/ValuesPanel.h
         Public/SagaEditor/VisualBlocks/ControlledBlockEditController.h
-        Public/SagaEditor/SceneEditing/SceneHierarchyAdapter.h
-        Public/SagaEditor/SceneEditing/SceneViewportController.h
         Public/SagaEditor/Viewport/CameraController.h
         Public/SagaEditor/Viewport/EditorRenderSceneSnapshot.h
         Public/SagaEditor/Viewport/GizmoHandle.h
@@ -200,7 +170,6 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Viewport/ViewportInput.h
         Public/SagaEditor/Viewport/ViewportRay.h
         Public/SagaEditor/Viewport/ViewportContentBuildCoordinator.h
-        Public/SagaEditor/WorldEditing/WorldCellEditor.h
         Public/SagaEditor/Workspace/EditorDocumentWorkspace.h
         Public/SagaEditor/Workspace/ProjectViewState.h
 )
@@ -213,7 +182,6 @@ saga_register_module_tests(EditorAuthoring
     SOURCES
         Tests/AgentLinkHttpTests.cpp
         Tests/AgentLinkSessionTests.cpp
-        Tests/BehaviorAuthoringCapabilitiesTests.cpp
         Tests/CreatorJourneyTests.cpp
         Tests/ProjectCompatibilityTests.cpp
         Tests/SamplePackageGenerationEnvironment.cpp

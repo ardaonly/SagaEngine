@@ -88,6 +88,12 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - A new project's file is named after the project, so "Space Run" is saved as
   SpaceRun.sagaproj and not under the name of the template it started from.
 
+### Removed
+
+- C++ headers that no part of Saga used: an early render subsystem with its
+  culling and streaming plans, the old script binding loader, the pool
+  allocator and the variable-length numbers.
+
 ## [0.1.0] - 2026-12-30
 
 **Pre-Alpha 1** is an early build for trying the editor and sharing feedback.

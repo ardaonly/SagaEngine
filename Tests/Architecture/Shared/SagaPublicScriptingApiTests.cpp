@@ -32,21 +32,14 @@ std::vector<std::filesystem::path> LayeredPublicHeaders()
         root / "Scripting.hpp",
         root / "Scripting" / "Namespace.hpp",
         root / "Scripting" / "LowLevel.hpp",
-        root / "Scripting" / "Authoring.hpp",
     };
 
-    for (const auto& folder : {
-             root / "Scripting" / "LowLevel",
-             root / "Scripting" / "Authoring",
-         })
+    for (const auto& entry :
+         std::filesystem::recursive_directory_iterator(root / "Scripting" / "LowLevel"))
     {
-        for (const auto& entry :
-             std::filesystem::recursive_directory_iterator(folder))
+        if (entry.is_regular_file() && entry.path().extension() == ".hpp")
         {
-            if (entry.is_regular_file() && entry.path().extension() == ".hpp")
-            {
-                headers.push_back(entry.path());
-            }
+            headers.push_back(entry.path());
         }
     }
 
@@ -67,7 +60,7 @@ bool ContainsAny(
 
 } // namespace
 
-TEST(SagaPublicScriptingApiTests, UmbrellaExposesLowLevelAndAuthoringTypes)
+TEST(SagaPublicScriptingApiTests, UmbrellaExposesLowLevelTypes)
 {
     Saga::Scripting::ScriptPackageHandle package{42};
     Saga::Scripting::ScriptInstanceCreateRequest instanceRequest;
@@ -75,10 +68,6 @@ TEST(SagaPublicScriptingApiTests, UmbrellaExposesLowLevelAndAuthoringTypes)
     instanceRequest.classId.value = "Game.PlayerController";
     instanceRequest.scriptId = "script://game/player";
     instanceRequest.selfEntity.value = 7;
-
-    Saga::Scripting::ScriptBindingManifestLoadRequest manifestRequest;
-    Saga::Scripting::ScriptBindingRuntimeCreateRequest runtimeRequest;
-    runtimeRequest.packageRequest.packageRoot = manifestRequest.packageRoot;
 
     Saga::Scripting::ISagaScriptHost* host = nullptr;
     Saga::Scripting::ScriptLifecycleService* lifecycle = nullptr;
