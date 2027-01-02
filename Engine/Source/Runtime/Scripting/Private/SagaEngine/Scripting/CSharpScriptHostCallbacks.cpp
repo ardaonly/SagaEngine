@@ -612,6 +612,12 @@ int CSharpScriptHost::Impl::GetTouchingCallback(const std::int64_t contextHandle
         impl->GetTouchingFromManaged(contextHandle, entityHandle, entities, capacity, total))
 }
 
+int CSharpScriptHost::Impl::CloneBatchCallback(const std::int64_t contextHandle, const std::int64_t source,
+    const int count, const int visual, std::int64_t* first, int* width) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->CloneBatchFromManaged(contextHandle, source, count, visual, first, width))
+}
+
 int CSharpScriptHost::Impl::CloneEntityCallback(const std::int64_t contextHandle,
                                                 const std::int64_t sourceHandle,
                                                 std::int64_t* copyHandle) noexcept

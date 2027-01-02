@@ -344,6 +344,22 @@
       ]
     },
     {
+      "id": "clone",
+      "source": "library/scripting/clone.md",
+      "title": "Clone",
+      "section": "Scripting",
+      "summary": "Make living copies, form a swarm of images or open a door with a recording of your past moves.",
+      "tags": [
+        "clone",
+        "copies",
+        "echo",
+        "swarm",
+        "mirror",
+        "trail",
+        "formation"
+      ]
+    },
+    {
       "id": "time",
       "source": "library/scripting/time.md",
       "title": "Time",

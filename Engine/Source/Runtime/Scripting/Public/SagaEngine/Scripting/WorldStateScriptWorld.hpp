@@ -213,6 +213,14 @@ public:
     /// Copies the entity and its live descendants with every component the
     /// world keeps. Each copy gets the id "<original id>-copy-<handle>".
     [[nodiscard]] ScriptEntityCreateResult CloneEntity(ScriptEntityHandle source) override;
+    [[nodiscard]] ScriptEntityCreateResult CloneBatch(
+        ScriptEntityHandle source, int count, bool visual, int& width) override;
+    void BeginCloneStep() noexcept { bornThisStep_ = 0; }
+    [[nodiscard]] bool IsVisualCopy(ScriptEntityHandle handle) const noexcept
+    {
+        const auto* item = Live(handle);
+        return item != nullptr && item->visualCopy;
+    }
     /// Removes the entity and all its descendants from the WorldState and
     /// invalidates their handles.
     [[nodiscard]] ScriptHostOperationResult DestroyEntity(ScriptEntityHandle entity) override;
@@ -274,7 +282,14 @@ private:
         std::string stableId;
         std::string name;
         bool replica = false;
+        bool visualCopy = false;
     };
+
+    ScriptEntityCreateResult CopyTrees(ScriptEntityHandle source, int count, bool visual, int* width);
+    // Handles keep their slot after deletion. Bound both live work and total slots.
+    std::vector<ScriptEntityHandle> packageNodes_;
+    int bornThisStep_ = 0;
+    std::size_t packageSlots_ = 0;
 
     ScriptEntityHandle Bind(EntityBinding binding);
     UseRequestHandler useRequest_;

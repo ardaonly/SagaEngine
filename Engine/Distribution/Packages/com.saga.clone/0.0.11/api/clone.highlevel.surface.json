@@ -1,0 +1,548 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptClone",
+      "documentationId": "T:SagaEngine.Scripting.ScriptClone",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Clone",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Clone",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.OnCloneStart",
+      "documentationId": "M:SagaEngine.Scripting.SagaScript.OnCloneStart",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.OnCloneCreated",
+      "documentationId": "M:SagaEngine.Scripting.SagaScript.OnCloneCreated",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.OnCloneRemoved",
+      "documentationId": "M:SagaEngine.Scripting.SagaScript.OnCloneRemoved",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.OnCloneGroupEmpty",
+      "documentationId": "M:SagaEngine.Scripting.SagaScript.OnCloneGroupEmpty",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.OnCloneSignal",
+      "documentationId": "M:SagaEngine.Scripting.SagaScript.OnCloneSignal",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.IsClone",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.IsClone",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Number",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.Number",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Slot",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.Slot",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Generation",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.Generation",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Group",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.Group",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Original",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.Original",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.FindEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Source",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.Source",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.FindEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.IsControlled",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.IsControlled",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.Entity.Active",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.LastError",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.LastError",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Last",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.Last",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.EventNumber",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.EventNumber",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.EventGroup",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.EventGroup",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.LastSignal",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.LastSignal",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Create",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Create",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.CreateMany",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.CreateMany(System.Int32,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Spawn",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Spawn(System.String,System.Int32,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.FindEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.CreateRing",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.CreateRing(System.Int32,System.Single,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.AllowGenerations",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.AllowGenerations(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.AmClone",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.AmClone",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.InGroup",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.InGroup(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.IsEmpty",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.IsEmpty(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.IsNumber",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.IsNumber(System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Count",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Count(System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.DeleteSelf",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.DeleteSelf",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.DestroyEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.DeleteAfter",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.DeleteAfter(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.DestroyEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Expire",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Expire(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.DestroyEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Clear",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Clear(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.DestroyEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Seed",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Seed(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.SetValue",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.SetValue(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Value",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Value(System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.HasAtLeast",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.HasAtLeast(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Send",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Send(System.String,System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.SignalIs",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.SignalIs(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.EventIs",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.EventIs(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.HasControl",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.HasControl",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.Entity.Active",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.TakeNext",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.TakeNext(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.Entity.Active",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.ReturnControl",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.ReturnControl",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.Entity.Active",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Ground",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Ground",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.SideView",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.SideView",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Visuals",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Visuals(System.Int32,System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Orbit",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Orbit(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Spiral",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Spiral(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Wedge",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Wedge(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.MirrorXY",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.MirrorXY(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.FindEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Trail",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Trail(System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Draw",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Draw(System.String,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Release",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Release(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.LinkColor",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.LinkColor(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Remember",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Remember(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Loop",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Loop(System.Single,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Reverse",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Reverse(System.Single,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Once",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Once(System.Single,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.EchoNear",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.EchoNear(System.String,System.String,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.FindEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Branch",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Branch(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.StepInto",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.StepInto(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneMotion.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Collected",
+      "documentationId": "P:SagaEngine.Scripting.ScriptClone.Collected",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneSharing.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Split",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Split(System.String,System.Int32,System.String,System.Int32)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneSharing.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Sum",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Sum(System.String,System.String)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneSharing.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.Gather",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.Gather(System.String,System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.DestroyEntity",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneSharing.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptClone.GatheredAtLeast",
+      "documentationId": "M:SagaEngine.Scripting.ScriptClone.GatheredAtLeast(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/CloneSharing.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "clone.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptClone",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.clone/clone.highlevel"
+}

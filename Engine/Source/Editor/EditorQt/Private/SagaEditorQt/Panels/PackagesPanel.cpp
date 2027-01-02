@@ -89,6 +89,11 @@ PackageLook LookOf(const std::string& packageId)
             QStringLiteral("Follow the player, shake, zoom and look at things. "
                            "Makes third and first person cameras that stay out of walls."),
             EditorIcon::Camera, QStringLiteral("Graphics"), QStringLiteral("Looks")};
+    if (packageId == "com.saga.clone")
+        return {QStringLiteral("Clone"),
+            QStringLiteral("Make independent copies, form a swarm or leave an echo that repeats your last move. "
+                           "For offline games."),
+            EditorIcon::Duplicate, QStringLiteral("Gameplay"), QStringLiteral("Game and Motion")};
     if (packageId == "com.saga.time")
         return {QStringLiteral("Time"),
             QStringLiteral("Slow down, speed up, pause or freeze the game. Menus and sound keep working."),

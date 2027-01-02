@@ -444,12 +444,21 @@ internal static partial class BehaviorBlocks
             [Value("a", "Shared.Get(\"score\")"), Number("b", "10")]),
     ];
 
+    public static bool IsPackageEvent(string name) => name is
+        "OnPausedUpdate" or "OnCloneStart" or "OnCloneCreated" or "OnCloneRemoved" or
+        "OnCloneGroupEmpty" or "OnCloneSignal";
+
     /// <summary>The events a behavior can react to, in the order they are shown.</summary>
     public static readonly (string Method, string Label, string Signature)[] EventMethods =
     [
         ("OnCreate", "When I appear", "public override void OnCreate()"),
         ("OnStart", "When the game starts", "public override void OnStart()"),
         ("OnUpdate", "Forever", "public override void OnUpdate(float deltaTime)"),
+        ("OnCloneStart", "When I start as a clone", "public override void OnCloneStart()"),
+        ("OnCloneCreated", "When I make a clone", "public override void OnCloneCreated()"),
+        ("OnCloneRemoved", "When one of my clones is removed", "public override void OnCloneRemoved()"),
+        ("OnCloneGroupEmpty", "When my clone group becomes empty", "public override void OnCloneGroupEmpty()"),
+        ("OnCloneSignal", "When a clone signal arrives", "public override void OnCloneSignal()"),
         ("OnPausedUpdate", "While the game is paused", "public override void OnPausedUpdate()"),
         ("OnDestroy", "When I am removed", "public override void OnDestroy()"),
         ("OnTouch", "When I touch something", "public override void OnTouch(GameObject other)"),
@@ -1148,7 +1157,7 @@ internal static partial class BehaviorBlocks
             foreach (var (name, label, _) in EventMethods)
             {
                 var method = FindEventMethod(type, name);
-                if (name == "OnPausedUpdate" && method is null &&
+                if (IsPackageEvent(name) && method is null &&
                     (model?.Compilation.GetTypeByMetadataName("SagaEngine.Scripting.SagaScript")
                         ?.GetMembers(name).FirstOrDefault() is not { } member || hidden?.Invoke(member) != false))
                     continue;

@@ -31,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 26;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 27;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -278,6 +278,9 @@ struct NativeCallbackTable
     /// ScriptSubsceneOperation, id of an open scene (0 for none), scene name,
     /// argument and answer.
     int (*subscene)(std::int64_t, int, std::int64_t, const char*, double, double*) = nullptr;
+
+    // Version 27. Clone a whole group. Outputs first handle and subtree width.
+    int (*cloneBatch)(std::int64_t, std::int64_t, int, int, std::int64_t*, int*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -661,6 +664,9 @@ struct CSharpScriptHost::Impl
         std::int64_t, const char*, std::int64_t*, int, int*) noexcept;
     static int GetTouchingCallback(
         std::int64_t, std::int64_t, std::int64_t*, int, int*) noexcept;
+    static int CloneBatchCallback(std::int64_t, std::int64_t, int, int, std::int64_t*, int*) noexcept;
+    [[nodiscard]] NativeCallbackStatus CloneBatchFromManaged(
+        std::int64_t, std::int64_t, int, int, std::int64_t*, int*);
     static int CloneEntityCallback(std::int64_t, std::int64_t, std::int64_t*) noexcept;
     static int EntityExistsCallback(std::int64_t, std::int64_t, int*) noexcept;
     static int RequestUseCallback(std::int64_t, std::int64_t) noexcept;

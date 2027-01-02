@@ -1136,8 +1136,11 @@ public unsafe struct NativeCallbackTable
     // an open scene, scene name, argument, answer).
     public delegate* unmanaged[Cdecl]<long, int, long, byte*, double, double*, int> Subscene;
 
+    // Version 27: source, count, visual-only, first handle and subtree width.
+    public delegate* unmanaged[Cdecl]<long, long, int, int, long*, int*, int> CloneBatch;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 26;
+    public const int CurrentVersion = 27;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1572,6 +1575,18 @@ internal unsafe sealed class NativeScriptHost
             Callbacks.GetWorldPosition(ContextHandle, entity, &x, &y, &z) == NativeCallbackStatus.Ok;
         position = new Vector3(x, y, z);
         return ok;
+    }
+
+    public bool TryCloneBatch(long source, int count, bool visual, out long first, out int width)
+    {
+        long handle = 0;
+        int stride = 0;
+        bool ok = Callbacks.CloneBatch != null &&
+            Callbacks.CloneBatch(ContextHandle, source, count, visual ? 1 : 0, &handle, &stride)
+                == NativeCallbackStatus.Ok;
+        first = handle;
+        width = stride;
+        return ok && handle > 0 && stride is > 0 and <= 512;
     }
 
     public bool TryCloneEntity(long entityHandle, out long copyHandle)

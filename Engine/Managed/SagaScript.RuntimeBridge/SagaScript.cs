@@ -527,6 +527,7 @@ public abstract partial class SagaScript : IQueryTerm
             hub.AfterUpdate(this);
             return;
         }
+        if (clone is not null && !clone.BeginStep(deltaTime)) return;
         Time.Advance(deltaTime);
         // An update observes the sampled pose. Tweens it starts get their first step next frame.
         tween?.Advance(deltaTime);
@@ -538,6 +539,7 @@ public abstract partial class SagaScript : IQueryTerm
             clicked != 0 && clicked == Self.EntityHandle)
             OnClick();
         OnUpdate(deltaTime);
+        clone?.EndStep();
         Session.CheckAutoSave();
         // A command issued this update already placed its initial pose.
         if (replay is not null && replay.Version == replayVersion) replay.Advance(deltaTime);
@@ -569,14 +571,14 @@ public abstract partial class SagaScript : IQueryTerm
             return;
         }
         startPending = false;
-        OnStart();
+        StartBody();
     }
 
     internal void EnsureStarted()
     {
         if (!startPending) return;
         startPending = false;
-        OnStart();
+        StartBody();
     }
 
     internal float ElapsedSeconds => Time.Elapsed;

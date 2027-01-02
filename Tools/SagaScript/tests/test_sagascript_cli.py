@@ -23,6 +23,7 @@ from cli_suite.test_json_package import TESTS as JSON_PACKAGE_TESTS
 from cli_suite.test_http_package import TESTS as HTTP_PACKAGE_TESTS
 from cli_suite.test_animation_package import TESTS as ANIMATION_PACKAGE_TESTS
 from cli_suite.test_subscene_package import TESTS as SUBSCENE_PACKAGE_TESTS
+from cli_suite.test_clone_package import TESTS as CLONE_PACKAGE_TESTS
 from cli_suite.test_time_package import TESTS as TIME_PACKAGE_TESTS
 from cli_suite.test_math_package import TESTS as MATH_PACKAGE_TESTS
 from cli_suite.test_tween_package import TESTS as TWEEN_PACKAGE_TESTS
@@ -51,6 +52,7 @@ TESTS = (
     *HTTP_PACKAGE_TESTS,
     *ANIMATION_PACKAGE_TESTS,
     *SUBSCENE_PACKAGE_TESTS,
+    *CLONE_PACKAGE_TESTS,
     *TIME_PACKAGE_TESTS,
     *MATH_PACKAGE_TESTS,
     *TWEEN_PACKAGE_TESTS,

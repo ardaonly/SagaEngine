@@ -293,6 +293,9 @@ internal sealed class GameSession(string? projectAssembly = null)
     internal void CheckAutoSave() => save?.CheckAutoSave();
     internal void FinishSaving() => save?.FinishSaving();
 
+    // Lives with this script package and scene. Handles can be reused after a restart.
+    internal CloneScene? Clones { get; set; }
+
     private NetHub? hub;
     /// <summary>This game's players and behaviors, made when the game first runs.</summary>
     internal NetHub Hub => hub ??= new NetHub();

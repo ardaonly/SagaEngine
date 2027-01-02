@@ -368,6 +368,7 @@ bool RuntimeScriptSession::Update(double fixedDelta)
 {
     if (playing_)
     {
+        if (fixedDelta > 0.0) world_->Script().BeginCloneStep();
         RetireRemovedEntities();
         const auto count = world_->EntityCount();
         // A copy whose behavior cannot start plays without it, as a scene

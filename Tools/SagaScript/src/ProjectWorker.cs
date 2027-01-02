@@ -585,7 +585,7 @@ internal static class ProjectWorker
                     methodNodes[item.Symbol.OriginalDefinition] = item.Syntax;
                 var roots = lifecycleMethods.Select(item => item.Symbol).Concat(touchMethods)
                     .Concat(clickMethods)
-                    .Concat(declaredMethods.Where(item => item.Symbol.IsOverride && item.Symbol.Name == "OnPausedUpdate")
+                    .Concat(declaredMethods.Where(item => item.Symbol.IsOverride && BehaviorBlocks.IsPackageEvent(item.Symbol.Name))
                         .Select(item => item.Symbol))
                     .Concat(networkMethods).Concat(actionRoots)
                     .OrderBy(item => item.Locations.FirstOrDefault()?.SourceSpan.Start ?? int.MaxValue)
@@ -869,6 +869,38 @@ internal static class ProjectWorker
                             else if (target.Name == "WalkWithInput")
                                 ReadInput(model, invocation, target,
                                     [("moveAction", "GetVector", "Vector2"), ("jumpAction", "Pressed", "Bool")]);
+                            continue;
+                        }
+                        if (target.ContainingType.ToDisplayString() is
+                            "SagaEngine.Scripting.ScriptClone" or "SagaEngine.Scripting.ScriptCloneData")
+                        {
+                            // A behavior drives its own group after OnUpdate. Copies are activated,
+                            // shown and moved here, then cleaned up through this same context.
+                            if (target.Name is "Create" or "CreateMany" or "CreateRing" or "Spawn" or
+                                "Split" or "Branch" or "StepInto" or "Visuals" or "Loop" or "Reverse" or "Once")
+                            {
+                                entityCapabilities.Add("Gameplay.World.CreateEntity");
+                                entityCapabilities.Add("Gameplay.Entity.Active");
+                                entityCapabilities.Add("World.Appearance.ReadWrite");
+                                entityCapabilities.Add("World.Transform.ReadWrite");
+                                if (target.Name is "Visuals" or "Loop" or "Reverse" or "Once" or "StepInto")
+                                    entityCapabilities.Add("Gameplay.World.DestroyEntity");
+                            }
+                            if (target.Name is "DeleteSelf" or "DeleteAfter" or "Expire" or "Clear" or "Gather" or "Remove")
+                                entityCapabilities.Add("Gameplay.World.DestroyEntity");
+                            if (target.Name is "Orbit" or "Wedge" or "Spiral" or "MirrorXY" or "Trail" or "Draw" or
+                                "Remember" or "PositionAgo" or "EchoNear")
+                                entityCapabilities.Add("World.Transform.ReadWrite");
+                            if (target.Name == "LinkColor") entityCapabilities.Add("World.Appearance.ReadWrite");
+                            if (target.Name is "Spawn" or "MirrorXY" or "EchoNear")
+                            {
+                                entityCapabilities.Add("Gameplay.World.FindEntity");
+                                var other = ArgumentConstant(model, invocation, target, "target");
+                                if (string.IsNullOrWhiteSpace(other))
+                                    diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", invocation,
+                                        $"Write the scene object for Clone.{target.Name} in quotes."));
+                                else entityIds.Add(other);
+                            }
                             continue;
                         }
                         // The Animation package moves a character's joints.

@@ -332,6 +332,29 @@ NativeCallbackStatus CSharpScriptHost::Impl::QueryEntitiesFromManaged(
     return NativeCallbackStatus::Ok;
 }
 
+NativeCallbackStatus CSharpScriptHost::Impl::CloneBatchFromManaged(
+    const std::int64_t context, const std::int64_t source, const int count, const int visual,
+    std::int64_t* first, int* width)
+{
+    if (source <= 0 || count <= 0 || count > 16 || (visual != 0 && visual != 1) ||
+        first == nullptr || width == nullptr) return NativeCallbackStatus::InvalidArgument;
+    *first = 0;
+    *width = 0;
+    auto* state = FindInstanceByContext(context);
+    if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityCreateEntity, "Clone.Create"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!RequireWorld(*state, "Clone.Create")) return NativeCallbackStatus::WorldUnavailable;
+    if (options.netPort && options.netPort->NetRole() != ScriptNetRole::Offline)
+        return NativeCallbackStatus::OperationFailed;
+    const ScriptEntityHandle entity{static_cast<std::uint64_t>(source)};
+    if (!options.world->Exists(entity)) return NativeCallbackStatus::InvalidEntity;
+    auto result = options.world->CloneBatch(entity, count, visual != 0, *width);
+    if (!result.Succeeded()) return NativeCallbackStatus::OperationFailed;
+    *first = static_cast<std::int64_t>(result.entity.value);
+    return NativeCallbackStatus::Ok;
+}
+
 [[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::CloneEntityFromManaged(
     const std::int64_t contextHandle, const std::int64_t sourceHandle, std::int64_t* copyHandle)
 {

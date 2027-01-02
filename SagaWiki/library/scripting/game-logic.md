@@ -272,6 +272,9 @@ A headless server has no mouse, so there OnClick never runs.
 
 ## Copies
 
+For a copy with its own clone start event, a formation of images or an
+echo of the last few seconds in an offline game, see [Clone](clone.md).
+
 A game often needs many of one thing: coins, enemies, bullets. Make one in
 the scene, hide it, and copy it while playing:
 

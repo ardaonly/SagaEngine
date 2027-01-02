@@ -1,0 +1,456 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<div id="saga-clone-lab" lang="tr" aria-label="Saga Clone hareket ve temas provası">
+  <style>
+    #saga-clone-lab {
+      color-scheme:light dark;
+      --panel:light-dark(#fafbfc,#1c2029); --base:light-dark(#eff2f6,#141820);
+      --ink:light-dark(#152331,#eef3fd); --mute:light-dark(#526171,#b4bed2);
+      --line:light-dark(#d3dce5,#384150); --tab:light-dark(#e0e9f6,#33465d);
+      --hero:light-dark(#1757a5,#91c4ff); --key:light-dark(#7a4200,#ffce79);
+      --highlight:light-dark(#dcf4f0,#18443f); --go:light-dark(#006659,#84e6d6);
+      --space:light-dark(#101f36,#0a1221);
+      font:14px/1.45 Inter,system-ui,sans-serif; color:var(--ink); max-width:1120px; margin:auto;
+      container-type:inline-size; text-align:left;
+    }
+    #saga-clone-lab * {box-sizing:border-box}
+    #saga-clone-lab .sc-shell {background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+    #saga-clone-lab .sc-bar,#saga-clone-lab .sc-line,#saga-clone-lab .sc-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    #saga-clone-lab .sc-bar {min-height:54px;padding:10px 86px 10px 15px;border-bottom:1px solid var(--line)}
+    #saga-clone-lab .sc-bar strong {font-size:16px;font-weight:670;letter-spacing:-.4px}
+    #saga-clone-lab .sc-bar svg {color:var(--hero)}
+    #saga-clone-lab .sc-label {font-size:12px;color:var(--mute);font-weight:540}
+    #saga-clone-lab .sc-grid {display:grid;grid-template-columns:minmax(0,1.85fr) minmax(232px,1fr)}
+    #saga-clone-lab .sc-scene {min-width:0;padding:12px;display:grid;align-content:center;gap:10px}
+    #saga-clone-lab .sc-line {justify-content:space-between}
+    #saga-clone-lab button {margin:0;display:inline-flex;justify-content:center;align-items:center;gap:5px;min-height:32px;min-width:32px;border:1px solid var(--line);color:var(--ink);background:var(--panel);padding:5px 9px;font:inherit;font-size:13px;font-weight:540;line-height:1.3;border-radius:7px;cursor:pointer}
+    #saga-clone-lab button:hover:not(:disabled) {background:var(--tab)}
+    #saga-clone-lab button[aria-pressed=true] {color:var(--hero);background:var(--tab);border-color:var(--hero);font-weight:650}
+    #saga-clone-lab button:disabled {cursor:default;opacity:.54}
+    #saga-clone-lab button:focus-visible {outline:2px solid var(--hero);outline-offset:2px}
+    #saga-clone-lab button.sc-primary {background:var(--ink);border-color:var(--ink);color:var(--panel)}
+    #saga-clone-lab button.sc-primary:hover:not(:disabled) {background:var(--hero)}
+    #saga-clone-lab .sc-gate {font-variant-numeric:tabular-nums;font-size:13px;font-weight:630;display:flex;align-items:center;gap:6px}
+    #saga-clone-lab .sc-gate[data-open=yes] {color:var(--go)}
+    #saga-clone-lab canvas {display:block;width:100%;height:clamp(245px,40cqw,418px);background:var(--space);border-radius:10px;touch-action:none;cursor:crosshair}
+    #saga-clone-lab .sc-legend {font-size:12px;color:var(--mute);display:flex;align-items:center;flex-wrap:wrap;gap:6px 13px}
+    #saga-clone-lab .sc-legend span {display:flex;align-items:center;gap:6px}
+    #saga-clone-lab .sc-pilot,#saga-clone-lab .sc-echo,#saga-clone-lab .sc-dot {display:inline-block;width:10px;height:10px}
+    #saga-clone-lab .sc-pilot {background:light-dark(#b85e0b,#ffbd58);border-radius:3px;transform:rotate(45deg)}
+    #saga-clone-lab .sc-echo {border-radius:50%;border:2px dashed light-dark(#6943bb,#d5afff)}
+    #saga-clone-lab .sc-dot {background:light-dark(#007e8c,#63e7ea);border-radius:50%;width:8px;height:8px}
+    #saga-clone-lab .sc-jump {flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+    #saga-clone-lab .sc-jump button[data-lit=yes] {color:var(--go);border-color:var(--go);background:var(--highlight)}
+    #saga-clone-lab .sc-jump button[data-lit=yes]::before {content:"✓"}
+    #saga-clone-lab #sc-record {flex:1;min-width:122px}
+    #saga-clone-lab .sc-side {min-width:0;background:var(--base);border-left:1px solid var(--line);padding:14px 12px;display:flex;flex-direction:column;gap:11px}
+    #saga-clone-lab .sc-modes {display:grid;grid-template-columns:1fr 1fr;gap:6px}
+    #saga-clone-lab .sc-count {font-size:13px;font-variant-numeric:tabular-nums}
+    #saga-clone-lab .sc-count output {min-width:19px;text-align:center;font-weight:650}
+    #saga-clone-lab .sc-stack {display:grid;align-content:start;justify-items:start;gap:2px;min-width:0}
+    #saga-clone-lab .sc-block {display:block;padding:6px 9px;max-width:100%;border-radius:6px;color:light-dark(#123f8f,#badaff);background:light-dark(#dce7fd,#193e63);font-size:12.5px;font-weight:560;overflow-wrap:anywhere}
+    #saga-clone-lab .sc-block[data-kind=event] {padding-top:8px;border-radius:14px 14px 5px 5px;background:light-dark(#fcebc7,#55391b);color:light-dark(#6b4700,#ffd991)}
+    #saga-clone-lab .sc-block[data-kind=event]:not(:first-child) {margin-top:10px}
+    #saga-clone-lab .sc-block[data-kind=memory] {background:light-dark(#eeddFA,#402958);color:light-dark(#5b1e85,#e3baff)}
+    #saga-clone-lab .sc-block[data-kind=create] {background:light-dark(#ddf0d6,#223f30);color:light-dark(#23561a,#addd99)}
+    #saga-clone-lab .sc-stack pre {font:12px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;max-width:100%;color:var(--ink);tab-size:2}
+    #saga-clone-lab .sc-tapes {display:grid;gap:7px;margin-top:auto}
+    #saga-clone-lab .sc-tape {display:flex;align-items:center;gap:8px;color:var(--mute);font-size:12px}
+    #saga-clone-lab .sc-track {position:relative;height:10px;flex:1;border-radius:3px;background:var(--line)}
+    #saga-clone-lab .sc-interval {position:absolute;height:100%;border-radius:2px;background:light-dark(#8354cf,#be92fd)}
+    #saga-clone-lab .sc-needle {position:absolute;height:16px;top:-3px;width:2px;background:var(--ink)}
+    #saga-clone-lab .sc-tape b {width:13px;text-align:center;color:var(--ink);font-weight:600}
+    #saga-clone-lab .sc-footer {background:var(--panel);padding:10px 14px;color:var(--mute);font-size:12px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    #saga-clone-lab .sc-footer strong {color:var(--key);font-weight:640}
+    @container (max-width:626px) {
+      #saga-clone-lab .sc-grid {grid-template-columns:minmax(0,1fr)}
+      #saga-clone-lab .sc-side {border-left:0;border-top:1px solid var(--line)}
+      #saga-clone-lab .sc-modes {grid-template-columns:repeat(4,1fr)}
+      #saga-clone-lab .sc-bar {padding-right:16px}
+      #saga-clone-lab canvas {height:clamp(240px,69cqw,340px)}
+    }
+    @container (max-width:428px) {
+      #saga-clone-lab .sc-modes {grid-template-columns:1fr 1fr}
+    }
+    @media (pointer:coarse) {#saga-clone-lab button {min-height:44px;min-width:44px}}
+  </style>
+  <section class="sc-shell">
+    <header class="sc-bar">
+      <svg width="27" height="27" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 8 14 2 26 8 14 14Z" fill="currentColor" opacity=".23"></path>
+        <path d="M2 8 14 2 26 8 14 14Z M2 14 14 20 26 14 M2 20 14 26 26 20"></path>
+      </svg>
+      <strong>Saga Clone</strong><span class="sc-label">/</span><span class="sc-label">Üç plaka · Prova</span>
+    </header>
+    <div class="sc-grid">
+      <div class="sc-scene">
+        <div class="sc-line">
+          <div class="sc-gate" id="sc-goal" aria-live="polite"></div>
+          <div class="sc-row">
+            <button type="button" id="sc-rate" aria-pressed="false" aria-label="Çeyrek hız">¼×</button>
+            <button type="button" id="sc-play">Duraklat</button>
+          </div>
+        </div>
+        <canvas id="sc-view" role="img" aria-label="Üç plaka, uçan pilot ve görüntü klonları. Pilot A, B ve C düğmeleriyle de hareket eder."></canvas>
+        <div class="sc-legend">
+          <span><i class="sc-pilot"></i>Pilot</span>
+          <span><i class="sc-dot"></i>Görüntü</span>
+          <span><i class="sc-echo"></i><output id="sc-echoes">0 / 2 iz</output></span>
+        </div>
+        <div class="sc-row">
+          <span class="sc-label">Plakaya git</span>
+          <div class="sc-jump" aria-label="Hedef plaka">
+            <button type="button" data-pad="0" aria-label="A plakasına git">A</button>
+            <button type="button" data-pad="1" aria-label="B plakasına git">B</button>
+            <button type="button" data-pad="2" aria-label="C plakasına git">C</button>
+          </div>
+        </div>
+        <div class="sc-row">
+          <button type="button" class="sc-primary" id="sc-record">İz bırak · 4 sn</button>
+          <button type="button" id="sc-undo" disabled>Son izi sil</button>
+        </div>
+      </div>
+      <aside class="sc-side" aria-label="Klon davranışı">
+        <div class="sc-line sc-count">
+          <strong>Görüntü klonları</strong>
+          <div class="sc-row">
+            <button type="button" id="sc-less" aria-label="Bir görüntü azalt">−</button>
+            <output id="sc-size">8</output>
+            <button type="button" id="sc-more" aria-label="Bir görüntü ekle">+</button>
+          </div>
+        </div>
+        <div class="sc-modes" aria-label="Hareket biçimi">
+          <button type="button" data-mode="orbit">Yörünge</button>
+          <button type="button" data-mode="spiral">Çift sarmal</button>
+          <button type="button" data-mode="trail">Gecikme</button>
+          <button type="button" data-mode="mirror">Ayna</button>
+        </div>
+        <div class="sc-line">
+          <span class="sc-label">Davranış</span>
+          <div class="sc-row">
+            <button type="button" data-code="blocks">Bloklar</button>
+            <button type="button" data-code="cs">C#</button>
+          </div>
+        </div>
+        <div id="sc-script" class="sc-stack" aria-live="polite"></div>
+        <div class="sc-tapes">
+          <div class="sc-line"><span class="sc-label">Plaka teması</span><span class="sc-label">0 — 4 sn</span></div>
+          <div class="sc-tape">İz 1<div class="sc-track"></div><b>–</b></div>
+          <div class="sc-tape">İz 2<div class="sc-track"></div><b>–</b></div>
+        </div>
+      </aside>
+    </div>
+    <footer class="sc-footer">
+      <strong id="sc-info" aria-live="polite"></strong>
+      <span id="sc-state"></span><span>Sürükleyerek uçuş</span>
+    </footer>
+  </section>
+</div>
+<script>
+(() => {
+  'use strict';
+  const root = document.getElementById('saga-clone-lab');
+  const get = id => root.querySelector('#sc-'+id);
+  const all = query => Array.from(root.querySelectorAll(query));
+  const canvas = get('view'), ctx = canvas.getContext('2d');
+  const padKeys = all('[data-pad]'), tapeRows = all('.sc-tape');
+  const tau = 2*Math.PI, N = 240, letters = 'ABC';
+  const pads = [[.50,.62],[.195,.34],[.805,.34]];
+  const mirrorX=.5625;
+  const modes = {
+    orbit: ['Yörüngede tut · 2 m','Orbit("kanat", 2f)'],
+    spiral: ['Çift sarmal çiz · 2 m','Spiral("kanat", 2f)'],
+    trail: ['Sırayla izle · 0,25 sn','Trail("kanat", 0.25f)'],
+    mirror: ['Ayna · İki eksende yansıt','MirrorXY("kanat", "Ayna")']
+  };
+  let mode='orbit',count=8,code='blocks',slow=false;
+  let running=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let width=0,height=0,unit=0,sky,stars,drag=null,lastStatus='',held=false,step=0;
+  let x=pads[0][0],y=pads[0][1],tx=x,ty=y,tilt=0;
+  const history=Array.from({length:N},()=>[x,y,0]), echoes=[], flock=[];
+  const size=()=>mode==='mirror'?3:count;
+  const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+  const phase=e=>(step-e.start)%N;
+  const recent=t=>history[(step-t+N)%N];
+  const onPad=p=>pads.findIndex(q=>Math.hypot((p[0]-q[0])*1.32,p[1]-q[1])<.071);
+  function save() {
+    if (window.openai?.setWidgetState) window.openai.setWidgetState({
+      modelContent:{mode,images:size(),echoSeconds:4},
+      privateContent:{count,slow,code}
+    }).catch(()=>{});
+  }
+  function restore(state) {
+    const a=state?.modelContent,b=state?.privateContent;
+    if (a && Object.hasOwn(modes,a.mode)) mode=a.mode;
+    if (Number.isInteger(b?.count)) count=clamp(b.count,1,15);
+    if (typeof b?.slow==='boolean') slow=b.slow;
+    if (b?.code==='cs'||b?.code==='blocks') code=b.code;
+    sync();
+  }
+  function sync() {
+    get('size').textContent=size();
+    get('less').disabled=mode==='mirror'||count===1;
+    get('more').disabled=mode==='mirror'||count===15;
+    get('play').textContent=running?'Duraklat':'Oynat';
+    get('rate').setAttribute('aria-pressed',String(slow));
+    get('echoes').textContent=echoes.length+' / 2 iz';
+    get('undo').disabled=!echoes.length;
+    get('record').disabled=echoes.length>=2;
+    for (const b of all('[data-mode]')) b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
+    for (const b of all('[data-code]')) b.setAttribute('aria-pressed',String(b.dataset.code===code));
+    const stack=get('script');
+    stack.replaceChildren();
+    if (code==='blocks') {
+      for (const [kind,label] of [
+        ['event','Oyun başladığında'],['memory','Son 4 saniyemi hatırla'],
+        ['create',size()+' görüntü oluştur · kanat'],['move',modes[mode][0]],
+        ['event','İz bırak tuşuna basıldığında'],['memory','Son 4 saniyeyi döngüye al']
+      ]) {
+        const el=document.createElement('div');
+        el.className='sc-block';el.dataset.kind=kind;el.textContent=label;stack.append(el);
+      }
+    } else {
+      const node=document.createElement('pre');
+      node.textContent=['// OnStart','Clone.Remember(4f);','Clone.Visuals('+size()+', "kanat");',
+        'Clone.'+modes[mode][1]+';','','// OnUpdate','if (Input.IsPressed("LeaveEcho"))','  Clone.Loop(4f, "iz");'].join(String.fromCharCode(10));
+      stack.append(node);
+    }
+    arrange(true);
+    if(unit)stage(status());
+  }
+  function plotTapes() {
+    tapeRows.forEach((row,i)=>{
+      const track=row.querySelector('.sc-track'),e=echoes[i];
+      track.replaceChildren();
+      row.querySelector('b').textContent='–';
+      if (!e) return;
+      let first=0;
+      for(let j=1;j<=N;j++) {
+        if(j<N&&e.hits[j]===e.hits[first]) continue;
+        if(e.hits[first]>=0) {
+          const bar=document.createElement('i');bar.className='sc-interval';
+          bar.style.left=100*first/N+'%';bar.style.width=100*(j-first)/N+'%';track.append(bar);
+        }
+        first=j;
+      }
+      e.needle=document.createElement('i');e.needle.className='sc-needle';track.append(e.needle);
+    });
+  }
+  function status() {
+    const active=new Set([onPad([x,y])]);
+    echoes.forEach((e,i)=>{
+      const t=phase(e),p=e.hits[t];
+      active.add(p);
+      e.needle.style.left=100*t/N+'%';
+      const b=tapeRows[i].querySelector('b'),l=letters[p]||'–';
+      if(b.textContent!==l)b.textContent=l;
+    });
+    active.delete(-1);
+    if (active.size===3) held=true;
+    const key=[...active].join('')+'|'+echoes.length+'|'+held+'|'+running;
+    if(key!==lastStatus) {
+      lastStatus=key;
+      get('goal').textContent=held?'Kilit açık · '+active.size+'/3':active.size+' / 3 plaka etkin';
+      get('goal').dataset.open=held?'yes':'no';
+      padKeys.forEach((b,i)=>b.dataset.lit=active.has(i)?'yes':'no');
+      get('info').textContent=!running?'Zaman durdu':held?'Geçit açıldı':echoes.length<2?'İz '+(echoes.length+1)+' hazır':'İki iz döngüde';
+      get('state').textContent=!running?'Hareket ve izler bekliyor':held?'Üç plaka aynı anda etkinleşti':echoes.length===2?'Hedef · Üç plakada eşzamanlı temas':'Yalnızca pilot ve izler plakalara basabilir';
+    }
+    return active;
+  }
+  function erase() {
+    echoes.pop();held=false;plotTapes();sync();save();
+  }
+  function leave() {
+    if(echoes.length>=2)return;
+    const frames=Array.from({length:N},(_,i)=>recent(N-1-i));
+    echoes.push({frames,hits:frames.map(onPad),start:step});
+    plotTapes();sync();save();
+  }
+  function aim(a,b) {tx=clamp(a,.065,.935);ty=clamp(b,.12,.90)}
+  function steer(e) {
+    const r=canvas.getBoundingClientRect();
+    aim((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);
+    const p=onPad([tx,ty]);if(p>=0)aim(...pads[p]);
+  }
+  function arrange(immediate) {
+    if (!unit) return;
+    const n=size(),t=step/60,turn=t*.91;
+    flock.length=n;
+    for (let i=0;i<n;i++) {
+      let a=x,b=y,h=0;
+      if (mode==='mirror') {
+        if (i!==1)a=2*mirrorX-x;if(i!==0)b=1-y;
+        h=i!==1?-tilt:tilt;
+      } else if (mode==='trail') {
+        [a,b,h]=recent((i+1)*15);
+      } else {
+        const u=(i+.5)/n;
+        const angle=mode==='orbit'?turn+i*tau/n:t*1.6+(i%2)*Math.PI+u*5.2;
+        const r=mode==='orbit' ? .245 : .095+.22*u;
+        a+=Math.cos(angle)*unit*r/width;
+        b+=Math.sin(angle)*unit*r/height;
+        h=-Math.sin(angle)*.32;
+      }
+      const v=flock[i]||(flock[i]=[a,b,h]);
+      const k=immediate||mode==='trail'||mode==='mirror'?1:.29;
+      v[0]+=(a-v[0])*k;v[1]+=(b-v[1])*k;v[2]=h;
+    }
+  }
+  function tick() {
+    step++;
+    const dx=tx-x,dy=ty-y;
+    const k=Math.min(.24,.021/Math.max(.001,Math.hypot(dx*1.32,dy)));
+    tilt+=(clamp(dx*6,-.45,.45)-tilt)*.2;
+    x+=dx*k;y+=dy*k;
+    history[step%N]=[x,y,tilt];
+    arrange(false);
+    if(echoes.length===2 && new Set([onPad([x,y]),...echoes.map(e=>e.hits[phase(e)])].filter(i=>i>=0)).size===3) held=true;
+  }
+  function resize() {
+    const rect=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);
+    width=rect.width;height=rect.height;unit=Math.min(width,height);
+    if(!unit)return;
+    canvas.width=Math.round(width*d);canvas.height=Math.round(height*d);ctx.setTransform(d,0,0,d,0,0);
+    const dark=matchMedia('(prefers-color-scheme: dark)').matches;
+    sky=dark?'#0a1221':'#101f36';stars=dark?'#142d47':'#1e415c';
+    arrange(true);
+    stage(status());
+  }
+  function path(points,color,fill=false,line=1) {
+    ctx.beginPath();
+    for(const [px,py] of points)ctx.lineTo(px,py);
+    if(fill){ctx.closePath();ctx.fillStyle=color;ctx.fill()}
+    else{ctx.strokeStyle=color;ctx.lineWidth=line;ctx.stroke()}
+  }
+  function disc(a,b,r,color,fill=true,l=1,start=0,end=tau) {
+    ctx.beginPath();ctx.arc(a,b,r,start,end);
+    if(fill){ctx.fillStyle=color;ctx.fill()}else{ctx.strokeStyle=color;ctx.lineWidth=l;ctx.stroke()}
+  }
+  function glow(a,b,r,color) {
+    const g=ctx.createRadialGradient(a,b,0,a,b,r);
+    g.addColorStop(0,color);g.addColorStop(1,'transparent');
+    disc(a,b,r,g);
+  }
+  function drone(a,b,r,role,lean,id) {
+    const pilot=role===0,echo=role===2;
+    const edge=pilot?'#ffb342':echo?'#ca9aff':'#46d5e2';
+    const face=pilot?'#fff3bc':echo?'#edd8ff':'#bcffff';
+    const angle=step*.13+id*.78;
+    ctx.save();ctx.translate(a,b);ctx.rotate(lean);ctx.scale(r/16,r/16);
+    if(echo){
+      ctx.setLineDash([4,4]);disc(0,0,28,edge,false,1.6);ctx.setLineDash([]);
+    }
+    glow(0,0,32,edge+'45');
+    const jet=15+Math.sin(angle)*3;
+    for (const s of [-1,1]) {
+      ctx.save();ctx.scale(s,1);
+      path([[7,-4],[16,-9],[20,-5],[17,9],[12,11],[8,7]],edge,true);
+      path([[11,-3],[17,-7],[15,3],[10,5]],face,true);
+      path([[11,10],[17,9],[13,jet+4],[11,jet]],edge+'bb',true);
+      ctx.restore();
+    }
+    path([[-12,-7],[-7,-13],[7,-13],[12,-7],[10,9],[0,14],[-10,9]],edge,true);
+    path([[-10,-6],[-6,-11],[6,-11],[10,-6],[6,6],[0,9],[-6,6]],face,true);
+    ctx.fillStyle='#0b2131';ctx.beginPath();ctx.roundRect(-9,-6,18,11,5);ctx.fill();
+    for(const s of [-1,1]) {
+      ctx.fillStyle=face;ctx.beginPath();ctx.roundRect(4*s-1.25,-3.6,2.5,5.2,1.2);ctx.fill();
+    }
+    if(pilot){
+      path([[-5,-23],[5,-23],[0,-18]],face,true);
+      disc(0,10,1.8,face);
+    }
+    ctx.restore();
+  }
+  function stage(active) {
+    const w=width,h=height,u=unit,t=step/60,mid=w/2,top=h*.123;
+    ctx.clearRect(0,0,w,h);
+    const bg=ctx.createRadialGradient(mid,h*.5,0,mid,h*.5,w*.8);
+    bg.addColorStop(0,stars);bg.addColorStop(1,sky);
+    ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
+    ctx.lineCap='round';ctx.lineJoin='round';
+    for(let i=mid%30;i<w;i+=30) path([[i,0],[i,h]],'#89bfef0d');
+    for(let i=(h*.5)%30;i<h;i+=30) path([[0,i],[w,i]],'#89bfef0d');
+    for(let i=1;i<64;i++)disc(w*((i*.618)%1),h*((i*.757)%1),i%5===0?1.1:.62,'#99dcff50');
+    if(mode==='mirror'){
+      ctx.setLineDash([5,5]);path([[w*mirrorX,0],[w*mirrorX,h]],'#8eeaf488',false,1.5);path([[0,h*.5],[w,h*.5]],'#8eeaf488',false,1.5);ctx.setLineDash([]);
+    }
+    const padR=clamp(u*.083,18,34);
+    pads.forEach(([a,b],i)=>{
+      const px=a*w,py=b*h,lit=active.has(i),link=lit?'#57ecb7':'#487493';
+      const r=i===0?[[mid,top],[px,py]]:[[mid,top],[px+(i===1?1:-1)*u*.1,top],[px,top+u*.1],[px,py]];
+      path(r,'#0c1e30',false,7);path(r,link,false,1.7);
+      if(lit){
+        ctx.setLineDash([3,13]);ctx.lineDashOffset=t*26;path(r,'#b8ffe6',false,2.2);ctx.setLineDash([]);
+        glow(px,py,padR*2.4,'#35efaa51');
+      }
+      disc(px,py,padR+4,'#0d1e32');disc(px,py,padR+3,link,false,1.2);
+      disc(px,py,padR,lit?'#105653':'#203850');
+      for(let k=0;k<3;k++){
+        const s=k*tau/3+t*.4;disc(px,py,padR-3,link,false,2.5,s,s+tau/3-.27);
+      }
+    });
+    const gateColor=held?'#73ffc7':'#bdcfe9';
+    if(held)glow(mid,top,57,'#52f7a36a');
+    ctx.save();ctx.translate(mid,top);
+    const hex=Array.from({length:7},(_,i)=>[Math.cos(i*tau/6)*24,Math.sin(i*tau/6)*24]);
+    path(hex,'#0d2034',true);path(hex,gateColor,false,1.6);
+    ctx.beginPath();ctx.arc(held?10:0,-3,5,Math.PI,tau);
+    ctx.strokeStyle=gateColor;ctx.lineWidth=2.4;ctx.stroke();
+    ctx.fillStyle=gateColor;ctx.beginPath();ctx.roundRect(-8,-3,16,12,3);ctx.fill();disc(0,2,2,'#0e2338');
+    ctx.restore();
+    if(mode==='orbit'){ctx.setLineDash([3,6]);disc(x*w,y*h,u*.245,'#52dce678',false);ctx.setLineDash([])}
+    if(mode==='trail'){
+      const p=Array.from({length:count*15+1},(_,i)=>[recent(i)[0]*w,recent(i)[1]*h]);
+      path(p,'#40f5ea55',false,3);
+    }
+    for(const e of echoes) {
+      ctx.setLineDash([4,6]);path(e.frames.map(p=>[p[0]*w,p[1]*h]),'#c791ffa1',false,2);ctx.setLineDash([]);
+    }
+    if(Math.hypot(tx-x,ty-y)>.02)disc(tx*w,ty*h,6,'#ffce77',false,1.3);
+    const scale=clamp(u/315,.78,1.35);
+    flock.forEach(([a,b,k],i)=>drone(a*w,b*h,scale*(mode==='mirror'?11:8),1,k,i));
+    echoes.forEach((e,i)=>{
+      const [a,b,k]=e.frames[phase(e)];
+      drone(a*w,b*h,14*scale,2,k,i);
+    });
+    drone(x*w,y*h,15*scale,0,tilt,0);
+    pads.forEach(([a,b],i)=>{
+      const px=a*w,py=b*h+padR+17;
+      ctx.fillStyle='#0a192a';ctx.beginPath();ctx.roundRect(px-13,py-10,26,21,6);ctx.fill();
+      ctx.font='650 13px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.fillStyle=active.has(i)?'#82f9c7':'#d7e9ff';ctx.fillText(letters[i],px,py);
+    });
+  }
+  window.addEventListener('openai:set_globals',e=>{
+    if(e.detail?.globals?.widgetState)restore(e.detail.globals.widgetState);
+  });
+  for(const b of all('[data-mode]'))b.onclick=()=>{mode=b.dataset.mode;sync();save()};
+  for(const b of all('[data-code]'))b.onclick=()=>{code=b.dataset.code;sync();save()};
+  for(const b of padKeys)b.onclick=()=>aim(...pads[Number(b.dataset.pad)]);
+  get('less').onclick=()=>{count=Math.max(1,count-1);sync();save()};
+  get('more').onclick=()=>{count=Math.min(15,count+1);sync();save()};
+  get('rate').onclick=()=>{slow=!slow;sync();save()};
+  get('play').onclick=()=>{running=!running;sync()};
+  get('record').onclick=leave;get('undo').onclick=erase;
+  canvas.onpointerdown=e=>{drag=e.pointerId;canvas.setPointerCapture(drag);steer(e)};
+  canvas.onpointermove=e=>{if(drag===e.pointerId)steer(e)};
+  canvas.onlostpointercapture=()=>{drag=null};
+  const watcher=new ResizeObserver(resize);watcher.observe(canvas);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change',resize);
+  resize();restore(window.openai?.widgetState);
+  let last=0,carry=0;
+  function frame(now) {
+    if(!root.isConnected){watcher.disconnect();return}
+    if(running) {
+      carry+=Math.min(100,now-(last||now))*.06*(slow ? .25 : 1);
+      while(carry>=1){tick();carry--}
+      if(unit)stage(status());
+    }
+    last=now;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>

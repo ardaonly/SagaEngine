@@ -166,7 +166,7 @@ internal sealed class PackageVisibilityCatalog
     private static ISymbol? SymbolFor(SemanticModel model, SyntaxNode node,
         CancellationToken cancellation) => node switch
     {
-        MethodDeclarationSyntax { Identifier.ValueText: "OnPausedUpdate" } method =>
+        MethodDeclarationSyntax method when BehaviorBlocks.IsPackageEvent(method.Identifier.ValueText) =>
             (model.GetDeclaredSymbol(method, cancellation) as IMethodSymbol)?.OverriddenMethod,
         InvocationExpressionSyntax => model.GetSymbolInfo(node, cancellation).Symbol,
         ObjectCreationExpressionSyntax => model.GetTypeInfo(node, cancellation).Type,

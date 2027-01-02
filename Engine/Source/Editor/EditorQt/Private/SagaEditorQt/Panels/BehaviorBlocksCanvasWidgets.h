@@ -573,6 +573,11 @@ inline QString EventLabel(const std::string& event)
         {"OnCreate", "When I appear"}, {"OnStart", "When the game starts"},
         {"OnUpdate", "Forever"}, {"OnDestroy", "When I am removed"},
         {"OnTouch", "When I touch something"}, {"OnTouchEnd", "When I stop touching something"},
+        {"OnCloneStart", "When I start as a clone"},
+        {"OnCloneCreated", "When I make a clone"},
+        {"OnCloneRemoved", "When one of my clones is removed"},
+        {"OnCloneGroupEmpty", "When my clone group becomes empty"},
+        {"OnCloneSignal", "When a clone signal arrives"},
         {"OnPausedUpdate", "While the game is paused"},
         {"OnClick", "When I am clicked"},
         {"OnPlayerJoined", "When a player joins"}, {"OnPlayerLeft", "When a player leaves"}};

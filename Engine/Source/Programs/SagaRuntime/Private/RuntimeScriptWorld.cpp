@@ -149,6 +149,20 @@ RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene, const bool s
         definition.actionBindings.clear();
         definition.eventBindings.clear();
         definition.primaryCamera = false;
+        if (script_.IsVisualCopy(copy))
+        {
+            // Keep only the drawable hierarchy. Even the children of a visual
+            // copy must not create scripts, physics, gameplay triggers or lights.
+            RuntimeEntityDefinition image;
+            image.entityId = std::move(definition.entityId);
+            image.name = std::move(definition.name);
+            image.meshRenderer = std::move(definition.meshRenderer);
+            image.sprite = std::move(definition.sprite);
+            image.spriteAnimation = std::move(definition.spriteAnimation);
+            image.characterAnimation = std::move(definition.characterAnimation);
+            image.parallax = std::move(definition.parallax);
+            definition = std::move(image);
+        }
         // A copy of a stored object is in play: it lives in the world, and
         // the top of the copy turns on, since the original waited switched off.
         if (definition.place != Play::RuntimeScenePlace::World)

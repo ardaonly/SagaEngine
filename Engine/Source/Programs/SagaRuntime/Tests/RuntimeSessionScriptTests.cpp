@@ -695,6 +695,41 @@ TEST(RuntimeScriptSessionTests, RebindingMovesTheActionButNotTheKeyAndCaptureSta
 
 } // namespace
 
+TEST(RuntimeScriptSessionTests, CloneImagesHaveNoPhysicsOrScriptsEvenOnChildren)
+{
+    Play::RuntimeSceneArtifact scene;
+    Play::RuntimeSceneEntity bee{.entityId = "bee", .name = "Bee"};
+    bee.scriptBehaviors.emplace_back();
+    bee.collider.emplace();
+    bee.rigidBody.emplace();
+    bee.triggerVolume.emplace();
+    bee.meshRenderer.emplace();
+    scene.entities.push_back(bee);
+    bee.entityId = "wing";
+    bee.parentEntityId = "bee";
+    scene.entities.push_back(bee);
+    RuntimeWorld world(scene, true);
+    int width = 0;
+    const auto source = world.Handle("bee");
+    ASSERT_TRUE(world.Script().CloneBatch(source, 1, true, width).Succeeded());
+    ASSERT_EQ(width, 2);
+    ASSERT_TRUE(world.Script().CloneBatch(source, 1, false, width).Succeeded());
+    ASSERT_EQ(world.EntityCount(), 6U);
+    for (std::size_t i = 2; i < 4; ++i)
+    {
+        const auto& image = world.Definitions()[i];
+        EXPECT_TRUE(image.meshRenderer.has_value());
+        EXPECT_TRUE(image.scriptBehaviors.empty());
+        EXPECT_FALSE(image.collider.has_value());
+        EXPECT_FALSE(image.rigidBody.has_value());
+        EXPECT_FALSE(image.triggerVolume.has_value());
+        const auto& body = world.Definitions()[i + 2];
+        EXPECT_EQ(body.scriptBehaviors.size(), 1U);
+        EXPECT_TRUE(body.collider.has_value());
+        EXPECT_TRUE(body.rigidBody.has_value());
+    }
+}
+
 TEST(RuntimeScriptSessionTests, StoredObjectsWaitOutOfPlayAndTheirCopiesPlay)
 {
     using Place = Play::RuntimeScenePlace;

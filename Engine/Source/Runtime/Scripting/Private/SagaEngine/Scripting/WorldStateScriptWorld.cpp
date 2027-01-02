@@ -297,6 +297,20 @@ std::string WorldStateScriptWorld::FreeStableId(std::string base) const
 
 ScriptEntityCreateResult WorldStateScriptWorld::CloneEntity(const ScriptEntityHandle source)
 {
+    return CopyTrees(source, 1, false, nullptr);
+}
+
+ScriptEntityCreateResult WorldStateScriptWorld::CloneBatch(
+    const ScriptEntityHandle source, const int count, const bool visual, int& width)
+{
+    width = 0;
+    if (count < 1 || count > 16 - bornThisStep_) return {};
+    return CopyTrees(source, count, visual, &width);
+}
+
+ScriptEntityCreateResult WorldStateScriptWorld::CopyTrees(
+    const ScriptEntityHandle source, const int count, const bool visual, int* width)
+{
     if (Live(source) == nullptr) return InvalidEntity<ScriptEntityCreateResult>(source, "CloneEntity");
     // keep the parent index so we don't search the whole scene for every copy
     struct Source
@@ -309,37 +323,62 @@ ScriptEntityCreateResult WorldStateScriptWorld::CloneEntity(const ScriptEntityHa
     {
         const auto ecs = entities_[originals[next].entity.value - 1].ecs;
         for (const auto child : ScriptHandles(world_.Children(ecs)))
+        {
+            if (width != nullptr && originals.size() >= 512U / static_cast<std::size_t>(count)) return {};
             originals.push_back({child, next});
+        }
+    }
+
+    if (width != nullptr)
+    {
+        const auto nodes = originals.size() * static_cast<std::size_t>(count);
+        std::erase_if(packageNodes_, [this](auto item) { return IsDestroyed(item); });
+        if (packageNodes_.size() + nodes > 512 || packageSlots_ + nodes > 8192) return {};
+        packageSlots_ += nodes;
+        bornThisStep_ += count;
+        *width = static_cast<int>(originals.size());
     }
 
     std::vector<ScriptEntityHandle> copies;
     copies.reserve(originals.size());
-    for (const auto& item : originals)
+    ScriptEntityHandle first{};
+    for (int instance = 0; instance < count; ++instance)
     {
-        const auto original = item.entity;
-        const auto& binding = entities_[original.value - 1];
-        auto id = FreeStableId(binding.stableId + "-copy-" + std::to_string(entities_.size() + 1));
-        auto name = binding.name;  // AddEntity may move the bindings.
-        const auto copy = AddEntity(std::move(id), std::move(name));
-        CopyComponent<TransformComponent>(original, copy);
-        CopyComponent<EntityStateComponent>(original, copy);
-        CopyComponent<TintComponent>(original, copy);
-        CopyComponent<DirectionalLightComponent>(original, copy);
-        CopyComponent<LocalLightComponent>(original, copy);
-        copies.push_back(copy);
-    }
-    // The copy sits next to the original; the children keep their places.
-    for (std::size_t index = 0; index < copies.size(); ++index)
-    {
-        const auto parent = index == 0 ? Parent(source) : copies[originals[index].parentIndex];
-        if (parent.IsValid()) (void)SetParent(copies[index], parent);
-    }
-    if (entityCloned_)
+        copies.clear();
+        for (const auto& item : originals)
+        {
+            const auto original = item.entity;
+            const auto& binding = entities_[original.value - 1];
+            auto id = FreeStableId(binding.stableId + "-copy-" + std::to_string(entities_.size() + 1));
+            auto name = binding.name;  // AddEntity may move the bindings.
+            const auto copy = AddEntity(std::move(id), std::move(name));
+            CopyComponent<TransformComponent>(original, copy);
+            CopyComponent<EntityStateComponent>(original, copy);
+            CopyComponent<TintComponent>(original, copy);
+            entities_[copy.value - 1].visualCopy = visual;
+            if (!visual)
+            {
+                CopyComponent<DirectionalLightComponent>(original, copy);
+                CopyComponent<LocalLightComponent>(original, copy);
+            }
+            if (width != nullptr) packageNodes_.push_back(copy);
+            copies.push_back(copy);
+        }
+        // The copy sits next to the original; the children keep their places.
         for (std::size_t index = 0; index < copies.size(); ++index)
-            entityCloned_(originals[index].entity, copies[index]);
+        {
+            const auto parent = index == 0 ? Parent(source) : copies[originals[index].parentIndex];
+            if (parent.IsValid()) (void)SetParent(copies[index], parent);
+        }
+        if (entityCloned_)
+            for (std::size_t index = 0; index < copies.size(); ++index)
+                entityCloned_(originals[index].entity, copies[index]);
+
+        if (instance == 0) first = copies.front();
+    }
 
     ScriptEntityCreateResult result;
-    result.entity = copies.front();
+    result.entity = first;
     result.succeeded = true;
     return result;
 }

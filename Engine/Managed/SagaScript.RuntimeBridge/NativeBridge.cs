@@ -165,6 +165,7 @@ public static unsafe class NativeBridge
             // Before the behavior joins the game: numbers from a scene outside are there when it starts.
             SubsceneLink.Join(package.Session, instance.Context.Host);
             instance.Session = package.Session;
+            instance.BindClone();
             NetHub.Instance.Register(instance);
 
             lock (Sync)
@@ -229,6 +230,7 @@ public static unsafe class NativeBridge
                 {
                     instance.StopTweens();
                     instance.CloseHttp();
+                    instance.ReleaseClones();
                     try { instance.ReleaseReplay(); }
                     finally { NetHub.Instance.Unregister(instance); }
                 }
@@ -507,6 +509,7 @@ public static unsafe class NativeBridge
                 instance.CloseHttp();
                 Instances.Remove(handle);
             }
+            package.Session.Clones = null;
             NetHub.Enter(package.Session);
             NetHub.Instance.ForgetSession(package.Session);
         }

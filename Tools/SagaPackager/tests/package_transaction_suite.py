@@ -92,8 +92,12 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
                              "foldlight.scene", "animation.highlevel", "graphics.highlevel", "graphics.lowlevel", "gameplay.highlevel",
                              "net.highlevel", "net.lowlevel", "physics.highlevel", "physics.lowlevel",
                              "http.highlevel", "http.lowlevel", "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel",
-                             "math.highlevel", "math.lowlevel",
+                             "clone.highlevel", "clone.lowlevel", "math.highlevel", "math.lowlevel",
                              "subscene.highlevel", "time.highlevel", "tween.highlevel", "ui.highlevel", "ui.lowlevel"}
+        clones = rows["clone.highlevel"]
+        assert not clones["enabled"] and not rows["clone.lowlevel"]["enabled"]
+        assert {"ScriptClone.Create", "ScriptClone.Loop", "ScriptClone.AmClone"} <= set(clones["previewBlockApiIds"])
+        assert "ScriptCloneData.Select" in rows["clone.lowlevel"]["previewBlockApiIds"]
         animation = rows["animation.highlevel"]
         assert not animation["enabled"] and animation["capabilities"] == ["World.Appearance.ReadWrite"]
         assert {"ScriptAnimation.Play", "ScriptAnimation.Ended"} <= set(animation["previewBlockApiIds"])

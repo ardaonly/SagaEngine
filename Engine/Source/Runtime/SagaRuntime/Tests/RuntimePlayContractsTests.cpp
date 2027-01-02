@@ -191,7 +191,7 @@ TEST(RuntimeLaunchCompatibilityTests, TheContentVersionIsTheSameEverywhereItIsWr
                                 "com.saga.foldlight", "com.saga.audio", "com.saga.microphone", "com.saga.camera",
                                 "com.saga.webcam", "com.saga.animation", "com.saga.windows",
                                 "com.saga.graphics", "com.saga.save", "com.saga.json", "com.saga.http",
-                                "com.saga.subscene", "com.saga.time", "com.saga.math", "com.saga.tween"})
+                                "com.saga.clone", "com.saga.subscene", "com.saga.time", "com.saga.math", "com.saga.tween"})
         EXPECT_TRUE(std::filesystem::exists(root / "Engine" / "Distribution" / "Packages" / package /
             std::string(kContentContractVersion) / "package.json")) << package;
     // The packager has no copy of its own any more.

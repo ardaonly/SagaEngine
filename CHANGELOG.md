@@ -12,6 +12,7 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- In offline games the Clone package makes live copies, flying formations and echoes of past moves in C# and Visual Blocks.
 - The HTTP package lets games post scores, track replies by name and transfer Save files in C# and Visual Blocks. C# can also set headers, retry requests and cache replies.
 - A GLB with an animated character comes into a 3D scene with its animations. The Animation package plays them from C# and Visual Blocks, changes softly between them and knows when one has ended.
 - Blocks that ask for an animation show each of a character's animations on the character itself.

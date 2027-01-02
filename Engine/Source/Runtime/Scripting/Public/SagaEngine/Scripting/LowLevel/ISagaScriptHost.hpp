@@ -401,6 +401,10 @@ public:
     /// A copy of a live entity and its children, with the same live state,
     /// next to it under the same parent. Fails for a world that cannot copy.
     [[nodiscard]] virtual ScriptEntityCreateResult CloneEntity(ScriptEntityHandle) { return {}; }
+    /// Clone package. One complete batch of equal, consecutive subtrees, or none.
+    /// The first root and width identify all nodes before any script starts.
+    [[nodiscard]] virtual ScriptEntityCreateResult CloneBatch(
+        ScriptEntityHandle, int, bool, int&) { return {}; }
 
     [[nodiscard]] virtual ScriptHostOperationResult SetPosition(
         ScriptEntityHandle entity,

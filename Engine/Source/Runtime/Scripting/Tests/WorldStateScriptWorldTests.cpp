@@ -495,6 +495,62 @@ TEST(WorldStateScriptWorldTests, CloneKeepsScriptOrderAndRemapsNestedParentsAfte
     EXPECT_EQ(world.Parent(nested).value, second.value);
 }
 
+TEST(WorldStateScriptWorldTests, CloneBatchesReserveWholeTreesBeforeMakingAnyPart)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto source = world.AddEntity("bee", "Bee");
+    const auto child = world.AddEntity("lamp", "Lamp");
+    ASSERT_TRUE(world.SetParent(child, source));
+    ASSERT_TRUE(world.Set(child, ECS::LocalLightComponent{}));
+    int width = -1;
+    const auto images = world.CloneBatch(source, 2, true, width);
+    ASSERT_TRUE(images.Succeeded());
+    ASSERT_EQ(width, 2);
+    EXPECT_EQ(world.HandleCount(), 6U);
+    for (std::uint64_t i = 0; i < 2; ++i)
+    {
+        const ScriptEntityHandle top{images.entity.value + i * 2};
+        const ScriptEntityHandle part{top.value + 1};
+        EXPECT_TRUE(world.IsVisualCopy(top));
+        EXPECT_TRUE(world.IsVisualCopy(part));
+        EXPECT_EQ(world.Parent(part).value, top.value);
+        EXPECT_EQ(world.Get<ECS::LocalLightComponent>(part), nullptr);
+    }
+    // 2 + 15 exceeds the per-step ceiling. No partial bodies or callbacks.
+    EXPECT_FALSE(world.CloneBatch(source, 15, false, width).Succeeded());
+    EXPECT_EQ(width, 0);
+    EXPECT_EQ(world.HandleCount(), 6U);
+    EXPECT_FALSE(world.CloneBatch(source, 0, false, width).Succeeded());
+    world.BeginCloneStep();
+    const auto bodies = world.CloneBatch(source, 16, false, width);
+    ASSERT_TRUE(bodies.Succeeded());
+    EXPECT_EQ(width, 2);
+    EXPECT_FALSE(world.IsVisualCopy(bodies.entity));
+    const ScriptEntityHandle lamp{bodies.entity.value + 1};
+    EXPECT_NE(world.Get<ECS::LocalLightComponent>(lamp), nullptr);
+    EXPECT_TRUE(world.CloneEntity(source).Succeeded());
+}
+
+TEST(WorldStateScriptWorldTests, CloneBudgetCountsEveryDescendantAndReclaimsDeadSubtrees)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto source = world.AddEntity("tree", "Tree");
+    for (int i = 0; i < 31; ++i)
+        ASSERT_TRUE(world.SetParent(world.AddEntity("leaf" + std::to_string(i), "Leaf"), source));
+    int width = 0;
+    const auto batch = world.CloneBatch(source, 16, false, width);
+    ASSERT_TRUE(batch.Succeeded());
+    EXPECT_EQ(width, 32);
+    world.BeginCloneStep();
+    EXPECT_FALSE(world.CloneBatch(source, 1, true, width).Succeeded());
+    EXPECT_EQ(world.HandleCount(), 544U);
+    ASSERT_TRUE(world.DestroyEntity(batch.entity).Succeeded());
+    EXPECT_TRUE(world.CloneBatch(source, 1, true, width).Succeeded());
+    EXPECT_EQ(world.HandleCount(), 576U);
+}
+
 TEST(WorldStateScriptWorldTests, CloneCopiesTheEntityItsChildrenAndTheirState)
 {
     Simulation::WorldState state;
