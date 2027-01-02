@@ -1,0 +1,260 @@
+{
+  "apis": [
+    {
+      "apiId": "ScriptTween",
+      "documentationId": "T:SagaEngine.Scripting.ScriptTween",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.MoveTo",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.MoveTo(System.Single,System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.MoveBy",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.MoveBy(System.Single,System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.RotateTo",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.RotateTo(System.Single,System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.RotateBy",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.RotateBy(System.Single,System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.ScaleTo",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.ScaleTo(System.Single,System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.FadeTo",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.FadeTo(System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.FadeIn",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.FadeIn(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.FadeOut",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.FadeOut(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.Number",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.Number(System.Single,System.Single,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.SmoothLast",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.SmoothLast",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.PingPongLast",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.PingPongLast",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.LoopLast",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.LoopLast",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.IsPlaying",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.IsPlaying",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.PauseAll",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.PauseAll",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.ResumeAll",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.ResumeAll",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptTween.StopAll",
+      "documentationId": "M:SagaEngine.Scripting.ScriptTween.StopAll",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenHandle",
+      "documentationId": "T:SagaEngine.Scripting.TweenHandle",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenHandle.IsComplete",
+      "documentationId": "P:SagaEngine.Scripting.TweenHandle.IsComplete",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenHandle.IsPaused",
+      "documentationId": "P:SagaEngine.Scripting.TweenHandle.IsPaused",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenHandle.IsPlaying",
+      "documentationId": "P:SagaEngine.Scripting.TweenHandle.IsPlaying",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenHandle.Progress",
+      "documentationId": "P:SagaEngine.Scripting.TweenHandle.Progress",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenHandle.Value",
+      "documentationId": "P:SagaEngine.Scripting.TweenHandle.Value",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenHandle.Ease",
+      "documentationId": "M:SagaEngine.Scripting.TweenHandle.Ease(SagaEngine.Scripting.TweenEase)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenHandle.PingPong",
+      "documentationId": "M:SagaEngine.Scripting.TweenHandle.PingPong",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenHandle.Loop",
+      "documentationId": "M:SagaEngine.Scripting.TweenHandle.Loop(System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenHandle.Pause",
+      "documentationId": "M:SagaEngine.Scripting.TweenHandle.Pause",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenHandle.Resume",
+      "documentationId": "M:SagaEngine.Scripting.TweenHandle.Resume",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenHandle.Stop",
+      "documentationId": "M:SagaEngine.Scripting.TweenHandle.Stop",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "TweenEase",
+      "documentationId": "T:SagaEngine.Scripting.TweenEase",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Tween",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Tween",
+      "blockProjection": "Unsupported",
+      "capability": "World.Transform.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/TweenHighLevel.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "tween.highlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptTween",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.tween/tween.highlevel"
+}

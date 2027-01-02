@@ -528,6 +528,8 @@ public abstract partial class SagaScript : IQueryTerm
             return;
         }
         Time.Advance(deltaTime);
+        // An update observes the sampled pose. Tweens it starts get their first step next frame.
+        tween?.Advance(deltaTime);
         messagesFrom = messagesTo;
         messagesTo = Session.Messages.End;
         var replayVersion = replay?.Version;

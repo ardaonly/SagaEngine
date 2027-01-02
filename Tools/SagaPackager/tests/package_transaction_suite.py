@@ -93,7 +93,7 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
                              "net.highlevel", "net.lowlevel", "physics.highlevel", "physics.lowlevel",
                              "json.highlevel", "json.lowlevel", "save.highlevel", "save.lowlevel",
                              "math.highlevel", "math.lowlevel",
-                             "subscene.highlevel", "time.highlevel", "ui.highlevel", "ui.lowlevel"}
+                             "subscene.highlevel", "time.highlevel", "tween.highlevel", "ui.highlevel", "ui.lowlevel"}
         animation = rows["animation.highlevel"]
         assert not animation["enabled"] and animation["capabilities"] == ["World.Appearance.ReadWrite"]
         assert {"ScriptAnimation.Play", "ScriptAnimation.Ended"} <= set(animation["previewBlockApiIds"])
@@ -110,6 +110,10 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
             # A library for C#: no blocks of its own.
             assert rows[module]["previewBlockApiIds"] == []
         assert rows["math.highlevel"]["commands"] > 40
+        tween = rows["tween.highlevel"]
+        assert not tween["enabled"]
+        assert set(tween["capabilities"]) == {"World.Transform.ReadWrite", "World.Appearance.ReadWrite"}
+        assert {"ScriptTween.MoveTo", "ScriptTween.FadeOut", "ScriptTween.LoopLast"} <= set(tween["previewBlockApiIds"])
         for module in ("json.highlevel", "json.lowlevel"):
             assert not rows[module]["enabled"]
             assert rows[module]["runtimeReadiness"] == "RuntimeBacked"

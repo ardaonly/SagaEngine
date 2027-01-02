@@ -375,6 +375,21 @@
       ]
     },
     {
+      "id": "tween",
+      "source": "library/scripting/tween.md",
+      "title": "Tween",
+      "section": "Scripting",
+      "summary": "Animate a moving platform, spin a coin, fade a sprite and smooth a health bar.",
+      "tags": [
+        "tween",
+        "animation",
+        "motion",
+        "ease",
+        "fade",
+        "loop"
+      ]
+    },
+    {
       "id": "subscene",
       "source": "library/scripting/subscene.md",
       "title": "Subscene",

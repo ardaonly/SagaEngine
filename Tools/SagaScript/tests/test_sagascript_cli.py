@@ -24,6 +24,7 @@ from cli_suite.test_animation_package import TESTS as ANIMATION_PACKAGE_TESTS
 from cli_suite.test_subscene_package import TESTS as SUBSCENE_PACKAGE_TESTS
 from cli_suite.test_time_package import TESTS as TIME_PACKAGE_TESTS
 from cli_suite.test_math_package import TESTS as MATH_PACKAGE_TESTS
+from cli_suite.test_tween_package import TESTS as TWEEN_PACKAGE_TESTS
 from cli_suite.test_package_code import TESTS as PACKAGE_CODE_TESTS
 from cli_suite.test_language_service import TESTS as LANGUAGE_SERVICE_TESTS
 from cli_suite.test_block_library import TESTS as BLOCK_LIBRARY_TESTS
@@ -50,6 +51,7 @@ TESTS = (
     *SUBSCENE_PACKAGE_TESTS,
     *TIME_PACKAGE_TESTS,
     *MATH_PACKAGE_TESTS,
+    *TWEEN_PACKAGE_TESTS,
     *PACKAGE_CODE_TESTS,
     *LANGUAGE_SERVICE_TESTS,
     *BLOCK_LIBRARY_TESTS,

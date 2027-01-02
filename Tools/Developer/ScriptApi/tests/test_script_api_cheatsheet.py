@@ -192,9 +192,12 @@ class CheatsheetTests(unittest.TestCase):
         self.assertIn("GameObject", {t["name"] for t in data["types"]})
 
     def test_runs_on_the_engine_source(self):
-        types = {info.full_name: info for info in CHEATSHEET.build(CHEATSHEET.DEFAULT_SOURCE,
-                                                                     CHEATSHEET.DEFAULT_SAMPLES)}
+        api = CHEATSHEET.build(CHEATSHEET.DEFAULT_SOURCE, CHEATSHEET.DEFAULT_SAMPLES)
+        self.assertEqual(1, sum(info.full_name == "SagaScript" for info in api))
+        types = {info.full_name: info for info in api}
         self.assertEqual("Self", types["GameObject"].receiver)
+        self.assertEqual("Tween", types["ScriptTween"].receiver)
+        self.assertIn("Tween.", self.member(types, "SagaScript", "Tween", "high").example)
         self.assertEqual("Bodies", types["ScriptBodies"].receiver)
         self.assertTrue(all(m.level == "low" for m in types["ScriptBodies"].members))
         self.assertTrue(any(m.level == "high" for m in types["ScriptPhysics"].members))

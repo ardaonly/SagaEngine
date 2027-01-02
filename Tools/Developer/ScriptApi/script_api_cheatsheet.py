@@ -436,14 +436,34 @@ def host_only(info: TypeInfo) -> bool:
     return bool(fields) and sum("delegate*" in m.type_name for m in fields) * 2 > len(fields)
 
 
+def join_partial_types(parts: list[TypeInfo]) -> list[TypeInfo]:
+    """Collect properties such as Self and Tween from all parts of SagaScript."""
+    result: list[TypeInfo] = []
+    owners: dict[tuple[str, str], TypeInfo] = {}
+    for info in parts:
+        if "partial" in info.modifiers:
+            owner = owners.setdefault((info.namespace, info.full_name), info)
+            if owner is not info:
+                owner.members.extend(info.members)
+                owner.bases.extend(info.bases)
+                if info.file == info.name + ".cs":
+                    owner.file, owner.doc = info.file, info.doc
+                continue
+        result.append(info)
+    return result
+
+
 def build(source: pathlib.Path, sample_roots: Iterable[pathlib.Path]) -> list[TypeInfo]:
-    types = read_api(source)
+    parts = read_api(source)
+    # A partial class can have both high and low level files. Resolve
+    # each member's level while its source file is still known.
+    classify(parts)
+    types = join_partial_types(parts)
     for info in types:
         info.host_only = host_only(info)
     types = [info for info in types if not info.host_only] + [info for info in types if info.host_only]
     ALL_TYPES[:] = types
     by_name = {info.name: info for info in types}
-    classify(types)
     assign_receivers(by_name)
     pick_examples(types, load_samples(sample_roots))
     link_receivers(types)

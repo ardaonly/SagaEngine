@@ -227,6 +227,7 @@ public static unsafe class NativeBridge
                 }
                 finally
                 {
+                    instance.StopTweens();
                     try { instance.ReleaseReplay(); }
                     finally { NetHub.Instance.Unregister(instance); }
                 }

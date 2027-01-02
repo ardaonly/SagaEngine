@@ -1,0 +1,19 @@
+{
+  "artifacts": [
+    {
+      "artifactId": "com.saga.tween.highlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "tween.highlevel",
+      "path": "Packages/com.saga.tween/0.0.11/api/tween.highlevel.surface.json"
+    }
+  ],
+  "license": "MPL-2.0",
+  "modules": [
+    "tween.highlevel"
+  ],
+  "origin": "SagaEngine 0.0.11 built-in distribution",
+  "packageId": "com.saga.tween",
+  "schemaVersion": 1,
+  "trust": "TrustedEngineDistribution",
+  "version": "0.0.11"
+}

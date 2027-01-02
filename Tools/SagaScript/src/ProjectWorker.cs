@@ -792,6 +792,16 @@ internal static class ProjectWorker
                             if (target.Name == "Clone") entityCapabilities.Add("Gameplay.World.CreateEntity");
                             continue;
                         }
+                        // Tween writes happen during later updates, on behalf of the behavior
+                        // that started them. A number tween needs no world access.
+                        if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptTween")
+                        {
+                            if (target.Name is "MoveTo" or "MoveBy" or "RotateTo" or "RotateBy" or "ScaleTo")
+                                entityCapabilities.Add("World.Transform.ReadWrite");
+                            if (target.Name is "FadeTo" or "FadeIn" or "FadeOut")
+                                entityCapabilities.Add("World.Appearance.ReadWrite");
+                            continue;
+                        }
                         // Replay uses the same entity operations as hand-written
                         // position, rotation, scale and visibility changes.
                         if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptReplay")

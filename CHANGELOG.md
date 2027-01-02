@@ -39,6 +39,7 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - The Audio package fades from one music to the next and keeps it on from
   scene to scene, sets the music, effects and speech volumes, and plays sounds
   that are heard only from nearby. Music gets quieter while speech plays.
+- Move, turn, scale and fade objects with Tween in C# and Visual Blocks. C# can also animate numbers.
 - Build inventories, dialogue and level data as JSON objects and arrays in C# and Visual Blocks with the JSON package.
 - Save & Load keeps progress in slots with autosave and backup recovery. You can also write named text, binary and JSON files.
 - The Camera package follows an object, stands behind it or looks through its
