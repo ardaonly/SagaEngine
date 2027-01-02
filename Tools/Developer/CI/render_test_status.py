@@ -253,9 +253,9 @@ code { font-family:"JetBrains Mono",Consolas,monospace; background:var(--page); 
 
 def render(runs: list[Run]) -> str:
     if not runs:
-        body = ('<section class="card wide"><h3>No results yet</h3><p class="muted">The weekly test run '
+        body = ('<section class="card wide"><h3>No results yet</h3><p class="muted">The nightly test run '
                 "has not finished yet. Results appear here after the first one.</p></section>")
-        subtitle = "Waiting for the first weekly run."
+        subtitle = "Waiting for the first nightly run."
     else:
         latest = runs[-1]
         subtitle = (f'Latest run: {esc(latest.created[:16].replace("T", " "))} UTC, commit '

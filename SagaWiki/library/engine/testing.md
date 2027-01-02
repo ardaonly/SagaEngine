@@ -43,7 +43,7 @@ part of `quick`.
 | **Checks** | Every push | Leftover conflict markers, module boundaries, duplicate types, unused files, leaked secrets and broken links. Also lists spelling, formatting and likely bugs as advice. |
 | **Product** | Every push to `main` that touches code | Builds Windows and Linux, uploads the downloads, and tries the packages on clean machines. |
 | **Windows package tests** | After each Product build and before a release | Starts the package on a machine that did not build it, installs and removes the installer, and exports and plays a game. |
-| **Tests** | Pull requests, every Sunday, and by hand | Builds both platforms and runs every registered test. A test that fails is run once more and named in a warning if it then passes. |
+| **Tests** | Pull requests, every night, and by hand | Builds both platforms and runs every registered test. A test that fails is run once more and named in a warning if it then passes. |
 | **Deep checks** | On a schedule, and by hand | Address, undefined-behavior and thread sanitizers, coverage, mutation testing, nightly fuzzing, GPU tests on a software driver, and the editor's UI tests on X11. |
 | **Dependencies** | When the dependency list changes, and monthly | Builds the third-party libraries once and caches them for the other workflows. |
 | **Release** | When a `v*` tag is pushed | See [Releasing Saga](releasing.md). |

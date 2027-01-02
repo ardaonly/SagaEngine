@@ -79,13 +79,19 @@ runs:
         cp Config/conan/hooks/hook_cmake_compat.py ~/.conan2/extensions/hooks/
         targets=""
         for t in ${{ inputs.targets }}; do targets="$targets --target $t"; done
+        # This shell stops at the first failure; keep going to report it.
+        status=0
         {
           conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
             -c tools.system.package_manager:mode=install -c tools.system.package_manager:sudo=True &&
           cmake --preset linux-gcc -DSAGA_ENABLE_SAMPLE_EXECUTABLE_EVIDENCE=OFF \
             -DCMAKE_JOB_POOLS=link=2 -DCMAKE_JOB_POOL_LINK=link ${{ inputs.cmake-args }} &&
           cmake --build --preset linux-gcc --parallel 4 $targets -- -k 0
-        } 2>&1 | tee "test-results/${{ inputs.name }}-build.log"
-        status="${PIPESTATUS[0]}"
+        } 2>&1 | tee "test-results/${{ inputs.name }}-build.log" || status=$?
+        # Show the first errors on the run page, which needs no download.
+        if [ "$status" -ne 0 ]; then
+          grep -E ': (fatal )?error|FAILED: |CMake Error|ERROR: ' "test-results/${{ inputs.name }}-build.log" |
+            head -40 | sed 's/^/::error::/' || true
+        fi
         df -h /
         exit "$status"

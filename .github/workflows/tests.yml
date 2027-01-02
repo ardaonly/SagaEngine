@@ -6,8 +6,8 @@
 # It does not run on every push (the quick Checks workflow does). Third-party
 # libraries come from the Dependencies workflow and compiled objects from
 # sccache, both kept in GitHub's cache; the product itself is uploaded by the
-# Product workflow. It runs by itself once a week, Sunday 00:00 UTC
-# (03:00 in Turkey), on both platforms and with the Godot comparison, and can
+# Product workflow. It runs by itself every night at 00:00 UTC (03:00 in
+# Turkey) on both platforms, on Sundays with the Godot comparison too, and can
 # be started by hand any time (Actions > Tests > Run workflow).
 #
 # A test that fails is run once more. If it passes then, the run stays green
@@ -25,6 +25,7 @@ on:
       - "SagaWiki/**"
       - "**/*.md"
   schedule:
+    - cron: "0 0 * * 1-6"
     - cron: "0 0 * * 0"
   workflow_dispatch:
     inputs:
@@ -144,7 +145,7 @@ jobs:
       # Runs even when some tests or other targets failed; it needs only
       # CSharpScriptHostTests.exe.
       - name: Compare with Godot
-        if: ${{ !cancelled() && (inputs.compare_godot || github.event_name == 'schedule') }}
+        if: ${{ !cancelled() && (inputs.compare_godot || github.event.schedule == '0 0 * * 0') }}
         shell: pwsh
         run: Tools\Developer\Benchmarks\GodotComparison\run_comparison.ps1 -OutDir test-results\godot-comparison
 
