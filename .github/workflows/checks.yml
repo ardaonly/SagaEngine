@@ -4,8 +4,9 @@
 # types defined twice, source files no target builds, copy-pasted code, and
 # module boundaries (Config/architecture/modules.toml).
 # Known findings live in Tools/Developer/CI/repository_hygiene_baseline.json,
-# so only new ones are shown. A leftover conflict marker turns the run red;
-# the rest are warnings on the run. Takes well under a minute.
+# so only new ones are shown. A leftover conflict marker, a long file that
+# outgrew its limit and a scene component that the editor, the packager and the
+# game do not all know turn the run red; the rest are warnings on the run. Takes well under a minute.
 #
 # A second job lists code that was copied with only the names changed (PMD
 # CPD). Three more list spelling mistakes (codespell), formatting of the
@@ -55,11 +56,18 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 Tools/Developer/CI/check_module_boundaries.py --github --summary
 
-      # Hand-written files over 1000 lines, or longer than when they were last
-      # reviewed. Warnings only.
+      # Code files over 1000 lines. A new one is a warning. One that is
+      # already long has a limit in maintainability_baseline.json, and
+      # outgrowing it turns the run red.
       - name: Check file sizes
         if: ${{ !cancelled() }}
         run: python3 Tools/Developer/RepoAudit/maintainability_audit.py --check --github
+
+      # The editor, the packager and the game each list the components a
+      # scene may have; a name only one of them knows turns the run red.
+      - name: Check that all three read the same scenes
+        if: ${{ !cancelled() }}
+        run: python3 Tools/Developer/CI/check_scene_rules.py --github
 
       - name: Test the CI tools
         if: ${{ !cancelled() }}

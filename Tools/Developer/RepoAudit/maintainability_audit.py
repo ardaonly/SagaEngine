@@ -191,11 +191,14 @@ def evaluate_baseline(records: Iterable[FileRecord], baseline: dict) -> list[Dia
     for path, record in sorted(current.items()):
         entry = entries.get(path)
         if entry is None:
-            diagnostics.append(Diagnostic("Maintainability.NewOversizedFile", path, f"{record.physicalLines} lines exceeds 1000"))
+            # Scenes, catalogs and other data are as long as what they hold.
+            if record.language in CODE_LANGUAGES:
+                diagnostics.append(Diagnostic("Maintainability.NewOversizedFile", path, f"{record.physicalLines} lines exceeds 1000"))
             continue
         limit = int(entry.get("maximumPhysicalLines", 0))
         if record.physicalLines > limit:
-            diagnostics.append(Diagnostic("Maintainability.BaselineGrowth", path, f"{record.physicalLines} lines exceeds reviewed baseline {limit}"))
+            diagnostics.append(Diagnostic("Maintainability.BaselineGrowth", path, f"{record.physicalLines} lines exceeds reviewed baseline {limit}; "
+                "move a part to a file of its own, or raise the limit and say why"))
         if (
             record.physicalLines > 1500
             and entry.get("disposition") == "declarative-data-exception"
@@ -214,9 +217,11 @@ def evaluate_baseline(records: Iterable[FileRecord], baseline: dict) -> list[Dia
     return sorted(diagnostics, key=lambda item: (item.path, item.code))
 
 
-# A long file is a reason to look at it, not to stop everything else, so only
-# a baseline that cannot be read fails the check.
-UNUSABLE_BASELINE = {"Maintainability.BaselineInvalid", "Maintainability.BaselineSchemaUnsupported"}
+# A file that just became long is a reason to look at it, so it is a warning.
+# One that is already long and outgrows its limit fails the check, and so does
+# a baseline that cannot be read.
+FAILURES = {"Maintainability.BaselineInvalid", "Maintainability.BaselineSchemaUnsupported",
+            "Maintainability.BaselineGrowth"}
 
 
 def _summary(records: Sequence[FileRecord]) -> dict[str, int]:
@@ -234,7 +239,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--baseline", type=Path, default=Path("Tools/Developer/RepoAudit/maintainability_baseline.json"))
     result.add_argument("--report", type=Path)
     result.add_argument("--check", action="store_true",
-                        help="compare with the baseline; fails only if the baseline is unusable")
+                        help="compare with the baseline; fails if a long file outgrew its limit or the baseline is unusable")
     result.add_argument("--strict", action="store_true", help="with --check, fail on any finding")
     result.add_argument("--github", action="store_true", help="print findings as GitHub annotations")
     return result
@@ -267,7 +272,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         output = args.report if args.report.is_absolute() else root / args.report
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(serialized, encoding="utf-8")
-    failed = [item for item in diagnostics if args.strict or item.code in UNUSABLE_BASELINE]
+    failed = [item for item in diagnostics if args.strict or item.code in FAILURES]
     if args.github:
         for item in diagnostics:
             level = "error" if item in failed else "warning"

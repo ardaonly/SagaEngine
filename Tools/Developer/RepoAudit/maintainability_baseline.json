@@ -7,6 +7,104 @@
   },
   "entries": [
     {
+      "path": "Engine/Managed/SagaScript.RuntimeBridge/ScriptContext.cs",
+      "maximumPhysicalLines": 2150,
+      "reason": "What every script sees of its object and its world; each group of commands can move to a file of its own.",
+      "owner": "Scripting",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/AssemblyDialog.cpp",
+      "maximumPhysicalLines": 2550,
+      "reason": "The dialog that builds a model from parts; its canvas and its tools can be separate files.",
+      "owner": "EditorQt",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/CodeBoxPanel.cpp",
+      "maximumPhysicalLines": 2750,
+      "reason": "The code editor panel; completion, marks and the text box can be separate files.",
+      "owner": "EditorQt",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/DrawingDialog.cpp",
+      "maximumPhysicalLines": 2100,
+      "reason": "The drawing dialog; its tools and its layers can be separate files.",
+      "owner": "EditorQt",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/FaceModel.cpp",
+      "maximumPhysicalLines": 1300,
+      "reason": "Editing a model face by face; reading and changing the shape can be separate files.",
+      "owner": "EditorQt",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/HierarchyPanel.cpp",
+      "maximumPhysicalLines": 1700,
+      "reason": "The object list; its menu and its drag and drop can be separate files.",
+      "owner": "EditorQt",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/InspectorPanel.cpp",
+      "maximumPhysicalLines": 2650,
+      "reason": "The Inspector; each group of components can have a file of its own.",
+      "owner": "EditorQt",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/KitPanel.cpp",
+      "maximumPhysicalLines": 3400,
+      "reason": "The Kit; its tabs and cards can be separate files.",
+      "owner": "EditorQt",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/PackagesPanel.cpp",
+      "maximumPhysicalLines": 2800,
+      "reason": "The Packages panel; cards and package facts belong in data rather than in code.",
+      "owner": "EditorQt",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/PaintCanvas.cpp",
+      "maximumPhysicalLines": 1450,
+      "reason": "The paint canvas; brushes and history can be separate files.",
+      "owner": "EditorQt",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/WorldViewportPanel.cpp",
+      "maximumPhysicalLines": 3500,
+      "reason": "The scene view; moving, painting and picking can be separate files.",
+      "owner": "EditorQt",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Editor/EditorQtRender/Private/SagaEditorQtRender/QtRenderHost.cpp",
+      "maximumPhysicalLines": 1050,
+      "reason": "One window that shows the scene; its input can move out.",
+      "owner": "EditorQtRender",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Programs/SagaRuntime/Private/RuntimeRenderSession.cpp",
+      "maximumPhysicalLines": 1400,
+      "reason": "Turns the running scene into what is drawn; windows and effects can move out.",
+      "owner": "SagaRuntime",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Runtime/Audio/Private/SagaEngine/Audio/MiniaudioPlayback.cpp",
+      "maximumPhysicalLines": 1150,
+      "reason": "One sound device; its effects and its voices can be separate files.",
+      "owner": "Audio",
+      "disposition": "follow-up-debt"
+    },
+    {
       "path": "Engine/Source/Runtime/RHI/Private/SagaEngine/Graphics/Backend/NullGraphicsBackend.cpp",
       "maximumPhysicalLines": 1464,
       "reason": "Null backend implements one complete backend contract; future work should separate resource families without duplicating backend state.",
@@ -14,39 +112,102 @@
       "disposition": "follow-up-debt"
     },
     {
+      "path": "Engine/Source/Runtime/Render/Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h",
+      "maximumPhysicalLines": 1750,
+      "reason": "What the parts of the renderer share; each pass can keep its own state.",
+      "owner": "Render",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Runtime/Scripting/Public/SagaEngine/Scripting/LowLevel/ISagaScriptHost.hpp",
+      "maximumPhysicalLines": 1350,
+      "reason": "The whole contract between the game and its scripts; each group of calls can have a header of its own.",
+      "owner": "Scripting",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Engine/Source/Runtime/UI/Private/Backends/RmlUi/RmlUiUiBackend.cpp",
+      "maximumPhysicalLines": 1250,
+      "reason": "The game screen; documents and input can be separate files.",
+      "owner": "UI",
+      "disposition": "follow-up-debt"
+    },
+    {
       "path": "Tools/Developer/RepoAudit/saga_repo_xray.py",
-      "maximumPhysicalLines": 1287,
+      "maximumPhysicalLines": 1300,
       "reason": "Scanning and finding classification remain together after deterministic report writers were extracted.",
       "owner": "RepoAudit",
       "disposition": "reduced-follow-up-debt"
     },
     {
       "path": "Tools/Experimental/Forge/src/main.cpp",
-      "maximumPhysicalLines": 1225,
+      "maximumPhysicalLines": 1250,
       "reason": "Standalone Forge CLI command composition; command-family extraction is recorded for future Forge work.",
       "owner": "Forge",
       "disposition": "follow-up-debt"
     },
     {
+      "path": "Tools/SagaPackager/src/ContentCompiler.cs",
+      "maximumPhysicalLines": 1750,
+      "reason": "Checks and writes a scene for the game; each group of components can have a file of its own.",
+      "owner": "SagaPackager",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Tools/SagaPackager/src/PackageResolutionService.cs",
+      "maximumPhysicalLines": 1150,
+      "reason": "Finds and checks the packages of a project; reading and resolving can be separate files.",
+      "owner": "SagaPackager",
+      "disposition": "follow-up-debt"
+    },
+    {
       "path": "Tools/SagaPackager/tests/test_sagapack_cli.py",
-      "maximumPhysicalLines": 1144,
+      "maximumPhysicalLines": 2050,
       "reason": "Black-box package CLI scenarios remain cohesive but should adopt the SagaScript test-package pattern when next expanded.",
       "owner": "SagaPackager",
       "disposition": "follow-up-debt"
     },
     {
+      "path": "Tools/SagaProjectKit/src/AssetSourceManifestReports.cs",
+      "maximumPhysicalLines": 1100,
+      "reason": "Asset source reporting is one serializer/validator owner and may not grow without review.",
+      "owner": "SagaProjectKit",
+      "disposition": "reviewed-exception"
+    },
+    {
+      "path": "Tools/SagaScript/src/BehaviorBlocks.cs",
+      "maximumPhysicalLines": 2000,
+      "reason": "Turns C# into blocks and back; the two ways can be separate files.",
+      "owner": "SagaScript",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Tools/SagaScript/src/LanguageService.cs",
+      "maximumPhysicalLines": 1100,
+      "reason": "Completion and help for C#; each can have a file of its own.",
+      "owner": "SagaScript",
+      "disposition": "follow-up-debt"
+    },
+    {
       "path": "Tools/SagaScript/src/ProjectWorker.cs",
-      "maximumPhysicalLines": 1080,
+      "maximumPhysicalLines": 1650,
       "reason": "Reviewed stable behavior metadata, catalog, and migration validation growth; protocol and workspace operations should split before further growth.",
       "owner": "SagaScript",
       "disposition": "follow-up-debt"
     },
     {
-      "path": "Tools/SagaProjectKit/src/AssetSourceManifestReports.cs",
-      "maximumPhysicalLines": 1055,
-      "reason": "Asset source reporting is one serializer/validator owner and may not grow without review.",
-      "owner": "SagaProjectKit",
-      "disposition": "reviewed-exception"
+      "path": "Tools/SagaScript/tests/cli_suite/test_language_service.py",
+      "maximumPhysicalLines": 1150,
+      "reason": "Tests of completion and help for C#; they can be split by what they ask for.",
+      "owner": "SagaScript",
+      "disposition": "follow-up-debt"
+    },
+    {
+      "path": "Tools/SagaScript/tests/cli_suite/test_worker_protocol.py",
+      "maximumPhysicalLines": 1300,
+      "reason": "Tests of the worker; they can be split by request.",
+      "owner": "SagaScript",
+      "disposition": "follow-up-debt"
     }
   ]
 }

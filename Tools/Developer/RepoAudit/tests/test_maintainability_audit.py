@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -78,6 +79,21 @@ class MaintainabilityBaselineTests(unittest.TestCase):
             AUDIT.evaluate_baseline([record("Tools/Roadmap.md", 1600, "Markdown")], baseline),
             [],
         )
+
+    def test_long_data_is_not_a_finding(self) -> None:
+        self.assertEqual(AUDIT.evaluate_baseline([record("Samples/Big.sagascene", 3000, "Text")], {"entries": []}), [])
+
+    def test_a_file_that_outgrows_its_limit_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            baseline = Path(directory) / "baseline.json"
+            baseline.write_text(json.dumps({"schemaVersion": 1, "entries": [{
+                "path": "Tools/Old.py", "maximumPhysicalLines": 1100,
+                "reason": "debt", "owner": "Tools", "disposition": "follow-up-debt"}]}), encoding="utf-8")
+            arguments = ["--repo-root", directory, "--baseline", str(baseline), "--check"]
+            for lines, code in ((1100, 0), (1101, 1)):
+                with mock.patch.object(AUDIT, "inventory", return_value=[record("Tools/Old.py", lines)]), \
+                        mock.patch("builtins.print"):
+                    self.assertEqual(AUDIT.main(arguments), code)
 
     def test_a_long_file_fails_only_when_strict(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
